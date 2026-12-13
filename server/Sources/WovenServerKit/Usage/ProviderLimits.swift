@@ -347,8 +347,9 @@ struct ProviderLimits: Sendable {
 
   static func openRouter(key data: JSONValue, account: String) -> UsageLimit {
     var cap: UsageLimit.Cap?
-    if let limit = data["limit"]?.double, limit > 0 {
-      let remaining = data["limit_remaining"]?.double ?? max(0, limit - (data["usage"]?.double ?? 0))
+    // Without what is left of it the cap says nothing about now (a cap that starts again each
+    // period is not its lifetime spend), so it is not shown.
+    if let limit = data["limit"]?.double, limit > 0, let remaining = data["limit_remaining"]?.double {
       let period = data["limit_reset"]?.string.flatMap { ["daily", "weekly", "monthly"].contains($0) ? $0 : nil }
       cap = UsageLimit.Cap(limit: limit, remaining: max(0, min(limit, remaining)), period: period)
     }

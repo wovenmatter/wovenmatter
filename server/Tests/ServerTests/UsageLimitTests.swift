@@ -244,4 +244,8 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(uncapped.cap == nil)
   #expect(uncapped.spending.map(\.dollars) == [0, 2])
   #expect(uncapped.accountLabel == "API key" && uncapped.plan == "Free tier")
+
+  // A cap whose remainder is not reported is not shown as full.
+  let unknown = ProviderLimits.openRouter(key: try json(#"{"limit": 20, "usage": 41.2}"#), account: account)
+  #expect(unknown.cap == nil && unknown.spending.map(\.dollars) == [41.2])
 }
