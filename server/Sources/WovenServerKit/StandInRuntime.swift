@@ -28,6 +28,7 @@ import WovenProtocol
 /// measuring the app (`BenchTurn`): steps of a thought, a sentence and tool
 /// calls with outputs, then a long Markdown reply, with a pause between
 /// events when it is to look like a turn running for a while.
+/// `shell {"command": …, "output": …}` reports one finished shell command.
 /// A turn whose text starts with "refuse " fails at once, having said and
 /// done nothing, as a runtime that does not take a turn does; one that
 /// starts with "hold " says nothing until it is stopped, taking messages
@@ -229,6 +230,15 @@ private final class StandInSession: RuntimeSession {
         self.toolRound.withLock { $0 = nil }
         emit.yield(.turnFinished(failure: nil))
       } }
+      return
+    }
+    // "shell {"command": …, "output": …}" reports one finished command, as a harness's shell tool does.
+    if text.hasPrefix("shell "), let value = try? Wire.decoder.decode(JSONValue.self, from: Data(text.dropFirst(6).utf8)) {
+      let input = (try? String(decoding: Wire.encoder.encode(JSONValue.object(["command": value["command"] ?? .null])),
+                               as: UTF8.self)) ?? "{}"
+      emit.yield(.tool(callID: "shell-\(number)", call: ToolCall(name: "Bash", input: input, output: value["output"]?.string,
+                                                                 kind: .execute), finished: true))
+      emit.yield(.turnFinished(failure: nil))
       return
     }
     if let bench = BenchTurn(text) {

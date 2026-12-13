@@ -19,6 +19,8 @@ enum WovenInstructions {
     result. Answer a subagent's question yourself with `answer_session`; only if you truly need the person, ask them \
     here, then answer it. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
     no subagents unless your task says to; your last reply is your report.
+    - After `gh pr create`, `watch_pull_request` it, hand it to the person and end your turn; never wait on CI. \
+    Watch a GitHub Actions run the same way. As a subagent, end your report with its address instead.
 
     """, pages: " When the person should see a dev server or another page you serve, `open` it there.", simulator: """
      `simulator` drives this Mac's iOS Simulators where the person can watch, and shows its screenshots in this chat: \

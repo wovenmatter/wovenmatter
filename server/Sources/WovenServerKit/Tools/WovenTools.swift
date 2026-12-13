@@ -77,6 +77,8 @@ final class WovenTools: Sendable {
   let ui = UIToolBroker()
   /// Chat sessions' subagents: their reports, waits, questions and Stop.
   let subagents: Subagents
+  /// Reads the pull requests and runs chats here watch.
+  let pullRequests: PullRequestWatcher?
   let starts = SessionStarts()
   /// How long `start_session` and `send_to_session` wait for a session's
   /// runtime before they reply that it is still opening.
@@ -84,7 +86,9 @@ final class WovenTools: Sendable {
   let catalog: [WovenTool]
   private let byName: [String: WovenTool]
 
-  init(library: Library, sessions: SessionManager, databases: Databases, peers: PeerSync, bots: BotsHost) {
+  init(library: Library, sessions: SessionManager, databases: Databases, peers: PeerSync, bots: BotsHost,
+       pullRequests: PullRequestWatcher? = nil) {
+    self.pullRequests = pullRequests
     self.library = library
     self.sessions = sessions
     self.databases = databases

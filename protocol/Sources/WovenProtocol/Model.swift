@@ -156,6 +156,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// Where it stands, for a subagent, in a list (`ListSessions`): read from
   /// its transcript with it.
   public var subagent: SubagentStanding?
+  /// The pull requests linked to it and the runs it watches, oldest first;
+  /// nil when there are none.
+  public var pullRequests: [PullRequestLink]?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
@@ -163,7 +166,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
               preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
               inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
+              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil,
+              pullRequests: [PullRequestLink]? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -188,6 +192,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.parentID = parentID
     self.wakesParent = wakesParent
     self.subagent = subagent
+    self.pullRequests = pullRequests
   }
 }
 
@@ -664,9 +669,11 @@ public struct Notice: Codable, Sendable, Hashable {
   public var ran: RuntimeStamp?
   /// The subagents a notice about subagents names (`SubagentMark`).
   public var subagents: [SubagentMark]?
+  /// What a notice about watched pull requests told of each (`PullRequestMark`).
+  public var pullRequests: [PullRequestMark]?
 
   public init(kind: Kind, text: String, from: RuntimeStamp? = nil, to: RuntimeStamp? = nil, handoff: Handoff? = nil,
-              ran: RuntimeStamp? = nil, subagents: [SubagentMark]? = nil) {
+              ran: RuntimeStamp? = nil, subagents: [SubagentMark]? = nil, pullRequests: [PullRequestMark]? = nil) {
     self.kind = kind
     self.text = text
     self.from = from
@@ -674,6 +681,7 @@ public struct Notice: Codable, Sendable, Hashable {
     self.handoff = handoff
     self.ran = ran
     self.subagents = subagents
+    self.pullRequests = pullRequests
   }
 
   /// What a chat that switched harness handed the harness it switched to.
