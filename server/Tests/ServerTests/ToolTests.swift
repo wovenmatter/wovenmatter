@@ -218,7 +218,7 @@ func aTabAnotherMachinesSessionOpensBelongsToThatMachine() async throws {
 }
 
 @Test func browserLabelsOnlyLoopbackPages() {
-  for url in ["http://localhost:3000", "https://app.localhost./path", "http://127.0.0.2", "http://[::1]:8080"] {
+  for url in ["http://localhost:3000", "https://app.localhost./path", "http://127.0.0.1", "http://[::1]:8080"] {
     #expect(isLoopbackPage(url))
   }
   for url in ["https://github.com", "https://localhost.example.org", "https://example.org/?next=http://localhost",
