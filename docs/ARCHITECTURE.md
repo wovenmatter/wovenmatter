@@ -584,19 +584,44 @@ it.
 
 ### Subagents
 
-Every session a chat session starts with `start_session` is that chat's
-subagent: the new session's synced row names its parent (`parent_id`) and
-whether its results wake the parent (`parent_wakes`, from the call's `wake`,
-on unless set off), both written once, when it is created. A start that
-names no project works in the project of the chat that starts it: in that
-chat's own folder on its machine, else in the project's folder on the
-machine given, else in none. A started session is listed from the moment
-it exists, before its first message goes in. Sessions the person starts
-have no parent. A bot's start makes the session the subagent of the bot
-chat it spoke from (its main chat from the Forum), which gets its reports
-and questions and none of the rest that follows: no limits, waits or Stop.
-A subagent is an ordinary chat on its own runtime and machine, which the
-person can open, answer, change and stop.
+All sessions are ordinary persistent chats the person can inspect, answer,
+change and stop. A session is unmanaged, a subagent, or managed independently.
+The synced `parent_id` names its only manager, the launching session or bot
+chat (main chat from the Forum). A missing manager id means unmanaged.
+An existing link is a subagent unless `independent` is set. Only subagent
+links form the tree. Both kinds keep their manager after a turn ends and use
+the limits, reports and questions below. Bot starts retain their own rules
+for permissions and waits.
+
+- **Starting.** Within a project always start a subagent unless the person
+  explicitly requests a separate independent session. `start_session` defaults
+  `independent` to false. The caller's server forces true for two different
+  project ids before forwarding, even for an explicit false. With no project
+  specified, inherit the caller's folder locally or the same project's folder
+  on the target machine if present. A machine change, different folders of
+  the same project, or a missing project on either side alone never force
+  independence. Moving later leaves the relationship intact. Retries within
+  ten minutes match the launching chat, runtime, folder, title, message,
+  effective independence and wake choice. A detached, deleted or trashed
+  session is not reused. The session is listed before its first message.
+- **Lifetime.** Stop follows only subagent links. Independent sessions keep
+  working and remain ordinary entries in their project, Recents and Inbox.
+  Trash archives attached subagents recursively in one library transaction.
+  Each newly archived row records its immediate parent in `archived_by`.
+  Restore follows only those marks. A previously trashed branch stays in
+  Trash, and a child cannot be restored ahead of its archived parent.
+  Permanent deletion removes attached subagents even if separately trashed.
+  Both operations detach independent sessions of every affected manager,
+  clearing reporting and control without changing their own trees. Restore
+  never reattaches them. These are ordinary synced session writes, subject
+  to whole-row newest-wins for concurrent edits. Explicit deletion markers
+  carry `tree_deleted` so a subagent arriving later is also deleted and a
+  late independent is detached. Retiring bot mirrors on host transfer and
+  removing a machine do not authorize deletion of work on other machines.
+- **Delivery.** `wake` defaults to true for either kind. Turning it off
+  suppresses completion reports only. Questions, forms and eligible approvals
+  still go to the manager. Independent work never holds up the manager's own
+  report to its parent or counts as work below it.
 
 - **Limits.** Nothing caps how deep subagents nest or how many work at once:
   Woven's instructions tell a subagent to do the work itself and start no
@@ -645,8 +670,8 @@ person can open, answer, change and stop.
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
   A bot chat's report is the same message for one session, sent by the
   bots host's server through the bots runtime to the bot in that chat, and
-  counting the bot's messages from any of its chats as asks. A session
-  whose bot chat is gone (its thread deleted, or saved under a new session
+  counting requests from its launching chat as asks. A session
+  whose bot chat is gone (a legacy deleted thread, or a new session
   as the bots moved host) reports to the chat that holds its conversation
   now, else the bot's main chat, found from its first message's author; a
   turn that ended before its chat went counts as reported, as that chat's
@@ -667,8 +692,7 @@ person can open, answer, change and stop.
   with `answer_session`, and cannot decline; only when it truly needs the
   person does it ask them, in its own chat, and answer with what they say.
   A bot chat is told as it is told reports, by a delivery id made from the
-  session, the prompt and the conversation, so one open as its thread is
-  deleted is told again in the chat that takes it, and its bot answers with
+  session, the prompt and the conversation. Its bot answers with
   `answer_session` too; a
   question of a session whose bot chat is gone is told to the bots host,
   and said again there when the bots move. A question answered, by the
@@ -679,7 +703,7 @@ person can open, answer, change and stop.
   bot chat, whose bot's starts have no ceiling. That parent may allow it
   once, by its allow-once option, and nothing broader; any other approval,
   and Woven's own (a move), is the person's alone, in the subagent's chat.
-  Every parent sees one in `read_session` and `wait_session`. A subagent with
+  Chat managers see one in `read_session` and `wait_session`. A subagent with
   several prompts open has each told and forgotten apart, and waits on an
   approval before a question. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
@@ -700,11 +724,13 @@ person can open, answer, change and stop.
   runtime's command is told which were stopped and which could not be
   reached. When the parent stops a subagent itself, no report wakes it for
   that.
-- **Authority.** Anyone who may read a session may read it. The parent manages
-  its subagents as any author of a message to them does, while a subagent can
-  never change or stop its parent or any chat above it; it may message them.
-  Only the parent may wait on a subagent or answer it. Reports and notices a
-  subagent is the author of count as no message from it.
+- **Authority.** Only the designated manager may configure, stop or answer
+  a session through the tools. Other sessions and bot chats may communicate
+  without acquiring authority or requesting automatic reports. No session
+  can manage itself or a manager above it, including across independent links.
+  A chat session can wait for work it started. An unqualified wait covers
+  working subagents. Name a managed independent session explicitly to wait
+  for it. Bots can answer but cannot wait.
 - **The chat.** A started subagent shows in its parent as a card: its
   harness's logo in a ring of its status's color, its title, its model,
   thinking level and permission by the names its runtime gives them (the
@@ -720,7 +746,8 @@ person can open, answer, change and stop.
   its parent. Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
-  Trash, a subagent's chat is neither unread nor in the Inbox unless it
+  Trash, a quiet subagent is omitted from Recents unless awaiting approval.
+  A subagent's chat is neither unread nor in the Inbox unless it
   waits for the person's approval; a pin in the Inbox keeps it there. The
   parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
   input" while one of its subagents, however deep, waits, else how many work.
@@ -1160,11 +1187,8 @@ window holds, and returns a screenshot; it saves nothing.
   for them.
 - Sessions and bots alike start (`start_session`), steer (`send_to_session`),
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
-  machine; each call is carried out by the session's owner. A caller may change
-  or stop only a session it manages: one where it is the author of an item,
-  because it started it or sent it a message, and never its own or one that
-  started it, directly or through others. A subagent's report or notice in
-  its parent counts as no item.
+  machine. Each call runs on the session's owner. Only the launching chat
+  may change or stop it. Message authorship never grants that authority.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -1190,12 +1214,10 @@ window holds, and returns a screenshot; it saves nothing.
   and any thread it wrote from. A bot writing from the Forum has no chat id.
   Each session host keeps the latest destination per bot in memory, loaded
   from its saved messages when the host opens.
-- A chat session that starts a session makes it its subagent (see
-  Subagents). Its result wakes the chat when its turn ends, so a chat
-  session is told to go on rather than poll; it may block on one with
-  `wait_session` (30 seconds unless set, at most 45, which stops nothing
-  when it runs out) and answer its question or form with `answer_session`.
-  Both are the parent's alone and not offered to bots. For a chat session,
+- A session started by a chat reports its requested turns by default (see
+  Subagents). The chat may use `wait_session` (30 seconds unless set, at most
+  45, which stops nothing when it runs out). Both chat sessions and bots
+  may use `answer_session` for sessions they manage. For a chat session,
   `read_session` also says what a session waits on, whether it waits on
   its own subagents, its last turn's result, its parent and its subagents,
   and `start_session` says what to do next. The tool descriptions do not

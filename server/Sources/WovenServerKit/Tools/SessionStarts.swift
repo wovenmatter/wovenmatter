@@ -14,6 +14,8 @@ actor SessionStarts {
     let folderID: String?
     let title: String
     let message: String
+    let independent: Bool
+    let wake: Bool
   }
 
   /// How long a start is recognised when asked for again.

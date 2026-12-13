@@ -79,18 +79,19 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
-  /// `parentID`: the chat session or bot chat whose subagent it is, woken
+  /// `parentID`: the chat session or bot chat that manages it, woken
   /// (or, for a bot chat, its bot told) when a turn it asked for ends if
   /// `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil, speed: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
-                            wakesParent: Bool = false) async throws -> Session {
+                            independent: Bool = false, wakesParent: Bool = false) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission, speed: speed,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
-                          parentID: parentID, wakesParent: parentID != nil && wakesParent)
+                          parentID: parentID, independent: parentID != nil && independent ? true : nil,
+                          wakesParent: parentID != nil && wakesParent)
     let toolsValue: SQLValue = try tools.map {
       .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
     } ?? .null
@@ -103,7 +104,11 @@ extension Library {
         "permission": permission.map(SQLValue.text) ?? .null, "speed": speed.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ]
       if let parentID {
+        if let manager = try writer.row("sessions", parentID), manager.bool("archived") || manager.bool("deleted") {
+          throw LibraryError(.invalid, "The managing chat is in Trash or has been deleted.")
+        }
         values["parent_id"] = .text(parentID)
+        values["independent"] = .integer(independent ? 1 : 0)
         values["parent_wakes"] = .integer(session.wakesParent ? 1 : 0)
       }
       try writer.put("sessions", id: session.id, values)
@@ -244,7 +249,17 @@ extension Library {
         }
       }
       changes = changes.filter { row[$0.key] != $0.value }
-      if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
+      if changes["archived"] != nil, let archived {
+        let time = Self.millis(Self.now())
+        changes["archived_by"] = .null
+        if archived {
+          changes["archived_at"] = .integer(time)
+        } else if !row.bool("independent"), let parent = row.text("parent_id"),
+                  try writer.row("sessions", parent)?.bool("archived") == true {
+          throw LibraryError(.invalid, "Restore the parent chat first.")
+        }
+        try writer.changeDescendants(of: id, archived: archived, at: time)
+      }
       if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
       if settled == true { try Self.endWatches(of: id, writer) }
     }
@@ -254,7 +269,7 @@ extension Library {
 
   /// Deletes a session and its transcript, in every library.
   public func deleteSession(_ id: String) async throws {
-    try await delete("sessions", id: id)
+    try await write { try $0.deleteSessionTree(id) }
   }
 
   /// Deletes a session in every library only while nothing was said in it,
@@ -262,6 +277,8 @@ extension Library {
   public func deleteSessionIfEmpty(_ id: String) async throws -> Bool {
     try await write { writer in
       guard try writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                [.text(id)]).isEmpty else { return false }
+      guard try writer.db.query("SELECT 1 FROM sessions WHERE parent_id = ? AND deleted = 0 LIMIT 1",
                                 [.text(id)]).isEmpty else { return false }
       try writer.delete("sessions", id: id)
       return true
@@ -1056,7 +1073,8 @@ extension Library {
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
-                   parentID: row.text("parent_id"), wakesParent: row.bool("parent_wakes"))
+                   parentID: row.text("parent_id"), independent: row.bool("independent") ? true : nil,
+                   wakesParent: row.bool("parent_wakes"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

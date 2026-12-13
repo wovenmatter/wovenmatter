@@ -134,6 +134,9 @@
         "id" : {
           "type" : "string"
         },
+        "independent" : {
+          "type" : "boolean"
+        },
         "lastActivityAt" : {
           "type" : "string"
         },
@@ -144,6 +147,9 @@
           "type" : "string"
         },
         "machineID" : {
+          "type" : "string"
+        },
+        "managerID" : {
           "type" : "string"
         },
         "model" : {
@@ -238,6 +244,9 @@
         "waitingOnSubagents" : {
           "type" : "boolean"
         },
+        "wake" : {
+          "type" : "boolean"
+        },
         "you" : {
           "type" : "boolean"
         }
@@ -250,7 +259,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends, and each question it stops on comes to you to answer: a bot hears them in the chat it started the session from.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title, message, relationship and wake) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Only the launching chat manages the session. It receives questions and, by default, results of turns it requests.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -258,6 +267,10 @@
         "effort" : {
           "description" : "The effort level: the same setting as `thinking`.",
           "type" : "string"
+        },
+        "independent" : {
+          "description" : "Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects.",
+          "type" : "boolean"
         },
         "machineID" : {
           "description" : "Run on this machine; default where a new chat in the project given starts now, else this one.",
@@ -296,7 +309,7 @@
           "type" : "string"
         },
         "wake" : {
-          "description" : "Whether its turns you ask for report their result to you when they end (default true).",
+          "description" : "Report results of turns you request (default true). Questions still reach you when false.",
           "type" : "boolean"
         }
       },
@@ -311,6 +324,9 @@
     "outputSchema" : {
       "properties" : {
         "alreadyStarted" : {
+          "type" : "boolean"
+        },
+        "independent" : {
           "type" : "boolean"
         },
         "machineID" : {
@@ -333,6 +349,9 @@
         },
         "thinking" : {
           "type" : "string"
+        },
+        "wake" : {
+          "type" : "boolean"
         }
       },
       "required" : [
@@ -343,13 +362,13 @@
     "readOnly" : false
   },
   {
-    "description" : "Wait for your subagents, the sessions you started, to finish what you asked: at most `timeout` seconds (default 30, at most 45). Returns each one's status with its result, or the question it waits on.\nA timeout stops nothing. Use it only when you cannot go on without them: their results also arrive by themselves.",
+    "description" : "Wait for sessions you started to finish what you asked: at most `timeout` seconds (default 30, at most 45). Returns each one's status with its result, or the question it waits on.\nA timeout stops nothing. Use it only when you cannot go on without them: results arrive automatically when wake is enabled.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
         "sessionIDs" : {
-          "description" : "Your subagents to wait for; default all that are working.",
+          "description" : "Sessions you manage. Defaults to working subagents. Name independent sessions explicitly.",
           "items" : {
             "type" : "string"
           },
@@ -530,7 +549,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Stop the running turn of an agent session you manage (one you started or sent a message to), on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running, and `state` what the session does once the turn has ended, or `running` while it is still ending. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
+    "description" : "Stop the running turn of an agent session you started, on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running, and `state` what the session does once the turn has ended, or `running` while it is still ending. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -576,7 +595,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you manage (one you started or sent a message to), on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn may go on as it started; the change applies from its next turn at the latest. Fails while its machine is offline.",
+    "description" : "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you started, on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn may go on as it started; the change applies from its next turn at the latest. Fails while its machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

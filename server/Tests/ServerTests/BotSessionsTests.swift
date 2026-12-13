@@ -55,7 +55,9 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   try await a.server.library.saveBotMirror(BotMirror(
     bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
                createdAt: Date()),
-    chats: [], items: [], checkpoint: "bot:b1", upTo: 0))
+    chats: [.init(sessionID: "bot:studio:b1:1", botID: "b1", conversationID: 1, kind: .main,
+                  parentConversationID: nil, title: "Scout", pinned: false, createdAt: Date())],
+    items: [], checkpoint: "bot:b1", upTo: 0))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -113,7 +115,8 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(stopped.structuredContent == .object(["sessionID": .string(sessionID), "stopped": .bool(true), "state": .string("idle")]),
           "\(text(stopped))")
   #expect(try await eventually {
-    try await onB.call(SessionItems(sessionID: sessionID)).contains { $0.content == .notice(Notice(kind: .interrupted, text: "Stopped by Scout.")) }
+    try await onB.call(SessionItems(sessionID: sessionID)).contains { if case .notice(let notice) = $0.content { return notice.kind == .stoppedByParent && notice.text.contains("Scout") }
+      return false }
   })
   await gate.open()
 
@@ -210,7 +213,8 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
 
   // With its thread deleted, what was reported there is not sent again, and
   // the next turn reports to the bot's main chat.
-  try await a.server.library.deleteSession(chatID)
+  // Simulate a legacy mirror tombstone, without a user deletion of the tree.
+  try await a.server.library.delete("sessions", id: chatID)
   try await Task.sleep(for: .milliseconds(600))
   #expect(sent.withLock { $0.count } == 2)
   _ = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string("And the tests.")]),

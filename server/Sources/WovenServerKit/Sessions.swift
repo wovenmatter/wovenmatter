@@ -641,7 +641,7 @@ actor SessionManager {
   /// subagent it is, and whether it wakes that session (`Subagents`).
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
               byPerson: Bool = false, asked: SessionChoices = SessionChoices(),
-              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil) async throws -> Session {
+              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil, independent: Bool = false) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -667,7 +667,8 @@ actor SessionManager {
     if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission, speed: asked.speed,
-                                                  tools: tools, parentID: parent?.id, wakesParent: parent?.wakes ?? false)
+                                                  tools: tools, parentID: parent?.id, independent: independent,
+                                                  wakesParent: parent?.wakes ?? false)
     if byPerson {
       createdByPerson.insert(id)
       await configurations.record(kind, asked.model == nil ? used : await newChoices(kind).used)
@@ -695,7 +696,7 @@ actor SessionManager {
   /// `worktree`: it works in a new worktree of its folder's git repository
   /// (`CodeMove.worktree`), removed with it when it is removed here.
   nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
-                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
+                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil, independent: Bool = false,
                          worktree: Bool = false,
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
@@ -705,7 +706,7 @@ actor SessionManager {
     let session: Session
     do {
       session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory,
-                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent)
+                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent, independent: independent)
     } catch {
       await made?.remove()
       throw error
@@ -1561,9 +1562,9 @@ actor SessionHost {
       if let goal, try await library.session(sessionID)?.goal != goal { return }
     }
     // A bot that started this session hears its last reply when the turn ends.
-    let reportsToAuthor = if let botID = author?.botID, override == nil,
-      let session = try? await library.session(sessionID), session.wakesParent {
-      (try? await library.reportsToBot(botID, sessionID: sessionID)) == true
+    let reportsToAuthor = if author?.botID != nil, author?.otherBotChat != true, override == nil,
+      let session = try? await library.session(sessionID) {
+      session.parentID != nil && session.wakesParent
     } else { false }
     let delivered = override ?? author.map { author in
       let thread = author.botConversation.flatMap { conversation in

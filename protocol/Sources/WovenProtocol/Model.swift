@@ -434,6 +434,8 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var source: ItemSource?
 
   public var botConversation: BotConversation?
+  /// Another chat of the same bot may send messages without requesting a report.
+  public var otherBotChat: Bool?
 
   public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
               botConversation: BotConversation? = nil) {
