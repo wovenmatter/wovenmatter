@@ -932,6 +932,11 @@ page on any machine reads its own library and so shows every machine.
   response. The page asks for daily usage by the days of its own time zone;
   those days are exact for zones whose offset from UTC is a whole number of
   hours.
+- Subscription limits are not stored. Each server reads, when asked, the
+  limits of the accounts signed in on its own machine, in Woven Matter or in
+  a harness, from the provider. The Limits page asks every machine it reaches
+  and shows each account once, by the provider's own identity for it, with
+  its newest reading and the machines it is signed in on.
 
 ## Usage statistics
 

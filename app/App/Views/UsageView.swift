@@ -59,7 +59,8 @@ struct UsageView: View {
                                     from: snapshot,
                                     isRefreshingLimits: model.usage.isRefreshingLimits,
                                     error: model.usage.error
-                                )
+                                ),
+                                unreached: snapshot.limitsUnreached
                             )
                         } else {
                             UsageLimitsPlaceholder()

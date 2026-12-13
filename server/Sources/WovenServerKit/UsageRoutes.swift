@@ -8,7 +8,7 @@ import WovenProtocol
 
 /// Usage totals and dictation history from the library, provider limits from
 /// this machine's own sign-ins, and the list-price table.
-func registerUsage(_ router: inout Router, library: Library, secrets: Secrets) {
+func registerUsage(_ router: inout Router, library: Library, secrets: Secrets, sessions: SessionManager, dataFolder: URL) {
   let prices = PriceTable()
 
   router.on(ReadUsage.self) { request, _ in
@@ -21,7 +21,9 @@ func registerUsage(_ router: inout Router, library: Library, secrets: Secrets) {
     return try await library.usage(from: request.start, to: request.end, periodSeconds: request.periodSeconds, timeZone: zone)
   }
   router.on(ReadUsageLimits.self) { _, _ in
-    await ProviderLimits.read(secrets: secrets)
+    let pi = await sessions.runtime(.piDurable) as? PiDurableRuntime
+    return await ProviderLimits(secrets: secrets, pi: pi,
+                                scratch: dataFolder.appendingPathComponent("limits", isDirectory: true)).read()
   }
   router.on(ReadModelPrices.self) { request, _ in
     try await prices.read(refresh: request.refresh)
@@ -48,62 +50,6 @@ private func fetchJSON(_ url: URL, bearer: String? = nil, headers: [String: Stri
                               : "The provider answered HTTP \(status).")
   }
   return try JSONDecoder().decode(JSONValue.self, from: data)
-}
-
-// MARK: Limits
-
-/// Live limits of the accounts this machine already holds: its ChatGPT
-/// subscription sign-in and the synced OpenRouter key. Nothing is stored and
-/// nothing signs in anew.
-enum ProviderLimits {
-  static func read(secrets: Secrets) async -> [UsageLimit] {
-    var limits: [UsageLimit] = []
-    if let credential = try? await secrets.subscription("openai-codex"), let access = credential["access"]?.string {
-      limits.append(await codex(access: access, accountID: credential["accountId"]?.string))
-    }
-    if let key = (try? await secrets.apiKeys())?["openrouter"], !key.isEmpty {
-      limits.append(await openRouter(key: key))
-    }
-    return limits
-  }
-
-  private static func codex(access: String, accountID: String?) async -> UsageLimit {
-    do {
-      let object = try await fetchJSON(URL(string: "https://chatgpt.com/backend-api/wham/usage")!, bearer: access,
-                                       headers: accountID.map { ["ChatGPT-Account-Id": $0] } ?? [:])
-      var windows: [UsageLimit.Window] = []
-      func add(_ raw: JSONValue?, label: (Int?) -> String) {
-        guard let raw, let used = raw["used_percent"]?.double else { return }
-        let minutes = raw["limit_window_seconds"]?.int.map { $0 / 60 }
-        let reset = raw["reset_at"]?.double.map { Date(timeIntervalSince1970: $0) }
-        windows.append(UsageLimit.Window(label: label(minutes), usedPercent: used, windowMinutes: minutes, resetsAt: reset))
-      }
-      let rate = object["rate_limit"]
-      add(rate?["primary_window"]) { $0 == 7 * 24 * 60 ? "Weekly" : "Five-hour" }
-      add(rate?["secondary_window"]) { _ in "Weekly" }
-      return UsageLimit(provider: "openai-codex", accountLabel: object["plan_type"]?.string.map { "ChatGPT \($0.capitalized)" } ?? "ChatGPT",
-                        windows: windows)
-    } catch {
-      return UsageLimit(provider: "openai-codex", accountLabel: "ChatGPT", error: "\(error)")
-    }
-  }
-
-  private static func openRouter(key: String) async -> UsageLimit {
-    do {
-      let data = try await fetchJSON(URL(string: "https://openrouter.ai/api/v1/key")!, bearer: key)["data"]
-      let limit = data?["limit"]?.double
-      let spent = data?["usage"]?.double
-      var windows: [UsageLimit.Window] = []
-      if let limit, limit > 0, let remaining = data?["limit_remaining"]?.double {
-        windows.append(UsageLimit.Window(label: "API key cap", usedPercent: min(100, max(0, (limit - remaining) / limit * 100)),
-                                         windowMinutes: nil, resetsAt: nil))
-      }
-      return UsageLimit(provider: "openrouter", accountLabel: data?["label"]?.string ?? "OpenRouter", windows: windows,
-                        spent: spent, limit: limit)
-    } catch {
-      return UsageLimit(provider: "openrouter", accountLabel: "OpenRouter", error: "\(error)")
-    }
-  }
 }
 
 // MARK: Prices

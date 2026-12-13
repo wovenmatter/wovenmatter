@@ -15,9 +15,12 @@ enum UsageLimitPace {
     }
 }
 
-/// Saved accounts as full-width rows. Signed-out providers collapse to one line.
+/// Every machine's accounts as full-width rows, one per account however many
+/// machines it is signed in on. Signed-out providers collapse to one line, and
+/// machines that could not be read to another.
 struct UsageLimitsPage: View {
     let accounts: [UsageLimitAccount]
+    var unreached: [String] = []
 
     private var active: [UsageLimitAccount] {
         accounts.filter { !$0.isSignedOutPlaceholder }
@@ -40,12 +43,12 @@ struct UsageLimitsPage: View {
                 provider: provider,
                 accountLabel: provider.usageName,
                 status: unchecked ? .unavailable : .needsCredential,
-                source: "Saved accounts",
+                source: "Your machines",
                 detail: error != nil
-                    ? "Saved accounts could not be checked. Review the error above."
+                    ? "Accounts could not be checked. Review the error above."
                     : isRefreshingLimits
-                        ? "Checking saved accounts…"
-                        : "Not signed in. Add an account in Settings → Subscriptions & API Keys.",
+                        ? "Checking your machines' accounts…"
+                        : "Not signed in on any machine reached. Add an account in Settings → Subscriptions & API Keys.",
                 dashboardURL: provider.usageDashboardURL
             )]
         }
@@ -63,6 +66,12 @@ struct UsageLimitsPage: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .accessibilityHint("Add an account in Settings → Subscriptions & API Keys.")
+                }
+                if !unreached.isEmpty {
+                    Text("Couldn't reach: " + unreached.joined(separator: ", "))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .help("Accounts signed in only on these machines are not shown until they are online.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,15 +116,15 @@ private struct UsageLimitAccountRows: View {
             Text(account.provider.usageName)
                 .font(.system(size: 13, weight: .semibold))
             HStack(spacing: 5) {
-                if account.accountLabel != account.provider.usageName,
-                   account.accountLabel != account.provider.displayName {
-                    Text(account.accountLabel).lineLimit(1)
-                    Text("·")
+                ForEach(Array(headerParts.enumerated()), id: \.offset) { index, part in
+                    if index > 0 { Text("·") }
+                    Text(part).lineLimit(1)
                 }
-                Text(account.isStale ? "Needs attention" : account.status.title)
-                    .foregroundStyle(
-                        account.isStale ? WovenPalette.warning : account.status.headerColor
-                    )
+                if account.isStale || account.status.isProblem {
+                    if !headerParts.isEmpty { Text("·") }
+                    Text(account.isStale ? "Needs attention" : account.status.title)
+                        .foregroundStyle(account.isStale ? WovenPalette.warning : account.status.headerColor)
+                }
             }
             .font(.system(size: 11))
             .foregroundStyle(WovenPalette.mutedForeground)
@@ -132,6 +141,18 @@ private struct UsageLimitAccountRows: View {
         }
         .help(hasLimits ? "\(account.source). \(account.detail)" : account.source)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Who the account is, its plan, and the machines it is signed in on.
+    private var headerParts: [String] {
+        var parts: [String] = []
+        if account.accountLabel != account.provider.usageName, account.accountLabel != account.provider.displayName {
+            parts.append(account.accountLabel)
+        }
+        if let plan = account.plan, !plan.isEmpty { parts.append(plan) }
+        if !account.machines.isEmpty { parts.append(account.machines.joined(separator: ", ")) }
+        if parts.isEmpty { parts.append(account.status.title) }
+        return parts
     }
 
     private var limitRows: some View {
@@ -324,6 +345,14 @@ private extension UsageLimitStatus {
         case .needsCredential: "Needs sign-in"
         case .unavailable: "Unavailable"
         case .failed: "Needs attention"
+        }
+    }
+
+    /// Whether the header names the status: only a problem is worth saying.
+    var isProblem: Bool {
+        switch self {
+        case .available, .signedIn: false
+        case .needsCredential, .unavailable, .failed: true
         }
     }
 

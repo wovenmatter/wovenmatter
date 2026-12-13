@@ -190,6 +190,31 @@ async function discoverModels(workspace) {
   } finally { clearTimeout(timer); controller.abort(); session.close?.(); }
 }
 
+// Claude Code's plan limits on this machine, as its own /usage reads them, with the account
+// it is signed in as. It starts the runtime with an empty input, so no model request is
+// made. Null when Claude Code is signed in some other way than a Claude subscription.
+export async function claudeLimits(workspace) {
+  await mkdir(workspace, { recursive: true, mode: 0o700 });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  async function* input() { await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true })); }
+  const session = await sdkQuery({ prompt: input(), options: {
+    cwd: workspace, env: claudeEnvironment(), tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
+    persistSession: false, abortController: controller, stderr: () => {} } });
+  try {
+    const account = (await session.initializationResult())?.account ?? {};
+    if (account.apiProvider && account.apiProvider !== 'firstParty') return null;
+    const usage = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+    if (!usage?.rate_limits_available || !usage.rate_limits) return null;
+    return {
+      email: typeof account.email === 'string' ? account.email : null,
+      organization: typeof account.organization === 'string' ? account.organization : null,
+      plan: typeof account.subscriptionType === 'string' ? account.subscriptionType : usage.subscription_type ?? null,
+      rateLimits: usage.rate_limits,
+    };
+  } finally { clearTimeout(timer); controller.abort(); session.close?.(); }
+}
+
 const toolID = value => /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value
   : value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 47) + '_' + createHash('sha256').update(value).digest('hex').slice(0, 16);
 
