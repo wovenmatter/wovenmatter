@@ -2,7 +2,7 @@
 // Durable's SDK update made current (`<directory>/sdk/current`, see default-agent/src/sdk.mjs),
 // or else the one bundled with Woven Matter. Every SDK package resolves from that copy. One SDK
 // update covers both; the server restarts bots after it.
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,9 +43,11 @@ export async function resolvePiDurableSDK(location: PiDurableLocation): Promise<
   if (!isAbsolute(location.bundle) || !isAbsolute(location.directory)) {
     throw new PiDurableSDKError("The Pi Durable location must be absolute.");
   }
-  const current = join(location.directory, "sdk", "current");
-  const updated = existsSync(join(current, "node_modules"));
-  const root = updated ? current : location.bundle;
+  // Use the same graph selection as Pi, including after an app update.
+  const selector = pathToFileURL(join(location.bundle, "src", "sdk.mjs")).href;
+  const { sdkRoot } = await import(selector);
+  const root: string = sdkRoot(location.directory, location.bundle);
+  const updated = root !== location.bundle;
   try {
     const sdk = piDurableSDKAt(root);
     return { ...sdk, generation: updated ? basename(sdk.root) : "bundled" };
@@ -63,6 +65,10 @@ export function piDurableSDKAt(root: string): { root: string } {
 }
 
 let installed: string | undefined;
+
+export async function sdkChanged(location: PiDurableLocation): Promise<boolean> {
+  return installed !== undefined && (await resolvePiDurableSDK(location)).root !== installed;
+}
 
 /** The `node_modules/` (with its slash) of the SDK copy this process loads, once it does. */
 export function sdkNodeModules(): string | undefined {

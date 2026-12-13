@@ -140,6 +140,7 @@ public final class ServerCore: Sendable {
     registerSchedules(&all, library: library, sessions: sessions)
     registerGoals(&all, library: library, sessions: sessions)
     registerRuntimeList(&all, sessions: sessions)
+    registerRuntimeDiscovery(&all, sessions: sessions)
     registerUsageHistory(&all, library: library)
     all.add(routes)
     router = all
@@ -275,10 +276,11 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     // `/goal OBJECTIVE` sets the session's goal, as the app does in a chat already started.
     let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let goal = request.attachments.isEmpty && text.lowercased().hasPrefix("/goal ") ? String(text.dropFirst(6)) : nil
-    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission,
+                               speed: request.speed)
     do {
       return try await sessions.start(runtime: request.runtime, title: request.title, folderID: request.folderID, given: given,
-                                      tools: request.tools, byPerson: true) { host in
+                                      tools: request.tools, byPerson: true, worktree: request.worktree) { host in
         if let goal {
           _ = try await Goals.set(host.sessionID, goal: goal, sessions: sessions, library: library)
         } else {
@@ -344,7 +346,8 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   }
   router.on(ConfigureSession.self) { request, _ in
     let host = try await sessions.host(for: request.sessionID)
-    let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission,
+                                speed: request.speed)
     let shown = try await host.configure(chosen)
     await host.chosenByPerson(chosen, as: shown)
     return shown
@@ -428,7 +431,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       var last = first
       for await changed in changes {
         let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
-        let named = tables.contains("sessions") || tables.contains("session_items")
+        let named = tables.contains("sessions") || tables.contains("session_items") || tables.contains("pull_requests")
           ? try? await library.sessionsChanged(after: last, limit: LibraryEvent.fewSessions) : []
         last = changed
         deliver(LibraryEvent(changed: changed, tables: tables, sessions: named), to: continuation)

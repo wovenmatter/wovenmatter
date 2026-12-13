@@ -527,6 +527,9 @@ private func startServer(_ openCode: RecordedOpenCode) async throws -> (server: 
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
     tailnet: StandInTailnet(), runtimes: [StandInRuntime(), openCode], discoveryInterval: .seconds(3600))
   options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let github = FakeGitHub()
+  github.set("acme/widgets#1", PullRequestRead(title: "Fix it", state: .open))
+  options.gitHubReader = github
   let server = try await WovenServer.start(options)
   let ui = Client(transport: try await connectWebSocket(.unix(path: socket)))
   _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
@@ -573,6 +576,9 @@ func anOpenCodeScriptThatPublishesAVisualReplyIsSavedAsTheVisualReplyAndOneScrip
     #expect(!text.contains("Quarterly sales"))
   }
 }
+
+/// The pull request the tool tests watch, which `startServer`'s GitHub holds.
+private let pullRequest = "https://github.com/acme/widgets/pull/1"
 
 /// Names a new session's native session `ses_planner`, as the scripts below
 /// do, once its runtime, which starts when the session is created, has
@@ -641,6 +647,7 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("search_library", .object([:]), true),
     ("list_bots", .object([:]), true),
     ("message_bot", .object(["botID": .string("missing"), "text": .string("Hi")]), false),
+    ("simulator", .object([:]), false),
     ("browser", .object(["action": .string("tabs")]), false),
     ("computer", .object(["action": .string("status")]), false),
     ("preview_html", .object(["path": .string(page.path)]), false),
@@ -652,6 +659,8 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("set_timer", .object(["afterSeconds": .integer(3600), "instruction": .string("Check")]), true),
     ("set_wake_up", .object(["at": .string(when), "message": .string("Check")]), true),
     ("goal_met", .object(["evidence": .string("Done")]), false),
+    ("watch_pull_request", .object(["url": .string(pullRequest)]), true),
+    ("unwatch_pull_request", .object(["url": .string(pullRequest)]), true),
   ]
   #expect(calls.map(\.0) == catalog.map(\.name))
   for (name, arguments, succeeds) in calls {
@@ -750,6 +759,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("search_library", { .object([:]) }),
     ("list_bots", { .object([:]) }),
     ("message_bot", { .object(["botID": .string("missing"), "text": .string("Hi")]) }),
+    ("simulator", { .object([:]) }),
     ("browser", { .object(["action": .string("tabs")]) }),
     ("computer", { .object(["action": .string("status")]) }),
     ("preview_html", { .object(["path": .string(page.path)]) }),
@@ -760,6 +770,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("delete_schedule", { .object(["scheduleID": value("create_scheduled_task", "scheduleID")]) }),
     ("set_timer", { .object(["afterSeconds": .integer(3600), "instruction": .string("Check")]) }),
     ("set_wake_up", { .object(["at": .string(when), "message": .string("Check")]) }),
+    ("watch_pull_request", { .object(["url": .string(pullRequest)]) }),
+    ("unwatch_pull_request", { .object(["url": .string(pullRequest)]) }),
     ("goal_met", { .object(["evidence": .string("Done")]) }),
   ]
   #expect(Set(calls.map(\.0)) == Set(catalog.map(\.name)))
@@ -768,8 +780,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     let result = try #require(await socket.result(name, arguments(), session: "ses_planner"), "\(name)")
     let content = result["content"]?.array ?? []
     let text = content.first?["text"]?.string ?? ""
-    // Bots run on no machine here, and the builder is no subagent of the planner's.
-    if name == "message_bot" || name == "answer_session" {
+    // Bots run on no machine here, the builder is no subagent of the planner's, and no simulator is driven.
+    if name == "message_bot" || name == "answer_session" || name == "simulator" {
       #expect(result["isError"]?.bool == true && result["structuredContent"] == nil && content.count == 1, "\(name): \(text)")
       continue
     }
@@ -882,4 +894,63 @@ private func schemaProblems(_ value: JSONValue, _ schema: JSONValue, at path: St
   let stopped = project(start + [#"{"type":"session.execution.interrupted","data":{"sessionID":"s","reason":"user"}}"#])
     .compactMap { event -> ToolCall? in if case .tool(_, let call, true) = event { call } else { nil } }.last
   #expect(stopped?.kind == .question && stopped?.failed == false)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func scheduledTaskSettingsRoundTripThroughMCP() async throws {
+  let (server, ui) = try await startServer(RecordedOpenCode())
+  defer { server.stopLater() }
+  let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: Set(ToolGroup.allCases)))
+  try await namePlannersNativeSession(session.id, in: server)
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
+  let socket = try ToolSocket(try #require(server.toolKeysForTests.access(.runtime(.openCode))))
+  func call(_ name: String, _ fields: [String: JSONValue], fails: Bool = false) async throws -> JSONValue {
+    let result = try #require(await socket.result(name, .object(fields), session: "ses_planner"))
+    #expect(result["isError"]?.bool == fails, "\(result)")
+    return result["structuredContent"] ?? .null
+  }
+  for tool in wovenToolCatalog() where ["create_scheduled_task", "change_scheduled_task"].contains(tool.name) {
+    for key in ["model", "thinking", "effort", "reasoning", "permission", "directory", "details"] {
+      #expect(tool.input["properties"]?[key] != nil)
+    }
+  }
+  let prompt = String(repeating: "Daily check. ", count: 25) + "End."
+  let result = try await call("create_scheduled_task", [
+    "title": .string("Morning"), "details": .string("Daily report"), "prompt": .string(prompt),
+    "runtime": .string("openCode"), "startsAt": .string("2039-02-03T06:00:00-05:00"),
+    "timeZone": .string("America/New_York"), "repeatUnit": .string("day"), "newSessionEachRun": .bool(true),
+    "directory": .string("/tmp"), "model": .string("example"), "reasoning": .string("medium"),
+    "permission": .string("build"), "enabled": .bool(false)])
+  let id = try #require(result["scheduleID"])
+  func read() async throws -> JSONValue {
+    let listing = try await call("list_schedules", ["scheduleID": id])
+    return try #require(listing["schedules"]?.array?.first)
+  }
+  let saved = try await read()
+  #expect(saved["prompt"]?.string == prompt)
+  #expect(saved["details"]?.string == "Daily report")
+  #expect(saved["directory"]?.string == "/tmp")
+  #expect(saved["model"]?.string == "example")
+  #expect(saved["thinking"]?.string == "medium")
+  #expect(saved["permission"]?.string == "build")
+  #expect(saved["machineID"]?.string == server.machineID)
+  #expect(saved["newSessionEachRun"]?.bool == true)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "thinking": .string("low"), "effort": .string("high")], fails: true)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "directory": .string("relative")], fails: true)
+  #expect(try await read() == saved)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "effort": .string("high"), "repeatInterval": .integer(2)])
+  let changed = try await read()
+  #expect(changed["thinking"]?.string == "high")
+  #expect(changed["permission"] == saved["permission"])
+  #expect(changed["repeatUnit"]?.string == "day" && changed["repeatInterval"]?.int == 2)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "repeatUnit": .string("none"),
+    "thinking": .string(""), "model": .string(""), "directory": .string(""), "details": .string(""), "permission": .string("")])
+  let cleared = try await read()
+  for key in ["model", "thinking", "permission", "directory", "details", "repeatUnit", "repeatInterval"] {
+    #expect(cleared[key] == nil)
+  }
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "plan", clearingThinking: false)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "permission": .string("build")], fails: true)
+  #expect(try await read() == cleared)
 }

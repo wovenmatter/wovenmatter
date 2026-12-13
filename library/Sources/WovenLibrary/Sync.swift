@@ -2,13 +2,14 @@ import Foundation
 import WovenProtocol
 
 extension Library {
-  /// The sessions whose rows or items were written after `after`, unless
+  /// The sessions whose rows, items or links were written after `after`, unless
   /// there are more than `limit` of them.
   public func sessionsChanged(after: Int64, limit: Int) async throws -> [String]? {
     try await read { db in
       let ids = try db.query("""
         SELECT id FROM (SELECT DISTINCT session_id AS id FROM session_items WHERE changed > ?1
-          UNION SELECT id FROM sessions WHERE changed > ?1) LIMIT ?2
+          UNION SELECT id FROM sessions WHERE changed > ?1
+          UNION SELECT DISTINCT session_id AS id FROM pull_requests WHERE changed > ?1) LIMIT ?2
         """, [.integer(after), .integer(Int64(limit) + 1)]).compactMap { $0.text("id") }
       return ids.count > limit ? nil : ids
     }
@@ -124,6 +125,24 @@ extension Library {
   /// value is cleared with a new stamp, and it can be set again.
   public func delete(_ table: String, id: String) async throws {
     try await write { try $0.delete(table, id: id) }
+  }
+
+  /// Writes rows of one synced table, then deletes (or, in a natural-key
+  /// table, unsets) others, all in one transaction.
+  public func put(_ table: String, rows: [(id: String, values: [String: SQLValue])], deleting: [String] = []) async throws {
+    try await write { writer in
+      for row in rows { try writer.put(table, id: row.id, row.values) }
+      for id in deleting { try writer.delete(table, id: id) }
+    }
+  }
+
+  /// Every live row of a synced table.
+  public func rows(_ table: String) async throws -> [SyncRow] {
+    guard let declared = Schema.byName[table], declared.synced else { throw LibraryError(.invalid, "\(table) is not synced.") }
+    return try await read { db in
+      try db.query("SELECT \(declared.syncSelection) FROM \(declared.name) WHERE deleted = 0 ORDER BY id")
+        .map { SyncRow($0, table: declared.name) }
+    }
   }
 
   /// A synced row as stored here, with its standard columns, or nil.

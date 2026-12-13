@@ -11,6 +11,20 @@ switching chats, resizing or hiding the pane never destroys a page. `AssetPane`
 draws the tab strip and toolbar; `DesktopNotePane` supplies the note editor.
 Up to ten browser tabs can be open. Popups open as tabs in the same strip.
 
+The browser tabs are one set on every Mac, in the synced table `browser_tabs`
+(ARCHITECTURE: the in-app browser): each tab's address, title, the machine
+whose localhost it reaches, the session that opened it, and the Mac whose page
+last reported its address. Every Mac's strip shows every tab, named for its
+machine when that is not this Mac. A tab opens its page on a Mac only once it
+is chosen there or an agent uses it there; a page already open, and not
+loading, goes where another Mac went since it last followed. Pixels and page
+state beyond the address do not cross; the address keeps no user information
+or fragment. A page records its address only when it went somewhere itself,
+not where following another Mac led it, and its title only while this Mac is
+the one that last showed the tab, so two Macs showing one tab never send it
+back and forth. Closing a tab, by the person, an agent or the page, closes it
+on every Mac; quitting closes no tab.
+
 The browser is Chromium through CEF (`app/Browser`). Helpers start the macOS
 sandbox before loading CEF. Pages have no Woven bridge, no remote debugging
 port and no certificate-error bypass. A download the person starts uses a save
@@ -30,8 +44,9 @@ one-shot before-waiting observer ordered after Core Animation's commit
 observer. That ordering is observed, not a promise that a frame was displayed
 or that input was handled in between. A framework that fails to load can be
 tried again; a failed `CefInitialize` is final until Woven Matter restarts, and
-a quit that arrives during it waits for it to return. A tab Chromium cannot
-start closes with the reason. A bot's link then opens in the default browser,
+a quit that arrives during it waits for it to return. A new tab Chromium
+cannot start closes with the reason, on every Mac; a tab that was there
+before stays, for another Mac, and opens here again only once chosen again. A bot's link then opens in the default browser,
 unless the person stopped it or entered another address. An agent's `open`
 returns the tab at once; its actions wait for the page, and report the reason
 if it could not start.
@@ -40,10 +55,82 @@ A page loading on its own never takes the keyboard from the address field or
 a chat's composer. An unsubmitted address comes back when the field is focused
 again; meanwhile the field shows the page's own address.
 
-## Profile and passwords
+## Profile, sign-ins and passwords
 
-The browser runs on an in-memory profile, so cookies and site data last only
-until the app quits. Website passwords are not saved or filled. Before
+Chromium's profiles stay in memory and write nothing to disk: Chromium cannot
+seal site data at rest, and a saved profile would need the Keychain, which the
+app never opens for it. Site storage lasts until the app quits. Cookies, which
+hold most sign-ins, are kept by this Mac's server instead and shared with
+every Mac, session cookies included, which therefore outlast a quit, while
+**Sync sign-ins across your Macs** (Settings → Browser, the synced setting
+`browser.signInSync`) is on, which it is unless turned off, as the GitHub
+credentials are for each new place. Turning it off clears what the Macs
+share, so turning it on again starts from what each Mac's browser holds.
+
+- **At rest.** Each cookie is one row of `browser_cookies`, sealed separately
+  for every Mac with its public key, exactly as a sealed secret is
+  (ARCHITECTURE: Sign-ins and secrets); every Mac stores its copy. A Linux
+  server has no browser and gets none. A row's name is a
+  SHA-256 digest of the cookie's domain, path and name, and a sealed value
+  opens only under its own row's name.
+- **Into Chromium.** Only this Mac's own window asks its server for the
+  cookies (`ListBrowserCookies`), opened. Each sign-in request carries the
+  window's key: a random secret the server makes once and keeps in the
+  Keychain, which gives it, without a prompt, only to this same signed
+  program, as it does the machine's private key. Another program of the same
+  user, or another machine, is refused, as is every caller while the switch
+  is off. Every profile, this Mac's and each other
+  machine's, imports them before its first page opens; the browser asks for
+  them only once it has started. If the window key or server is unavailable
+  at startup, the browser retries on the three-second timer while sync is on.
+- **Out of Chromium.** CEF reports no cookie changes, so the UI reads every
+  profile every three seconds and after each page load, and sends what pages
+  set or removed (`SaveBrowserCookies`) to its server, which answers what
+  every Mac now shares. The window compares that answer with what each
+  profile reported for the submitted keys. This carries a refreshed session
+  to idle profiles without writing it back over a newer change in the source
+  profile. Each change names the
+  cookie this Mac last agreed on with its server, and the server keeps the
+  change only while it still holds that, so a Mac that has not yet heard of a
+  newer sign-in does not undo it. Nothing is agreed until the server accepts
+  it; what it did not take is read and sent again. A cookie that expired is
+  not a removal: each Mac lets it expire, and the server leaves an expired
+  copy out of what it answers without clearing it, so another Mac's newer
+  copy stays. An expiry a site pushes back on
+  each request is sent again only once it has moved by an hour, or a tenth of
+  its time left. A cookie kept apart per site (partitioned), which appears
+  more than once in a profile, is not shared. A profile that loses every one
+  of five or more cookies at once was lost rather than signed out: it gets
+  every sign-in back instead of signing every Mac out.
+  Quitting sends what was set since the last read first, for at most two
+  seconds.
+- **Loopback stays apart.** Cookies of `localhost`, names under `.localhost`,
+  `127.x` and `::1` belong to one machine's dev servers. They are never sent
+  to the server, which refuses them too, so they stay in the profile they were
+  set in until the app quits.
+- **Never shown.** Cookie values are not logged; `BrowserCookie`'s
+  description leaves the value out. They are not in `WorkspaceVisibleContext`,
+  tool results or anything sent to an agent. An agent's page script reads only
+  what the page itself can (`document.cookie`, without HttpOnly cookies).
+- **Clear Browser Data…** in the browser menu removes every cookie from every
+  profile now, and, while sign-ins are shared, from every Mac.
+
+A tab whose localhost is another machine's (ARCHITECTURE: the in-app
+browser's loopback) uses that machine's own in-memory request context,
+created the first time one of its tabs opens. Its proxy preference is
+`socks5://127.0.0.1:PORT`, the server's proxy for that machine, with the
+bypass list `*;<-loopback>`: `<-loopback>` removes Chromium's implicit bypass
+of loopback, and as the later rule it wins over `*`, which keeps every other
+host direct. A PAC script cannot do this, since Chromium bypasses loopback for
+PAC regardless. `<-loopback>` also sends link-local addresses to the proxy,
+which refuses them. The context's pages wait until its proxy is set; a page's
+request context cannot change, so moving a tab to another machine opens its
+address again in a new page. The address field and the tab strip name the
+machine when it is not this Mac, and the browser menu's **Localhost on** moves
+the tab. Its profile has the shared sign-ins too, all but loopback ones.
+
+Website passwords are not saved or filled. Only the synthetic password test
+helper installs the form listener that offers to save a password. Before
 starting Chromium the app turns off Keychain prompts for the whole process, and
 the bridge refuses to start without that policy.
 
@@ -61,7 +148,11 @@ seconds and refuses results over 1 MiB.
   each action the app runs the bundled Node with `browser-runtime.mjs` from
   `default-agent/`, which drives the one page with Playwright over CDP that the
   app relays to CEF. The helper gets only that page. Agent downloads go to a
-  private temporary folder under opaque identifiers.
+  private temporary folder under opaque identifiers. A tab an agent opens
+  belongs to the agent's machine, so a dev server it serves on `localhost`
+  opens as it is (see below). Tabs are the same on every Mac, so a tab an
+  agent opened through one Mac's window is there, by the same `tabId`, when
+  its calls go to another; the app opens it at its address first.
 - **computer** controls the Mac's apps through the bundled Cua Driver
   (`app/Automation/cua-version.json` records its release and checksums). The
   app starts the driver itself so macOS credits its grants to Woven Matter,
@@ -71,8 +162,9 @@ seconds and refuses results over 1 MiB.
 
 When the person sends a message with the pane open, `WorkspaceVisibleContext`
 records the open notes and apps (id, title, kind, last edit) and browser tabs (HTTP(S) URL
-without user information or fragment, and title), marking the selected tab. It
-carries no artifact or web page contents, and no cookies.
+without user information or fragment, and title), marking the selected tab,
+including tabs not opened on this Mac yet. It carries no artifact or web page
+contents, and no cookies.
 
 ## Build and maintenance
 
@@ -96,5 +188,8 @@ The CMake project has opt-in fixtures that are not part of the normal build:
 `WovenBrowserPasswordTests` and `WovenBrowserAutomationTests`, which run real
 CEF with a disposable profile, a mock Keychain and a hidden window.
 `scripts/test-browser-passwords.py` and `scripts/test-browser-automation.py`
-run the last two against a built app. Never point browser tests at the person's
+run the last two against a built app. With just the CMake build folder and
+app path, the automation fixture checks cookie import and removal and the
+absence of password capture without running Playwright.
+Never point browser tests at the person's
 own Keychain, profile or provider accounts.

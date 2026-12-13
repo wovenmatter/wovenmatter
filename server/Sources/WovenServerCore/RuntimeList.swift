@@ -27,6 +27,7 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
           var status = await firstOf(seconds: statusLimit, or: late) {
             let status = await runtime.status()
             lastStatuses.withLock { $0[runtime.kind] = status }
+            await sessions.observed(status)
             return status
           }
           if request.checkForUpdates { status.latestVersion = await latest }
@@ -45,8 +46,7 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
     guard let runtime = await sessions.runtime(request.runtime) else {
       throw ProtocolError(.badRequest, "This machine has no \(request.runtime.rawValue) runtime.")
     }
-    try await runtime.install()
-    return await runtime.status()
+    return try await sessions.install(runtime)
   }
 }
 

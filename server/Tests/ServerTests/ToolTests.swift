@@ -1,4 +1,6 @@
 import Foundation
+import NIOCore
+import NIOPosix
 import Synchronization
 import Testing
 import WovenLibrary
@@ -12,6 +14,7 @@ private let appVersion = "test"
 private struct TestServer {
   let server: WovenServer
   let socket: String
+  let folder: URL
 
   static func start(name: String, tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
@@ -20,7 +23,7 @@ private struct TestServer {
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
-    return TestServer(server: try await WovenServer.start(options), socket: socket)
+    return TestServer(server: try await WovenServer.start(options), socket: socket, folder: folder)
   }
 
   func connect() async throws -> Client {
@@ -198,6 +201,238 @@ func aBrowserCallUsesTheWindowOfTheMacThePersonSentFrom() async throws {
   #expect(closed.output?.contains("Woven Matter is not open on Laptop") == true, "\(closed.output ?? "")")
 }
 
+/// A tab another machine's session opens belongs to that machine, so its
+/// localhost is that machine's own; the address stays as given.
+@Test(.timeLimit(.minutes(1)))
+func aTabAnotherMachinesSessionOpensBelongsToThatMachine() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let windowA = try await StandInWindow(try await a.connect(), as: "Laptop")
+  let onB = try await b.connect()
+  let session = try await onB.call(CreateSession(runtime: StandInRuntime.kind, title: "Dev server"))
+
+  let call = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"http://localhost:5173/app"}"#)
+  #expect(!call.failed, "\(call.output ?? "")")
+  #expect(windowA.calls.map(\.machineID) == [b.server.machineID])
+  #expect(windowA.calls.map { $0.arguments["url"]?.string } == ["http://localhost:5173/app"])
+}
+
+/// A tab bound to another machine reaches a server that listens only on that
+/// machine's loopback, through this machine's proxy and its link there, and
+/// a WebSocket on it carries messages both ways for as long as it is open.
+@Test(.timeLimit(.minutes(1)))
+func aTabsLoopbackReachesItsMachinesOwnLoopback() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  // A server on the loopback alone, as a dev server listens by default.
+  let devServer = try await Listener.start(.tcp(host: "127.0.0.1", port: 0)) { transport, _ in
+    do { for try await text in transport.incoming { try transport.send("echo " + text) } } catch {}
+  }
+  defer { Task { await devServer.stop() } }
+  let onA = try await a.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let proxy = try await onA.call(LoopbackProxy(machineID: b.server.machineID)).port
+
+  for host in ["localhost", "127.0.0.1"] {
+    try await throughProxy(proxy, to: host, port: devServer.port!) { wire, answer in
+      #expect(answer == 0)
+      try await wire.send(Array("""
+        GET / HTTP/1.1\r\nHost: \(host)\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n
+        """.utf8))
+      #expect(try await wire.head().hasPrefix("HTTP/1.1 101"))
+      // The last is past what the machine sends before the browser's side grants more.
+      for message in ["hello", "again", String(repeating: "x", count: LoopbackGrant.window + (1 << 20))] {
+        try await wire.sendText(message)
+        #expect(try await wire.receiveText() == "echo " + message)
+      }
+    }
+  }
+}
+
+/// The proxy reaches nothing but the other machine's loopback, and that
+/// machine opens its loopback only for another machine's server.
+@Test(.timeLimit(.minutes(1)))
+func aTabsLoopbackReachesNothingElse() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let proxy = try await onA.call(LoopbackProxy(machineID: b.server.machineID)).port
+  for host in ["example.com", "fd00::1", "localhost.example.com"] {
+    try await throughProxy(proxy, to: host, port: 80) { _, answer in #expect(answer == 2, "\(host)") }
+  }
+
+  let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
+  _ = try await asServer.open(Hello(role: .server, machine: Machine(id: "elsewhere", name: "Elsewhere"), appVersion: appVersion))
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.subscribe(OpenLoopback(host: "fd00::1", port: 80)) }
+  let onB = try await b.connect()
+  await #expect(throws: ProtocolError.self) { _ = try await onB.subscribe(OpenLoopback(host: "localhost", port: 80)) }
+}
+
+/// A sign-in made in the browser on one Mac reaches every other, sealed for
+/// each; signing out reaches them too. A Mac behind on a sign-in does not
+/// undo it. Loopback cookies stay where they were set, turning sync off
+/// clears what is shared, and only a Mac's own window reads them. Linux
+/// servers have no browser and hold no copy.
+@Test(.enabled(if: MachinePlatform.current == .mac), .timeLimit(.minutes(1)))
+func browserSignInsReachEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  func windowKey(_ server: TestServer) throws -> String {
+    try #require(try FileSecretStore(file: server.folder.appendingPathComponent("secrets.json")).read(browserWindowSecret))
+      .base64EncodedString()
+  }
+  let keyA = try windowKey(a), keyB = try windowKey(b)
+  let session = BrowserCookie(name: "user_session", value: "secret-a", domain: "github.com", path: "/", secure: true,
+                              httpOnly: true, expires: Date().timeIntervalSince1970 + 3600)
+  let shared = BrowserCookie(name: "sid", value: "secret-b", domain: ".example.com", path: "/", secure: true, httpOnly: false)
+  let devServer = BrowserCookie(name: "sid", value: "dev", domain: "localhost", path: "/", secure: false, httpOnly: true)
+  func set(_ cookie: BrowserCookie, was: BrowserCookie? = nil) -> BrowserCookieChange {
+    BrowserCookieChange(key: cookie.key, cookie: cookie, was: was)
+  }
+  _ = try await onA.call(SaveBrowserCookies(key: keyA, changes: [set(session), set(shared), set(devServer)]))
+
+  try await until { Set(try await onB.call(ListBrowserCookies(key: keyB))) == [session, shared] }
+  #expect(Set(try await onA.call(ListBrowserCookies(key: keyA))) == [session, shared])
+
+  _ = try await onB.call(SaveBrowserCookies(key: keyB, changes: [BrowserCookieChange(key: session.key, cookie: nil, was: session)]))
+  try await until { try await onA.call(ListBrowserCookies(key: keyA)) == [shared] }
+
+  // A Mac that has not heard of a newer sign-in does not undo it.
+  var newer = shared, stale = shared
+  newer.value = "secret-c"
+  stale.value = "secret-d"
+  _ = try await onB.call(SaveBrowserCookies(key: keyB, changes: [set(newer, was: shared)]))
+  try await until { try await onA.call(ListBrowserCookies(key: keyA)) == [newer] }
+  #expect(try await onA.call(SaveBrowserCookies(key: keyA, changes: [set(stale, was: shared)])) == [newer])
+
+  // Another program of the same user, without the window's key, gets nothing; nor does another machine.
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(ListBrowserCookies(key: keyA)) }
+  let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
+  _ = try await asServer.open(Hello(role: .server, machine: Machine(id: a.server.machineID, name: "Laptop"), appVersion: appVersion))
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.call(ListBrowserCookies(key: keyB)) }
+
+  // Turning sync off clears what every Mac shares.
+  _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(false)))
+  try await until { (try? await onB.call(ListBrowserCookies(key: keyB))) == nil }
+  _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(true)))
+  try await until { (try? await onB.call(ListBrowserCookies(key: keyB))) == [] }
+}
+
+/// The browser's tabs are one set on every Mac: each shows where a tab is,
+/// whose localhost it reaches and which Mac last showed it, and closing one
+/// closes it everywhere.
+@Test(.timeLimit(.minutes(1)))
+func browserTabsAreOneSetOnEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let id = UUID().uuidString.lowercased()
+  let opened = BrowserTab(id: id, url: "http://me:pw@localhost:5173/app#token", title: "App",
+                          machineID: b.server.machineID, sessionID: "s1", openedAt: 1)
+  // Once A's library has B's row.
+  try await until { (try? await onA.call(SaveBrowserTab(tab: opened))) != nil }
+  try await until { try await onB.call(ListBrowserTabs()).first?.shownOn == a.server.machineID }
+  let tab = try #require(try await onB.call(ListBrowserTabs()).first)
+  #expect(tab.url == "http://localhost:5173/app" && tab.machineID == b.server.machineID && tab.sessionID == "s1")
+
+  var moved = tab
+  moved.url = "http://localhost:5173/settings"
+  _ = try await onB.call(SaveBrowserTab(tab: moved))
+  try await until { try await onA.call(ListBrowserTabs()).first?.shownOn == b.server.machineID }
+  #expect(try await onA.call(ListBrowserTabs()).map(\.url) == ["http://localhost:5173/settings"])
+
+  _ = try await onA.call(CloseBrowserTab(id: id))
+  try await until { try await onB.call(ListBrowserTabs()).isEmpty }
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(SaveBrowserTab(tab: moved)) }
+}
+
+/// Waits until `condition` holds.
+private func until(_ condition: () async throws -> Bool) async throws {
+  for _ in 0..<400 {
+    if try await condition() { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  throw ToolFailure("It never happened.")
+}
+
+/// Waits until this machine's server is linked to `machineID`'s.
+private func untilLinked(_ client: Client, to machineID: String) async throws {
+  for _ in 0..<400 {
+    if try await client.call(ListMachines()).contains(where: { $0.machine.id == machineID && $0.online }) { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  throw ToolFailure("The machines never linked.")
+}
+
+/// A connection through the browser's SOCKS5 proxy on `proxy` to `host`, as
+/// Chromium makes one, with the proxy's answer (0 when it connected).
+private func throughProxy(_ proxy: Int, to host: String, port: Int,
+                          _ body: (inout Wire, UInt8) async throws -> Void) async throws {
+  let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+    .connect(host: "127.0.0.1", port: proxy) { channel in
+      channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
+    }
+  try await channel.executeThenClose { inbound, outbound in
+    var wire = Wire(inbound: inbound.makeAsyncIterator(), outbound: outbound)
+    try await wire.send([5, 1, 0])
+    #expect(try await wire.receive(2) == [5, 0])
+    let name = Array(host.utf8)
+    try await wire.send([5, 1, 0, 3, UInt8(name.count)] + name + [UInt8(port >> 8), UInt8(port & 0xFF)])
+    try await body(&wire, try await wire.receive(10)[1])
+  }
+}
+
+/// Bytes both ways on one test connection, with just enough WebSocket framing
+/// for short text messages.
+private struct Wire {
+  var inbound: NIOAsyncChannelInboundStream<ByteBuffer>.AsyncIterator
+  let outbound: NIOAsyncChannelOutboundWriter<ByteBuffer>
+  var buffer = ByteBuffer()
+
+  func send(_ bytes: [UInt8]) async throws {
+    try await outbound.write(ByteBuffer(bytes: bytes))
+  }
+
+  mutating func receive(_ count: Int) async throws -> [UInt8] {
+    while buffer.readableBytes < count {
+      guard var more = try await inbound.next() else { throw ToolFailure("The connection closed.") }
+      buffer.writeBuffer(&more)
+    }
+    return buffer.readBytes(length: count)!
+  }
+
+  /// An HTTP response's head.
+  mutating func head() async throws -> String {
+    var head: [UInt8] = []
+    while !head.suffix(4).elementsEqual(Array("\r\n\r\n".utf8)) { head += try await receive(1) }
+    return String(decoding: head, as: UTF8.self)
+  }
+
+  func sendText(_ text: String) async throws {
+    let mask: [UInt8] = [1, 2, 3, 4]
+    let payload = Array(text.utf8).enumerated().map { $0.element ^ mask[$0.offset % 4] }
+    let length: [UInt8] = payload.count < 126 ? [0x80 | UInt8(payload.count)]
+      : [0x80 | 127] + (0..<8).reversed().map { UInt8(truncatingIfNeeded: payload.count >> ($0 * 8)) }
+    try await send([0x81] + length + mask + payload)
+  }
+
+  /// The next text message; control frames, such as pings, are skipped.
+  mutating func receiveText() async throws -> String {
+    while true {
+      let header = try await receive(2)
+      var length = Int(header[1] & 0x7F)
+      if length >= 126 { length = try await receive(length == 126 ? 2 : 8).reduce(0) { $0 << 8 | Int($1) } }
+      let payload = try await receive(length)
+      if header[0] & 0x0F == 1 { return String(decoding: payload, as: UTF8.self) }
+    }
+  }
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   let machine = try await TestServer.start(name: "Studio")
@@ -296,4 +531,33 @@ func aStartWhoseRuntimeOpensSlowlyRepliesAtOnceAndARepeatFindsTheSameSession() a
   #expect(messages.count == 1)
   let finished = await tools.call("start_session", arguments: arguments, caller: agent)
   #expect(finished.structuredContent?["sessionID"] == .string(id) && finished.structuredContent?["pending"] == nil, "\(finished)")
+}
+
+/// `simulator` acts on the device named, by id or name, else on the one
+/// booted simulator, and never guesses between several.
+@Test
+func theSimulatorToolActsOnTheDeviceNamedElseTheOneBooted() throws {
+  let listed = """
+    {"devices": {
+      "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+        {"udid": "A1", "name": "iPhone 17", "state": "Shutdown", "isAvailable": true},
+        {"udid": "B2", "name": "iPhone Air", "state": "Booted", "isAvailable": true},
+        {"udid": "C3", "name": "iPhone 17e", "state": "Shutdown", "isAvailable": false}
+      ],
+      "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+        {"udid": "D4", "name": "iPhone 17", "state": "Shutdown", "isAvailable": true}
+      ]
+    }}
+    """
+  let devices = try Simulators.parse(listed)
+  #expect(devices.map(\.id) == ["B2", "D4", "A1"])
+  #expect(devices.first?.runtime == "iOS 27.2")
+  #expect(Simulators.runtimeName("com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4") == "iOS 27.2")
+  #expect(try Simulators.device(nil, in: devices).id == "B2")
+  #expect(try Simulators.device("a1", in: devices).id == "A1")
+  #expect(try Simulators.device("iPhone Air", in: devices).id == "B2")
+  #expect(throws: ToolFailure.self) { try Simulators.device("iPhone 17", in: devices) }
+  var bothBooted = devices
+  bothBooted[2].booted = true
+  #expect(throws: ToolFailure.self) { try Simulators.device(nil, in: bothBooted) }
 }

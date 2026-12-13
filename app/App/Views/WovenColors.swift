@@ -8,7 +8,7 @@ typealias PlatformColor = UIColor
 #endif
 
 /// Shared semantic colors resolve against the appearance of each window.
-/// Green and Cognac use Aqua; Dark uses Dark Aqua. Document colors retain their
+/// Light palettes use Aqua and dark palettes use Dark Aqua. Document colors retain their
 /// light representation for serialization, independently of their dark display.
 enum WovenColors {
     static let darkWorkspace: UInt32 = 0x1B1D1A

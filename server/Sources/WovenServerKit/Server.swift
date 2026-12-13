@@ -43,6 +43,8 @@ public final class WovenServer: Sendable {
     var botsHosting: BotsHosting = .standard
     /// The scheduler's clock; tests move it.
     var schedulerClock: @Sendable () -> Date = { Date() }
+    /// How pull requests and runs are read; tests give a stand-in for `gh`.
+    var gitHubReader: any GitHubReading = GitHubCLI()
     /// The runtime that names new chats.
     var titleRuntime: RuntimeKind = .codex
     /// The shape this server says its library has; tests give another.
@@ -113,6 +115,8 @@ public final class WovenServer: Sendable {
   private let scheduler: Scheduler
   private let keepAwake: KeepAwake
   private let subagents: Subagents
+  private let loopback: Loopback
+  private let browser: BrowserStore
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -132,6 +136,8 @@ public final class WovenServer: Sendable {
     let secrets = try await Secrets.open(library: library, store: options.secretStore ?? standardSecretStore(
       dataFolder: options.dataFolder, machineID: library.machineID))
     for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
+    // Made before the window asks, so it can read it from the Keychain.
+    _ = try await secrets.browserWindowKey()
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
@@ -145,11 +151,14 @@ public final class WovenServer: Sendable {
                                   code: GitCodeMover())
     await sessions.start()
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let pullRequests = PullRequestWatcher(library: library, sessions: sessions, reader: options.gitHubReader)
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
                               online: { await peers.syncingMachineIDs().union([library.machineID]) },
                               settled: { await peers.firstRoundDone },
                               claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
-                              woke: { await peers.newRound() })
+                              woke: { await peers.newRound() }, pullRequests: pullRequests)
+    await pullRequests.setPoke { await scheduler.poke() }
+    sessions.pullRequestEvents.set { sessionID in await pullRequests.readSoon(sessionID) }
     await sessions.settle(on: { await peers.firstRoundDone })
     // A chat moving to another machine is handed to that machine's server.
     @Sendable func callPeer<R: Request>(_ request: R, on machineID: String, timeout: Duration) async throws -> R.Reply {
@@ -176,7 +185,7 @@ public final class WovenServer: Sendable {
     // This machine's own routes, beside the core's.
     var routes = Router()
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
-    registerDirectories(&routes)
+    registerDirectories(&routes, library: library)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
     registerScheduledRuns(&routes, library: library)
@@ -192,11 +201,15 @@ public final class WovenServer: Sendable {
     registerBotsEngine(&routes, bots: bots)
     let ui = UIToolBroker()
     let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
-                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui), peers: peers)
+                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui, pullRequests: pullRequests), peers: peers)
     registerTools(&routes, tools: tools, ui: ui)
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     registerMCPGateway(&routes, gateway: gateway)
+    let loopback = Loopback(peers: peers)
+    registerLoopback(&routes, loopback: loopback, library: library)
+    let browser = BrowserStore(library: library, secrets: secrets)
+    registerBrowser(&routes, browser: browser)
     await bots.offerTools(tools)
     await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
@@ -290,7 +303,7 @@ public final class WovenServer: Sendable {
                              peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener, following: following,
                              endpoint: endpoint, scheduler: scheduler, keepAwake: keepAwake, usage: usage,
-                             subagents: tools.subagents)
+                             subagents: tools.subagents, loopback: loopback, browser: browser)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
@@ -307,7 +320,9 @@ public final class WovenServer: Sendable {
                peers: PeerSync, secrets: Secrets, github: GitHub, bots: BotsHost, listeners: [Listener],
                tailnetListener: TailnetListener?, following: Task<Void, Never>?,
                endpoint: MCPEndpoint, scheduler: Scheduler, keepAwake: KeepAwake, usage: UsageScanner?,
-               subagents: Subagents) {
+               subagents: Subagents, loopback: Loopback, browser: BrowserStore) {
+    self.loopback = loopback
+    self.browser = browser
     self.core = core
     self.keepAwake = keepAwake
     self.subagents = subagents
@@ -365,6 +380,7 @@ public final class WovenServer: Sendable {
     following?.cancel()
     await tailnetListener?.stop()
     endpoint.stop()
+    await loopback.stop()
     await bots.stop()
     await peers.stop()
     for transport in connections.withLock({ Array($0.values) }) { transport.close() }
@@ -376,7 +392,7 @@ public final class WovenServer: Sendable {
     await library.close()
   }
 
-  /// Seals API keys for machines that lack a copy, and notices when this
+  /// Seals API keys and browser cookies for machines that lack a copy, and notices when this
   /// machine has been removed.
   private func watchLibrary() {
     let changes = library.changes()
@@ -403,6 +419,7 @@ public final class WovenServer: Sendable {
   /// What every server does after the library changes, wherever the change was made.
   private func libraryChanged() async {
     await secrets.sealForEveryMachine()
+    await browser.libraryChanged()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin) async {

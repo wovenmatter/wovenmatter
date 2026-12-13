@@ -239,6 +239,7 @@ private struct SettingsAgentCatalogIndex {
 /// The default model, the models offered in the composer, and fallbacks. The full provider
 /// catalog loads only when the person opens Add models.
 private struct SettingsAgentModelsView: View {
+    @Environment(\.wovenTheme) private var theme
     let agent: AgentSettingsStore
     let connections: MachineProviderConnections
     let editable: Bool
@@ -493,7 +494,7 @@ private struct SettingsAgentModelsView: View {
         .padding(24)
         .frame(width: 600, height: 620)
         .foregroundStyle(WovenPalette.foreground)
-        .background(WovenPalette.background)
+        .background(theme.palette.surface)
         .toggleStyle(SettingsSwitchToggleStyle())
         .environment(\.settingsFilledControls, true)
     }

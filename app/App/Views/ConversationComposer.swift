@@ -117,6 +117,8 @@ struct ConversationComposer: View {
     let onSelectModel: ((String) -> Void)?
     let onSelectThinking: ((String) -> Void)?
     let onSelectPermission: ((String) -> Void)?
+    /// A speed of the current model, chosen in the model popout.
+    var onSelectSpeed: ((String) -> Void)? = nil
     let onAttachmentAction: (ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String) -> Void
     let onOpenAttachment: (AgentFileAttachmentDraft) -> Void
@@ -138,6 +140,11 @@ struct ConversationComposer: View {
     var deviceFixedHelp = "The device is fixed after the first message."
     var onSelectDevice: ((String) -> Void)? = nil
     var onSelectProject: ((String?) -> Void)? = nil
+    /// A new chat in a git repository: whether it works in a new worktree
+    /// rather than in its folder. Nil hides the choice.
+    var worktree: Bool? = nil
+    var worktreeSelectionDisabled = false
+    var onSelectWorktree: ((Bool) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
     var harnesses: [ComposerHarness] = []
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
@@ -169,6 +176,8 @@ struct ConversationComposer: View {
     private var isCollapsed: Bool {
         collapseOverride ?? startsCollapsed
     }
+
+    static func worktreeLabel(_ worktree: Bool) -> String { worktree ? "New worktree" : "Local" }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -219,6 +228,30 @@ struct ConversationComposer: View {
                         .disabled(deviceSelectionDisabled)
                         .help(deviceSelectionDisabled ? deviceFixedHelp : "Choose the device this chat runs on")
                         .accessibilityLabel("Chat device: \(deviceLabel)")
+                    }
+                    if let worktree {
+                        Menu {
+                            ForEach([false, true], id: \.self) { choice in
+                                Button { onSelectWorktree?(choice) } label: {
+                                    if choice == worktree {
+                                        Label(Self.worktreeLabel(choice), systemImage: "checkmark")
+                                    } else {
+                                        Text(Self.worktreeLabel(choice))
+                                    }
+                                }
+                                .disabled(choice == worktree)
+                            }
+                        } label: {
+                            Label(Self.worktreeLabel(worktree), systemImage: "arrow.triangle.branch")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(worktreeSelectionDisabled ? .hidden : .visible)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .disabled(worktreeSelectionDisabled)
+                        .help("Choose where this chat works")
+                        .accessibilityLabel("Chat works in: \(Self.worktreeLabel(worktree))")
                     }
                     Spacer(minLength: 0)
                 }
@@ -768,7 +801,7 @@ struct ConversationComposer: View {
                 .background(WovenPalette.primaryFill)
                 .clipShape(Circle())
                 .overlay {
-                    if theme == .dark { Circle().stroke(theme.palette.themeRing, lineWidth: 1) }
+                    if theme.colorScheme == .dark { Circle().stroke(theme.palette.themeRing, lineWidth: 1) }
                 }
         }
         .buttonStyle(.plain)
@@ -976,6 +1009,10 @@ struct ConversationComposer: View {
                     emptyMessage: kind == .permission
                         ? "This harness has not reported native permission choices."
                         : kind == .model ? (sessionMetadataLoading ? "Loading models…" : "This harness has not reported any models.") : nil,
+                    speeds: kind == .model && onSelectSpeed != nil ? sessionMetadata?.speeds ?? [] : [],
+                    speed: sessionMetadata?.speed,
+                    speedMetadata: sessionMetadata?.speedOptionMetadata ?? [:],
+                    onSelectSpeed: { onSelectSpeed?($0) },
                     harnesses: kind == .model ? harnesses : [],
                     onSelectHarness: { harness in
                         if case .available = harness.state {} else { openMenu = nil }
@@ -1335,6 +1372,12 @@ struct ComposerOptionMenu: View {
     var optionMetadata: [String: SessionOptionMetadata] = [:]
     var showsDescriptions = false
     var emptyMessage: String? = nil
+    /// The current model's speeds, standard first, under the models; empty
+    /// when it has one.
+    var speeds: [String] = []
+    var speed: String? = nil
+    var speedMetadata: [String: SessionOptionMetadata] = [:]
+    var onSelectSpeed: (String) -> Void = { _ in }
     /// The chat machine's harnesses, under the models.
     var harnesses: [ComposerHarness] = []
     var onSelectHarness: (ComposerHarness) -> Void = { _ in }
@@ -1403,6 +1446,10 @@ struct ComposerOptionMenu: View {
                 .scrollIndicators(.never)
                 .frame(height: min(options.reduce(CGFloat(0)) { $0 + rowHeight($1) + 2 }, 248))
             }
+            if speeds.count > 1 {
+                Divider().padding(.horizontal, 4).padding(.vertical, 4)
+                speedControl
+            }
             if !harnesses.isEmpty {
                 Divider().padding(.horizontal, 4).padding(.vertical, 4)
                 ComposerHarnessRow(harnesses: harnesses, onSelect: onSelectHarness)
@@ -1414,6 +1461,41 @@ struct ComposerOptionMenu: View {
     }
 
     private var isModelMenu: Bool { !showsDescriptions && !capitalizeOptions }
+
+    private func speedName(_ speed: String) -> String { speedMetadata[speed]?.name ?? speed.capitalized }
+
+    /// The speeds as one choice, standard first.
+    @ViewBuilder private var speedControl: some View {
+        let selected = speeds.contains(speed ?? "") ? speed ?? speeds[0] : speeds[0]
+        Text("Speed")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(WovenPalette.mutedForeground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        ForEach(speeds, id: \.self) { option in
+            ComposerPopoverRow(action: { if option != selected { onSelectSpeed(option) } }) {
+                HStack(spacing: 12) {
+                    Text(speedName(option))
+                    Spacer(minLength: 0)
+                    if option == selected {
+                        LucideIcon(glyph: .check, size: 14)
+                            .foregroundStyle(WovenPalette.primary)
+                    }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(WovenPalette.foreground)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 38)
+                .help(speedMetadata[option]?.description ?? "")
+                .accessibilityLabel(speedName(option))
+                .accessibilityValue(option == selected ? "Selected" : "")
+                .background(
+                    option == selected ? WovenPalette.muted.opacity(0.55) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+            }
+        }
+    }
 
     private func optionLabel(_ option: String) -> String {
         if showsDescriptions {
@@ -1544,7 +1626,7 @@ struct ComposerPopoverModifier: ViewModifier {
         content
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .background(
-                WovenPalette.background.opacity(0.72),
+                theme.palette.surface.opacity(0.72),
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay {

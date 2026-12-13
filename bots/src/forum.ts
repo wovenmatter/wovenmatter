@@ -267,6 +267,10 @@ export class Forum {
     this.#timer.unref?.();
   }
 
+  get busy(): boolean {
+    return this.#ticking || this.#titling.size > 0 || this.running().length > 0;
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     this.#abort.abort();

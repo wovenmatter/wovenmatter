@@ -74,7 +74,7 @@ def main():
         for suffix in ["", " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)"]:
             helper = name + " Helper" + suffix
             path = frameworks / (helper + ".app")
-            bundle(path, helper, build / "WovenBrowserHelper", "wovenmatter.password-fixture.helper" + suffix.strip(" ()").lower())
+            bundle(path, helper, build / "WovenPasswordFixtureHelper", "wovenmatter.password-fixture.helper" + suffix.strip(" ()").lower())
             # No hardened runtime/library validation in this disposable test app.
             subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)

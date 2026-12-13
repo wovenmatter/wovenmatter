@@ -7,7 +7,8 @@ import WovenProtocol
 
 /// The whole catalog on a machine, in catalog order.
 func wovenToolCatalog() -> [WovenTool] {
-  coreTools + databaseTools + placeTools + botTools + uiTools + scheduleTools + goalTools
+  coreTools + databaseTools + placeTools + botTools + simulatorTools + uiTools + scheduleTools + goalTools
+    + pullRequestTools
 }
 
 // MARK: Databases
@@ -270,6 +271,106 @@ private let botTools: [WovenTool] = [
     }),
 ]
 
+// MARK: Simulators
+
+private let simulatorActions = ["devices", "boot", "install", "launch", "terminate", "open_url", "screenshot", "shutdown"]
+
+/// A simulator as `simulator` shows it.
+private let simulatorDevice = Shape(["id": Field.string, "name": Field.string, "runtime": Field.string, "booted": Field.boolean],
+                                    required: ["id", "name"])
+
+private func shown(_ device: Simulators.Device) -> JSONValue {
+  simulatorDevice(["id": .string(device.id), "name": .string(device.name), "runtime": .string(device.runtime),
+                   "booted": .bool(device.booted)])
+}
+
+/// What `simulator` returns: the devices, or the device it acted on with
+/// what the action gave (the bundle id an install found, a launched app's
+/// process id, a screenshot's size beside its image).
+private let simulatorShape = Shape([
+  "devices": Field.list(simulatorDevice), "device": simulatorDevice.schema, "bundleID": Field.string, "pid": Field.integer,
+  "width": Field.integer, "height": Field.integer, "shownInChat": Field.boolean,
+])
+
+private let simulatorTools: [WovenTool] = [
+  WovenTool(
+    name: "simulator",
+    description: """
+      Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). \
+      Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with \
+      `-destination 'generic/platform=iOS Simulator'`), then install the .app it made and launch it. Every screenshot also shows in \
+      this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's \
+      window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a \
+      .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), \
+      screenshot (caption), shutdown. Without `device`, an action uses the one booted simulator.
+      """,
+    input: schema(["action": choice(simulatorActions, "What to do."),
+                   "device": text("A simulator's id from devices, or its name; default the booted one."),
+                   "path": text("For install: the absolute path of the .app bundle."),
+                   "bundleID": text("For launch and terminate: the app's bundle id."),
+                   "arguments": .object(["type": .string("array"), "items": .object(["type": .string("string")]),
+                                         "description": .string("For launch: arguments passed to the app.")]),
+                   "url": text("For open_url: a web address or the app's own URL scheme."),
+                   "caption": text("For screenshot: a short line shown with it in the chat.")],
+                  required: ["action"]),
+    output: simulatorShape.schema,
+    images: true,
+    forBots: false,
+    run: { call in
+      let action = try call.arguments.string("action")
+      let devices = try await Simulators.devices()
+      if action == "devices" { return simulatorShape.result(["devices": .array(devices.map(shown))]) }
+      guard simulatorActions.contains(action) else { throw ToolFailure("Choose an action: \(simulatorActions.joined(separator: ", ")).") }
+      var device = try Simulators.device(call.arguments.optionalString("device"), in: devices)
+      if action == "boot" {
+        try await Simulators.boot(device)
+        device.booted = true
+        return simulatorShape.result(["device": shown(device)])
+      }
+      if action == "shutdown" {
+        if device.booted { try await Simulators.simctl(["shutdown", device.id]) }
+        device.booted = false
+        return simulatorShape.result(["device": shown(device)])
+      }
+      guard device.booted else { throw ToolFailure("\(device.name) is not booted; `boot` it first.") }
+      switch action {
+      case "install":
+        let path = try call.arguments.string("path")
+        guard path.hasPrefix("/") else { throw ToolFailure("Give `path` as an absolute path; \(path) is not one.") }
+        try await Simulators.simctl(["install", device.id, path])
+        return simulatorShape.result(["device": shown(device), "bundleID": .text(Simulators.bundleID(ofApp: path))])
+      case "launch":
+        let bundleID = try call.arguments.string("bundleID")
+        let arguments = (call.arguments["arguments"]?.array ?? []).compactMap(\.string)
+        let output = try await Simulators.simctl(["launch", "--terminate-running-process", device.id, bundleID] + arguments)
+        // "com.example.app: 4321"
+        let pid = output.split(separator: ":").last.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return simulatorShape.result(["device": shown(device), "bundleID": .string(bundleID), "pid": pid.map(JSONValue.count)])
+      case "terminate":
+        let bundleID = try call.arguments.string("bundleID")
+        try await Simulators.simctl(["terminate", device.id, bundleID])
+        return simulatorShape.result(["device": shown(device), "bundleID": .string(bundleID)])
+      case "open_url":
+        try await Simulators.simctl(["openurl", device.id, try call.arguments.string("url")])
+        return simulatorShape.result(["device": shown(device)])
+      default:
+        let caption = call.arguments.optionalString("caption")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard caption.count <= 2_000 else { throw ToolFailure("Give a `caption` of at most 2,000 characters.") }
+        let shot = try await Simulators.screenshot(device)
+        var inChat = false
+        if let sessionID = call.caller.sessionID {
+          let attachment = Attachment(name: try HandedFiles.name("\(device.name) screenshot.png"), mimeType: "image/png",
+                                      digest: try await call.tools.library.storeContent(shot.png), size: Int64(shot.png.count))
+          try await call.tools.sessions.host(for: sessionID).hand(attachment, caption: caption)
+          inChat = true
+        }
+        let value = simulatorShape(["device": shown(device), "width": .count(shot.width), "height": .count(shot.height),
+                                    "shownInChat": .bool(inChat)])
+        return .structured(value, images: [.image(data: shot.png.base64EncodedString(), mimeType: "image/png")])
+      }
+    }),
+]
+
 // MARK: Carried out by the UI on a Mac
 
 private let browserActions = ["tabs", "open", "focus", "close", "navigate", "snapshot", "screenshot", "click", "fill", "type",
@@ -292,6 +393,9 @@ private let uiTools: [WovenTool] = [
       so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
       browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
       used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
+      To show them a page a chat session serves, such as a dev server, `open` its localhost URL: the tab reaches the \
+      session's own machine's localhost from a window on any Mac. `navigate` keeps a tab's machine. Every Mac has \
+      the same tabs, so a `tabId` still works when the person moves to another Mac. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -396,6 +500,7 @@ private let uiTools: [WovenTool] = [
 private func browserHere(_ call: ToolRequest) async throws -> ToolResult {
   automationResult(
     try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                 machineID: call.caller.botID == nil ? call.caller.machineID : nil,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")
 }

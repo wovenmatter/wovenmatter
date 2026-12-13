@@ -4,6 +4,6 @@ import { dataDirectory } from './data.mjs';
 import { useInstalledSDK } from './sdk.mjs';
 
 // Before anything loads the SDK, so an update installed with `update-sdk` is used.
-useInstalledSDK(dataDirectory());
-if (process.argv.includes('--control')) await (await import('./control.mjs')).runControl();
+const sdkVersion = useInstalledSDK(dataDirectory());
+if (process.argv.includes('--control')) await (await import('./control.mjs')).runControl(sdkVersion);
 else await (await import('./agent.mjs')).runAgent();

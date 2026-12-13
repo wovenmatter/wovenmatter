@@ -1,15 +1,15 @@
 import Foundation
-import SwiftUI
 
 /// Theme only the app-owned empty state, never authored HTML or linked data.
 enum HTMLArtifactDocument {
-    static func render(html: String, linkedDataJSON: String?, emptyAppearance: ColorScheme? = nil,
+    static func render(html: String, linkedDataJSON: String?, emptyDarkBackground: UInt32? = nil,
                        artifactConfigurationJSON: String? = nil) -> String {
-        let emptyStyle = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && emptyAppearance == .dark
-            ? String(format: "body { background: #%06X; } .woven-empty { color: #%06X; } .woven-empty h2 { color: #%06X; }",
-                     WovenColors.darkWorkspace, WovenColors.darkMutedForeground, WovenColors.darkForeground)
-            : ""
-        let body = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isEmpty = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let emptyStyle = (isEmpty ? emptyDarkBackground : nil).map { background in
+            String(format: "body { background: #%06X; } .woven-empty { color: #%06X; } .woven-empty h2 { color: #%06X; }",
+                   background, WovenColors.darkMutedForeground, WovenColors.darkForeground)
+        } ?? ""
+        let body = isEmpty
             ? """
               <main class="woven-empty">
                 <h2>App</h2>

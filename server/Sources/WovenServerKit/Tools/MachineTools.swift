@@ -10,6 +10,11 @@ struct MachineToolsHost: ToolsHost {
   let databaseList: Databases
   let bots: BotsHost
   let ui: UIToolBroker
+  var pullRequests: PullRequestWatcher? = nil
+
+  func callBot(_ request: JSONValue) async throws -> JSONValue {
+    try await bots.call(request, caller: WovenTools.localCaller)
+  }
 
   func forward(_ call: ToolRequest, to owner: String, named name: String, timeout: Duration?) async throws -> ToolResult {
     guard let client = await peers.client(for: owner) else {

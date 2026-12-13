@@ -29,17 +29,73 @@ func update(_ session: String, _ update: [String: Any]) {
   send(["method": "session/update", "params": ["sessionId": session, "update": update]])
 }
 
-/// A model and a permission mode, and no thinking levels.
+/// A model, a permission mode and two speed switches, as Codex has them, and
+/// no thinking levels. Only the large model offers Ultrafast (`offered`).
 var configOptions: [[String: Any]] = [
   ["id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-small",
    "options": [["value": "fake-small", "name": "Fake small"], ["value": "fake-large", "name": "Fake large"]]],
   ["id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
    "options": [["value": "ask", "name": "Ask"], ["value": "auto", "name": "Auto"]]],
+  speedSwitch("fast-mode", "Fast mode"),
+  speedSwitch("ultrafast-mode", "Ultrafast mode"),
 ]
+
+func speedSwitch(_ id: String, _ name: String) -> [String: Any] {
+  ["id": id, "name": name, "category": "speed", "type": "select", "currentValue": "off",
+   "options": [["value": "off", "name": "Off"], ["value": "on", "name": "On"]]]
+}
+
+/// The options the current model offers: Ultrafast only on the large model,
+/// which another model turns off, as Codex's catalog has it for a model
+/// without that tier.
+@MainActor func offered() -> [[String: Any]] {
+  let large = configOptions.first { $0["id"] as? String == "model" }?["currentValue"] as? String == "fake-large"
+  if !large, let index = configOptions.firstIndex(where: { $0["id"] as? String == "ultrafast-mode" }) {
+    configOptions[index]["currentValue"] = "off"
+  }
+  return configOptions.filter { large || $0["id"] as? String != "ultrafast-mode" }
+}
 
 func file(_ session: String) -> URL { store.appendingPathComponent(session) }
 
+/// The sign-in, as Codex's adapter says it once it has read it, which may be
+/// after a session opened: a ChatGPT account unless `FAKE_ACP_SIGN_IN` says.
+var signInSaid = false
+@MainActor func saySignIn() {
+  guard !signInSaid else { return }
+  signInSaid = true
+  let kind = ProcessInfo.processInfo.environment["FAKE_ACP_SIGN_IN"] ?? "account"
+  send(["method": "_auth/status_update", "params": ["authStatus": ["kind": kind]]])
+}
+
+/// What the adapter received in the setup request, before any live changes.
+@MainActor func setup(_ params: [String: Any], _ session: String) {
+  let options = params["configOptions"] as? [[String: String]] ?? []
+  if ProcessInfo.processInfo.environment["FAKE_ACP_RECORD_SETUP"] != nil {
+    try? JSONEncoder().encode(options).write(to: file(session).appendingPathExtension("setup"))
+  }
+  for option in options {
+    if option["configId"] == ProcessInfo.processInfo.environment["FAKE_ACP_REFUSE"] { continue }
+    if let index = configOptions.firstIndex(where: { $0["id"] as? String == option["configId"] }),
+       let values = configOptions[index]["options"] as? [[String: String]],
+       values.contains(where: { $0["value"] == option["value"] }) {
+      configOptions[index]["currentValue"] = option["value"]
+    }
+  }
+}
+
+@MainActor func openingModel() {
+  guard let config = ProcessInfo.processInfo.environment["CODEX_CONFIG"],
+        let model = ((try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any])?["model"] as? String,
+        let index = configOptions.firstIndex(where: { $0["id"] as? String == "model" }) else { return }
+  configOptions[index]["currentValue"] = model
+}
+
 @MainActor func prompt(_ id: Any, _ session: String, _ text: String) {
+  // A faster speed a turn runs at, as Codex keeps a turn's service tier.
+  if let on = offered().first(where: { $0["category"] as? String == "speed" && $0["currentValue"] as? String == "on" }) {
+    try? (on["id"] as? String ?? "").write(to: file(session).appendingPathExtension("speed"), atomically: true, encoding: .utf8)
+  }
   let number = (turns[session] ?? (Int((try? String(contentsOf: file(session), encoding: .utf8)) ?? "") ?? 0)) + 1
   turns[session] = number
   try? String(number).write(to: file(session), atomically: true, encoding: .utf8)
@@ -124,29 +180,51 @@ while let line = readLine() {
   case "initialize":
     let capabilities = params["clientCapabilities"] as? [String: Any]
     compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
-    send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
+    send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": [
+      "loadSession": true, "sessionCapabilities": ["options": [:]], "auth": ["status": [:]],
+    ]]])
+    saySignIn()
   case "session/new":
+    openingModel()
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)
-    send(["id": id!, "result": ["sessionId": session, "configOptions": configOptions]])
+    setup(params, session)
+    send(["id": id!, "result": ["sessionId": session, "configOptions": offered()]])
   case "session/load":
     let session = params["sessionId"] as? String ?? ""
     guard FileManager.default.fileExists(atPath: file(session).path) else {
       send(["id": id!, "error": ["code": -32002, "message": "Resource not found"]])
       continue
     }
+    // With a model setting, the model it resumed on, before anything chooses another.
+    openingModel()
+    if ProcessInfo.processInfo.environment["CODEX_CONFIG"] != nil {
+      let resumedOn = configOptions.first { $0["id"] as? String == "model" }?["currentValue"] as? String ?? ""
+      try? resumedOn.write(to: file(session).appendingPathExtension("resumed"), atomically: true, encoding: .utf8)
+    }
     // A resumed session replays its history first.
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "replayed history"]])
-    send(["id": id!, "result": ["configOptions": configOptions]])
+    setup(params, session)
+    send(["id": id!, "result": ["configOptions": offered()]])
   case "session/prompt":
     let session = params["sessionId"] as? String ?? ""
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
     prompt(id!, session, text)
   case "session/set_config_option":
+    if let refused = ProcessInfo.processInfo.environment["FAKE_ACP_REFUSE"], params["configId"] as? String == refused {
+      send(["id": id!, "error": ["code": -32603, "message": "Change failed"]])
+      continue
+    }
     if let index = configOptions.firstIndex(where: { $0["id"] as? String == params["configId"] as? String }) {
+      // One speed at a time.
+      if configOptions[index]["category"] as? String == "speed", params["value"] as? String == "on" {
+        for other in configOptions.indices where configOptions[other]["category"] as? String == "speed" {
+          configOptions[other]["currentValue"] = "off"
+        }
+      }
       configOptions[index]["currentValue"] = params["value"]
     }
-    send(["id": id!, "result": ["configOptions": configOptions]])
+    send(["id": id!, "result": ["configOptions": offered()]])
   case "session/cancel":
     break
   default:

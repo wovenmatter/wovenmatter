@@ -47,6 +47,8 @@ actor Scheduler {
   private let settled: @Sendable () async -> Bool
   private let claim: @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool
   private let woke: @Sendable () async -> Void
+  /// Reads this machine's chats' pull requests and runs on each pass.
+  private let pullRequests: PullRequestWatcher?
   private var loop: Task<Void, Never>?
   private var watcher: Task<Void, Never>?
   private var sleeper: Task<Void, Never>?
@@ -63,7 +65,8 @@ actor Scheduler {
   init(library: Library, sessions: SessionManager, now: @escaping @Sendable () -> Date,
        online: @escaping @Sendable () async -> Set<String>, settled: @escaping @Sendable () async -> Bool,
        claim: @escaping @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool,
-       woke: @escaping @Sendable () async -> Void) {
+       woke: @escaping @Sendable () async -> Void, pullRequests: PullRequestWatcher? = nil) {
+    self.pullRequests = pullRequests
     self.library = library
     self.sessions = sessions
     self.now = now
@@ -119,9 +122,10 @@ actor Scheduler {
     let wall = Date()
     if let lastPass, wall.timeIntervalSince(lastPass) > Self.longestSleep + 30 { await woke() }
     lastPass = wall
-    guard let items = try? await library.runnableSchedules() else { return Self.longestSleep }
-    let now = now()
     var soonest = Self.longestSleep
+    if let pullRequests { soonest = await pullRequests.due(now: wall) }
+    guard let items = try? await library.runnableSchedules() else { return soonest }
+    let now = now()
     var reachable: Set<String>?
     for item in items {
       // A chat moved to Trash has its timers and wake-ups paused; restoring it leaves them paused.
@@ -246,10 +250,11 @@ actor Scheduler {
         directory = nil
       }
       let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: folderID, directory: directory)
-      if !draft.newSessionEachRun { try? await library.recordRun(entry.id, sessionID: session.id, error: nil) }
       let host = try await sessions.host(for: session.id)
       let choices = SessionChoices(model: draft.model, thinking: draft.thinking, permission: draft.permission)
-      if !choices.isEmpty { _ = try? await host.configure(choices) }
+      // Never send the task under defaults after a requested setting was refused.
+      if !choices.isEmpty { _ = try await sessions.choose(choices, kind: runtime, host: host) }
+      if !draft.newSessionEachRun { try? await library.recordRun(entry.id, sessionID: session.id, error: nil) }
       try await host.send(draft.prompt, attachments: [], author: author, delivered: draft.prompt)
       return session.id
     }

@@ -152,10 +152,11 @@ public enum Schema {
       .text("folder_id"),
       // Where the runtime works on the owning machine.
       .text("directory", ""),
-      // The last model, thinking level and permission mode chosen.
+      // The last model, thinking level, permission mode and speed chosen.
       .text("model"),
       .text("thinking"),
       .text("permission"),
+      .text("speed"),
       .integer("archived", 0),
       // When it was last moved to Trash.
       .integer("archived_at", 0),
@@ -165,6 +166,8 @@ public enum Schema {
       // The newest item when the person settled it, by its `created_at`; a
       // newer item brings it back. 0 when it is not settled.
       .integer("settled_at", 0),
+      // Clock stamp of the settle action, independent of the item's age.
+      .text("settled_order", ""),
       // Its place among those pinned in the Inbox, apart from `pinned`, which is
       // its pin in its project. Settling clears it.
       .integer("inbox_pinned", 0),
@@ -172,8 +175,8 @@ public enum Schema {
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
-      // The chat session that started it, whose subagent it is; null for one
-      // the person or a bot started. Written once, at creation.
+      // The chat session or bot chat that started it, whose subagent it is;
+      // null for one the person started. Written once, at creation.
       .text("parent_id"),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
@@ -282,6 +285,24 @@ public enum Schema {
       .text("machine_id", ""),
       .blob("sealed"),
     ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
+    // One tab of the in-app browser, which every Mac shows. `machine_id` is
+    // the machine whose loopback its localhost is; `shown_on` the Mac whose
+    // page last reported its address.
+    Table("browser_tabs", .newestWins, [
+      .text("url", ""),
+      .text("title", ""),
+      .text("machine_id", ""),
+      .text("session_id"),
+      .text("shown_on", ""),
+      .integer("opened_at", 0),
+    ], parents: [Parent(column: "machine_id", table: "machines")]),
+    // One browser cookie sealed for one Mac, as a sealed secret is. `name` is
+    // a digest of its domain, path and name.
+    Table("browser_cookies", .newestWins, [
+      .text("name", ""),
+      .text("machine_id", ""),
+      .blob("sealed"),
+    ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
     // A database's description and its latest published copy, by digest.
     Table("databases", .newestWins, [
       .text("machine_id", ""),
@@ -317,6 +338,55 @@ public enum Schema {
       .text("kind", ""),
       .integer("parent_conversation_id"),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
+
+    // A pull request linked to a chat, or a GitHub Actions run it watches;
+    // `id` is a digest of the chat and the pull request or run, so every
+    // detection of one link writes one row. Only the chat's machine writes
+    // it: it reads them with its own `gh` and saves what it read, and what
+    // the chat was told of one it watches in the same write as the notice
+    // that told it. A move hands them over with the chat.
+    Table("pull_requests", .newestWins, [
+      .text("session_id", ""),
+      .text("machine_id", ""),
+      // "pullRequest" or "run".
+      .text("kind", "pullRequest"),
+      .text("url", ""),
+      // `owner/name`.
+      .text("repository", ""),
+      // The pull request's number, or the run's id.
+      .integer("number", 0),
+      .integer("watching", 0),
+      .integer("linked_at", 0),
+      // What was last read (`PullRequestRead`); `read_at` is when it was first read, 0 before.
+      .text("title", ""),
+      .text("state", "open"),
+      .text("head", ""),
+      .text("base", ""),
+      // "", "pending", "passing" or "failing".
+      .text("checks", ""),
+      // The failing checks, and the newest comments and reviews by others, as JSON arrays.
+      .text("failing", "[]"),
+      .integer("conflict", 0),
+      .text("remarks", "[]"),
+      .text("merged_by", ""),
+      .text("merge_commit", ""),
+      .integer("read_at", 0),
+      // What the chat was told while it watches: 0 in `told` until the
+      // watch's first read is recorded, then the head, the failing checks,
+      // the conflict, all checks passing, the newest comment told of (ms), and how many
+      // wakes in a row told of comments alone.
+      .integer("told", 0),
+      .text("told_head", ""),
+      .text("told_failing", "[]"),
+      .integer("told_conflict", 0),
+      .integer("told_passed", 0),
+      .integer("told_remarks", 0),
+      .integer("quiet_wakes", 0),
+      // The chat's agent merged or closed it, so no news of that wakes it.
+      .integer("closed_by_agent", 0),
+      // The chat settles once the turn its news started ends.
+      .integer("settles", 0),
+    ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
 
     // Newest write wins, loser kept: notes and apps.
     Table("artifacts", .newestWinsKeepLoser(history: "artifact_versions"), [

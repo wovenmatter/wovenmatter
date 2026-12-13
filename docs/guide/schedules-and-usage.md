@@ -9,6 +9,13 @@ chat at a set time with a message the agent left for itself. Ask an agent to
 set any of these up with the Woven tools; agents can also list, change and
 delete them.
 
+You can ask an agent to set the task's description, working directory,
+harness, model, thinking level and access mode, then read back the saved
+settings and full prompt. The session settings apply when a run starts a
+new chat. A continuing chat keeps its current settings. If the harness
+refuses a requested setting for a new chat, the task records an error
+and leaves the prompt unsent.
+
 A scheduled task belongs to a project and has a preferred device. It runs
 there while that device is online, and otherwise on another of the project's
 devices, in the project's folder on that device. A timer or wake-up runs on

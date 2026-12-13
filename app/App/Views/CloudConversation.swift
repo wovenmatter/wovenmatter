@@ -306,7 +306,7 @@ struct CloudConversation: View {
                     guard isActivePanel, let session, conversation != nil else { return }
                     session.pick(RuntimeKind(rawValue: raw.trimmingCharacters(in: .whitespaces)))
                 }
-                // `choose:model=ID`, `choose:thinking=ID` or `choose:permission=ID`
+                // `choose:model=ID`, `choose:thinking=ID`, `choose:speed=ID` or `choose:permission=ID`
                 // chooses as the composer's menus do, in this chat or the new chat.
                 .debugCommand("choose:") { value in
                     guard isActivePanel else { return }
@@ -315,6 +315,7 @@ struct CloudConversation: View {
                     let change = switch parts[0] {
                     case "model": SessionSettingsChange(model: parts[1])
                     case "thinking": SessionSettingsChange(thinking: parts[1])
+                    case "speed": SessionSettingsChange(speed: parts[1])
                     default: SessionSettingsChange(permission: parts[1])
                     }
                     if conversation != nil { choose(change) } else { newChat?.onChange(change) }
@@ -579,6 +580,7 @@ struct CloudConversation: View {
     @ViewBuilder
     private var notices: some View {
         if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
+        if let conversation, !conversation.isArchived { ConversationPullRequestStrip(sessionID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             MacAccessNotice(message: "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically.",
@@ -609,7 +611,7 @@ struct CloudConversation: View {
             .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
             .background(theme.palette.themeWhisper,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .background(WovenPalette.background,
+            .background(theme.palette.surface,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .help("Open Pi Durable settings")
         }
@@ -661,6 +663,7 @@ struct CloudConversation: View {
             onSelectModel: { newChat.onChange(SessionSettingsChange(model: $0)) },
             onSelectThinking: { newChat.onChange(SessionSettingsChange(thinking: $0)) },
             onSelectPermission: { newChat.onChange(SessionSettingsChange(permission: $0)) },
+            onSelectSpeed: { newChat.onChange(SessionSettingsChange(speed: $0)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in
@@ -680,18 +683,29 @@ struct CloudConversation: View {
             deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
             onSelectProject: newChat.onSelectProject,
+            worktree: newChat.worktree,
+            worktreeSelectionDisabled: sendInProgress,
+            onSelectWorktree: newChat.onSelectWorktree,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
         )
         // Again when any machine reports other options, such as a model server connected meanwhile.
-        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
+        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat),
+                                    connected: model.machines.connection(for: newChat.draft.machineID) != nil,
+                                    options: model.settings.runtimeOptions[newChat.draft.runtime])) {
             await loadOptions(of: newChat)
+        }
+        // Again when its device comes online.
+        .task(id: [newChat.draft.folderID, model.machines.machine(id: newChat.draft.machineID)?.isOnline.description]) {
+            guard let folderID = newChat.draft.folderID else { return }
+            await model.workspace.loadFolderRepository(folderID, machineID: newChat.draft.machineID)
         }
     }
 
     private struct NewChatOptionsKey: Equatable {
         let chat: String
+        let connected: Bool
         let options: RuntimeOptions?
     }
 
@@ -703,9 +717,10 @@ struct CloudConversation: View {
     private func loadOptions(of newChat: NewChatPresentation) async {
         let key = Self.optionsKey(newChat)
         if newChat.settings?.modelOptions.isEmpty ?? true { newChatOptionsLoading = key }
-        await model.settings.loadNewChatOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
-                                                machines: model.machines)
-        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        await model.settings.followOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
+                                           machines: model.machines) {
+            if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        }
     }
 
     private var chatComposer: some View {
@@ -757,6 +772,7 @@ struct CloudConversation: View {
             onSelectModel: { selection in choose(SessionSettingsChange(model: selection)) },
             onSelectThinking: { selection in choose(SessionSettingsChange(thinking: selection)) },
             onSelectPermission: { selection in choose(SessionSettingsChange(permission: selection)) },
+            onSelectSpeed: { selection in updateSettings(SessionSettingsChange(speed: selection)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in
@@ -857,7 +873,7 @@ struct CloudConversation: View {
     /// The machine and harness picked for the chat's next message.
     private var pickKey: String? {
         guard let conversation, let pick = session?.harnessPick else { return nil }
-        return conversation.machineID + " " + pick.runtime.rawValue
+        return conversation.machineID + " " + pick.runtime.rawValue + (model.machines.connection(for: conversation.machineID) == nil ? " offline" : "")
     }
 
     /// Asks the chat's machine what the harness picked offers there.
@@ -866,8 +882,9 @@ struct CloudConversation: View {
         if session?.pickedSettings(machineID: conversation.machineID, in: model.settings)?.modelOptions.isEmpty ?? true {
             newChatOptionsLoading = key
         }
-        await model.settings.loadNewChatOptions(runtime: pick.runtime, machineID: conversation.machineID, machines: model.machines)
-        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        await model.settings.followOptions(runtime: pick.runtime, machineID: conversation.machineID, machines: model.machines) {
+            if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        }
     }
 
     private func openAttachment(_ attachment: SessionMessageAttachment) {
@@ -1569,6 +1586,9 @@ struct MessageRow: View, Equatable {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
             ModelChangeDivider(notice: notice)
+        } else if message.role == .system, let notice = message.notice,
+                  notice.kind == .pullRequestUpdate || notice.kind == .pullRequestEnded {
+            ConversationPullRequestNotice(notice: notice)
         } else if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {
                 Image(systemName: "info.circle")
@@ -1738,6 +1758,7 @@ struct ConversationUserMessage: View {
 }
 
 struct PersistedAttachmentChip: View {
+    @Environment(\.wovenTheme) private var theme
     let icon: String
     let title: String
     let detail: String
@@ -1757,7 +1778,7 @@ struct PersistedAttachmentChip: View {
         .font(.system(size: 11.5, weight: .medium))
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .background(WovenPalette.background.opacity(0.75))
+        .background(theme.palette.surface.opacity(0.75))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
@@ -1779,7 +1800,7 @@ private struct MacAccessNotice: View {
                     .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
                     .background(theme.palette.themeWhisper,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .background(WovenPalette.background,
+                    .background(theme.palette.surface,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .help("Open Settings → Permissions & Access")
             } else {
@@ -1788,7 +1809,7 @@ private struct MacAccessNotice: View {
                     .frame(minHeight: 32)
                     .background(theme.palette.themeWhisper,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .background(WovenPalette.background,
+                    .background(theme.palette.surface,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             }
         }

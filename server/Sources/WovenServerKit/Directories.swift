@@ -1,8 +1,18 @@
 import Foundation
+import WovenLibrary
 import WovenProtocol
 
 /// The directories of this machine, for choosing a folder's.
-func registerDirectories(_ router: inout Router) {
+func registerDirectories(_ router: inout Router, library: Library) {
+  router.on(CheckFolderRepository.self) { request, _ in
+    guard let folder = try await library.folder(request.folderID) else {
+      throw ProtocolError(.notFound, "No folder \(request.folderID).")
+    }
+    guard folder.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "That folder is on another machine.", machineID: folder.machineID)
+    }
+    return FolderRepository(isRepository: await CodeMove.offersWorktree(folder.path))
+  }
   router.on(ListDirectories.self) { request, _ in
     try listDirectories(request.path)
   }

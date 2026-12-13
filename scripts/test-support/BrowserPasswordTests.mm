@@ -69,6 +69,7 @@ int main(int argc, char **argv) {
     runtime = WMBrowserRuntime.sharedRuntime;
     NSError *error = nil;
     Check([runtime startWithProfilePath:profile error:&error]);
+    runtime.startingCookies = @[];
     page = [runtime createPage]; page.delegate = delegate;
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,600)
       styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
