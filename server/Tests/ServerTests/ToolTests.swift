@@ -217,6 +217,16 @@ func aTabAnotherMachinesSessionOpensBelongsToThatMachine() async throws {
   #expect(windowA.calls.map { $0.arguments["url"]?.string } == ["http://localhost:5173/app"])
 }
 
+@Test func browserLabelsOnlyLoopbackPages() {
+  for url in ["http://localhost:3000", "https://app.localhost./path", "http://127.0.0.2", "http://[::1]:8080"] {
+    #expect(isLoopbackPage(url))
+  }
+  for url in ["https://github.com", "https://localhost.example.org", "https://example.org/?next=http://localhost",
+              "https://localhost@example.org", "about:blank", "file://localhost/tmp", ""] {
+    #expect(!isLoopbackPage(url))
+  }
+}
+
 /// A tab bound to another machine reaches a server that listens only on that
 /// machine's loopback, through this machine's proxy and its link there, and
 /// a WebSocket on it carries messages both ways for as long as it is open.

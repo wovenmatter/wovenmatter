@@ -202,11 +202,13 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         machine == thisMachine ? nil : machine
     }
 
-    /// The machine whose localhost a tab reaches, when it is not this Mac.
-    func machine(of tab: WorkspaceAssetTabs.Tab) -> String? {
+    /// Only label pages actually using another machine's localhost. A
+    /// synced tab may not have a live page on this Mac until it is selected.
+    func visibleLoopbackMachine(of tab: WorkspaceAssetTabs.Tab) -> String? {
         guard case .browser(let id) = tab else { return nil }
-        if let page = pages[id] { return page.machine }
-        return elsewhere(syncedTabs[id]?.machineID)
+        if let page = pages[id] { return isLoopbackPage(page.url) ? page.machine : nil }
+        guard let saved = syncedTabs[id], isLoopbackPage(saved.url) else { return nil }
+        return elsewhere(saved.machineID)
     }
 
     /// Asks this Mac's server for its proxy to `machine`'s loopback. That

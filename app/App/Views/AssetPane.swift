@@ -22,6 +22,7 @@ struct AssetPane: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 3) {
                         ForEach(assets.tabs.tabs) { tab in
+                            let destination = assets.visibleLoopbackMachine(of: tab)
                             HStack(spacing: 4) {
                                 Button {
                                     assets.select(tab)
@@ -29,15 +30,15 @@ struct AssetPane: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: icon(tab))
                                         Text(assets.title(for: tab, notes: notes)).lineLimit(1)
-                                        // Whose localhost this tab reaches, when it is not this Mac's.
-                                        if let machine = assets.machine(of: tab) {
+                                        if let machine = destination {
                                             Text(machineName(machine)).lineLimit(1)
+                                                .accessibilityLabel("Localhost on \(machineName(machine))")
                                                 .foregroundStyle(WovenPalette.mutedForeground)
                                                 .layoutPriority(1)
                                         }
                                     }
                                     .padding(.leading, 9)
-                                    .frame(maxWidth: assets.machine(of: tab) == nil ? 140 : 220, alignment: .leading)
+                                    .frame(maxWidth: destination == nil ? 140 : 220, alignment: .leading)
                                     .frame(height: WovenMetrics.assetToolbarControlHeight)
                                     .contentShape(Rectangle())
                                 }.buttonStyle(.plain)

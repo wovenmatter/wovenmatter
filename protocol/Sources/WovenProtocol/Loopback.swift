@@ -16,6 +16,14 @@ public func isLoopbackHost(_ host: String) -> Bool {
   return withUnsafeBytes(of: &v6) { $0.dropLast().allSatisfy { $0 == 0 } && $0.last == 1 }
 }
 
+/// Whether the page itself uses the tab's localhost destination. A link
+/// or redirect parameter in an external URL does not change its host.
+public func isLoopbackPage(_ address: String) -> Bool {
+  guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+        scheme == "http" || scheme == "https", let host = url.host else { return false }
+  return isLoopbackHost(host)
+}
+
 /// The UI asks its own server for the local proxy that carries a browser
 /// tab's loopback traffic to `machineID`'s own loopback.
 public struct LoopbackProxy: Request {

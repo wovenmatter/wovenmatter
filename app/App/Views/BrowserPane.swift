@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WovenProtocol
 
 struct BrowserPane: View {
     let page: WMBrowserPage
@@ -40,12 +41,12 @@ struct BrowserPane: View {
                         .onSubmit(navigate)
                         .accessibilityLabel("Browser address")
                         .help(page.url)
-                    // Whose localhost this tab reaches, when it is not this Mac's.
-                    if let machine = page.machine {
-                        Text(machines.first { $0.id == machine }?.name ?? "Another machine")
+                    if let machine = page.machine, !addressFocused, isLoopbackPage(page.url) {
+                        let name = machines.first { $0.id == machine }?.name ?? "another machine"
+                        Text("Localhost on \(name)")
                             .lineLimit(1)
                             .foregroundStyle(WovenPalette.mutedForeground)
-                            .accessibilityLabel("Localhost on \(machines.first { $0.id == machine }?.name ?? "another machine")")
+                            .help("This tab connects to localhost on \(name). The browser runs on this Mac.")
                     }
                 }
                 .font(.system(size: 12.5))
@@ -60,7 +61,7 @@ struct BrowserPane: View {
                         NSPasteboard.general.setString(page.url, forType: .string)
                     }.disabled(page.url == "about:blank")
                     if machines.count > 1 {
-                        Menu("Localhost on") {
+                        Menu("Route Localhost to") {
                             ForEach(machines) { machine in
                                 let target = machine.isThisMachine ? nil : machine.id
                                 Toggle(machine.isThisMachine ? "This Mac" : machine.name, isOn: Binding(
