@@ -374,12 +374,12 @@ struct ProviderLimits: Sendable {
     try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     let result = await ChildProcess.run(agy, ["usage", "--json"], directory: scratch.path,
                                         environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"], mergeErrors: false,
-                                        timeout: .seconds(Self.patience))
+                                        timeout: .seconds(Self.patience - 3))
     if result.status == 0, let limit = Self.antigravity(usage: result.output, account: account, label: label) { return limit }
     if result.errors.range(of: "please sign in", options: .caseInsensitive) != nil { return nil }
     let error = result.errors.contains(#"unexpected argument "usage""#)
       ? "Update Antigravity to 1.5.22 or newer to see its limits."
-      : "Antigravity did not report its limits."
+      : result.status == -1 ? "Antigravity did not answer in time." : "Antigravity did not report its limits."
     return UsageLimit(provider: "antigravity", account: account, accountLabel: label, error: error)
   }
 
