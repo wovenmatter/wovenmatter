@@ -146,11 +146,10 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
-  /// The chat session that started it with `start_session`, which makes it
-  /// that session's subagent, or the bot chat a bot started it from, which
-  /// it reports to; nil for a session the person started.
-  /// Written once, when it is created.
+  /// The sole managing session or bot chat. Legacy links are subagents.
   public var parentID: String?
+  public var independent: Bool?
+  public var subagentParentID: String? { independent == true ? nil : parentID }
   /// Its parent is woken when a turn the parent asked for ends.
   public var wakesParent: Bool
   /// Where it stands, for a subagent, in a list (`ListSessions`): read from
@@ -166,7 +165,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
               preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
               inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil,
+              archivedAt: Date? = nil, parentID: String? = nil, independent: Bool? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil,
               pullRequests: [PullRequestLink]? = nil) {
     self.id = id
     self.machineID = machineID
@@ -190,6 +189,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.inboxPinOrder = inboxPinOrder
     self.tools = tools
     self.parentID = parentID
+    self.independent = independent
     self.wakesParent = wakesParent
     self.subagent = subagent
     self.pullRequests = pullRequests

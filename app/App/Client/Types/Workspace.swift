@@ -113,6 +113,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
     /// The chat session, or bot chat, that started it as its subagent.
     var parentID: String? = nil
+    /// The launching chat for either kind of managed session.
+    var managerID: String? = nil
     /// What its running turn waits on the person for, as `activity` is `.blocked`.
     var awaiting: Prompt.Kind? = nil
     /// Where it stands as a subagent, from its synced transcript.

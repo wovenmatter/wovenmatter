@@ -61,7 +61,7 @@ struct WorkspacePullRequestBadge: View {
             } else {
                 HStack(spacing: 2) {
                     LucideIcon(glyph: .gitPullRequest, size: 10)
-                    if link.kind == .pullRequest { Text("\(link.number)").font(.system(size: 10)).monospacedDigit() }
+                    if link.kind == .pullRequest { Text("#\(link.number)").font(.system(size: 11.5)).monospacedDigit() }
                 }
                 .foregroundStyle(PullRequestStanding.ink(link))
                 .help(help)
