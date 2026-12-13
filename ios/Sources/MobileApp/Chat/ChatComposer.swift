@@ -9,6 +9,7 @@ struct ChatComposer: View {
     @Bindable var model: MobileModel
     @State private var focused = false
     @State private var dictationEditor = MobileDictationEditor()
+    @State private var staging = false
     @State private var importingFiles = false
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -29,7 +30,7 @@ struct ChatComposer: View {
     private var staged: [AgentMessageAttachmentDraft] { chat.attachments[chat.draftKey] ?? [] }
 
     private var canSend: Bool {
-        reachable && !chat.isSending && !DictationSession.shared.isBusy
+        reachable && !staging && !chat.isSending && !DictationSession.shared.isBusy
             && (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !staged.isEmpty)
     }
 
@@ -74,7 +75,7 @@ struct ChatComposer: View {
             guard case .success(let urls) = result else { return }
             attachFiles(urls)
         }
-        .photosPicker(isPresented: $choosingPhotos, selection: $photos, matching: .images)
+        .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: AgentMessageAttachmentLimits.maximumCount, matching: .images)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []
@@ -90,7 +91,7 @@ struct ChatComposer: View {
             LucideIcon(glyph: .plus, size: 20).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
-        .disabled(!reachable)
+        .disabled(!reachable || staging || chat.isSending)
         .accessibilityLabel("Add to chat")
         .accessibilityIdentifier("chat-add")
     }
@@ -101,7 +102,7 @@ struct ChatComposer: View {
                 Image(systemName: "stop.fill").font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44)
             }
             .buttonStyle(WovenIconButtonStyle())
-            .disabled(!reachable)
+            .disabled(!reachable || staging || chat.isSending)
             .accessibilityLabel("Stop run")
             .accessibilityIdentifier("chat-stop")
         }
@@ -135,42 +136,69 @@ struct ChatComposer: View {
     }
 
     private func attachFiles(_ urls: [URL]) {
+        let key = chat.draftKey
+        staging = true
         Task {
-            var files: [(url: URL, mimeType: String)] = []
+            defer { staging = false }
+            var files: [URL] = []
             for url in urls {
-                guard url.startAccessingSecurityScopedResource() else { continue }
-                defer { url.stopAccessingSecurityScopedResource() }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 // A copy the app owns, since the picked file is readable only now.
                 let copy = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: url.lastPathComponent)
                 do {
                     try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try FileManager.default.copyItem(at: url, to: copy)
-                    files.append((copy, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"))
+                    files.append(copy)
                 } catch {
                     chat.error = error.localizedDescription
                 }
             }
-            await chat.attach(files)
+            await chat.attach(files, to: key)
         }
     }
 
     private func attachPhotos(_ items: [PhotosPickerItem]) {
+        let key = chat.draftKey
+        staging = true
         Task {
-            var files: [(url: URL, mimeType: String)] = []
+            defer { staging = false }
+            do {
+                let urls = try await MobilePhotos.files(items)
+                defer { MobilePhotos.remove(urls) }
+                await chat.attach(urls, to: key)
+            } catch {
+                chat.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Picked photos need a file name only while the shared attachment stager
+/// prepares the image and keeps its own copy for the message.
+enum MobilePhotos {
+    static func files(_ items: [PhotosPickerItem]) async throws -> [URL] {
+        var urls: [URL] = []
+        do {
             for item in items {
-                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    throw AgentMessageAttachmentError.unreadableFile("Photo")
+                }
                 let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
                 let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
                     .appendingPathExtension(type.preferredFilenameExtension ?? "jpg")
-                do {
-                    try data.write(to: url)
-                    files.append((url, type.preferredMIMEType ?? "image/jpeg"))
-                } catch {
-                    chat.error = error.localizedDescription
-                }
+                try data.write(to: url, options: .atomic)
+                urls.append(url)
             }
-            await chat.attach(files)
+            return urls
+        } catch {
+            remove(urls)
+            throw error
         }
+    }
+
+    static func remove(_ urls: [URL]) {
+        for url in urls { try? FileManager.default.removeItem(at: url) }
     }
 }
 

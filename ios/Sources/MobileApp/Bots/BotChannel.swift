@@ -134,7 +134,7 @@ struct BotChannel: View {
                              error: bots.isConnected && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
-            BotComposer(draft: draftBinding, identity: "bot:\(key.botID):\(key.conversationID ?? 0)",
+            BotComposer(draft: draftBinding, server: bots.server, identity: "bot:\(key.botID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(bot.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
@@ -157,7 +157,7 @@ struct BotChannel: View {
     private func send() {
         let draft = bots.drafts[key]
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the host refuses it.
         bots.drafts[key] = BotDraftStore.Draft()
@@ -165,10 +165,11 @@ struct BotChannel: View {
         let key = key
         let controller = controller
         Task {
-            if !(await controller.send(text: text, context: nil)) {
+            if !(await controller.send(text: text, images: draft.images.map(\.attachment), context: nil)) {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
+                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }

@@ -263,7 +263,7 @@ struct ForumChannel: View {
             }
             BotComposerNotes(caption: controller.isReady ? nil : BotsStatusCaption.text(bots),
                              error: bots.isConnected ? controller.error : nil) { controller.error = nil }
-            BotComposer(draft: draftBinding, identity: "forum:\(roomID ?? 0)",
+            BotComposer(draft: draftBinding, server: bots.server, identity: "forum:\(roomID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message the Forum…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: !controller.state.thinking.isEmpty && controller.isReady && !controller.stopping
@@ -287,7 +287,7 @@ struct ForumChannel: View {
     private func send() {
         let draft = bots.drafts[key]
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         // Mentions come from what was typed, never from an attached file's text.
         let mentions = draftMentions
         following = true
@@ -296,10 +296,11 @@ struct ForumChannel: View {
         let key = key
         let controller = controller
         Task {
-            if !(await controller.send(text: text, mentions: mentions.botIDs, everyone: mentions.everyone, context: nil)) {
+            if !(await controller.send(text: text, images: draft.images.map(\.attachment), mentions: mentions.botIDs, everyone: mentions.everyone, context: nil)) {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
+                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }
@@ -319,7 +320,10 @@ private struct ForumPostRow: View {
         BotMessageLayout(isUser: post.isUser) {
             if !post.isUser { BotAuthorName(name: post.name) }
             if post.isUser {
-                ConversationUserBubble(content: post.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
+                ConversationUserBubble(content: post.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       hasAttachments: !post.attachments.isEmpty) {
+                    BotFiles(files: post.attachments)
+                }
                     .contextMenu {
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = post.text }
                         if showsThreadControls, canStartThread || post.thread != nil {
@@ -333,6 +337,7 @@ private struct ForumPostRow: View {
                 ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
                     .padding(.horizontal, 4)
             }
+            if !post.isUser { BotFiles(files: post.attachments) }
             ForEach(post.unanswered) { note in
                 BotInlineError(text: "\(note.name) didn't answer: \(note.reason)")
             }

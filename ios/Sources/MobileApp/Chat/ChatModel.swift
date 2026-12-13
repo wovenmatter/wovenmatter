@@ -188,7 +188,7 @@ final class ChatModel {
     func loadNewChatOptions() async {
         guard sessionID == nil, !isQuickChat else { return }
         let draft = draft
-        await app.settings.loadNewChatOptions(runtime: draft.runtime, machineID: draft.machineID, machines: app.machines)
+        await app.settings.followOptions(runtime: draft.runtime, machineID: draft.machineID, machines: app.machines) {}
     }
 
     /// A project's folder on a machine for a new chat: the project's preferred
@@ -245,7 +245,13 @@ final class ChatModel {
                 let isQuickChat = self.isQuickChat
                 guard !draft.machineID.isEmpty else { throw ClientError.notConnected }
                 if !isQuickChat { progress = "Starting on \(machineName(draft.machineID))…" }
-                let id = try await app.workspace.startChat(draft, input: input)
+                var worktree = false
+                if !isQuickChat, let folderID = draft.folderID,
+                   draft.worktree ?? app.settings.newChatWorktree(projectID: draft.projectID) {
+                    await app.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
+                    worktree = app.workspace.folderRepositories[folderID] == true
+                }
+                let id = try await app.workspace.startChat(draft, worktree: worktree, input: input)
                 // A Quick Chat has one harness, so it says nothing about the others.
                 if !isQuickChat { NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID) }
                 if drafts[key] == text { drafts[key] = nil }
@@ -267,10 +273,10 @@ final class ChatModel {
     }
 
     /// Uploads picked files to this device's library for the next message.
-    func attach(_ files: [(url: URL, mimeType: String)]) async {
-        let key = draftKey
+    func attach(_ files: [URL], to key: String) async {
         do {
-            attachments[key, default: []] += try await app.sessions.stageMessageAttachments(files.map(\.url))
+            let staged = try await app.sessions.stageMessageAttachments(files)
+            attachments[key, default: []] += staged
         } catch {
             self.error = error.localizedDescription
         }

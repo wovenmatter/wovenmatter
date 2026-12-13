@@ -122,6 +122,38 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   let note = try await onMac.call(CreateArtifact(kind: .note, title: "Groceries"))
   #expect(try await eventually { (try? await phone.device.library.artifact(note.artifact.id)) != nil })
 
+  // The app opens a UI connection straight to the owner for project folders
+  // and turns. The phone's own library receives the finished work by sync.
+  let remote = Client(transport: connect(.tailnet(name: "phone")))
+  _ = try await remote.open(Hello(role: .ui, machine: Machine(id: "ui-phone", name: "Phone"), appVersion: appVersion))
+  let folder = try await remote.call(CreateFolder(name: "Mobile project"))
+  #expect(try await eventually {
+    try await phone.ui.call(ListProjects()).contains { $0.id == folder.projectID && $0.preferredMachineID == mac.machineID }
+  })
+  let projectNote = try await phone.ui.call(CreateArtifact(kind: .note, title: "Plan", projectID: folder.projectID))
+  _ = try await phone.ui.call(WriteArtifact(artifactID: projectNote.artifact.id, basedOn: projectNote.artifact.stamp,
+                                            body: NoteDocument(blocks: [.richText(NoteRichTextBlock(runs: [NoteTextRun(text: "From the phone")]))]).encoded()))
+  #expect(try await eventually { (try? await NoteDocument.decode(mac.artifact(projectNote.artifact.id).body).plainText) == "From the phone" })
+
+  let photo = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+  let stored = try await remote.call(PutContent(data: photo))
+  let image = Attachment(name: "Photo.png", mimeType: "image/png", digest: stored.digest, size: stored.size)
+  let started = try await remote.call(StartSession(runtime: StandInRuntime.kind, title: "From phone", folderID: folder.id,
+                                                   text: "Look", attachments: [image], fromMachine: phone.device.library.machineID))
+  #expect(started.machineID == mac.machineID && started.folderID == folder.id)
+  #expect(try await eventually {
+    let items = try await phone.device.library.items(sessionID: started.id)
+    return items.contains { item in
+      if case .userMessage("Look", let files) = item.content { return files == [image] }
+      return false
+    } && content(items).contains("assistant: Turn 1: Look")
+  })
+  _ = try await remote.call(SendTurn(sessionID: started.id, text: "Continue", fromMachine: phone.device.library.machineID))
+  #expect(try await eventually {
+    try await content(phone.device.library.items(sessionID: started.id)).contains("assistant: Turn 2: Continue")
+  })
+  await remote.close()
+
   // Reading and settling the Mac's chat on the device is an edit of its
   // session row, which reaches the Mac like any other.
   let macChat = try await mac.createSession(runtime: .codex, title: "On the Mac")

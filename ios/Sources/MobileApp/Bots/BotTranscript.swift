@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import QuickLook
+import WovenProtocol
 
 /// A bot conversation's scrolling transcript. It opens at the newest message
 /// (a new thread at its top, with its starting message in view), follows new
@@ -85,19 +87,25 @@ struct BotEntryRow: View {
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
 
-    private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
+    private var visualReplyOnly: Bool { entry.text.isEmpty && entry.attachments.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
 
     var body: some View {
         BotMessageLayout(isUser: entry.isUser) {
             // A visual reply on its own continues the reply above it.
             if !entry.isUser && !visualReplyOnly { BotAuthorName(name: botName) }
-            if !entry.text.isEmpty {
+            if !entry.text.isEmpty || !entry.attachments.isEmpty {
                 if entry.isUser {
-                    ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
+                    ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           hasAttachments: !entry.attachments.isEmpty) {
+                        BotFiles(files: entry.attachments)
+                    }
                         .contextMenu { menu }
                 } else {
-                    ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
-                        .padding(.horizontal, 4)
+                    if !entry.text.isEmpty {
+                        ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+                            .padding(.horizontal, 4)
+                    }
+                    BotFiles(files: entry.attachments)
                 }
             }
             ForEach(entry.visualReplies, id: \.id) { reply in
@@ -423,6 +431,41 @@ struct BotComposerNotes: View {
                 }
             }
             .padding(.horizontal, 6)
+        }
+    }
+}
+
+/// Preview from the synced library, including messages sent with only a photo.
+struct BotFiles: View {
+    let files: [Attachment]
+    @Environment(\.workspaceApplicationModel) private var app
+    @State private var preview: URL?
+    @State private var failure: String?
+
+    var body: some View {
+        if !files.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(files.indices, id: \.self) { index in
+                    let file = files[index]
+                    Button {
+                        Task {
+                            do {
+                                preview = try await app?.library.attachmentURL(contentHash: file.digest, fileName: file.name,
+                                                                              mimeType: file.mimeType)
+                            } catch { failure = error.localizedDescription }
+                        }
+                    } label: {
+                        PersistedAttachmentChip(icon: file.mimeType.hasPrefix("image/") ? "photo" : "doc", title: file.name,
+                                                detail: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(file.name)")
+                }
+            }
+            .quickLookPreview($preview)
+            .alert("Couldn’t open attachment", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK", role: .cancel) { failure = nil }
+            } message: { Text(failure ?? "") }
         }
     }
 }

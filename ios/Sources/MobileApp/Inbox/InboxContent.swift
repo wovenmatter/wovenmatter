@@ -39,8 +39,8 @@ enum InboxItem: Identifiable, Equatable {
 
     var isSettled: Bool {
         switch self {
-        case .chat(let chat): chat.isSettled
-        case .bot(let chat): chat.isSettled
+        case .chat(let chat): chat.settledOrder != nil
+        case .bot(let chat): chat.settledOrder != nil
         }
     }
 
@@ -256,8 +256,8 @@ struct InboxContent {
     @MainActor
     static func unreadCount(model: MobileModel) -> Int {
         let chats = (model.app.workspace.workspaceOverview?.conversations ?? [])
-            .filter { !$0.isArchived && $0.hasMessages && !$0.isSettled && $0.unread }.count
-        let botChats = model.app.bots.chatSummaries.filter { !$0.isSettled && $0.unread }.count
+            .filter { !$0.isArchived && $0.hasMessages && $0.settledOrder == nil && $0.unread && !model.app.workspace.isQuietSubagent($0) }.count
+        let botChats = model.app.bots.chatSummaries.filter { $0.settledOrder == nil && $0.unread }.count
         return chats + botChats
     }
 }

@@ -1,12 +1,14 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// A bot chat's or the Forum's composer: the chat page's surface, text area and
 /// dictation microphone, with one row beneath of attach, stop and send. Bots
-/// take text and code files as message text, as on the Mac, and have no model
+/// take photos as images and text and code files as message text. There are no model
 /// controls. Typing "@" lists `mentions` inline, narrowing as the name is typed.
 struct BotComposer: View {
     @Binding var draft: BotDraftStore.Draft
+    let server: ServerConnection?
     /// Keeps dictation with this conversation's draft.
     let identity: String
     let prompt: String
@@ -21,17 +23,21 @@ struct BotComposer: View {
     @State private var dictationEditor = MobileDictationEditor()
     @State private var importing = false
 
+    @State private var choosingPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var staging = false
+
     private var matches: [ComposerMention] { Array(ComposerMention.matching(draft.text, among: mentions).prefix(6)) }
 
     private var sendable: Bool {
-        canSend && !DictationSession.shared.isBusy
-            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
+        canSend && !staging && !DictationSession.shared.isBusy
+            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty || !draft.images.isEmpty)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !matches.isEmpty { mentionList }
-            if !draft.attachments.isEmpty { attachmentChips }
+            if !draft.attachments.isEmpty || !draft.images.isEmpty { attachmentChips }
             HStack(alignment: .bottom, spacing: 8) {
                 MobileDictationComposer(text: $draft.text, focused: $focused, editor: dictationEditor,
                                         identity: identity, prompt: prompt)
@@ -45,11 +51,15 @@ struct BotComposer: View {
                 MobileDictationMicrophone(editor: dictationEditor)
             }
             HStack(spacing: 2) {
-                Button { importing = true } label: {
+                Menu {
+                    Button { choosingPhotos = true } label: { Label("Photos", systemImage: "photo") }
+                    Button { importing = true } label: { Label("Files", systemImage: "doc") }
+                } label: {
                     LucideIcon(glyph: .plus, size: 20).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(WovenIconButtonStyle())
-                .accessibilityLabel("Attach text or code files")
+                .disabled(!canSend || staging)
+                .accessibilityLabel("Attach photos or files")
                 .accessibilityIdentifier("bot-attach")
                 Spacer(minLength: 0)
                 if let onStop {
@@ -66,13 +76,21 @@ struct BotComposer: View {
             .foregroundStyle(WovenPalette.foreground)
         }
         .mobileComposerSurface()
-        .fileImporter(isPresented: $importing, allowedContentTypes: Self.attachable, allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            attach(urls)
+        .fileImporter(isPresented: $importing, allowedContentTypes: PiBotAttachmentDraft.choosableTypes,
+                      allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): attach { urls }
+            case .failure(let error): onAttachFailed(error.localizedDescription)
+            }
+        }
+        .photosPicker(isPresented: $choosingPhotos, selection: $photos,
+                      maxSelectionCount: AgentMessageAttachmentLimits.maximumCount, matching: .images)
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            attach(temporary: true) { try await MobilePhotos.files(items) }
         }
     }
-
-    private static let attachable: [UTType] = [.text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
 
     /// Who "@" offers, written out in full when chosen.
     private var mentionList: some View {
@@ -102,22 +120,29 @@ struct BotComposer: View {
     private var attachmentChips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
+                ForEach(draft.images) { image in
+                    chip(image.fileName, icon: "photo") { draft.images.removeAll { $0.id == image.id } }
+                }
                 ForEach(draft.attachments) { attachment in
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc").font(.caption.weight(.semibold)).foregroundStyle(WovenPalette.primary)
-                        Text(attachment.name).font(.caption.weight(.medium)).lineLimit(1)
-                        Button { draft.attachments.removeAll { $0.id == attachment.id } } label: {
-                            LucideIcon(glyph: .close, size: 12).frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(attachment.name)")
-                    }
-                    .padding(.leading, 9)
-                    .background(WovenPalette.background.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    chip(attachment.name, icon: "doc") { draft.attachments.removeAll { $0.id == attachment.id } }
                 }
             }
         }
         .scrollIndicators(.never)
+    }
+
+    private func chip(_ name: String, icon: String, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(WovenPalette.primary)
+            Text(name).font(.caption.weight(.medium)).lineLimit(1)
+            Button(action: remove) {
+                LucideIcon(glyph: .close, size: 12).frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(name)")
+        }
+        .padding(.leading, 9)
+        .background(WovenPalette.background.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     /// Writes the chosen name out through the text view's own input, so the
@@ -135,16 +160,22 @@ struct BotComposer: View {
         draft.text = view.text
     }
 
-    private func attach(_ urls: [URL]) {
-        do {
-            let added = try urls.map { url in
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                return try PiBotAttachmentDraft.read(url)
+    private func attach(temporary: Bool = false, files: @escaping @MainActor () async throws -> [URL]) {
+        staging = true
+        Task {
+            defer { staging = false }
+            do {
+                let urls = try await files()
+                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+                defer {
+                    for url in scoped { url.stopAccessingSecurityScopedResource() }
+                    if temporary { MobilePhotos.remove(urls) }
+                }
+                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                try draft.add(text: added.text, images: added.images)
+            } catch {
+                onAttachFailed(error.localizedDescription)
             }
-            draft.attachments += added
-        } catch {
-            onAttachFailed(error.localizedDescription)
         }
     }
 }

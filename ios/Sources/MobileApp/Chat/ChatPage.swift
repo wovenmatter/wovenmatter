@@ -21,7 +21,7 @@ struct ChatPage: View {
                 app.workspace.markConversationRead(id: id)
                 await app.sessions.follow(id)
             }
-            .task(id: [chat.machineID, chat.runtime.rawValue, chat.isMachineOnline ? "online" : nil]) {
+            .task(id: [chat.sessionID, chat.machineID, chat.runtime.rawValue, chat.isMachineOnline ? "online" : nil]) {
                 await chat.loadNewChatOptions()
             }
             .homeItemPrompts(actions, model: model)
