@@ -55,8 +55,20 @@ private struct Fixture: View {
 @main @MainActor private enum ComposerFocusTests {
     typealias Panel = ChatPanelContainer<Fixture, String, NSObject>
 
+    // A layout pass can itself outlast a fixed delay on a busy build machine.
+    // Wait for queued callbacks and the work they schedule on the following turn.
+    @MainActor final class Marker { var reached = false }
+
     static func drain() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        let deadline = Date().addingTimeInterval(10)
+        for _ in 0..<3 {
+            let marker = Marker()
+            DispatchQueue.main.async { marker.reached = true }
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                precondition(Date() < deadline, "Main queue did not drain")
+            } while !marker.reached
+        }
     }
 
     static func panelTest(recycle: Bool) {
@@ -91,7 +103,8 @@ private struct Fixture: View {
         // First send replaces the unkeyed draft, sometimes with a recycled host.
         show("session", "Started")
         drain()
-        precondition(focused() == "Started" && window.acquisitions == 2, "First send lost focus")
+        precondition(focused() == "Started" && window.acquisitions == 2,
+                     "First send recycled=\(recycle), owner=\(focused() ?? "none"), acquisitions=\(window.acquisitions)")
         prepare("Other")
         drain()
         precondition(focused() == "Started")
