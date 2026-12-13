@@ -32,7 +32,7 @@ Devices and connects.
 
 The device and the machines link on any releases and sync while their
 libraries have the same shape; until the one behind is updated, Devices says
-a machine "can't sync right now". Both apps take their version from
+a machine "can't sync right now". The development version defaults to
 [app/Version.xcconfig](../app/Version.xcconfig).
 
 ## Source layout
@@ -131,11 +131,9 @@ commit it or paste it anywhere, and revoke it on the same page if it leaks.
 
 ### Each build
 
-**Version and build number.** The version is the Woven Matter release's, shared
-with the Mac app: pass it as `--version X.Y.Z` before the command
-(`scripts/prepare-ios-testflight.sh --version 0.4.7 --upload DIR`), as
-`scripts/build-release.sh` is given it for the Mac, so a release's two apps
-carry one version. Without it the script uses `MARKETING_VERSION` in
+**Version and build number.** Choose the iOS version independently in App Store
+Connect. Pass it as `--version X.Y.Z` before the build or upload command.
+Without it the script uses `MARKETING_VERSION` in
 `app/Version.xcconfig`, the development version. You never set a build number:
 every `--archive` and `--upload` stamps one from the UTC clock, `YYYYMMDD.T`
 with `T` = hour × 10000 + minute × 100 + second (18:34:02 UTC on 11 November

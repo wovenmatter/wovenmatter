@@ -47,6 +47,7 @@ struct ConnectSection: View {
                 .settingsFieldRow()
                 .accessibilityLabel("Connection code")
                 .accessibilityIdentifier("connect-code")
+            SettingsCaption("Your library syncs with your devices. Remote chats and bots send messages and attachments to the AI providers configured on those devices.")
             SettingsPrimaryButton("Connect") {
                 fieldFocused = false
                 connector.submit(model: model, done: done)

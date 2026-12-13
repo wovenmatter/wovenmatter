@@ -31,8 +31,7 @@ step() { printf '\n==> %s\n' "$*"; }
 
 marketing_version() {
   local value
-  # The Woven Matter app's version, shared with the Mac app: the release's,
-  # given as --version as scripts/build-release.sh is given it, else the file's.
+  # iOS archives use the specified version. Development builds share a default.
   if [[ -n "$release_version" ]]; then printf '%s' "$release_version"; return; fi
   value="$(sed -n 's/^ *MARKETING_VERSION *= *//p' "$root/app/Version.xcconfig" | head -n 1 | tr -d "\"'\r ")"
   [[ -n "$value" ]] || fail 65 'Missing MARKETING_VERSION in app/Version.xcconfig.'
@@ -150,7 +149,7 @@ archive_and_export() {
   ipa="${ipas[0]}"
 }
 
-# A release passes its version, as it does to the Mac build, so both apps carry it.
+# The iOS version chosen in App Store Connect.
 release_version=
 if [[ "${1:-}" == --version ]]; then
   [[ $# -ge 2 && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 64 'Give --version as X.Y.Z, the release being built.'

@@ -62,7 +62,7 @@ Follow [the dependency policy](docs/DEPENDENCIES.md).
   dependency upkeep belongs in Codex or on an owned machine, configured
   separately from repository CI.
 - Bundled signed or offline components reach users only through app delivery.
-- Release preparation uses only `scripts/release-check.py --security-only` on
+- Desktop release preparation uses only `scripts/release-check.py --security-only` on
   the Mac against the exact release commit. Report ordinary findings, hold for
   confirmed serious exposure in shipped code, known exploitation or incomplete
   required checks after retry. Consume committed selections. Keep freshness

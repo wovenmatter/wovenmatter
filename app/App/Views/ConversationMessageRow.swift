@@ -113,7 +113,10 @@ struct MessageRow: View, Equatable {
 
     @ViewBuilder
     private var row: some View {
-        if message.role == .system {
+        if message.role == .system, let notice = message.notice,
+           notice.kind == .pullRequestUpdate || notice.kind == .pullRequestEnded {
+            ConversationPullRequestNotice(notice: notice)
+        } else if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {
                 Image(systemName: "info.circle")
                 Text(message.content)
@@ -322,6 +325,7 @@ struct ConversationUserMessage: View {
 }
 
 struct PersistedAttachmentChip: View {
+    @Environment(\.wovenTheme) private var theme
     let icon: String
     let title: String
     let detail: String
@@ -341,7 +345,7 @@ struct PersistedAttachmentChip: View {
         .font(.system(size: 11.5, weight: .medium))
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .background(WovenPalette.background.opacity(0.75))
+        .background(theme.palette.surface.opacity(0.75))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }

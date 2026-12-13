@@ -32,6 +32,16 @@ struct SettingsList: View {
                                 detail: "Language and history.", page: .dictation)
                     .accessibilityIdentifier("settings-dictation")
             }
+            Section {
+                Link("Privacy Policy", destination: URL(string: "https://wovenmatter.com/privacy")!)
+                    .frame(minHeight: 44)
+                    .settingsRow()
+                    .accessibilityIdentifier("settings-privacy")
+                Link("Support", destination: URL(string: "https://wovenmatter.com/info")!)
+                    .frame(minHeight: 44)
+                    .settingsRow()
+                    .accessibilityIdentifier("settings-support")
+            }
         }
         .settingsPage("Settings")
         .contentMargins(.top, 4, for: .scrollContent)

@@ -15,8 +15,7 @@ targets:
     productName: WovenMatter
     type: application
     platform: iOS
-    # The app's version is the Woven Matter app's: one file for the Mac and
-    # this app. A release build passes MARKETING_VERSION for both.
+    # The shared file supplies a development default. The iOS archive sets its own version.
     configFiles:
       Debug: ../app/Version.xcconfig
       Release: ../app/Version.xcconfig
@@ -46,6 +45,7 @@ targets:
       - path: ../app/App/Views/ConversationMetrics.swift
       - path: ../app/App/Views/ConversationSubagentRow.swift
       - path: ../app/App/Views/ConversationMessageRow.swift
+      - path: ../app/App/Views/ConversationPullRequests.swift
       - path: ../app/App/Views/RemoteInteractionCard.swift
       - path: ../app/App/Views/WorkspaceSessionActivity.swift
       # Usage's chart and formatting, which the Usage page shares with the Mac.

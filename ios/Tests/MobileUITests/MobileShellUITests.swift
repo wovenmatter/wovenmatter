@@ -42,6 +42,8 @@ final class MobileShellUITests: XCTestCase {
         // Settings opens from Home's button and keeps the bar.
         any["home-settings"].tap()
         XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5), "Settings opens from Home")
+        XCTAssertTrue(any["settings-privacy"].exists)
+        XCTAssertTrue(any["settings-support"].exists)
         XCTAssertTrue(app.buttons["tab-home"].exists, "Settings keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(any["home-settings"].waitForExistence(timeout: 5), "Back returns to Home")

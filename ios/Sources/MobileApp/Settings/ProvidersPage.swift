@@ -102,6 +102,9 @@ struct ProviderPage: View {
 
     var body: some View {
         List {
+            SettingsCaption(row.isSearch
+                ? "Connecting lets Quick Chat send searches and page addresses to \(row.name) when you use it for web search."
+                : "Connecting lets Quick Chat send messages, attachments, conversation history and tool results to \(row.name) when you use its models.")
             if let subscription = row.subscription {
                 subscriptionSection(subscription)
                 Section {
