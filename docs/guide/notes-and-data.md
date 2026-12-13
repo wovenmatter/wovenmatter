@@ -76,8 +76,8 @@ the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
 A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
 machine that chat runs on, so a dev server on another machine opens as if it
-ran here. The address field and the tab name that machine, and **Localhost on**
-in the browser menu moves a tab to another of your machines.
+ran here. The browser runs on this Mac. Open **Localhost on** in the browser
+menu to see or change which machine this tab reaches for localhost.
 
 Your browser tabs are the same on every Mac. A tab opened on another Mac, by
 you or an agent, shows in the tab strip here too; choose it and it opens here

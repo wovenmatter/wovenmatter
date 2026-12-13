@@ -202,13 +202,6 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         machine == thisMachine ? nil : machine
     }
 
-    /// The machine whose localhost a tab reaches, when it is not this Mac.
-    func machine(of tab: WorkspaceAssetTabs.Tab) -> String? {
-        guard case .browser(let id) = tab else { return nil }
-        if let page = pages[id] { return page.machine }
-        return elsewhere(syncedTabs[id]?.machineID)
-    }
-
     /// Asks this Mac's server for its proxy to `machine`'s loopback. That
     /// machine's tabs open once the browser has it; without it new ones
     /// close, and open ones wait while it is asked for again.
