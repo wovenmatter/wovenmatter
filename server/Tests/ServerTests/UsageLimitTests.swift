@@ -249,3 +249,40 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   let unknown = ProviderLimits.openRouter(key: try json(#"{"limit": 20, "usage": 41.2}"#), account: account)
   #expect(unknown.cap == nil && unknown.spending.map(\.dollars) == [41.2])
 }
+
+@Test func antigravityShowsGeminiAndTheOtherModelsApart() async throws {
+  let output = """
+    {"conversation_id": "", "status": "SUCCESS", "response": "", "command": {"name": "usage", "data": {"groups": [
+      {"name": "Gemini Models", "buckets": [
+        {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.25,
+         "reset_time": "2026-12-08T06:54:52Z"},
+        {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0,
+         "reset_time": "2026-12-02T20:37:12Z"}]},
+      {"name": "Claude and GPT models", "buckets": [
+        {"id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1,
+         "reset_time": "1970-01-01T00:00:00Z"}]}]}}}
+    """
+  let limit = try #require(ProviderLimits.antigravity(usage: output, account: "google:a@x.com", label: "a@x.com"))
+  #expect(limit.windows.map(\.label) == ["Gemini · Weekly", "Gemini · 5-hour", "Claude and GPT · 5-hour"])
+  #expect(limit.windows.map(\.usedPercent) == [75, 100, 0])
+  #expect(limit.windows.map(\.windowMinutes) == [7 * 24 * 60, 300, 300])
+  // An untouched window reports the Unix epoch: it has not started, so it has no reset.
+  #expect(limit.windows[2].resetsAt == nil && limit.windows[0].resetsAt != nil)
+  #expect(ProviderLimits.antigravity(usage: #"{"status":"SUCCESS","command":{"name":"usage","data":{}}}"#,
+                                     account: "", label: "Antigravity") == nil)
+  #expect(ProviderLimits.antigravity(usage: "Please sign in", account: "", label: "Antigravity") == nil)
+
+  // Who it is signed in as, from the CLI's token file when it keeps one.
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let tokens = folder.appendingPathComponent(".gemini/antigravity-cli")
+  try FileManager.default.createDirectory(at: tokens, withIntermediateDirectories: true)
+  let library = try await Library.open(folder: folder.appendingPathComponent("library"), machineName: "test")
+  let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
+  var limits = ProviderLimits(secrets: secrets, pi: nil, scratch: folder.appendingPathComponent("scratch"))
+  limits.home = folder
+  #expect(limits.antigravityEmail() == nil)
+  try Data(#"{"token": {"access_token": "a"}, "id_token_email": " person@x.com "}"#.utf8)
+    .write(to: tokens.appendingPathComponent("antigravity-oauth-token"))
+  #expect(limits.antigravityEmail() == "person@x.com")
+}

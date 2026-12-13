@@ -116,7 +116,7 @@ public struct UsageLimit: Codable, Sendable, Hashable {
     }
   }
 
-  /// "codex" (a ChatGPT account), "claude", "grok", "opencode-go" or "openrouter".
+  /// "codex" (a ChatGPT account), "claude", "grok", "opencode-go", "openrouter" or "antigravity".
   public var provider: String
   /// Who the account is, worked out the same way on every machine, so one
   /// account signed in on two machines is one account. Empty when it is not

@@ -112,6 +112,7 @@ extension ProviderKind {
         case .cursor: "Cursor"
         case .openCodeGo: "OpenCode Go"
         case .openRouter: "OpenRouter"
+        case .antigravity: "Antigravity"
         case .unknown: "Unknown"
         }
     }
@@ -124,6 +125,7 @@ extension ProviderKind {
         case .cursor: WovenPalette.usageBlue
         case .openCodeGo: WovenPalette.usagePurple
         case .openRouter: WovenPalette.usagePink
+        case .antigravity: WovenPalette.usageAmber
         case .unknown: WovenPalette.usageUnknown
         }
     }
