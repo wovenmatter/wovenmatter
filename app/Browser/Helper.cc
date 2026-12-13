@@ -12,5 +12,9 @@ int main(int argc, char** argv) {
   if (!sandbox.Initialize(argc, argv)) return 1;
   CefScopedLibraryLoader loader;
   if (!loader.LoadInHelper()) return 1;
-  return CefExecuteProcess(CefMainArgs(argc, argv), WovenPasswordRendererApp(), nullptr);
+  CefRefPtr<CefApp> app;
+#if defined(WOVEN_PASSWORD_FIXTURE)
+  app = WovenPasswordRendererApp();
+#endif
+  return CefExecuteProcess(CefMainArgs(argc, argv), app, nullptr);
 }

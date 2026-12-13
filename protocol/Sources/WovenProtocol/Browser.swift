@@ -183,3 +183,20 @@ public enum BrowserSignIns {
 
   public static func enabled(_ value: JSONValue?) -> Bool { value?.bool ?? true }
 }
+
+extension BrowserSignIns {
+  /// Compare the server's reply with each profile separately. For a key we
+  /// just sent, the source may already have the new value, another profile
+  /// may still have the old one, and the server may have rejected the edit.
+  public static func updates(previous: [BrowserCookie.Key: BrowserCookie],
+                             held: [BrowserCookie.Key: BrowserCookie],
+                             submitted: Set<BrowserCookie.Key>,
+                             observed: [BrowserCookie]?) -> (setting: [BrowserCookie], removing: [BrowserCookie.Key]) {
+    var local = previous
+    if let observed, !submitted.isEmpty {
+      for key in submitted { local[key] = nil }
+      for cookie in observed where submitted.contains(cookie.key) { local[cookie.key] = cookie }
+    }
+    return (held.values.filter { local[$0.key] != $0 }, local.keys.filter { held[$0] == nil })
+  }
+}

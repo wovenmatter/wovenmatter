@@ -435,7 +435,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     func browserPage(_ page: WMBrowserPage, passwordsForOrigin origin: String) -> [[String: String]] { [] }
 
     func browserPage(_ page: WMBrowserPage, saveUsername username: String, password: String,
-                     origin: String) -> String? { nil }
+                     origin: String) -> String? { "Website passwords cannot be saved." }
 
     /// Chromium keeps its profiles in memory and writes nothing to disk; the
     /// shared sign-ins are kept by this Mac's server, sealed, and every
@@ -500,8 +500,14 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
                 if !signInSync {
                     signIns = nil
                     lastRead = [:]
+                    runtime.startingCookies = []
+                } else {
+                    // The server or window key may not be ready at launch.
+                    // Without a first agreement every subsequent read is a no-op.
+                    cachedWindowKey = nil
+                    keepReading()
+                    if runtime.startingCookies == nil { runtime.startingCookies = [] }
                 }
-                if runtime.startingCookies == nil { runtime.startingCookies = [] }
                 return
             }
             agree(on: list)
@@ -511,16 +517,22 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
 
     /// Makes what the server holds this Mac's agreement, and puts what changed
     /// since the last one into every profile.
-    private func agree(on list: [BrowserCookie]) {
+    private func agree(on list: [BrowserCookie], submitted: Set<BrowserCookie.Key> = [],
+                       profiles: [String: [BrowserCookie]] = [:]) {
         let held = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let before = signIns ?? [:]
-        let changed = held.values.filter { before[$0.key] != $0 }
-        let removed = before.keys.filter { held[$0] == nil }
         signIns = held
         let runtime = WMBrowserRuntime.shared()
+        // Newly unblocked profiles import the complete list themselves.
+        let started = runtime.cookieProfiles
         runtime.startingCookies = held.values.map(Self.dictionary)
-        if !changed.isEmpty || !removed.isEmpty {
-            runtime.applyCookies(changed.map(Self.dictionary), removing: removed.map(Self.dictionary))
+        for profile in started {
+            let updates = BrowserSignIns.updates(previous: before, held: held, submitted: submitted,
+                                                observed: profiles[profile])
+            if !updates.setting.isEmpty || !updates.removing.isEmpty {
+                runtime.applyCookies(updates.setting.map(Self.dictionary), removing: updates.removing.map(Self.dictionary),
+                                     toProfile: profile)
+            }
         }
     }
 
@@ -532,7 +544,8 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
                 guard signInSync else { signInTimer = nil; return }
-                await readSignIns()
+                if signIns == nil { await reloadSignIns() }
+                else { await readSignIns() }
             }
         }
     }
@@ -605,12 +618,8 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
                 guard let reply = try? await server.call(SaveBrowserCookies(key: key, changes: chunk)) else { return }
                 answer = reply
             }
-            // Only what the server took becomes agreed; it is read again otherwise.
-            // What it took is already in the profile it came from, and what it
-            // holds otherwise goes into every profile.
             lastRead = reads
-            for change in all { signIns?[change.key] = change.cookie }
-            if let answer { agree(on: answer) }
+            if let answer { agree(on: answer, submitted: Set(all.map(\.key)), profiles: profiles) }
         }
     }
 

@@ -81,11 +81,15 @@ share, so turning it on again starts from what each Mac's browser holds.
   user, or another machine, is refused, as is every caller while the switch
   is off. Every profile, this Mac's and each other
   machine's, imports them before its first page opens; the browser asks for
-  them only once it has started.
+  them only once it has started. If the window key or server is unavailable
+  at startup, the browser retries on the three-second timer while sync is on.
 - **Out of Chromium.** CEF reports no cookie changes, so the UI reads every
   profile every three seconds and after each page load, and sends what pages
   set or removed (`SaveBrowserCookies`) to its server, which answers what
-  every Mac now shares; that goes into every profile. Each change names the
+  every Mac now shares. The window compares that answer with what each
+  profile reported for the submitted keys. This carries a refreshed session
+  to idle profiles without writing it back over a newer change in the source
+  profile. Each change names the
   cookie this Mac last agreed on with its server, and the server keeps the
   change only while it still holds that, so a Mac that has not yet heard of a
   newer sign-in does not undo it. Nothing is agreed until the server accepts
@@ -125,7 +129,8 @@ address again in a new page. The address field and the tab strip name the
 machine when it is not this Mac, and the browser menu's **Localhost on** moves
 the tab. Its profile has the shared sign-ins too, all but loopback ones.
 
-Website passwords are not saved or filled. Before
+Website passwords are not saved or filled. Only the synthetic password test
+helper installs the form listener that offers to save a password. Before
 starting Chromium the app turns off Keychain prompts for the whole process, and
 the bridge refuses to start without that policy.
 
@@ -183,5 +188,8 @@ The CMake project has opt-in fixtures that are not part of the normal build:
 `WovenBrowserPasswordTests` and `WovenBrowserAutomationTests`, which run real
 CEF with a disposable profile, a mock Keychain and a hidden window.
 `scripts/test-browser-passwords.py` and `scripts/test-browser-automation.py`
-run the last two against a built app. Never point browser tests at the person's
+run the last two against a built app. With just the CMake build folder and
+app path, the automation fixture checks cookie import and removal and the
+absence of password capture without running Playwright.
+Never point browser tests at the person's
 own Keychain, profile or provider accounts.

@@ -32,7 +32,10 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
 def main():
-    build, source, node, script = map(pathlib.Path, sys.argv[1:])
+    # With just the build and app, run the browser session checks without Playwright.
+    if len(sys.argv) not in (3, 5):
+        sys.exit("usage: test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP [NODE SCRIPT]")
+    build, source = map(pathlib.Path, sys.argv[1:3])
     name = "Woven Automation Fixture"
     with tempfile.TemporaryDirectory(prefix="wm-automation-fixture-", dir="/private/tmp") as temporary:
         root = pathlib.Path(temporary); app = root / (name + ".app")
@@ -48,7 +51,7 @@ def main():
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            subprocess.run([str(app / "Contents/MacOS" / name), str(root), f"http://127.0.0.1:{server.server_port}/", str(node), str(script)], check=True, timeout=180)
+            subprocess.run([str(app / "Contents/MacOS" / name), str(root), f"http://127.0.0.1:{server.server_port}/", *sys.argv[3:]], check=True, timeout=180)
         finally:
             server.shutdown(); server.server_close()
 

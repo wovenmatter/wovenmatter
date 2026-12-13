@@ -56,23 +56,62 @@ static NSDictionary *Action(WMBrowserPage *page, NSString *node, NSString *scrip
   out.fileHandleForReading.readabilityHandler = nil;
   return result;
 }
+static void TestAutomation(WMBrowserPage *page, NSString *node, NSString *script, NSString *url);
 int main(int argc, char **argv) {
   WMBrowserRuntime *runtime;
   __attribute__((objc_precise_lifetime)) NSWindow *window;
   @autoreleasepool {
-    Check(argc == 5);
-    NSString *root = @(argv[1]), *url = @(argv[2]), *node = @(argv[3]), *script = @(argv[4]);
+    Check(argc == 3 || argc == 5);
+    NSString *root = @(argv[1]), *url = @(argv[2]);
     Check([root hasPrefix:@"/private/tmp/"]); Check([url hasPrefix:@"http://127.0.0.1:"]);
     Check(SecKeychainSetUserInteractionAllowed(false) == errSecSuccess);
     [WMBrowserRuntime prepareApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     runtime = WMBrowserRuntime.sharedRuntime;
-    NSString *profile = [root stringByAppendingPathComponent:@"profile"];
-    Check([NSFileManager.defaultManager createDirectoryAtPath:profile withIntermediateDirectories:YES attributes:nil error:nil]);
-    Check([runtime startWithProfilePath:profile error:nil]);
+    Check([runtime startWithProfilePath:nil error:nil]);
+    NSDictionary *session = @{@"name":@"__Host-session", @"value":@"synthetic", @"domain":@"example.test",
+                              @"path":@"/", @"secure":@YES, @"httpOnly":@YES, @"sameSite":@2, @"priority":@1};
+    runtime.startingCookies = @[session];
     WMBrowserPage *page = [runtime createPage];
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,600) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.contentView = page.view; [page loadURL:url];
     Until(^BOOL { return page->browser_ && !page.loading && [page.title isEqualToString:@"Automation fixture"]; });
+    // Create a second in-memory profile without navigating it.
+    [runtime setLoopbackProxyPort:[NSURL URLWithString:url].port.integerValue forMachine:@"other"];
+    Until(^BOOL { return [runtime loopbackContextForMachine:@"other"] != nullptr; });
+    Until(^BOOL { return [runtime cookiesReadyForMachine:@"other"]; });
+    Check(([runtime.cookieProfiles isEqual:@[@"", @"other"]]));
+    __block NSDictionary *snapshot;
+    [runtime readCookies:^(NSDictionary *profiles) { snapshot = profiles; }];
+    Until(^BOOL { return snapshot != nil; });
+    Check([snapshot[@""] containsObject:session] && [snapshot[@"other"] containsObject:session]);
+    NSMutableDictionary *fresh = [session mutableCopy];
+    fresh[@"value"] = @"rotated";
+    [runtime applyCookies:@[fresh] removing:@[] toProfile:@"other"];
+    [runtime applyCookies:@[] removing:@[session] toProfile:@""];
+    // Removal uses an asynchronous visitor.
+    Until(^BOOL {
+      if (!snapshot) return NO;
+      if (snapshot[@""] && ![snapshot[@""] containsObject:session] && [snapshot[@"other"] containsObject:fresh]) return YES;
+      snapshot = nil;
+      [runtime readCookies:^(NSDictionary *profiles) { snapshot = profiles; }];
+      return NO;
+    });
+    page->browser_->GetMainFrame()->ExecuteJavaScript(
+      "document.title = typeof window.wovenPasswordsQuery", page->browser_->GetMainFrame()->GetURL(), 0);
+    Until(^BOOL { return [page.title isEqualToString:@"undefined"]; });
+    puts("Browser cookie import, targeted removal and disabled password capture passed.");
+    if (argc == 5) TestAutomation(page, @(argv[3]), @(argv[4]), url);
+  } // Drain native view autoreleases before waiting for CEF shutdown.
+  @autoreleasepool {
+    __block BOOL stopped = NO;
+    @autoreleasepool { [runtime shutdownWithCompletion:^(BOOL complete) { Check(complete); stopped=YES; }]; }
+    Until(^BOOL { return stopped; });
+    [runtime finishTermination];
+    if (argc == 5) puts("Browser automation fixture: real CEF/Playwright snapshots, forms, uploads, downloads, screenshots, navigation, reconnect and shutdown passed.");
+  }
+}
+
+static void TestAutomation(WMBrowserPage *page, NSString *node, NSString *script, NSString *url) {
     NSDictionary *snapshot = Action(page,node,script,@{@"action":@"snapshot"});
     Check([snapshot[@"content"][0][@"text"] containsString:@"Name"]);
     Action(page,node,script,@{@"action":@"fill",@"selector":@"#name",@"text":@"synthetic user"});
@@ -112,12 +151,4 @@ int main(int argc, char **argv) {
     NSDictionary *chunk = [page readAutomationDownload:receipt[@"id"] offset:0];
     Check([chunk[@"data"] isEqualToString:@"aGVsbG8="]);
     Action(page,node,script,@{@"action":@"navigate",@"url":[url stringByAppendingString:@"?next"]});
-  } // Drain native view autoreleases before waiting for CEF shutdown.
-  @autoreleasepool {
-    __block BOOL stopped = NO;
-    @autoreleasepool { [runtime shutdownWithCompletion:^(BOOL complete) { Check(complete); stopped=YES; }]; }
-    Until(^BOOL { return stopped; });
-    [runtime finishTermination];
-    puts("Browser automation fixture: real CEF/Playwright snapshots, forms, uploads, downloads, screenshots, navigation, reconnect and shutdown passed.");
-  }
 }
