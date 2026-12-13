@@ -430,7 +430,10 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
     /// Gives the keyboard to the first editable text in `host`, once it is laid out.
     private func giveKeyboard(to host: NSView) {
         DispatchQueue.main.async { [weak self, weak host] in
-            guard let self, let host, host.superview === self, let window = host.window,
+            // Another chat may already be showing. A kept host is still a
+            // subview, and AppKit will let its hidden editor take the keyboard.
+            guard let self, let host, self.current?.host === host,
+                  !host.isHiddenOrHasHiddenAncestor, let window = host.window,
                   let text = Self.editableText(in: host) else { return }
             window.makeFirstResponder(text)
         }

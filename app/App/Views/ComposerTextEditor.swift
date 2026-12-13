@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct ComposerTextEditor: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.chatPanelPresence) private var panelPresence
     @Binding var text: String
     @Binding var isFocused: Bool
     let placeholder: String
@@ -200,6 +201,10 @@ struct ComposerTextEditor: NSViewRepresentable {
                   let window = textView.window
             else { return }
             if expectedFocused, window.firstResponder !== textView {
+                // A chat can be kept hidden or prepared transparently in the
+                // same window between the SwiftUI update and this callback.
+                guard parent.panelPresence?.isShown != false,
+                      !textView.isHiddenOrHasHiddenAncestor else { return }
                 window.makeFirstResponder(textView)
             } else if !expectedFocused, window.firstResponder === textView {
                 window.makeFirstResponder(nil)
