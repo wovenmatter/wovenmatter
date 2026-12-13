@@ -52,7 +52,8 @@ check_app_imports() {
 run_swift_tests() {
   local scratch=()
   [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || scratch=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
-  swift test --package-path server --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
+  # Only the runtime under test should supply a model to the fake ACP agent.
+  env -u CODEX_CONFIG swift test --package-path server --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
 }
 
 # Installs a Node child's committed package graph when node_modules is missing
