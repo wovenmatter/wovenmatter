@@ -106,7 +106,7 @@ private final class CrewSession: RuntimeSession {
     let number = runtime.heard.withLock { $0[sessionID, default: []].append(text); return $0[sessionID]?.count ?? 0 }
     running.withLock { $0 = true }
     gate.withLock { $0 = Self.word(after: "gate:", in: text) }
-    for (cue, kinds) in [("Ask me:", [Prompt.Kind.question]), ("Approve me:", [.approval]), ("Ask both:", [.question, .approval])]
+    for (cue, kinds) in [("Ask me:", [Prompt.Kind.question]), ("Form:", [.form]), ("Approve me:", [.approval]), ("Ask both:", [.question, .approval])]
     where text.contains(cue) {
       for kind in kinds {
         let options = kind == .approval
@@ -345,6 +345,24 @@ func aSessionStartedWithNoProjectWorksInItsStartersProject() async throws {
   let far = try await a.start(crewA, from: lead.id, title: "Far", message: "reply:Done",
                               more: ["machineID": .string(b.server.machineID)])
   #expect(try await b.server.library.session(far)?.folderID == onB.id)
+  #expect(try await b.server.library.session(far)?.subagentParentID == lead.id)
+  let other = try await b.client.call(CreateFolder(name: "Other"))
+  #expect(try await eventually { try await a.server.library.folder(other.id) != nil })
+  let separate = try await a.start(crewA, from: lead.id, title: "Other", message: "reply:Done",
+                                   more: ["projectID": .string(other.projectID), "independent": .bool(false)])
+  let managed = try #require(try await b.server.library.session(separate))
+  #expect(managed.parentID == lead.id && managed.independent == true && managed.wakesParent)
+  #expect(try await eventually { try await a.reports(lead.id).contains { notice in
+    notice.subagents?.contains { $0.sessionID == separate } == true
+  } })
+  _ = try await a.server.library.updateSession(lead.id, archived: true)
+  #expect(try await eventually { try await b.server.library.session(far)?.archived == true })
+  #expect(try await eventually { try await b.server.library.session(separate)?.parentID == nil })
+  _ = try await b.server.library.updateSession(lead.id, archived: false)
+  #expect(try await eventually { try await a.server.library.session(far)?.archived == false })
+  try await a.server.library.deleteSession(lead.id)
+  #expect(try await eventually { try await b.server.library.session(far) == nil })
+  #expect(try await b.server.library.session(separate)?.archived == false)
 }
 
 // MARK: Waking
@@ -863,6 +881,12 @@ func aSubagentRunsNoBroaderThanTheSessionThatStartsOrChangesIt() async throws {
   let changed = try await machine.call("configure_session", as: lead.id, ["sessionID": .string(fineID), "permission": .string("edit")])
   #expect(changed.structuredContent?["permission"] == .string("edit"), "\(text(changed))")
 
+  let independent = try await machine.start(child, from: lead.id, title: "Independent", message: "Done",
+                                            more: ["independent": .bool(true), "permission": .string("ask")])
+  let denied = try await machine.call("configure_session", as: lead.id, [
+    "sessionID": .string(independent), "permission": .string("full")])
+  #expect(denied.isError && text(denied).contains("Nothing was changed"))
+
   // A runtime with no modes asks for nothing, which nothing narrower than that allows.
   let unranked = try await machine.call("start_session", as: lead.id, [
     "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Unranked"), "message": .string("Hello")])
@@ -1356,35 +1380,145 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   #expect(try await eventually { sent.withLock { $0.count } == 2 })
   #expect(sent.withLock { $0[1]["text"]?.string?.contains("Answered") } == true)
 
-  // A question open as its thread is deleted is said again in the bot's main
-  // chat; one the person answered first is not answered again.
+  // The same bot in another chat cannot answer. The person still can.
   _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Ask me: which shape?")])
   #expect(try await eventually { sent.withLock { $0.count } == 3 })
-  try await machine.server.library.deleteSession(threadID)
-  #expect(try await eventually { sent.withLock { $0.count } == 4 })
-  #expect(sent.withLock { $0[3]["conversationId"] } == .integer(1) && sent.withLock { $0[3]["text"]?.string?.contains("question-2") } == true)
+  let denied = await tools.call("answer_session", arguments: .object([
+    "sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")]),
+    caller: ToolCaller(machineID: machine.server.machineID, botID: "b1"))
+  #expect(denied.isError)
   _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: "question-2", answer: .option("blue")))
   let late = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")])
   #expect(late.isError && text(late).contains("no longer waits"), "\(text(late))")
 
   // An approval it may allow once, and nothing broader.
-  #expect(try await eventually { sent.withLock { $0.count } == 5 })
+  #expect(try await eventually { sent.withLock { $0.count } == 4 })
   _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Approve me: delete it?")])
-  #expect(try await eventually { sent.withLock { $0.count } == 6 })
-  #expect(sent.withLock { $0[5]["text"]?.string?.contains("allow it once") } == true, "\(sent.withLock { $0[5] })")
+  #expect(try await eventually { sent.withLock { $0.count } == 5 })
+  #expect(sent.withLock { $0[4]["text"]?.string?.contains("allow it once") } == true, "\(sent.withLock { $0[4] })")
   let broader = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("always")])
   #expect(broader.isError && text(broader).contains("only once"), "\(text(broader))")
   let allowed = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("once")])
   #expect(!allowed.isError, "\(text(allowed))")
-  #expect(try await eventually { sent.withLock { $0.count } == 7 })
+  #expect(try await eventually { sent.withLock { $0.count } == 6 })
+  try await machine.server.library.deleteSession(threadID)
+  #expect(try await machine.server.library.session(child) == nil)
 }
 
 // MARK: Instructions
 
 @Test
 func chatSessionsAloneAreTaughtSubagents() {
-  #expect(WovenInstructions.text.contains("A session you start is your subagent"))
-  #expect(!WovenInstructions.forBots.contains("subagent"))
+  #expect(WovenInstructions.text.contains("Within a project always start subagents"))
+  #expect(WovenInstructions.forBots.contains("independent session"))
   // What chats alone are taught (subagents, the simulator, pull requests) stays short.
   #expect(WovenInstructions.text.utf8.count - WovenInstructions.forBots.utf8.count < 1_500)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func independentSessionsStopOnlyOnDirectRequest() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  let other = try await machine.chat(crew, "Other")
+  func launch(_ options: [String: JSONValue]) async throws -> String {
+    try await machine.start(crew, from: lead.id, title: "Work", message: "hold:work", more: options)
+  }
+  let child = try await launch([:])
+  let separate = try await launch(["independent": .bool(true)])
+  let again = try await launch(["independent": .bool(true)])
+  let quiet = try await launch(["independent": .bool(true), "wake": .bool(false)])
+  #expect(separate != child && again == separate && quiet != separate)
+  let tree = try await machine.server.library.subagents(of: lead.id)
+  #expect(tree.map(\.session.id) == [child])
+  let sent = try await machine.call("send_to_session", as: other.id, ["sessionID": .string(separate), "text": .string("Hello")])
+  #expect(!sent.isError)
+  for tool in ["stop_session", "configure_session"] {
+    var args: [String: JSONValue] = ["sessionID": .string(separate)]
+    if tool == "configure_session" { args["permission"] = .string("ask") }
+    let denied = try await machine.call(tool, as: other.id, args)
+    #expect(denied.isError && text(denied).contains("only a session you started"))
+  }
+  _ = try await machine.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { !machine.isRunning(child) })
+  #expect(machine.isRunning(separate) && machine.isRunning(quiet))
+  let stopped = try await machine.call("stop_session", as: lead.id, ["sessionID": .string(separate)])
+  #expect(stopped.structuredContent?["stopped"] == .bool(true))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func wakeControlsResultsOnly() async throws {
+  for (independent, cue, prompt, field, answer) in [
+    (false, "Ask me:", "question-1", "option", JSONValue.string("blue")),
+    (true, "Ask me:", "question-1", "option", .string("blue")),
+    (true, "Form:", "form-1", "values", .object(["colour": .string("blue")])),
+    (true, "Approve me:", "approval-1", "option", .string("once")),
+  ] {
+    let crew = Crew("crewA")
+    let machine = try await Node.start([crew])
+    defer { machine.server.stopLater() }
+    let lead = try await machine.chat(crew, "Lead")
+    let child = try await machine.start(crew, from: lead.id, title: "Ask", message: cue + " colour?",
+                                        more: ["wake": .bool(false), "independent": .bool(independent)])
+    #expect(try await eventually { crew.heard(lead.id).first?.contains("promptID " + prompt) == true })
+    let answered = try await machine.call("answer_session", as: lead.id, [
+      "sessionID": .string(child), "promptID": .string(prompt), field: answer])
+    #expect(!answered.isError)
+    #expect(try await eventually { try await machine.server.library.finishedTurn(of: child) != nil })
+    #expect(try await machine.server.library.subagents(of: lead.id, waking: true, includingIndependent: true).isEmpty)
+    #expect(try await machine.reports(lead.id).count == 1)
+  }
+}
+
+@Test
+func trashRestoresOnlyItsOwnTreeAndDeletionStopsAtIndependentLinks() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let library = try await Library.open(folder: folder, machineName: "Mac")
+  func make(_ name: String, _ parent: Session? = nil, independent: Bool = false) async throws -> Session {
+    try await library.createSession(runtime: .codex, title: name, parentID: parent?.id, independent: independent, wakesParent: true)
+  }
+  let lead = try await make("Lead")
+  let child = try await make("Child", lead)
+  let grandchild = try await make("Grandchild", child)
+  let prior = try await make("Already in Trash", child)
+  let other = try await make("Other", child, independent: true)
+  let kept = try await make("Kept", other)
+  _ = try await library.updateSession(prior.id, archived: true)
+  _ = try await library.updateSession(lead.id, archived: true)
+  #expect(try await library.session(grandchild.id)?.archived == true)
+  let detached = try #require(try await library.session(other.id))
+  #expect(!detached.archived && !detached.wakesParent && detached.parentID == nil)
+  _ = try await library.updateSession(lead.id, archived: false)
+  #expect(try await library.session(grandchild.id)?.archived == false)
+  #expect(try await library.session(prior.id)?.archived == true)
+  #expect(try await library.session(other.id)?.parentID == nil)
+  let separate = try await make("Separate", grandchild, independent: true)
+  try await library.deleteSession(lead.id)
+  for removed in [lead, child, grandchild, prior] { #expect(try await library.session(removed.id) == nil) }
+  #expect(try await library.session(separate.id)?.archived == false)
+  #expect(try await library.session(separate.id)?.parentID == nil)
+  #expect(try await library.session(kept.id)?.subagentParentID == other.id)
+}
+
+@Test
+func offlineStartsAndTreeDeletionConvergeInEitherOrder() async throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let a = try await Library.open(folder: base.appendingPathComponent("a"), machineName: "A")
+  let b = try await Library.open(folder: base.appendingPathComponent("b"), machineName: "B")
+  let parent = try await a.createSession(runtime: .codex, title: "Parent")
+  let initial = try await a.pull(after: 0)
+  try await b.apply(initial, from: a.machineID)
+  let child = try await b.createSession(runtime: .codex, title: "Child", parentID: parent.id)
+  let kept = try await b.createSession(runtime: .codex, title: "Independent", parentID: child.id, independent: true)
+  let starts = try await b.pull(after: 0)
+  try await a.deleteSession(parent.id)
+  let deletion = try await a.pull(after: initial.next)
+  try await a.apply(starts, from: b.machineID)
+  try await b.apply(deletion, from: a.machineID)
+  for library in [a, b] {
+    #expect(try await library.session(child.id) == nil)
+    let survivor = try #require(try await library.session(kept.id))
+    #expect(survivor.parentID == nil && !survivor.archived)
+  }
 }

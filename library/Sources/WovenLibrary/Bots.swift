@@ -209,7 +209,7 @@ extension Library {
     try await write { writer in
       let sessions = try writer.db.query("SELECT session_id FROM bot_chats WHERE bot_id = ? AND deleted = 0", [.text(botID)])
         .compactMap { $0.text("session_id") }
-      for session in sessions { try writer.delete("sessions", id: session) }
+      for session in sessions { try writer.deleteSessionTree(session) }
       if try writer.row("bots", botID) != nil { try writer.delete("bots", id: botID) }
       try writer.db.run("DELETE FROM bot_checkpoints WHERE key IN (?, ?)", [.text("bot:" + botID), .text("seat:" + botID)])
     }

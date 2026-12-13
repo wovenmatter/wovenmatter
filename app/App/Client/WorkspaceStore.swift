@@ -376,7 +376,7 @@ final class WorkspaceStore {
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
-            parentID: session.parentID,
+            parentID: session.subagentParentID, managerID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
             subagent: session.subagent, pullRequests: session.pullRequests ?? [])
     }

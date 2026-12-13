@@ -180,7 +180,7 @@ struct WorkspaceView: View {
     /// and each another chat or a bot started, from the moment it exists.
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter { $0.hasMessages || $0.parentID != nil }
+        (overview?.conversations ?? []).filter { $0.hasMessages || $0.managerID != nil }
     }
 
     /// The notes the sidebar lists.

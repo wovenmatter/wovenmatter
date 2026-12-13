@@ -806,7 +806,7 @@ struct SidebarNavigationPage: View {
 
     /// The newest chats and notes.
     private var recentItems: [RecentItem] {
-        let items = conversations.map(RecentItem.conversation) + notes.map(RecentItem.note)
+        let items = conversations.filter { !$0.isQuiet }.map(RecentItem.conversation) + notes.map(RecentItem.note)
         return Array(items.sorted { $0.ranksBefore($1) }.prefix(50))
     }
 }

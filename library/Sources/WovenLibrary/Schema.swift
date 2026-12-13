@@ -175,9 +175,13 @@ public enum Schema {
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
-      // The chat session or bot chat that started it, whose subagent it is;
-      // null for one the person started. Written once, at creation.
+      // The manager. Only subagent links participate in the tree.
       .text("parent_id"),
+      .integer("independent", 0),
+      // Immediate parent whose Trash action archived this session.
+      .text("archived_by"),
+      // Only explicit tree deletions set this on the tombstone.
+      .integer("tree_deleted", 0),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),

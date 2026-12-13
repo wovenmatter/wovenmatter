@@ -115,7 +115,7 @@ final class Writer {
 
   /// Deletes a synced row: it stays as a marker with its content cleared, so
   /// the deletion spreads. Rows that belong to it go too.
-  func delete(_ tableName: String, id: String) throws {
+  func delete(_ tableName: String, id: String, sessionTree: Bool = false) throws {
     let table = try synced(tableName)
     if table.name == "machines" && id == machineID { throw LibraryError(.invalid, "A machine cannot remove itself.") }
     guard let current = try row(table.name, id), !current.bool("deleted") else { return }
@@ -123,7 +123,7 @@ final class Writer {
       try put(table.name, id: id, Self.cleared(table, keeping: key))
       return
     }
-    try writeMarker(table, id: id, stamp: clock.tick(over: current.text("stamp")))
+    try writeMarker(table, id: id, stamp: clock.tick(over: current.text("stamp")), sessionTree: sessionTree)
     try cascade(from: table, id: id)
   }
 
@@ -257,6 +257,15 @@ final class Writer {
     if let seen { columns[Seen.column] = seen.value }
     try insert(table.name, columns, replacing: true)
     try derive(table.name, id: incoming.id, values: incoming.deleted ? nil : columns)
+    if table.name == "sessions" {
+      // A remote start and a permanent deletion can sync in either order.
+      if incoming.deleted, columns["tree_deleted"] == .integer(1) {
+        try changeDescendants(of: incoming.id, archived: nil, at: 0)
+      } else if !incoming.deleted, case .text(let parent) = columns["parent_id"],
+                let manager = try row("sessions", parent), manager.bool("deleted"), manager.bool("tree_deleted") {
+        try changeDescendants(of: parent, archived: nil, at: 0)
+      }
+    }
   }
 
   /// Keeps what is worked out from a row in step with it, in the same
@@ -273,9 +282,11 @@ final class Writer {
                "VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))", names.map { columns[$0]! })
   }
 
-  private func writeMarker(_ table: Table, id: String, stamp: String) throws {
+  private func writeMarker(_ table: Table, id: String, stamp: String, sessionTree: Bool = false) throws {
     var columns: [(String, SQLValue)] = [("deleted", .integer(1)), ("stamp", .text(stamp)), ("changed", .integer(nextChanged()))]
-    columns += table.columns.map { ($0.name, $0.fallback ?? .null) }
+    columns += table.columns.map { column in
+      (column.name, sessionTree && column.name == "tree_deleted" ? .integer(1) : column.fallback ?? .null)
+    }
     try db.run("UPDATE \(table.name) SET \(columns.map { "\($0.0) = ?" }.joined(separator: ", ")) WHERE id = ?",
                columns.map(\.1) + [.text(id)])
   }
