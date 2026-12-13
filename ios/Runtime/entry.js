@@ -78,9 +78,9 @@ function tool(descriptor) {
 
 // Ends the turn once its run has settled: whatever is still open is finished first.
 async function settle(running, settled) {
+  if (turn !== running) return;
   if (settled?.status === 'done') await projection.through(settled.answer); else await projection.through(-1, 0);
   if (turn !== running) return;
-  turn = undefined;
   let failure = running.failure ?? null;
   if (settled?.status === 'done') {
     const answer = (await root.commit(tx => tx.entry(AssistantEntry, settled.answer), context))?.model?.[0];
@@ -90,6 +90,11 @@ async function settle(running, settled) {
     const detail = typeof settled.detail === 'string' ? settled.detail : settled.detail?.message;
     failure = humanMessage(detail ?? `The model did not answer (${settled.reason}).`);
   }
+  // A steer admitted at the boundary owns the rest of this turn. Let its
+  // submit handler register that ownership before publishing the end.
+  if (running.admission) await running.admission.catch(() => {});
+  if (turn !== running) return;
+  turn = undefined;
   turns.end(failure);
 }
 
@@ -141,16 +146,24 @@ const methods = {
       await settle(running);
     }
   },
-  // The message joins the running turn through the SDK's own mid-turn input; nothing is queued.
+  // Hand mid-turn input directly to the SDK.
   async steer({ text }) {
     if (!turn) return false;
+    const running = turn;
+    let submission;
     try {
-      await root.submit({ type: 'input', content: text, requestId: crypto.randomUUID(), whenBusy: 'steer', whenIdle: 'reject' }, context);
+      running.admission = root.submit({ type: 'input', content: text, requestId: crypto.randomUUID(), whenBusy: 'steer', whenIdle: 'reject' }, context);
+      submission = await running.admission;
     } catch (error) {
       if (error instanceof ConversationIdle) return false;
       throw error;
     }
-    turns.user(text);
+    // The SDK can settle the original input and start a second run for a steer.
+    // Only the latest accepted input can finish the visible turn.
+    if (turn) {
+      turns.user(text);
+      track({}, submission.wait(context));
+    }
     return true;
   },
   async interrupt() { if (turn) await root.abort(context); },

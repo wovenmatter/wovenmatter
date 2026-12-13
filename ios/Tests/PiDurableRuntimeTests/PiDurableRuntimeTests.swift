@@ -180,10 +180,10 @@ final class PiDurableRuntimeTests: XCTestCase {
   }
 
   func testSteeringARunningTurnIsTakenInAndTheTurnEndsOnce() async throws {
-    let gate = Gate()
+    let gate = Gate(), secondAnswer = Gate()
     let standIn = StandIn([
       { reply in reply.text("Looking"); await gate.wait() },
-      { $0.text("Cats too.") },
+      { reply in reply.text("Cats too."); await secondAnswer.wait() },
     ])
     let session = try await runtime(standIn).open(start())
     let recorder = Recorder(session)
@@ -192,6 +192,11 @@ final class PiDurableRuntimeTests: XCTestCase {
     let steered = try await session.steer("also cats")
     XCTAssertTrue(steered)
     await gate.release()
+    // A steer can start a new SDK run. It still belongs to the same visible turn.
+    try await recorder.until { events in recorder.text.contains("Cats too.") || events.contains(where: \.endsTurn) }
+    let endedEarly = recorder.events.contains(where: \.endsTurn)
+    await secondAnswer.release()
+    XCTAssertFalse(endedEarly, "The turn ended before the steered reply finished")
     try await recorder.turnFinished()
 
     let requests = await standIn.requests
