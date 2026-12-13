@@ -49,10 +49,9 @@ struct SettingsGeneralView: View {
 
     private var appearanceSection: some View {
         SettingsSection(title: "Appearance") {
-            SettingsRow(title: "Theme") {
-                ThemePicker(selection: themeBinding)
-                    .frame(width: 300)
-            }
+            ThemePicker(selection: themeBinding)
+                .frame(width: 300)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             SettingsRow(title: "Sidebar layout", detail: sidebarStyleBinding.wrappedValue.detail) {
                 WovenSegmentedSelector(options: SidebarStyle.allCases, selection: sidebarStyleBinding) { style in
                     style.title.replacingOccurrences(of: " Sidebar", with: "")
