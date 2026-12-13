@@ -7,6 +7,7 @@ struct ComposerTextEditor: NSViewRepresentable {
     @Environment(\.chatPanelPresence) private var panelPresence
     @Binding var text: String
     @Binding var isFocused: Bool
+    let focus: ComposerFocus
     let placeholder: String
     let maximumVisibleLines: Int
     let onSubmit: () -> Void
@@ -28,6 +29,7 @@ struct ComposerTextEditor: NSViewRepresentable {
         let scrollView = ComposerScrollView()
         scrollView.maximumVisibleLines = maximumVisibleLines
         let textView = scrollView.composerTextView
+        focus.bind(textView) { [panelPresence] in panelPresence?.isShown != false }
         textView.delegate = context.coordinator
         textView.registerForDraggedTypes(ComposerPasteboardAttachments.types)
         textView.onPrepareInput = { [weak coordinator = context.coordinator, weak textView] in
@@ -89,8 +91,10 @@ struct ComposerTextEditor: NSViewRepresentable {
         context.coordinator.reconcileText(for: textView)
         context.coordinator.scheduleCaretReport(for: textView)
         scrollView.updateDocumentLayout()
+    }
 
-        context.coordinator.reconcileFocus(for: textView)
+    static func dismantleNSView(_ view: ComposerScrollView, coordinator: Coordinator) {
+        coordinator.parent.focus.unbind(view.composerTextView)
     }
 
     func sizeThatFits(
@@ -166,49 +170,6 @@ struct ComposerTextEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? ComposerNativeTextView else { return }
             scheduleCaretReport(for: textView)
-        }
-
-        func reconcileFocus(for textView: ComposerNativeTextView) {
-            guard let window = textView.window else { return }
-            if parent.isFocused, window.firstResponder !== textView {
-                DispatchQueue.main.async { [weak self, weak textView] in
-                    guard let self, let textView else { return }
-                    self.applyFocusReconciliation(
-                        expectedFocused: true,
-                        for: textView
-                    )
-                }
-            } else if !parent.isFocused, window.firstResponder === textView {
-                // AppKit can make the native editor first responder before the
-                // SwiftUI focus binding has observed textDidBeginEditing. Wait
-                // one turn and recheck the live binding so a manual click is
-                // not immediately undone by a stale updateNSView pass.
-                DispatchQueue.main.async { [weak self, weak textView] in
-                    guard let self, let textView else { return }
-                    self.applyFocusReconciliation(
-                        expectedFocused: false,
-                        for: textView
-                    )
-                }
-            }
-        }
-
-        func applyFocusReconciliation(
-            expectedFocused: Bool,
-            for textView: ComposerNativeTextView
-        ) {
-            guard parent.isFocused == expectedFocused,
-                  let window = textView.window
-            else { return }
-            if expectedFocused, window.firstResponder !== textView {
-                // A chat can be kept hidden or prepared transparently in the
-                // same window between the SwiftUI update and this callback.
-                guard parent.panelPresence?.isShown != false,
-                      !textView.isHiddenOrHasHiddenAncestor else { return }
-                window.makeFirstResponder(textView)
-            } else if !expectedFocused, window.firstResponder === textView {
-                window.makeFirstResponder(nil)
-            }
         }
 
         func textDidBeginEditing(_ notification: Notification) {

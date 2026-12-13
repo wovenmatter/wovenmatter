@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the test suite: static checks, the Swift packages (protocol, library and
 # server, through the server package) and the two Node children. No test calls
-# a provider. Runs the same on this Mac and on Linux; pull request CI runs
-# `--ci` on Linux.
+# a provider. Macs also exercise keyboard focus in an offscreen AppKit window.
+# Pull request CI runs `--ci` on Linux.
 #
 #   scripts/test-changes.sh [--all|--ci]
 #
@@ -68,6 +68,15 @@ case "${1:---all}" in
   --all|--ci)
     run_static_checks
     python3 -B scripts/test-scheduled-release.py
+    if [ "$(uname -s)" = Darwin ]; then
+      (
+        scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor}.swift \
+          scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
+        "$scratch/check-focus"
+      )
+    fi
     run_swift_tests
     run_node_tests default-agent
     run_node_tests bots

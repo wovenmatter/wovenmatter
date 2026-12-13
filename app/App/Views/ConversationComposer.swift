@@ -168,6 +168,7 @@ struct ConversationComposer: View {
     @State private var completionRequest = 0
     @State private var caretAtEnd = true
     @State private var focused = false
+    @State private var focus = ComposerFocus()
     @State private var dictationEditor = DictationEditor()
     @State private var dictationDraftID = UUID().uuidString
     @State private var openMenu: ComposerMenuKind?
@@ -289,13 +290,10 @@ struct ConversationComposer: View {
                 .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if isCollapsed {
-                HStack(alignment: .bottom, spacing: 2) {
-                    composerTextEditor(maximumVisibleLines: 3)
-                    collapsedControls
-                }
-            } else {
-                composerTextEditor(maximumVisibleLines: 7)
+            // Keep the same native editor through animated layout changes.
+            HStack(alignment: .bottom, spacing: 2) {
+                composerTextEditor(maximumVisibleLines: isCollapsed ? 3 : 7)
+                if isCollapsed { collapsedControls }
             }
 
             if showsCompletions {
@@ -352,7 +350,7 @@ struct ConversationComposer: View {
                 )
                 .onTapGesture {
                     openMenu = nil
-                    focused = true
+                    focus.request(true)
                 }
         }
         .background { ComposerDropTarget(onAttachFiles: attachFiles) }
@@ -361,18 +359,18 @@ struct ConversationComposer: View {
             set: { if let transcriptState { transcriptState.tasksExpanded = $0 } else { localTasksExpanded = $0 } }
         ), onInteraction: {
             onActivate()
-            focused = true
+            focus.request(true)
         })
         .background {
             ComposerClickAwayMonitor(isActive: focused || openMenu != nil) {
-                focused = false
+                focus.request(false)
                 openMenu = nil
             }
             .allowsHitTesting(false)
         }
         .onExitCommand {
             if !dismissCompletions() {
-                focused = false
+                focus.request(false)
                 openMenu = nil
             }
         }
@@ -380,18 +378,12 @@ struct ConversationComposer: View {
             slashCommandsDismissed = false
             selectedSlashCommandID = nil
         }
-        .onChange(of: focusRequestGeneration) { _, generation in
-            guard generation != nil else { return }
-            focused = true
+        .onChange(of: focusRequestGeneration, initial: true) { _, generation in
+            focus.requestOnce(generation)
         }
         .onChange(of: focused) { _, isFocused in
             if isFocused {
                 onActivate()
-            }
-        }
-        .onAppear {
-            if focusRequestGeneration != nil {
-                focused = true
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: openMenu)
@@ -401,6 +393,7 @@ struct ConversationComposer: View {
         ComposerTextEditor(
             text: $draft,
             isFocused: $focused,
+            focus: focus,
             placeholder: placeholder,
             maximumVisibleLines: maximumVisibleLines,
             onSubmit: {
@@ -565,7 +558,7 @@ struct ConversationComposer: View {
         case .mention(let mention): draft = ComposerMention.completing(draft, with: mention)
         }
         completionRequest += 1
-        focused = true
+        focus.request(true)
         openMenu = nil
     }
 
@@ -576,7 +569,7 @@ struct ConversationComposer: View {
     ) -> some View {
         Button {
             onActivate()
-            focused = false
+            focus.request(false)
             openMenu = openMenu == menu ? nil : menu
         } label: {
             LucideIcon(glyph: icon, size: 16)
@@ -597,7 +590,7 @@ struct ConversationComposer: View {
             Button {
                 guard !unavailable else { return }
                 onActivate()
-                focused = false
+                focus.request(false)
                 openMenu = openMenu == .tools ? nil : .tools
             } label: {
                 HStack(spacing: 3) {
@@ -747,7 +740,7 @@ struct ConversationComposer: View {
         if let directAttachmentLabel {
             Button {
                 onActivate()
-                focused = false
+                focus.request(false)
                 openMenu = nil
                 onAttachmentAction(.upload)
             } label: {
@@ -968,7 +961,7 @@ struct ConversationComposer: View {
         return Button {
             guard !unavailable, !pending else { return }
             onActivate()
-            focused = false
+            focus.request(false)
             openMenu = openMenu == kind ? nil : kind
         } label: {
             menuLabel

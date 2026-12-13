@@ -77,8 +77,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         if let current {
             if let key = current.key {
                 // Hidden, not taken out of the window: putting it back in the window would cost more than a frame.
-                current.host.isHidden = true
                 current.presence.isShown = false
+                current.host.isHidden = true
+                if holdsKeyboard(current.host) { window?.makeFirstResponder(nil) }
                 // A hidden panel keeps the size it had until it shows again.
                 current.host.autoresizingMask = []
                 keptHosts.insert(current, at: 0)
@@ -231,22 +232,25 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         (window?.firstResponder as? NSView)?.isDescendant(of: host) == true
     }
 
-    /// Gives the keyboard to the first editable text in `host`, once it is laid out.
+    /// Transfer once, unless the person has already moved the keyboard elsewhere.
     private func giveKeyboard(to host: NSView) {
-        DispatchQueue.main.async { [weak self, weak host] in
+        guard let window = host.window else { return }
+        let previous = window.firstResponder
+        DispatchQueue.main.async { [weak self, weak host, weak window, weak previous] in
             // Another chat may already be showing. A kept host is still a
             // subview, and AppKit will let its hidden editor take the keyboard.
             guard let self, let host, self.current?.host === host,
-                  !host.isHiddenOrHasHiddenAncestor, let window = host.window,
-                  let text = Self.editableText(in: host) else { return }
-            window.makeFirstResponder(text)
+                  let window, host.window === window, window.firstResponder === previous,
+                  let text = Self.composer(in: host) else { return }
+            ComposerFocus.takeKeyboard(text, in: window)
         }
     }
 
-    private static func editableText(in view: NSView) -> NSTextView? {
-        if let text = view as? NSTextView, text.isEditable { return text }
+    private static func composer(in view: NSView) -> ComposerNativeTextView? {
+        guard !view.isHidden else { return nil }
+        if let text = view as? ComposerNativeTextView, text.isEditable { return text }
         for subview in view.subviews {
-            if let text = editableText(in: subview) { return text }
+            if let text = composer(in: subview) { return text }
         }
         return nil
     }
