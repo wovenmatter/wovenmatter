@@ -2814,7 +2814,7 @@ package actor SessionHost {
     broadcast(.configuration(shown))
   }
 
-  func checkUpdate(_ kind: RuntimeKind) async {
+  package func checkUpdate(_ kind: RuntimeKind) async {
     await enter()
     defer { leave() }
     if runtime.kind == kind { await retireIfIdle() }
