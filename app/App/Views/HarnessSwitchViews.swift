@@ -72,7 +72,7 @@ struct HarnessHandoffPendingRow: View {
         // under their tint, so the chat scrolling beneath never shows through.
         .background(theme.palette.themeWhisper,
                     in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-        .background(WovenPalette.background,
+        .background(theme.palette.surface,
                     in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
         .conversationCoverSnapshot(radius: WovenMetrics.controlRadius)
         .accessibilityIdentifier("context-handoff-pending")

@@ -8,7 +8,7 @@ import WovenProtocol
 
 extension Arguments {
   /// The argument names a tool takes the thinking level under, one setting.
-  static let thinkingNames = ["thinking", "reasoning", "effort"]
+  package static let thinkingNames = ["thinking", "reasoning", "effort"]
 
   /// The thinking level, under whichever name it was given.
   package func thinkingLevel() throws -> String? {
@@ -140,11 +140,12 @@ extension SessionManager {
 
   /// Gives `given` to the session `host` runs, each named against what its
   /// runtime offers once it is open: the model and permission mode, then the
-  /// thinking level among that model's own levels. Returns what it runs with,
+  /// thinking level among that model's own levels, then the speed, which is
+  /// left alone where the model does not offer it. Returns what it runs with,
   /// and whether a turn was running. A choice it refused, or left without a
   /// word (OpenCode a variant its model lacks), fails, saying what it runs
   /// with now: the others may have taken.
-  nonisolated func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
+  package nonisolated func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
                           inheriting: (@Sendable (String) async -> String?)? = nil) async throws
     -> (shown: SessionConfiguration, duringTurn: Bool) {
     // Opened first, so each name is checked against this session's own lists.
@@ -165,6 +166,10 @@ extension SessionManager {
                 shown.thinkingLevels.contains(where: { $0.id == level }) {
         // Not asked for, so a refusal of it leaves the runtime's own level.
         try? await change(SessionChoices(thinking: level))
+      }
+      if let speed = given.speed, speed != shown.speed {
+        if shown.speeds.contains(where: { $0.id == speed }) { asked.speed = speed }
+        try await change(SessionChoices(speed: speed))
       }
       if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
     } catch {
@@ -189,10 +194,14 @@ private func summary(_ choices: SessionChoices) -> String {
 }
 
 /// What the runtime runs with instead of a choice asked, if it did not take one.
-private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {
-  let missed = [("model", asked.model, taken.model), ("thinking level", asked.thinking, taken.thinking),
-                ("permission mode", asked.permission, taken.permission)]
-    .filter { $0.1 != nil && $0.1 != $0.2 }
+func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration, onlyOffered: Bool = false) -> String? {
+  let missed = [("model", asked.model, taken.model, taken.models),
+                ("thinking level", asked.thinking, taken.thinking, taken.thinkingLevels),
+                ("permission mode", asked.permission, taken.permission, taken.permissionModes),
+                ("speed", asked.speed, taken.speed, taken.speeds)]
+    .filter { _, asked, actual, options in
+      asked != nil && asked != actual && (!onlyOffered || options.contains { $0.id == asked })
+    }
   guard !missed.isEmpty else { return nil }
   return missed.map { "It runs \($0.0) \($0.2 ?? "unset") instead of \($0.1!)." }.joined(separator: " ")
 }

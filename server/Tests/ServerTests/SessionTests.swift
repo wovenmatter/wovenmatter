@@ -183,8 +183,9 @@ func aRuntimeThatOpensAsItsSessionIsDeletedOrItsServerStopsIsStopped() async thr
   let deleted = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Deleted"))
   try await waitUntil { await opening.waiting == 1 }
   let deletion = Task { try await client.call(DeleteSession(sessionID: deleted.id)) }
-  // Room for the deletion to reach the opening before it is let through.
-  try await Task.sleep(for: .milliseconds(500))
+  // close removes the host before waiting for the blocked open. Under
+  // load a fixed delay can expire before the request even reaches close.
+  try await waitUntil { await machine.server.sessions.openHost(for: deleted.id) == nil }
   await opening.open()
   _ = try await deletion.value
   #expect(store.started == 1 && store.running == 0)
@@ -853,6 +854,27 @@ func movingAChatToAnotherFolderGoesOnInANewNativeSessionThere() async throws {
   #expect(await machine.server.sessions.board.current.allSatisfy { $0.run != .running })
 }
 
+/// An idle chat's choices may be newer than its last item. Hold back
+/// that sync page until the destination has been asked to take the chat.
+@Test(.timeLimit(.minutes(1)))
+func movingWaitsForChoicesMadeAfterTheLastMessage() async throws {
+  let a = try await TestServer.start(runtime: StandInRuntime())
+  let b = try await TestServer.start(runtime: StandInRuntime())
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let owner = a.server.library, destination = b.server.library
+  let chat = try await owner.createSession(runtime: StandInRuntime.kind, title: "Chat", thinking: "low")
+  let page = try await owner.pull(after: 0)
+  try await destination.apply(page, from: owner.machineID)
+  try await owner.setSessionChoices(chat.id, model: nil, thinking: "high", permission: nil)
+  let stamp = try #require(try await owner.row("sessions", id: chat.id)?.stamp)
+  let take = TakeSession(sessionID: chat.id, folderID: nil, lastSequence: 0, stamp: stamp)
+  async let moved = b.server.sessions.take(take, bundle: nil, from: owner.machineID)
+  try await Task.sleep(for: .milliseconds(100))
+  try await destination.apply(owner.pull(after: page.next), from: owner.machineID)
+  let received = try await moved
+  #expect(received.thinking == "high")
+}
+
 @Test(.timeLimit(.minutes(1)))
 func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
@@ -1158,4 +1180,62 @@ func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() 
   })
   #expect(assistantTexts(items).last?.contains("Its code came along: branch feature, with its uncommitted changes as they were "
                                                + "(what was staged is still staged), in a new clone of its repository.") == true)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewChatInANewWorktreeStartsFromOriginsDefaultBranchWhereverTheFolderIs() async throws {
+  let a = try await TestServer.start(runtime: StandInRuntime())
+  defer { a.server.stopLater() }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-worktree-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let origin = root.appendingPathComponent("origin.git"), seed = root.appendingPathComponent("seed")
+  let repo = root.appendingPathComponent("repo"), plain = root.appendingPathComponent("plain")
+  try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+  try git(origin, "init", "-q", "--bare")
+  try git(root, "clone", "-q", origin.path, seed.path)
+  try FileManager.default.createDirectory(at: seed.appendingPathComponent("app"), withIntermediateDirectories: true)
+  try "one\n".write(to: seed.appendingPathComponent("app/README"), atomically: true, encoding: .utf8)
+  try git(seed, "add", ".")
+  try git(seed, "commit", "-q", "-m", "First")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+  try git(root, "clone", "-q", origin.path, repo.path)
+  // The folder is on a branch of its own, and origin's main has moved on since it fetched.
+  try git(repo, "checkout", "-q", "-b", "mine")
+  try "two\n".write(to: seed.appendingPathComponent("app/README"), atomically: true, encoding: .utf8)
+  try git(seed, "commit", "-q", "-am", "Second")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+
+  let client = try await a.connect()
+  let folder = try await client.call(CreateFolder(name: "Repo", path: repo.appendingPathComponent("app").path))
+  let other = try await client.call(CreateFolder(name: "Plain", path: plain.path))
+  // A directory in the repository that no commit holds is no place for a worktree either.
+  try FileManager.default.createDirectory(at: repo.appendingPathComponent("scratch"), withIntermediateDirectories: true)
+  let untracked = try await client.call(CreateFolder(name: "Scratch", path: repo.appendingPathComponent("scratch").path))
+  #expect(try await client.call(CheckFolderRepository(folderID: folder.id)).isRepository)
+  #expect(try await !client.call(CheckFolderRepository(folderID: other.id)).isRepository)
+  #expect(try await !client.call(CheckFolderRepository(folderID: untracked.id)).isRepository)
+  // Nor is one only its own branch holds, which origin's main does not.
+  try FileManager.default.createDirectory(at: repo.appendingPathComponent("fresh"), withIntermediateDirectories: true)
+  try "new\n".write(to: repo.appendingPathComponent("fresh/README"), atomically: true, encoding: .utf8)
+  try git(repo, "add", "fresh")
+  try git(repo, "commit", "-q", "-m", "Fresh")
+  let fresh = try await client.call(CreateFolder(name: "Fresh", path: repo.appendingPathComponent("fresh").path))
+  #expect(try await !client.call(CheckFolderRepository(folderID: fresh.id)).isRepository)
+
+  let session = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id,
+                                                   text: "Hi.", worktree: true))
+  let directory = URL(fileURLWithPath: session.directory)
+  #expect(session.directory.hasPrefix(a.folder.appendingPathComponent("worktrees/repo/woven-").path))
+  #expect(directory.lastPathComponent == "app")
+  #expect(try git(directory, "symbolic-ref", "--short", "HEAD").hasPrefix("woven/"))
+  #expect(try git(directory, "log", "-1", "--format=%s") == "Second")
+  #expect(try git(repo, "symbolic-ref", "--short", "HEAD") == "mine")
+
+  // Local works in the folder itself; a folder outside a repository has no worktree.
+  let local = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id, text: "Hi."))
+  #expect(local.directory == folder.path)
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: other.id, text: "Hi.", worktree: true))
+  }
 }

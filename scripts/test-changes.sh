@@ -26,6 +26,7 @@ for path in sys.argv[1:]:
     ast.parse(open(path).read(), filename=path)
 '
   check_app_imports
+  python3 -B scripts/test-release-check.py
   echo 'Static checks passed.'
 }
 
@@ -107,6 +108,7 @@ run_node_tests() {
 case "${1:---all}" in
   --all|--ci)
     run_static_checks
+    python3 -B scripts/test-scheduled-release.py
     run_swift_tests
     run_ios_core_build
     run_ios_package_tests

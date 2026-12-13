@@ -49,10 +49,9 @@ struct SettingsGeneralView: View {
 
     private var appearanceSection: some View {
         SettingsSection(title: "Appearance") {
-            SettingsRow(title: "Theme") {
-                WovenSegmentedSelector(options: WovenTheme.allCases, selection: themeBinding) { $0.title }
-                    .frame(width: 300)
-            }
+            ThemePicker(selection: themeBinding)
+                .frame(width: 300)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             SettingsRow(title: "Sidebar layout", detail: sidebarStyleBinding.wrappedValue.detail) {
                 WovenSegmentedSelector(options: SidebarStyle.allCases, selection: sidebarStyleBinding) { style in
                     style.title.replacingOccurrences(of: " Sidebar", with: "")
@@ -85,6 +84,74 @@ struct SettingsGeneralView: View {
     #else
     private static let isDevelopmentBuild = false
     #endif
+}
+
+/// Align each light palette with its dark counterpart. Preview the actual rail,
+/// workspace and accent even when the window has the opposite appearance.
+private struct ThemePicker: View {
+    @Binding var selection: WovenTheme
+
+    var body: some View {
+        VStack(spacing: 10) {
+            row(.light)
+            row(.dark)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Theme")
+    }
+
+    private func row(_ scheme: ColorScheme) -> some View {
+        HStack(spacing: 9) {
+            ForEach(WovenTheme.allCases.filter { $0.colorScheme == scheme }) { theme in
+                let selected = selection == theme
+                Button {
+                    selection = theme
+                } label: {
+                    VStack(spacing: 4) {
+                        preview(theme.palette, selected: selected)
+                        Text(theme.title)
+                            .font(.settingsSecondary.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(WovenPalette.foreground)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private func preview(_ palette: WovenPalette, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 0) {
+            palette.railReducedFill.frame(width: 25)
+            VStack(alignment: .leading, spacing: 4) {
+                Capsule().fill(palette.themeAccent).frame(width: 23, height: 3)
+                Capsule().fill(palette.themeAccent.opacity(0.35)).frame(width: 38, height: 3)
+                Capsule().fill(palette.themeAccent.opacity(0.35)).frame(width: 30, height: 3)
+            }
+            .padding(.leading, 8)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 44)
+        .background(palette.workspace)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(selected ? WovenPalette.primary : WovenPalette.foreground.opacity(0.18),
+                                      lineWidth: selected ? 2 : 1) }
+        .overlay(alignment: .topTrailing) {
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 16, height: 16)
+                    .background(WovenPalette.primaryFill, in: Circle())
+                    .overlay { Circle().stroke(.white, lineWidth: 1) }
+                    .padding(5)
+            }
+        }
+    }
 }
 
 /// Conversation titles use the Codex account on this Mac, so the section shows that

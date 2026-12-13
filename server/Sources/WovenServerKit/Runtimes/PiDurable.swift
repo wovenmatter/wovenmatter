@@ -15,7 +15,7 @@ final class PiCredentialSource: Sendable {
 /// session, spoken to over ACP like the other harnesses. Its SDK keeps its
 /// stock SQLite storage in `pi-durable/pi-durable.sqlite` under the data
 /// folder, a file of its own; it is never given the library.
-public final class PiDurableRuntime: Runtime {
+public final class PiDurableRuntime: LocalModelDiscovery {
   public var kind: RuntimeKind { .piDurable }
   /// The subscriptions Pi Durable signs in to, whose credentials stay on this machine.
   static let subscriptions = ["openai-codex", claude, "xai"]
@@ -47,8 +47,15 @@ public final class PiDurableRuntime: Runtime {
     try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let credentials = credentials
+    var childEnvironment = environment
+    if start.sessionID == "options" { childEnvironment["WOVEN_PI_DISCOVERY"] = "1" }
     let profile = ACPProfile(
-      kind: .piDurable, executable: node, arguments: [entry.path], environment: environment,
+      kind: .piDurable, executable: node, arguments: [entry.path], environment: childEnvironment,
+      launchFiles: { [data, agent, entry] in
+        let manifest = "node_modules/@earendil-works/pi-durable/package.json"
+        return RuntimeFiles([entry.path, agent.appendingPathComponent(manifest).path,
+                             data.appendingPathComponent("sdk/current/" + manifest).path])
+      },
       handleRequest: { method, _ in
         let secrets = credentials.current
         switch method {
@@ -96,17 +103,13 @@ public final class PiDurableRuntime: Runtime {
   public func status() async -> RuntimeStatus {
     let name = "Pi Durable"
     guard Resources.node != nil else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Node is not installed.") }
-    // An SDK update installed with `update-sdk` is what new sessions load.
-    let package = "node_modules/@earendil-works/pi-durable/package.json"
-    let manifests = [data.appendingPathComponent("sdk/current").appendingPathComponent(package),
-                     agent.appendingPathComponent(package)]
-    guard let version = manifests.lazy.compactMap({ try? Data(contentsOf: $0) })
-            .compactMap({ (try? JSONDecoder().decode([String: JSONValue].self, from: $0))?["version"]?.string }).first else {
-      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK is not installed.")
+    let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil)
+    guard let version = result?["sdkVersion"]?.string else {
+      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK could not load.")
     }
     // A model server's models need no sign-in.
     let servers = (try? await credentials.current?.localModelServers()) ?? []
-    let signIns = await self.signIns()
+    let signIns = await self.signIns(result)
     return RuntimeStatus(runtime: kind, name: name, installed: true, version: version,
                          signedIn: servers.isEmpty ? signIns.map { $0.contains { $0.connected } } : true)
   }
@@ -129,7 +132,11 @@ public final class PiDurableRuntime: Runtime {
 
   /// Every provider Pi Durable reaches, with whether this machine is connected.
   func signIns() async -> [SignIn]? {
-    guard let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil),
+    await signIns(try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil))
+  }
+
+  private func signIns(_ response: JSONValue?) async -> [SignIn]? {
+    guard let result = response,
           let providers = result["providers"]?.array else { return nil }
     let secrets = credentials.current
     // The Claude subscription is Claude Code's own sign-in on this machine. Its saved
@@ -149,6 +156,16 @@ public final class PiDurableRuntime: Runtime {
       list.append(SignIn(provider: id, name: provider["name"]?.string ?? id, kind: kind, connected: connected, account: account))
     }
     return list
+  }
+
+  /// A catalog with no models can be intentional. An enabled provider that
+  /// failed to answer should leave its last good catalog in place instead.
+  package func noProvidersEnabled() async -> Bool {
+    guard let secrets = credentials.current else { return false }
+    let settings = await secrets.piSettings()
+    guard settings["localServers"]?.array?.isEmpty == true, let allowed = settings["providers"]?.array,
+          case .object(let connected) = await secrets.piCredentials(subscriptions: Self.subscriptions) else { return false }
+    return Set(allowed.compactMap(\.string)).isDisjoint(with: connected.keys)
   }
 
   /// The models of every provider and model server this machine's credentials reach.

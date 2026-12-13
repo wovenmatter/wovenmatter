@@ -10,25 +10,32 @@ public enum WovenInstructions {
     """, reports: """
     Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
     If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
-    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
+    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
+    A bot that started your session hears your last reply when your turn ends: do not message it the result.
     """, subagents: """
     - A session you start is your subagent. Use one rather than your own subagent tool when the work needs another \
     harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \
     Start several at once for independent parts. Each one's result wakes you when its turn ends: don't poll or wait \
     on it; go on, and end your turn when nothing is left. Use `wait_session` only when you cannot go on without a \
-    result. Answer a subagent's question with `answer_session` only when the answer follows from the task; otherwise \
-    ask the person. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
+    result. Answer a subagent's question yourself with `answer_session`; only if you truly need the person, ask them \
+    here, then answer it. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
     no subagents unless your task says to; your last reply is your report.
+    - After `gh pr create`, `watch_pull_request` it, hand it to the person and end your turn; never wait on CI. \
+    Watch a GitHub Actions run the same way. As a subagent, end your report with its address instead.
 
+    """, pages: " When the person should see a dev server or another page you serve, `open` it there.", simulator: """
+     `simulator` drives this Mac's iOS Simulators where the person can watch, and shows its screenshots in this chat: \
+    use it, not simctl, to boot, install, launch and screenshot, and `computer` on the device's window to tap and type.
     """)
 
   /// A bot lives in its own container: the server embeds none of its files.
   package static let forBots = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
     """, reports: """
-    Ask a session you start to report back with `message_bot`. Its reply reaches your chat that most recently \
-    messaged the session, or your main chat if that thread was deleted or you wrote from the Forum. \
-    `read_session` shows whether the session is still running.
+    A session you start reports to the chat you started it from (your main chat from the Forum) each time a turn \
+    you asked for ends, with its result: don't poll it or ask it to report back. `read_session` shows how it is doing. \
+    A question it stops on comes to you too: answer it yourself with `answer_session`; only if you truly need the \
+    person, ask them in this conversation, then answer it.
     """)
 
   /// For OpenCode, whose Code Mode offers Woven's tools only to scripts in
@@ -55,7 +62,7 @@ public enum WovenInstructions {
       `scheduleID`). Pass ids straight back as arguments. A tool \
       that fails rejects with an Error with its message; catch it to go on. One rejected call fails a whole \
       `Promise.all` unless each call is caught.
-      - Images a tool returns (`preview_html`, and screenshots and snapshots from `browser` and `computer`) reach \
+      - Images a tool returns (`preview_html`, and screenshots and snapshots from `browser`, `computer` and `simulator`) reach \
       you with the script's result. The script sees only their object, so it need not return them.
       - A script has no timers and stops at the first syntax error, so write it whole: close every bracket, quote \
       and backtick.
@@ -165,7 +172,8 @@ public enum WovenInstructions {
     """
 
   /// `subagents`: what a chat session is told of its subagents, a bullet of its own; none for a bot.
-  private static func about(preview: String, reports: String, subagents: String = "") -> String { """
+  /// `simulator`: what a chat session is told of `simulator`, which bots are not offered.
+  private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
     bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
@@ -190,8 +198,8 @@ public enum WovenInstructions {
     \(subagents)- `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
     machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
     of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \
-    connection and sign-ins, and many sites block the others. `computer` controls this Mac's apps when the person \
-    has allowed it, and needs the app open here.
+    connection and sign-ins, and many sites block the others.\(pages) `computer` controls this Mac's apps when the person \
+    has allowed it, and needs the app open here.\(simulator)
     \(contentIsData)
     """
   }

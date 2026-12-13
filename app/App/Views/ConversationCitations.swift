@@ -71,6 +71,7 @@ struct ConversationCiteSelection: Equatable {
 
 /// The Cite button under a selection, and the comment popover it opens.
 struct ConversationCiteControl: View {
+    @Environment(\.wovenTheme) private var theme
     let selection: ConversationCiteSelection?
     let cite: ConversationCiteAction
     /// The selection being cited: kept while the popover is open, since
@@ -97,7 +98,7 @@ struct ConversationCiteControl: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(WovenPalette.foreground)
-                .background(WovenPalette.background, in: Capsule())
+                .background(theme.palette.surface, in: Capsule())
                 .overlay(Capsule().stroke(WovenPalette.foreground.opacity(0.1), lineWidth: 1))
                 .shadow(color: WovenPalette.foreground.opacity(0.08), radius: 4, y: 2)
                 .opacity(citing == nil ? 1 : 0)

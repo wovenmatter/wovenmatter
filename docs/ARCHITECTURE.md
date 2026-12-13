@@ -238,6 +238,42 @@ of its synced tables, their rules and their columns. With different shapes
 they stay linked but pull nothing, and the UI says the machine can't sync right
 now until the one behind is updated.
 
+### The in-app browser's loopback
+
+Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
+names under `.localhost`, addresses starting `127.`, `::1`) is that machine's own, on
+every port, for pages and WebSockets alike. A tab opened by hand belongs to
+this Mac. A tab a session's `browser` call opens, or a link the person follows
+in a chat, belongs to the chat's machine. A tab a page opens, and every
+navigation, keeps its tab's machine. The address stays as written, so a page
+on another machine's `localhost` keeps its origin, its secure context, its
+cookies and its sign-in redirects.
+
+- **The tab's side.** Tabs of this Mac use the browser's own profile and
+  reach this Mac's loopback directly. The tabs of each other machine share an
+  in-memory profile of their own, with the shared sign-ins but not this
+  profile's loopback cookies, whose proxy
+  sends loopback (and link-local addresses, which it refuses), and nothing
+  else, to this Mac's server. So nothing listens on the viewing Mac for
+  another machine's ports, and two machines' servers on one port open side by
+  side.
+- **The proxy.** For each other machine whose tabs are open, this Mac's
+  server runs a SOCKS5 proxy on `127.0.0.1`, on a port the system picks. Only
+  this Mac's own UI, over the local socket, asks for it, and the UI asks again
+  after the server restarts. The proxy refuses any address but a loopback one,
+  closes a connection that has not connected within ten seconds, and carries
+  at most 512 at once. Like any port on `127.0.0.1`, other processes on this
+  Mac can open it too; that reaches no more than they reach already through
+  this Mac's tailnet address, which Tailscale admits as this machine.
+- **The link.** Each connection the proxy accepts is carried over this
+  server's link to that machine's server (`OpenLoopback`). That server
+  connects to its own `127.0.0.1` or `::1` on the port asked for, and never
+  looks a name up; it answers only another machine's server, on the tailnet.
+  What it reads comes back as events, at most 4 MiB ahead of what the viewing
+  server has passed to the browser and granted back, so a slow tab never fills
+  the link. A WebSocket or an event stream stays open as long as its page
+  keeps it.
+
 ## The library
 
 One file, `library.sqlite`, in the server's data folder. The schema is declared
@@ -278,8 +314,10 @@ fetched by digest when needed.
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
   project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, database descriptions, usage hours.
-  Only the owning machine writes its timers, wake-ups and `usage_hours` rows; a
+  task runs, sealed secrets, database descriptions, usage hours, pull request
+  links, the in-app browser's tabs and its sealed cookies. Only the owning
+  machine writes its timers, wake-ups, pull request links and `usage_hours`
+  rows; a
   request about another machine's timer or wake-up is refused with the owner's
   name, so the caller can send it there. A scheduled task belongs to its
   project, and any machine writes it.
@@ -294,7 +332,7 @@ fetched by digest when needed.
   index (below), which each library works out from the transcript it holds.
 
 Rows that belong to a machine or an Apple device (sessions, folders, databases,
-timers, wake-ups) carry its identifier in a column. Ownership is never held in a
+timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a
 side table.
 
 ## Sessions
@@ -313,7 +351,13 @@ behind one adapter interface in the server and are treated alike:
 - The runtime keeps its own native log, in its own storage, in its own format.
   Pi Durable and bots use their SDK's stock SQLite storage in their own files.
 - The server keeps the runtime's process alive between turns, as a terminal
-  would. It does not stop and replay it after each turn.
+  would. It does not stop and replay it after each turn. After a CLI,
+  adapter or SDK changes, the server retires the old process only when
+  idle, checking again at turn end and before the next input or settings
+  change. Work left running, questions, tools and subagents defer this.
+  The next interaction loads the same native session with its saved
+  choices. If that fails, the interaction fails explicitly. OpenCode
+  shares a process per installation while older sessions finish.
 - While a turn runs, the server streams text and tool activity to subscribed
   clients as it arrives.
 - A message sent while a turn runs steers that turn: it goes to the runtime
@@ -420,6 +464,23 @@ behind one adapter interface in the server and are treated alike:
   one write, checks the choices once its runtime opens and sends the
   message; a choice refused or a message that cannot go removes the
   session while it is still empty, and the UI keeps the text.
+- A new chat in a folder in a git repository works either in the folder
+  (Local) or in a new worktree of its repository (New worktree), chosen
+  in its composer, and offered only where the folder is in what the
+  repository's default branch on `origin` holds as last fetched (its
+  commit's, without one). The owner makes the worktree before it saves the
+  session, under its server's `worktrees` folder, on a new branch
+  `woven/…` from `origin`'s default branch, fetched first (as last
+  fetched when `origin` does not answer within seconds; from the folder's
+  own commit with no such branch), and the chat works there at the
+  folder's place in the repository, which that branch must hold. No git
+  hook runs, and Git LFS files are fetched as a checkout fetches them. A
+  chat removed because it did not start takes its worktree and branch
+  with it; otherwise they stay, as the ones moves make do. A new chat's
+  composer starts with its project's synced setting `newChat.worktree.<project>`,
+  else the one for every project, `newChat.worktree`, else New worktree;
+  choosing in the composer changes only that chat. Removing a project
+  unsets its setting.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
@@ -435,6 +496,16 @@ behind one adapter interface in the server and are treated alike:
   it. A last model or mode the runtime on that machine has said it lacks
   is left to the runtime, and so is a last model of Pi Durable or OpenCode,
   whose models are each machine's own, until that machine has offered it.
+  A speed (Fast and Ultrafast, the ChatGPT service tiers, in Codex and in
+  Pi Durable on a ChatGPT subscription) is the chat's own: saved with it
+  and given to its runtime as it opens, never carried to a new chat or
+  another harness, and offered only for a model whose tiers the account's
+  Codex model catalog lists for its plan. Speeds a subscription does not
+  include (Claude's Fast mode, any speed on an API key) are not offered.
+  Each machine's server reads every model's speeds on its own sign-in as it
+  reads a runtime's lists with no chat, again as a sign-in changes there and
+  on periodic discovery, and keeps them to itself, never synced: a new chat and
+  a chat whose runtime is not running offer them before it starts.
   While a runtime starts for a new session or resumes for a message, a
   client that subscribes gets its snapshot at once, with the saved choices
   and the options the runtime last reported on its machine, or, where it
@@ -445,17 +516,19 @@ behind one adapter interface in the server and are treated alike:
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
   new chat's from what its machine says its runtime offers there.
-- A server reads what each ready runtime offers, before any chat runs it
-  and again each time it starts: once its first sync with the other
-  machines is done, and when asked about a runtime not read since it
-  started (one that has not reported there yet is read before the answer). It opens the
-  runtime with no chat in a scratch folder, reads its models, chooses each
-  model once for that model's thinking levels, reads its permission modes
-  and slash commands, and closes it, deleting the native session from the
-  runtime's own history where the runtime keeps one from its start. What
-  the runtime opened with becomes what it was last used with only while it
-  has none. The synced slash commands come only from these reads, never
-  from a chat in a folder with project commands of its own.
+- The server discovers each ready runtime’s options after initial sync, after
+  installation and account or provider changes, and periodically while running.
+  A scratch session reads models, each model’s thinking levels, permission modes
+  and slash commands. It sends no prompt. Local model servers are checked with
+  a catalog GET. The server discards the scratch session and saves one complete
+  snapshot per runtime. A failed read retains the last usable data and retries.
+  A signed-out runtime explicitly offers nothing on this machine. A running chat
+  keeps its own configuration and cannot replace a discovered snapshot.
+  A draft follows its machine’s options across changes and reconnections. Shared
+  settings provide initial choices until the machine answers. Discovery seeds
+  last-used choices only where there are none.
+- Pi Durable uses the separately installed SDK when it is newer than the one
+  in the app. Each session keeps the SDK it started with.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.
@@ -578,8 +651,14 @@ it.
 Every session a chat session starts with `start_session` is that chat's
 subagent: the new session's synced row names its parent (`parent_id`) and
 whether its results wake the parent (`parent_wakes`, from the call's `wake`,
-on unless set off), both written once, when it is created. Sessions the
-person or a bot starts have no parent, and bots get none of what follows.
+on unless set off), both written once, when it is created. A start that
+names no project works in the project of the chat that starts it: in that
+chat's own folder on its machine, else in the project's folder on the
+machine given, else in none. A started session is listed from the moment
+it exists, before its first message goes in. Sessions the person starts
+have no parent. A bot's start makes the session the subagent of the bot
+chat it spoke from (its main chat from the Forum), which gets its reports
+and questions and none of the rest that follows: no limits, waits or Stop.
 A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
@@ -628,14 +707,43 @@ person can open, answer, change and stop.
   tried again after 30 seconds, then after twice as long each time; after
   four tries the chat says, once, that it did not go, and something new to
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
+  A bot chat's report is the same message for one session, sent by the
+  bots host's server through the bots runtime to the bot in that chat, and
+  counting the bot's messages from any of its chats as asks. A session
+  whose bot chat is gone (its thread deleted, or saved under a new session
+  as the bots moved host) reports to the chat that holds its conversation
+  now, else the bot's main chat, found from its first message's author; a
+  turn that ended before its chat went counts as reported, as that chat's
+  record went with it. A bot's start in a thread the host has not saved
+  yet names the session the thread will be saved under. The
+  runtime takes each session's turn once by a delivery id made from the
+  session and its turn's end, which the bots keep as they move, and the
+  `subagentReport` notice is saved in the bot chat after it, so neither a
+  restart nor a move sends anything twice. One that did not go is tried
+  again until it goes, at most four minutes apart. A bot's message to a
+  session that reports to it says so, so the session's agent does not also
+  message it the result.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the
   subagent's synced transcript shows the turn it was asked in has ended,
-  as when its server stopped with it open. The parent may answer it with
-  `answer_session`, and cannot decline. An approval is the person's alone
-  and wakes no parent, as a harness may ask one for each tool call; the
-  parent sees it in `read_session` and `wait_session`. A subagent with
+  as when its server stopped with it open. The parent answers it itself
+  with `answer_session`, and cannot decline; only when it truly needs the
+  person does it ask them, in its own chat, and answer with what they say.
+  A bot chat is told as it is told reports, by a delivery id made from the
+  session, the prompt and the conversation, so one open as its thread is
+  deleted is told again in the chat that takes it, and its bot answers with
+  `answer_session` too; a
+  question of a session whose bot chat is gone is told to the bots host,
+  and said again there when the bots move. A question answered, by the
+  parent or the person, is no longer open, so the other's answer is refused
+  and nothing more is told. An approval wakes only a parent that may give
+  it, as a harness may ask one for each tool call: a chat whose own
+  permission mode asks for nothing (the ceiling of its subagents'), or a
+  bot chat, whose bot's starts have no ceiling. That parent may allow it
+  once, by its allow-once option, and nothing broader; any other approval,
+  and Woven's own (a move), is the person's alone, in the subagent's chat.
+  Every parent sees one in `read_session` and `wait_session`. A subagent with
   several prompts open has each told and forgotten apart, and waits on an
   approval before a question. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
@@ -680,6 +788,47 @@ person can open, answer, change and stop.
   waits for the person's approval; a pin in the Inbox keeps it there. The
   parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
   input" while one of its subagents, however deep, waits, else how many work.
+
+### Pull requests
+
+A chat's pull requests are rows of `pull_requests`, owned by the chat's
+machine and handed over with it when it moves. A pull request is linked when
+its agent opens it with `gh pr create`: saving the finished shell call reads
+the command and the address it printed, whatever harness ran it. The Woven
+tools `watch_pull_request` and `unwatch_pull_request` watch and stop watching
+a pull request or a GitHub Actions run. The owning machine reads its links
+with its own `gh` from its one scheduler: a watched one about every minute
+while its checks run and every three minutes after, the rest of its open ones
+every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
+
+- **Waking.** What a read finds that the chat was not told wakes it through
+  `SessionHost.send`, all of one pass in one message: checks newly failing
+  on its head, every check passing on it once none has finished for a
+  minute (a job that waits on another appears only after it), a new
+  conflict with its base, and new comments and reviews by anyone but the
+  account `gh` uses (agents post as it; an approval with nothing said asks
+  nothing). A cancelled check not run again only shows on its link. A busy chat hears it when
+  its turn ends, never as a steer, and a stopped one hears it too: it is new
+  work. The notice that wakes it (`pullRequestUpdate`) carries what it told
+  (`PullRequestMark`), written to the link in the same write, so nothing is
+  told twice, after a restart or on another owner; news the runtime did not
+  take is put back to be told again. Ten comment-only wakes in a row (a pass
+  neither counts nor resets them) end a
+  watch, and a watched run wakes its chat once, when it finishes. Reads that
+  fail wait twice as long each time, and eight in a row end the watch. The
+  agent hands the pull request to the person without waiting on CI.
+- **Merging.** A pull request the agent merged or closed itself ends its
+  watch in silence. One merged by someone else wakes the chat once to switch
+  back to its base, pull and remove its worktree; one closed unmerged only
+  says so (`pullRequestEnded`). Either settles the chat once its turn ends,
+  unless that turn failed or was stopped, a goal goes on, or it is pinned in
+  the Inbox. Settling a chat, on any machine, ends its watches on its owner.
+  A goal is not met while a watch remains, and goes on when one ends.
+- **The chat.** The chat's row in the sidebar and the Inbox shows its pull
+  request's number in the color of how it stands, or "Waiting on #n" while
+  it is idle and watches it; over the composer, each linked pull request and
+  run that is open or watched (else the newest) shows how it stands and opens
+  it on GitHub.
 
 ### Switching harness
 
@@ -946,10 +1095,12 @@ device.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
 settled, from every project. It is drawn from what the UI already reads
-and has no request of its own. Settling is
-a session's `settled_at`, synced like `read_at`: the newest item when it was
-settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox. A subagent's chat is left out while
+and has no request of its own. Settling saves the newest shown item's time
+in `settled_at`, like `read_at`, and the settle action's clock stamp in
+`settled_order`. The Settled shelf lists the latest settle first. A newer
+shown item brings the session back. Starting a turn clears both fields even
+when the turn starts without a message, so the chat leaves Working for the
+main Inbox when the turn ends. A subagent's chat is left out while
 its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
@@ -1023,7 +1174,21 @@ window holds, and returns a screenshot; it saves nothing.
   out by that Mac's UI; with the app open on none, it fails and says so. Tab
   identifiers belong to that window, so after the window changes an agent
   lists the tabs again.
+
+  A tab a session opens with `browser` belongs to the session's machine, so
+  its localhost is that machine's own: see the in-app browser's loopback,
+  above. A bot's localhost is its container's, so its tabs belong to the Mac
+  whose window opens them.
 - `computer` and `preview_html` are carried out on the caller's own machine.
+- `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
+  own Xcode (`xcrun simctl`). The server carries it out as the person, so a
+  runtime's sandbox stands neither in its way nor in the way of the app it
+  installs and launches, which runs as the person. It lists, boots (shown on
+  the Mac's screen in Xcode's Device Hub, or the Simulator app), installs,
+  launches, opens a URL and takes screenshots, each within 40 seconds, inside
+  a harness's own limit on a tool call. A screenshot goes to the agent and, as
+  with `send_file`, into its chat as an attachment on its message.
+  Taps and typing go through `computer`. Bots are not offered it.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,
   that speaks MCP over standard input and output and passes it to the server's
@@ -1041,11 +1206,12 @@ window holds, and returns a screenshot; it saves nothing.
   object of that shape, given to MCP as structured content and as its text, so
   a script gets a value it can use and pass back: an id is named as the
   argument that takes it. A failure is an error result with text alone.
-  `preview_html`, `browser` and `computer` put their images beside that
-  object, never in it. Old transcripts keep the text their tools returned.
+  `preview_html`, `browser`, `computer` and `simulator` put their images
+  beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
-  `send_file`) is always offered to sessions. Bots are offered only the tools meant for them,
+  `send_file`, `simulator`, `watch_pull_request` and `unwatch_pull_request`) is
+  always offered to sessions. Bots are offered only the tools meant for them,
   and a call to any other is refused. Bots have the same groups, in the synced
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's
@@ -1101,9 +1267,11 @@ window holds, and returns a screenshot; it saves nothing.
   `read_session` also says what a session waits on, whether it waits on
   its own subagents, its last turn's result, its parent and its subagents,
   and `start_session` says what to do next. The tool descriptions do not
-  teach the workflow, and a bot reads them as before; the instructions for
-  chat sessions teach it.
-- A session reports back with `message_bot`. It uses that bot's most recent
+  teach the workflow, and `start_session` tells a bot its result comes to
+  it; the instructions for chat sessions teach the rest.
+- A session a bot started with its reports on reports each turn the bot
+  asked for by itself (see Subagents). Any other session reports back with
+  `message_bot`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main
@@ -1312,6 +1480,16 @@ transfer.
   connections that ssh binds to GitHub's host keys. The files name the relay
   only after the container has connected to it, and access turned off removes
   them and stops the relay.
+- The in-app browser's sign-ins sync while the synced setting
+  `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
+  for every Mac as an API key is, in its own table, `browser_cookies`,
+  under a digest of its domain, path and name; Linux servers hold none. Only
+  a Mac's own window gets them opened: each request carries a key the server
+  keeps in the Keychain, which gives it only to this same signed program,
+  never to another program of the same user. Chromium keeps them in memory.
+  Turning sync off clears what is shared. Loopback cookies never leave
+  the browser profile they were set in. See
+  [the embedded browser](design/embedded-browser.md).
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
   GitHub token when they run. The server checks access on the machine and
   checks the bot's access for relayed requests. The launcher supplies

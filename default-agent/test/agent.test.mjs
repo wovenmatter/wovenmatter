@@ -22,6 +22,7 @@ test('a conversation survives a process restart', async t => {
   const first = startAgent(t, { data, cwd });
   const { result: { sessionId } } = await first.request('session/new', { cwd, mcpServers: [] });
   assert.equal((await first.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'one' }] })).result.stopReason, 'end_turn');
+  assert.equal((await first.request('woven/idle', { sessionId })).result, true);
   await first.stop();
 
   const second = startAgent(t, { data, cwd });
@@ -31,6 +32,21 @@ test('a conversation survives a process restart', async t => {
   assert.equal(text(second.updates), 'echo: two (turn 2)');
   await second.stop();
   assert.deepEqual(await readdir(data), ['pi-durable.sqlite']);
+});
+
+test('a recovered turn uses the model given on load before its first request', { timeout: 15000 }, async t => {
+  const { data, cwd } = await folders(t);
+  const first = startAgent(t, { data, cwd });
+  const { result: { sessionId } } = await first.request('session/new', { cwd, mcpServers: [] });
+  void first.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'work slowly and report model' }] });
+  while (!first.updates.some(item => item.update.sessionUpdate === 'tool_call')) await new Promise(resolve => setTimeout(resolve, 10));
+  await first.stop();
+
+  const second = startAgent(t, { data, cwd });
+  const loaded = await second.request('session/load', { sessionId, cwd, configOptions: [{ configId: 'model', value: older }] });
+  assert.equal(loaded.result.configOptions.find(option => option.id === 'model').currentValue, older);
+  while (!(await second.request('woven/idle', { sessionId })).result) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(text(second.updates), older.split('/')[1]);
 });
 
 test('loading an unknown session fails with -32002 and creates nothing', async t => {

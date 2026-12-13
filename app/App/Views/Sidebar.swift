@@ -1535,7 +1535,7 @@ struct RailButtonHint: View {
             .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(WovenPalette.background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(theme.palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .stroke(theme.palette.border.opacity(0.6), lineWidth: 1)

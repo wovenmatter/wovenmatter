@@ -62,9 +62,9 @@ function lastUserText(context: ContextLike): string {
 }
 
 /** Faux models that answer `echo: <last user text>` (n<user messages seen>) forever. */
-export function echoModels(tokensPerSecond = 2000) {
+export function echoModels(tokensPerSecond = 2000, modelId: string = FAUX_MODEL.modelId) {
   // One-token (4 char) chunks; pi-durable publishes partial messages every 100 ms.
-  const faux = fauxProvider({ tokensPerSecond, tokenSize: { min: 1, max: 1 } });
+  const faux = fauxProvider({ models: [{ id: modelId }], tokensPerSecond, tokenSize: { min: 1, max: 1 } });
   const echo: FauxResponseStep = (context) => {
     const ctx = context as unknown as ContextLike;
     const seen = (ctx.messages ?? []).filter((message) => message.role === "user").length;
@@ -87,11 +87,13 @@ export async function openTestManager(
     createFirstBot?: boolean;
     onThreadsChanged?: BotManagerOptions["onThreadsChanged"];
     tokensPerSecond?: number;
+    profiles?: BotManagerOptions["profiles"];
   } = {},
 ) {
   const { tokensPerSecond, ...managerOptions } = options;
   const db = await openSharedDatabase(dbPath);
-  const { faux, models } = echoModels(tokensPerSecond);
+  const main = options.profiles?.resolve(undefined).main;
+  const { faux, models } = echoModels(tokensPerSecond, main ? parseModelRef(main).modelId : undefined);
   const manager = await BotManager.open({
     db,
     ...managerOptions,

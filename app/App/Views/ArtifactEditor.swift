@@ -5,7 +5,7 @@ import WovenProtocol
 /// An App's live document in its sandboxed web view, configured the same on
 /// a Mac, an iPhone and an iPad.
 @MainActor struct HTMLArtifactView {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.wovenTheme) private var theme
     let html: String
     let linkedDataJSON: String?
     var persistentState: [String: ArtifactStateEntry] = [:]
@@ -32,14 +32,15 @@ import WovenProtocol
 
     fileprivate func update(_ webView: WKWebView, _ coordinator: Coordinator) {
         coordinator.parent = self
-        let emptyAppearance = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? colorScheme : nil
+        let emptyDarkBackground = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && theme.colorScheme == .dark
+            ? theme.palette.workspaceHex : nil
         // A transient lifecycle pause must not reload the document: accepted
         // input and its retry state still belong to this WebView generation.
         // The model closes write admission while editing is suspended.
         let editable = saveState != nil
-        if coordinator.html != html || coordinator.emptyAppearance != emptyAppearance || coordinator.editable != editable {
+        if coordinator.html != html || coordinator.emptyDarkBackground != emptyDarkBackground || coordinator.editable != editable {
             coordinator.html = html
-            coordinator.emptyAppearance = emptyAppearance
+            coordinator.emptyDarkBackground = emptyDarkBackground
             coordinator.editable = editable
             // The replaced document discards its unsaved input along with its WebView state.
             if !coordinator.saveErrors.isEmpty { reportUnsaved?(coordinator.token, false) }
@@ -51,7 +52,7 @@ import WovenProtocol
             let config = Coordinator.Configuration(token: coordinator.token, state: coordinator.lastState!, editable: editable)
             let json = (try? String(decoding: JSONEncoder().encode(config), as: UTF8.self)) ?? "{}"
             let rendered = HTMLArtifactDocument.render(html: html, linkedDataJSON: linkedDataJSON,
-                emptyAppearance: emptyAppearance, artifactConfigurationJSON: json)
+                emptyDarkBackground: emptyDarkBackground, artifactConfigurationJSON: json)
             webView.loadHTMLString(rendered, baseURL: nil)
         } else {
             coordinator.pushLatestState()
@@ -80,7 +81,7 @@ import WovenProtocol
         var html: String?
         var linkedDataJSON: String?
         var lastState: DesktopArtifactStateSnapshot?
-        var emptyAppearance: ColorScheme?
+        var emptyDarkBackground: UInt32?
         var editable = false
         var token = ""
         var retrySignal = 0

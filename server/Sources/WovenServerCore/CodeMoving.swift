@@ -6,6 +6,7 @@ import WovenProtocol
 /// for it. A machine's server does it with git (`GitCodeMover`); a device
 /// has no git, so a chat's code never moves there.
 package protocol CodeMoving: Sendable {
+  func worktree(of folder: String, worktrees: URL) async throws -> CodeMove.NewWorktree
   /// The repository `pack` would name for the work in `directory`, without
   /// packing it; nil when it is not in a git repository with a commit.
   func repository(of directory: String) async -> String?
@@ -27,6 +28,17 @@ package protocol CodeMoving: Sendable {
 
 /// What can come of moving a chat's git work.
 package enum CodeMove {
+  /// A worktree made for a new chat: where the chat works, and how to take
+  /// it away again when the chat is removed before anything was said in it.
+  package struct NewWorktree: Sendable {
+    package let directory: String
+    package let remove: @Sendable () async -> Void
+    package init(directory: String, remove: @escaping @Sendable () async -> Void) {
+      self.directory = directory
+      self.remove = remove
+    }
+  }
+
   package struct Failure: Error, CustomStringConvertible {
     package let description: String
     package init(_ description: String) { self.description = description }

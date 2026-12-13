@@ -710,7 +710,7 @@ final class BotsStore {
                 sessionID: record.id, target: target, kind: chat.kind, title: title,
                 botName: botName, preview: record.lastMessagePreview,
                 lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
-                isSettled: record.isSettled, inboxPinOrder: record.inboxPinOrder)
+                settledOrder: record.settledOrder, inboxPinOrder: record.inboxPinOrder)
         }
         .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
     }

@@ -363,7 +363,8 @@ extension EnvironmentValues {
 
 enum ConversationHTMLTheme {
     static func value(_ theme: WovenTheme) -> [String: Any] {
-        let dark = theme == .dark
+        let dark = theme.colorScheme == .dark
+        let workspace = String(format: "#%06x", theme.palette.workspaceHex)
         let foreground = dark ? String(format: "#%06x", WovenColors.darkForeground) : "#0a1f16"
         let muted = dark ? String(format: "#%06x", WovenColors.darkMutedForeground) : "#5c6f64"
         let accent = hex(theme.palette.themeAccent)
@@ -372,14 +373,14 @@ enum ConversationHTMLTheme {
         let warning = dark ? "#f5b84d" : "#f59e0b"
         let info = dark ? "#91a7ef" : "#4169e1"
         return ["appearance": dark ? "dark" : "light", "variables": [
-            "--background": hex(theme.palette.workspace), "--foreground": foreground,
-            "--primary": accent, "--primary-foreground": dark ? "#1b1d1a" : "#ffffff", "--accent": accent,
+            "--background": workspace, "--foreground": foreground,
+            "--primary": accent, "--primary-foreground": dark ? workspace : "#ffffff", "--accent": accent,
             "--accent-foreground": foreground, "--accent-surface": hex(theme.palette.themeSoft),
             "--accent-surface-foreground": foreground,
             "--muted": hex(theme.palette.themeSoft), "--muted-foreground": muted,
             "--secondary": hex(theme.palette.themeSoft), "--secondary-foreground": foreground,
-            "--card": hex(theme.palette.workspace), "--card-foreground": foreground,
-            "--popover": hex(theme.palette.workspace), "--popover-foreground": foreground,
+            "--card": workspace, "--card-foreground": foreground,
+            "--popover": workspace, "--popover-foreground": foreground,
             "--border": hex(theme.palette.border), "--input": hex(theme.palette.input), "--ring": accent,
             "--code-background": hex(theme.palette.themeSoft), "--code-foreground": foreground,
             "--success": success, "--success-foreground": success,

@@ -11,7 +11,7 @@ import { dataDirectory } from './data.mjs';
 
 // One request on stdin, JSON lines on stdout, then exit. Logins can ask questions:
 // `{"event":{"prompt":{id,message}}}` is answered with `{"answerTo":id,"answer":…}`.
-export async function runControl() {
+export async function runControl(sdkVersion) {
   const data = dataDirectory();
   await mkdir(data, { recursive: true, mode: 0o700 });
   const write = value => new Promise(resolve => process.stdout.write(JSON.stringify(value) + '\n', resolve));
@@ -35,6 +35,7 @@ export async function runControl() {
   });
   try {
     const result = await perform(request, { data, write, ask, closed });
+    if (request.action === 'providers') result.sdkVersion = sdkVersion;
     await write({ result });
     process.exit(0);
   } catch (error) {
@@ -45,6 +46,11 @@ export async function runControl() {
 
 async function perform(request, { data, write, ask, closed }) {
   if (request.action === 'update-sdk') return updateSDK(data);
+  if (request.action === 'local-catalogs') {
+    // One short-lived process for all the local servers. Each failure preserves only that server's old list.
+    return Promise.all(request.servers.map(async ({ url, key }) =>
+      probeLocalServer(url, key, { catalogOnly: true }).catch(() => null)));
+  }
   if (request.action === 'probe-local-server') return probeLocalServer(request.url, request.key);
   // Only the catalog needs credentials and model servers; the server passes them in with the request.
   const credentials = new ServerCredentials({ fetch: async () => ({ credentials: request.credentials ?? {} }), report: async () => {} });

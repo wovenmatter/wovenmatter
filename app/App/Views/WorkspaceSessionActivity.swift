@@ -12,6 +12,7 @@ struct WorkspaceSessionIndicators: View {
         HStack(spacing: 5) {
             #if os(macOS)
             WorkspaceSubagentBadge(sessionID: sessionID)
+            WorkspacePullRequestBadge(sessionID: sessionID)
             #endif
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)

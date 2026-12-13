@@ -78,6 +78,7 @@ package struct Arguments: Sendable {
 /// What a machine adds to the Woven tools: the other machines' servers, and
 /// its databases. A device has none; what needs them fails there plainly.
 package protocol ToolsHost: Sendable {
+  func callBot(_ request: JSONValue) async throws -> JSONValue
   /// Carries `call` out on `owner`'s server, named `name`, and returns its
   /// result. With `timeout`, an owner that does not answer within it fails
   /// the call, which it may still carry out.
@@ -113,7 +114,10 @@ package final class WovenTools: Sendable {
     self.library = library
     self.sessions = sessions
     self.host = host
-    subagents = Subagents(library: library, sessions: sessions, peers: peers)
+    subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
+      guard let host else { throw ProtocolError(.failed, "No bots here.") }
+      return try await host.callBot(request)
+    }
     self.catalog = catalog
     byName = Dictionary(catalog.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
   }
@@ -165,6 +169,11 @@ package final class WovenTools: Sendable {
       caller.permission = ceiling?.mode
       caller.permissionRank = ceiling?.rank
       caller.toolGroups = limited ? await enabledGroups(sessionID: caller.sessionID ?? "") : nil
+      // The bot chat a bot starts a session from, which this machine, its host, holds.
+      if name == "start_session", caller.sessionID == nil, let botID = caller.botID {
+        caller.botChatID = try? await library.botChatSession(botID: botID, conversationID: caller.botConversation?.id,
+                                                              unsaved: true)
+      }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
                            botFile: botFile)
@@ -255,8 +264,10 @@ package final class WovenTools: Sendable {
     Set(names.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) })
   }
 
-  /// The tools whose sessions may run with no more permission than the chat session that calls them.
-  package static let ceilingTools: Set<String> = ["start_session", "configure_session"]
+  /// The tools whose sessions may run with no more permission than the chat session that calls them,
+  /// or be given no approval its own mode would ask the person for.
+  package static let ceilingTools: Set<String> = ["start_session", "configure_session", "create_scheduled_task", "change_scheduled_task",
+                                          "answer_session"]
 
   /// With `timeout`, an owner that does not answer within it fails the call,
   /// which it may still carry out.
@@ -293,9 +304,9 @@ package final class WovenTools: Sendable {
   }
 
   /// How the server's own handlers see a tool's request: a local caller.
-  package var localCaller: Caller {
-    Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"), appVersion: ""))
-  }
+  package var localCaller: Caller { Self.localCaller }
+  package static let localCaller = Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"),
+                                                               appVersion: ""))
 }
 
 /// Where a part made before the catalog finds it once it exists.
