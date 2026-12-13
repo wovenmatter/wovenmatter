@@ -22,7 +22,6 @@ struct AssetPane: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 3) {
                         ForEach(assets.tabs.tabs) { tab in
-                            let destination = assets.visibleLoopbackMachine(of: tab)
                             HStack(spacing: 4) {
                                 Button {
                                     assets.select(tab)
@@ -30,15 +29,9 @@ struct AssetPane: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: icon(tab))
                                         Text(assets.title(for: tab, notes: notes)).lineLimit(1)
-                                        if let machine = destination {
-                                            Text(machineName(machine)).lineLimit(1)
-                                                .accessibilityLabel("Localhost on \(machineName(machine))")
-                                                .foregroundStyle(WovenPalette.mutedForeground)
-                                                .layoutPriority(1)
-                                        }
                                     }
                                     .padding(.leading, 9)
-                                    .frame(maxWidth: destination == nil ? 140 : 220, alignment: .leading)
+                                    .frame(maxWidth: 140, alignment: .leading)
                                     .frame(height: WovenMetrics.assetToolbarControlHeight)
                                     .contentShape(Rectangle())
                                 }.buttonStyle(.plain)
@@ -113,10 +106,6 @@ struct AssetPane: View {
                 }.keyboardShortcut("w", modifiers: .command)
             }.hidden().accessibilityHidden(true)
         }
-    }
-
-    private func machineName(_ id: String) -> String {
-        model.machines.machines.first { $0.id == id }?.name ?? "Another machine"
     }
 
     private func icon(_ tab: WorkspaceAssetTabs.Tab) -> String {

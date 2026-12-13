@@ -125,10 +125,9 @@ host direct. A PAC script cannot do this, since Chromium bypasses loopback for
 PAC regardless. `<-loopback>` also sends link-local addresses to the proxy,
 which refuses them. The context's pages wait until its proxy is set; a page's
 request context cannot change, so moving a tab to another machine opens its
-address again in a new page. The address field and tab strip name the remote
-machine only when the page itself uses loopback. The browser menu's **Route
-Localhost to** retains the selection across navigations. The browser runs on
-the viewing Mac. Its profiles share sign-ins except for loopback cookies.
+address again in a new page. The browser runs on the viewing Mac. The
+selected machine appears only in **Localhost on** in the browser menu.
+Profiles share sign-ins except for loopback cookies.
 
 Website passwords are not saved or filled. Only the synthetic password test
 helper installs the form listener that offers to save a password. Before

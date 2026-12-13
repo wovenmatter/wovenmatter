@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WovenProtocol
 
 struct BrowserPane: View {
     let page: WMBrowserPage
@@ -34,26 +33,17 @@ struct BrowserPane: View {
                 control(page.loading ? "Stop loading" : "Reload", symbol: page.loading ? "xmark" : "arrow.clockwise") {
                     if page.loading { page.stop() } else { page.reload() }
                 }
-                HStack(spacing: 6) {
-                    TextField("Search or enter address", text: $address)
-                        .textFieldStyle(.plain)
-                        .focused($addressFocused)
-                        .onSubmit(navigate)
-                        .accessibilityLabel("Browser address")
-                        .help(page.url)
-                    if let machine = page.machine, !addressFocused, isLoopbackPage(page.url) {
-                        let name = machines.first { $0.id == machine }?.name ?? "another machine"
-                        Text("Localhost on \(name)")
-                            .lineLimit(1)
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                            .help("This tab connects to localhost on \(name). The browser runs on this Mac.")
-                    }
-                }
-                .font(.system(size: 12.5))
-                .padding(.horizontal, 10)
-                .frame(height: WovenMetrics.assetToolbarControlHeight)
-                .background(theme.palette.workspace)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                TextField("Search or enter address", text: $address)
+                    .textFieldStyle(.plain)
+                    .focused($addressFocused)
+                    .onSubmit(navigate)
+                    .accessibilityLabel("Browser address")
+                    .help(page.url)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .frame(height: WovenMetrics.assetToolbarControlHeight)
+                    .background(theme.palette.workspace)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
                 Menu {
                     Button("Find in Page…") { showsFind = true; findFocused = true }
                     Button("Copy Page URL") {
@@ -61,7 +51,7 @@ struct BrowserPane: View {
                         NSPasteboard.general.setString(page.url, forType: .string)
                     }.disabled(page.url == "about:blank")
                     if machines.count > 1 {
-                        Menu("Route Localhost to") {
+                        Menu("Localhost on") {
                             ForEach(machines) { machine in
                                 let target = machine.isThisMachine ? nil : machine.id
                                 Toggle(machine.isThisMachine ? "This Mac" : machine.name, isOn: Binding(
