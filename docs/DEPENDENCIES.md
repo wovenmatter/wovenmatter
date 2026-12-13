@@ -86,7 +86,7 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 - **Mac npm** is selected independently of the Node archive, whose bundled npm
   may lag. `harnesses/prepare-npm.mjs` verifies the recorded npm archive
   integrity and applies the locked vendor repairs in `harnesses/npm-runtime`
-  (undici, ip-address and minimatch; npm ignores overrides for its bundled
+  (minimatch; npm ignores overrides for its bundled
   dependencies, so the replacement is explicit). Maintenance reviews npm's
   vendored selections on every refresh and removes a repair once npm ships a
   secure version. No global npm or active Node tree changes.
