@@ -801,7 +801,7 @@ struct ConversationComposer: View {
                 .background(WovenPalette.primaryFill)
                 .clipShape(Circle())
                 .overlay {
-                    if theme == .dark { Circle().stroke(theme.palette.themeRing, lineWidth: 1) }
+                    if theme.colorScheme == .dark { Circle().stroke(theme.palette.themeRing, lineWidth: 1) }
                 }
         }
         .buttonStyle(.plain)
@@ -1626,7 +1626,7 @@ struct ComposerPopoverModifier: ViewModifier {
         content
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .background(
-                WovenPalette.background.opacity(0.72),
+                theme.palette.surface.opacity(0.72),
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay {

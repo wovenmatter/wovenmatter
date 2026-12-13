@@ -121,7 +121,7 @@ private struct SessionQuestionCard: View {
                                 .padding(.horizontal, 10)
                                 .frame(minHeight: 34)
                                 .background(
-                                    selected ? theme.palette.themeSoft : WovenPalette.background.opacity(0.45),
+                                    selected ? theme.palette.themeSoft : theme.palette.surface.opacity(0.45),
                                     in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 )
                             }
@@ -380,7 +380,7 @@ private extension View {
             // The tint over the window's own colour: the chat scrolls under
             // these cards, and must not show through them.
             .background(theme.palette.themeWhisper)
-            .background(WovenPalette.background)
+            .background(theme.palette.surface)
             .clipShape(DesktopShapes.card)
             .overlay { DesktopShapes.card.stroke(theme.palette.border, lineWidth: 1) }
     }

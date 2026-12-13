@@ -126,7 +126,7 @@ enum DebugNavigationSignal {
                 // `still-glass:off` makes stills skip the composer's glass (for comparing).
                 stillGlass = request.dropFirst(12) != "off"
             } else if request.hasPrefix("theme:") {
-                // `theme:RAW` sets the app theme (green, cognac, dark), as Appearance does.
+                // `theme:RAW` sets the app theme by stored value, as Appearance does.
                 UserDefaults.standard.set(String(request.dropFirst(6)), forKey: WovenTheme.storageKey)
             } else if request.hasPrefix("window:") {
                 // `window:WxH` resizes the main window, in points, keeping its top left.

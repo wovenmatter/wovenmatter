@@ -70,7 +70,7 @@ struct ScheduledTaskSheet: View {
             footer.padding(.horizontal, 24).padding(.vertical, 16)
         }
         .frame(width: 560).frame(minHeight: 400, maxHeight: 760)
-        .background(WovenPalette.background)
+        .background(theme.palette.surface)
         .foregroundStyle(WovenPalette.foreground)
         .confirmationDialog("Delete this task?", isPresented: $showsDelete) {
             if isSeries {

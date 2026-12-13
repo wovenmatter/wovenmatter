@@ -19,6 +19,7 @@ struct BotsEnginePasswordRequest: Identifiable, Equatable {
 /// to that machine's server for this one request, is never kept, and the field is cleared
 /// after every try.
 struct BotsEnginePasswordSheet: View {
+    @Environment(\.wovenTheme) private var theme
     let request: BotsEnginePasswordRequest
     /// Does the work with the password; throws to keep the sheet open.
     let perform: @MainActor (String) async throws -> Void
@@ -75,7 +76,7 @@ struct BotsEnginePasswordSheet: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(22)
         .frame(width: 440)
-        .background(WovenPalette.background)
+        .background(theme.palette.surface)
         .interactiveDismissDisabled(busy)
         .formFocusDismissal { focused = false }
         .onAppear { focused = true }

@@ -139,7 +139,7 @@ struct ConversationTasksBadge: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous)
         return ZStack {
             if reduceTransparency {
-                shape.fill(WovenPalette.background)
+                shape.fill(theme.palette.surface)
             } else {
                 shape.fill(.regularMaterial)
             }
