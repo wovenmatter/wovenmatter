@@ -83,95 +83,6 @@ struct RevealRailButton: View {
     }
 }
 
-/// Observe clicks in this form's native window without consuming control events.
-/// Native text fields do not reliably deliver their surrounding SwiftUI tap gesture.
-private struct FormFocusDismissalMonitor: NSViewRepresentable {
-    let onDismiss: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        context.coordinator.update(view: view, onDismiss: onDismiss)
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        context.coordinator.update(view: view, onDismiss: onDismiss)
-    }
-
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
-        coordinator.stop()
-    }
-
-    @MainActor
-    final class Coordinator {
-        private weak var view: NSView?
-        private var eventMonitor: Any?
-        private var onDismiss: () -> Void = {}
-
-        func update(view: NSView, onDismiss: @escaping () -> Void) {
-            self.view = view
-            self.onDismiss = onDismiss
-            guard eventMonitor == nil else { return }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-                [weak self] event in
-                guard let self, let view = self.view, let window = view.window else { return event }
-                guard event.window === window,
-                      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return event }
-                let field = (editor.delegate as? NSView) ?? editor
-                let fieldPoint = field.convert(event.locationInWindow, from: nil)
-                guard !field.bounds.contains(fieldPoint) else { return event }
-                self.onDismiss()
-                window.endEditing(for: nil)
-                window.makeFirstResponder(nil)
-                return event
-            }
-        }
-
-        func stop() {
-            if let eventMonitor {
-                NSEvent.removeMonitor(eventMonitor)
-                self.eventMonitor = nil
-            }
-        }
-    }
-}
-
-private struct QuietTextInputModifier: ViewModifier {
-    @Environment(\.wovenTheme) private var theme
-    let font: Font
-
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .font(font)
-            .foregroundStyle(WovenPalette.foreground)
-            .focusEffectDisabled()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(theme.palette.input, in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: WovenMetrics.controlRadius)
-                    .stroke(theme.palette.border, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
-extension View {
-    func formFocusDismissal(_ onDismiss: @escaping () -> Void) -> some View {
-        background {
-            FormFocusDismissalMonitor(onDismiss: onDismiss)
-                .allowsHitTesting(false)
-        }
-    }
-
-    func quietTextInput(font: Font = .system(size: 13)) -> some View {
-        modifier(QuietTextInputModifier(font: font))
-    }
-}
-
 struct ProjectNamePopover: View {
     let title: String
     var placeholder = "Project name"
@@ -208,7 +119,6 @@ struct ProjectNamePopover: View {
         }
         .padding(16)
         .frame(width: 280)
-        .formFocusDismissal { nameFocused = false }
         .task { nameFocused = true }
     }
 }
@@ -499,6 +409,7 @@ struct ConversationRow: View {
         let hoverAction = hovered ? inboxAction : nil
         let runningChildren = disclosure == nil ? 0 : appModel?.workspace.subagentsBelow(presentation.id)
             .count(where: { $0.activity == .working }) ?? 0
+        let fold = disclosure.map { SubagentFold(count: runningChildren, expanded: $0.expanded) }
         let activityPresentation = ConversationActivityPresentation.resolve(
             isRunning: isRunning,
             reduceMotion: reduceMotion
@@ -535,33 +446,28 @@ struct ConversationRow: View {
                     hovered: hovered,
                     activity: activityPresentation,
                     hoverAction: hoverAction,
-                    hasDisclosure: disclosure != nil,
+                    fold: fold,
                     isSubagent: conversation.parentID != nil
                 )
             } else {
                 SubagentRowLabel(guide: guide, title: presentation.title, logo: harnessLogo,
                                  status: childStatus, unread: conversation.unread,
                                  selected: selected, hovered: hovered, activity: activityPresentation,
-                                 hasDisclosure: disclosure != nil)
+                                 fold: fold)
             }
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .overlay(alignment: .bottomTrailing) {
-            if let disclosure {
+            if let disclosure, let fold {
+                // Over the space the label keeps for it, left of the harness
+                // logo or status, which stay at the far right.
                 Button(action: disclosure.toggle) {
-                    HStack(spacing: 4) {
-                        SubagentCount(count: runningChildren)
-                        LucideIcon(glyph: .chevronDown, size: 12)
-                            .rotationEffect(.degrees(disclosure.expanded ? 0 : -90))
-                    }
-                    .padding(.horizontal, 5)
-                    .frame(height: 22)
-                    .contentShape(Rectangle())
+                    fold.contentShape(Rectangle())
                 }
                 .buttonStyle(WovenIconButtonStyle())
                 .onHover { overDisclosure = $0 }
                 .onDisappear { overDisclosure = false }
-                .padding(.trailing, 6)
+                .padding(.trailing, SubagentFold.trailingInset)
                 .padding(.bottom, guide.isEmpty ? 5 : 3)
             }
         }
@@ -570,10 +476,7 @@ struct ConversationRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
-        .accessibilityValue(accessibility.value
-            + (childStatus.map { ", " + $0.label } ?? "")
-            + (disclosure == nil ? "" : ", \(runningChildren) subagents running")
-            + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
+        .accessibilityValue(accessibilityValue(accessibility.value, runningChildren: runningChildren))
         .accessibilityHint(accessibility.hint)
         .accessibilityActions {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
@@ -619,6 +522,17 @@ struct ConversationRow: View {
             hoverCardTask = nil
             if detailCardState.presentedConversationID == conversation.id { detailCardState.dismiss() }
         }
+    }
+
+    private func accessibilityValue(_ base: String, runningChildren: Int) -> String {
+        var value = base
+        if let childStatus { value += ", " + childStatus.label }
+        if disclosure != nil { value += ", \(runningChildren) subagents running" }
+        let id = presentation.conversation.id
+        if appModel?.agentTools.timers.contains(where: { $0.sessionID == id && !$0.isPaused }) == true {
+            value += ", active timer"
+        }
+        return value
     }
 
     private var childStatus: SubagentStatus? {
@@ -687,7 +601,8 @@ struct ConversationRowLabel: View {
     let hovered: Bool
     let activity: ConversationActivityPresentation
     var hoverAction: InboxRowAction? = nil
-    var hasDisclosure = false
+    /// Its subagents' count and chevron, which the row overlays here.
+    var fold: SubagentFold? = nil
     var isSubagent = false
 
     var body: some View {
@@ -713,8 +628,9 @@ struct ConversationRowLabel: View {
                 Text(device)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let sessionID {
-                    WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: !hasDisclosure)
+                    WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: fold == nil)
                 }
+                if let fold { fold.placeholder }
                 Group {
                     if let harnessLogo {
                         HarnessLogoIcon(logo: harnessLogo, size: 14)
@@ -722,9 +638,9 @@ struct ConversationRowLabel: View {
                         LucideIcon(glyph: glyph, size: 14)
                     }
                 }
+                .frame(width: SubagentFold.endWidth)
                 .help(harness)
             }
-            .padding(.trailing, hasDisclosure ? 55 : 0)
         }
         .lineLimit(1)
         .font(.system(size: 11.5))

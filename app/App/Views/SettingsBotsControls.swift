@@ -27,6 +27,7 @@ struct BotSettingsTextEditor: View {
                     .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
             }
             TextEditor(text: $text)
+                .plainTextInput()
                 .font(monospaced ? .system(size: 12, design: .monospaced) : .settingsText)
                 .foregroundStyle(WovenPalette.foreground)
                 .scrollContentBackground(.hidden)

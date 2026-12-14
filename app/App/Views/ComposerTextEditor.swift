@@ -34,7 +34,7 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.registerForDraggedTypes(ComposerPasteboardAttachments.types)
         textView.onPrepareInput = { [weak coordinator = context.coordinator, weak textView] in
             guard let coordinator, let textView else { return }
-            coordinator.reconcilePendingCompletion(for: textView)
+            coordinator.prepareInput(for: textView)
         }
         textView.placeholderString = placeholder
         textView.setAccessibilityLabel(placeholder)
@@ -120,10 +120,12 @@ struct ComposerTextEditor: NSViewRepresentable {
             self.appliedCompletionRequest = parent.completionRequest.wrappedValue
         }
 
-        func reconcilePendingCompletion(for textView: ComposerNativeTextView) {
+        func prepareInput(for textView: ComposerNativeTextView) {
             // A key can arrive before SwiftUI delivers updateNSView. Read the
-            // live binding and settle completion before AppKit edits the draft.
-            guard appliedCompletionRequest != parent.completionRequest.wrappedValue else { return }
+            // live binding so typing immediately after Send starts a fresh
+            // draft, even before the editor has drawn the cleared text.
+            guard appliedCompletionRequest != parent.completionRequest.wrappedValue
+                    || (!textView.string.isEmpty && parent.text.isEmpty) else { return }
             reconcileText(for: textView)
         }
 
@@ -352,6 +354,8 @@ final class ComposerScrollView: NSScrollView {
         hasHorizontalScroller = false
         automaticallyAdjustsContentInsets = false
         contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        focusRingType = .none
+        composerTextView.focusRingType = .none
         documentView = composerTextView
     }
 }

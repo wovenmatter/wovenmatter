@@ -902,7 +902,6 @@ struct NewFolderPopover: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(16)
         .frame(width: 340)
-        .formFocusDismissal { nameFocused = false }
     }
 
     private var form: some View {
@@ -982,7 +981,6 @@ struct FolderReferencesPopover: View {
     let onChange: ([String]) -> Void
     @State private var paths: [String]
     @State private var newPath = ""
-    @FocusState private var pathFocused: Bool
 
     init(folder: WorkspaceFolderRecord, isOnThisMac: Bool, onClose: @escaping () -> Void,
          onChange: @escaping ([String]) -> Void) {
@@ -1023,7 +1021,6 @@ struct FolderReferencesPopover: View {
                 HStack {
                     TextField("Absolute path on this device", text: $newPath)
                         .quietTextInput()
-                        .focused($pathFocused)
                         .onSubmit(addPath)
                     Button("Link", action: addPath)
                         .disabled(!newPath.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"))
@@ -1038,7 +1035,6 @@ struct FolderReferencesPopover: View {
         }
         .padding(16)
         .frame(width: 380)
-        .formFocusDismissal { pathFocused = false }
     }
 
     private func addPath() {
@@ -1238,7 +1234,7 @@ struct SidebarProjectPage: View {
                     folders: folders,
                     query: query,
                     readFilter: readFilter,
-                    collapsed: AgentDisclosureStore.decode(disclosure)
+                    changed: AgentDisclosureStore.decode(disclosure)
                 )
                 return next == previous ? nil : next
             }
@@ -1249,6 +1245,10 @@ struct SidebarProjectPage: View {
             }
             guard !Task.isCancelled, let update else { return }
             content = update
+            if !update.staleDisclosures.isEmpty {
+                disclosureRaw = AgentDisclosureStore.encode(
+                    AgentDisclosureStore.decode(disclosureRaw).subtracting(update.staleDisclosures))
+            }
         }
     }
 
@@ -1404,7 +1404,7 @@ struct SidebarProjectPage: View {
                 guide: row.guide,
                 disclosure: row.expanded.map { expanded in
                     SubagentDisclosure(expanded: expanded) {
-                        AgentDisclosureStore.toggle(ProjectChatRow.key(row.id), in: &disclosureRaw)
+                        AgentDisclosureStore.toggle(row.disclosureKey, in: &disclosureRaw)
                     }
                 },
                 onPress: { actions.onPrepareConversation($0 ? row.id : nil) }
@@ -1855,14 +1855,17 @@ final class ListPresentationCache: @unchecked Sendable {
 }
 
 struct RightRailContent: Equatable, Sendable {
-    static let empty = RightRailContent(pinnedChats: [], recentChats: [])
+    static let empty = RightRailContent(pinnedChats: [], recentChats: [], staleDisclosures: [])
 
     let pinnedChats: [ProjectChatRow]
     let recentChats: [ProjectChatRow]
+    /// Subagent disclosures the person set before their family last changed.
+    let staleDisclosures: Set<String>
 
-    private init(pinnedChats: [ProjectChatRow], recentChats: [ProjectChatRow]) {
+    private init(pinnedChats: [ProjectChatRow], recentChats: [ProjectChatRow], staleDisclosures: Set<String>) {
         self.pinnedChats = pinnedChats
         self.recentChats = recentChats
+        self.staleDisclosures = staleDisclosures
     }
 
     init(
@@ -1872,7 +1875,7 @@ struct RightRailContent: Equatable, Sendable {
         folders: [WorkspaceFolderRecord] = [],
         query: String,
         readFilter: ReadFilter?,
-        collapsed: Set<String>
+        changed: Set<String>
     ) {
         let presentationCache = ListPresentationCache.shared
         let timeContext = ListTimeContext.current
@@ -1903,9 +1906,10 @@ struct RightRailContent: Equatable, Sendable {
                 matches?.insert(conversation.id)
             }
         }
-        let rows = ProjectChatRow.rows(chats, matches: matches, collapsed: collapsed)
+        let rows = ProjectChatRow.rows(chats, matches: matches, changed: changed)
         pinnedChats = rows.pinned
         recentChats = rows.recent
+        staleDisclosures = rows.stale
     }
 }
 

@@ -296,7 +296,7 @@ struct ConversationPanelInputs: Equatable {
     let draft: String
     let attachments: [AgentMessageAttachmentDraft]
     let citations: [ConversationCitation]
-    let sendInProgress: Bool
+    let pendingSend: PendingSend?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool

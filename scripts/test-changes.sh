@@ -73,9 +73,12 @@ case "${1:---all}" in
       (
         scratch="$(mktemp -d)"
         trap 'rm -rf "$scratch"' EXIT
-        swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor}.swift \
-          scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
+          app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
         "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
+          scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
+        "$scratch/check-note-paste"
       )
     fi
     run_swift_tests

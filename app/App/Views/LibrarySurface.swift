@@ -18,8 +18,6 @@ struct LibrarySurface: View {
             stream
         }
         .background(theme.palette.workspace)
-        // A click anywhere off the search field ends typing in it.
-        .formFocusDismissal {}
         .task(id: LoadKey(query: query, revision: library.revision, page: library.page)) {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }

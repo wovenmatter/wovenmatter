@@ -6,21 +6,50 @@ struct ProjectChatRow: Identifiable, Equatable, Sendable {
     let presentation: ConversationRowPresentation
     let guide: [Bool]
     let expanded: Bool?
+    /// What the person's Show or Hide stores: it holds only while the family
+    /// stays as it was, working or done since the same message.
+    let disclosureKey: String
     var id: String { presentation.id }
     var root: Bool { guide.isEmpty }
 
-    static func key(_ id: String) -> String { "subagents:\(id)" }
+    private static let prefix = "subagents:"
 
     /// The caller supplies only this page's chats. A pin or a missing parent
-    /// (including a bot chat) gives a chat its own full row.
+    /// (including a bot chat) gives a chat its own full row. A family is open
+    /// while it works and folds once it is done, unless the person changed it
+    /// since; `stale` is what they changed before it last started or finished.
     static func rows(_ chats: [ConversationRowPresentation], matches: Set<String>?,
-                     collapsed: Set<String>) -> (pinned: [Self], recent: [Self]) {
+                     changed: Set<String>) -> (pinned: [Self], recent: [Self], stale: Set<String>) {
         let ids = Set(chats.map(\.id))
         var parents: [String: String] = [:]
+        var below: [String: [String]] = [:]
         for chat in chats where !chat.conversation.isPinned {
             if let parent = chat.conversation.parentID, ids.contains(parent) {
                 parents[chat.id] = parent
+                below[parent, default: []].append(chat.id)
             }
+        }
+        let records = Dictionary(chats.map { ($0.id, $0.conversation) }, uniquingKeysWith: { first, _ in first })
+        var keys: [String: String] = [:]
+        func disclosureKey(_ id: String) -> String {
+            if let key = keys[id] { return key }
+            var working = false
+            var latest: Date?
+            var seen: Set<String> = []
+            var next = [id]
+            while let member = next.popLast() {
+                guard seen.insert(member).inserted, let chat = records[member] else { continue }
+                switch chat.activity {
+                case .working, .blocked: working = true
+                case .idle, .failed: if chat.subagent?.working == true { working = true }
+                }
+                if let at = chat.lastMessageAt, latest.map({ at > $0 }) ?? true { latest = at }
+                next += below[member] ?? []
+            }
+            let token = working ? "working" : latest.map { "\(Int64($0.timeIntervalSince1970 * 1000))" } ?? "done"
+            let key = "\(prefix)\(id)@\(token)"
+            keys[id] = key
+            return key
         }
         // A match reveals its path without changing the saved disclosure.
         var shown = matches ?? ids
@@ -49,9 +78,11 @@ struct ProjectChatRow: Identifiable, Equatable, Sendable {
             var stack = roots.reversed().map { ($0, [Bool]()) }
             while let (chat, guide) = stack.popLast() {
                 let lines = children[chat.id] ?? []
-                let expanded = matches != nil || !collapsed.contains(key(chat.id))
+                let key = disclosureKey(chat.id)
+                let expanded = matches != nil || (key.hasSuffix("@working") != changed.contains(key))
                 result.append(Self(presentation: chat, guide: guide,
-                                   expanded: lines.isEmpty || matches != nil ? nil : expanded))
+                                   expanded: lines.isEmpty || matches != nil ? nil : expanded,
+                                   disclosureKey: key))
                 guard expanded else { continue }
                 for index in lines.indices.reversed() {
                     // Cap visual indentation so deeply nested titles stay readable.
@@ -61,7 +92,16 @@ struct ProjectChatRow: Identifiable, Equatable, Sendable {
             }
             return result
         }
-        return (flatten(pins), flatten(rest))
+        let pinned = flatten(pins)
+        let recent = flatten(rest)
+        // Only this page's chats, so another project's choices wait for its page.
+        var stale: Set<String> = []
+        for key in changed where key.hasPrefix(prefix) {
+            let rest = key.dropFirst(prefix.count)
+            let id = String(rest[..<(rest.lastIndex(of: "@") ?? rest.endIndex)])
+            if ids.contains(id), below[id] == nil || disclosureKey(id) != key { stale.insert(key) }
+        }
+        return (pinned, recent, stale)
     }
 }
 
@@ -100,6 +140,38 @@ struct SubagentDisclosure {
     let toggle: () -> Void
 }
 
+/// A chat's working subagents and the chevron that folds them. Its row keeps
+/// a hidden copy just left of the harness logo or status and lays the button
+/// over it, so that column stays at the far right on every row.
+struct SubagentFold: View {
+    let count: Int
+    let expanded: Bool
+
+    /// The width of the harness logo or status at the end of a row.
+    static let endWidth: CGFloat = 14
+    /// The row's inside margin, that end and the space before it, less the
+    /// button's own padding: the chevron sits as close to the end as the
+    /// Inbox's count does.
+    static let trailingInset: CGFloat = 12 + endWidth + 5 - padding
+    private static let padding: CGFloat = 5
+
+    /// What the row keeps for the button: its width less its trailing padding,
+    /// and no height, so the line keeps its own.
+    var placeholder: some View {
+        hidden().padding(.trailing, -Self.padding).frame(height: 0)
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            SubagentCount(count: count)
+            LucideIcon(glyph: .chevronDown, size: 12)
+                .rotationEffect(.degrees(expanded ? 0 : -90))
+        }
+        .padding(.horizontal, Self.padding)
+        .frame(height: 22)
+    }
+}
+
 struct SubagentRowLabel: View {
     let guide: [Bool]
     let title: String
@@ -109,7 +181,7 @@ struct SubagentRowLabel: View {
     let selected: Bool
     let hovered: Bool
     let activity: ConversationActivityPresentation
-    let hasDisclosure: Bool
+    let fold: SubagentFold?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -124,21 +196,28 @@ struct SubagentRowLabel: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if unread { UnreadDot() }
-            if let status {
-                Group {
-                    switch status {
-                    case .working: Circle().fill(WovenPalette.success).frame(width: 6, height: 6)
-                    case .done: LucideIcon(glyph: .check, size: 12)
-                    case .stopped: LucideIcon(glyph: .close, size: 12)
-                    case .failed: LucideIcon(glyph: .alertTriangle, size: 12)
-                    case .approval, .input: LucideIcon(glyph: .alertCircle, size: 12)
+            // The fold keeps the same space before the status as before a harness logo.
+            HStack(spacing: 5) {
+                if let fold { fold.placeholder }
+                if let status {
+                    Group {
+                        switch status {
+                        case .working: Circle().fill(WovenPalette.success).frame(width: 6, height: 6)
+                        case .done: LucideIcon(glyph: .check, size: 12)
+                        case .stopped: LucideIcon(glyph: .close, size: 12)
+                        case .failed: LucideIcon(glyph: .alertTriangle, size: 12)
+                        case .approval, .input: LucideIcon(glyph: .alertCircle, size: 12)
+                        }
                     }
+                    .foregroundStyle(status == .done ? WovenPalette.mutedForeground : status.ring)
+                    .frame(width: SubagentFold.endWidth)
+                } else if fold != nil {
+                    Color.clear.frame(width: SubagentFold.endWidth, height: 1)
                 }
-                .foregroundStyle(status == .done ? WovenPalette.mutedForeground : status.ring)
             }
         }
         .foregroundStyle(WovenPalette.foreground)
-        .padding(.trailing, hasDisclosure ? 67 : 12)
+        .padding(.trailing, 12)
         .frame(height: WovenMetrics.rowHeight)
         .background {
             ActiveConversationRowBackground(presentation: activity, selected: selected,
