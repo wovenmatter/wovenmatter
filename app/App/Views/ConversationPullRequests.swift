@@ -34,6 +34,33 @@ enum PullRequestStanding {
             return link.checks == .passing ? WovenPalette.success : WovenPalette.foreground
         }
     }
+
+    /// The one a chat's row shows: the one it waits on, else the newest still
+    /// open, else the newest.
+    static func shown(_ links: [PullRequestLink]) -> PullRequestLink? {
+        links.last(where: \.watching) ?? links.last(where: \.isOpen) ?? links.last
+    }
+}
+
+/// On the top line of a chat's row in a project and the Inbox: the
+/// pull request's number in the ink of how it stands.
+struct WorkspacePullRequestBadge: View {
+    @Environment(\.workspaceApplicationModel) private var model
+    let sessionID: String
+
+    var body: some View {
+        if let chat = model?.workspace.conversation(id: sessionID), let link = PullRequestStanding.shown(chat.pullRequests) {
+            let help = "\(link.label) \(link.title) · \(PullRequestStanding.words(link))"
+            HStack(spacing: 2) {
+                LucideIcon(glyph: .gitPullRequest, size: 10)
+                if link.kind == .pullRequest { Text("#\(link.number)").font(.system(size: 11.5)).monospacedDigit() }
+            }
+            .foregroundStyle(PullRequestStanding.ink(link))
+            .help(help)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(help)
+        }
+    }
 }
 
 /// Over a chat's composer, one line for each pull request and run linked

@@ -787,9 +787,10 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
   unless that turn failed or was stopped, a goal goes on, or it is pinned in
   the Inbox. Settling a chat, on any machine, ends its watches on its owner.
   A goal is not met while a watch remains, and goes on when one ends.
-- **The chat.** Over the composer, each linked pull request and run that is
-  open or watched (else the newest) shows how it stands and opens it on
-  GitHub.
+- **The chat.** The chat's row in a project and the Inbox shows its pull
+  request's number in the color of how it stands; over the composer, each linked pull request and
+  run that is open or watched (else the newest) shows how it stands and opens
+  it on GitHub.
 
 ### Switching harness
 

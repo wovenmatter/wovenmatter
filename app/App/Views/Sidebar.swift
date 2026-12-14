@@ -1734,6 +1734,9 @@ struct ConversationRowAccessibility: Equatable, Sendable {
             details.append("Runtime \(runtime)")
         }
         details.append("Location \(meta.locationLabel)")
+        if let link = PullRequestStanding.shown(conversation.pullRequests), link.kind == .pullRequest {
+            details.append("Pull request #\(link.number)")
+        }
         if !preview.isEmpty {
             details.append("Last message \(preview)")
         }
