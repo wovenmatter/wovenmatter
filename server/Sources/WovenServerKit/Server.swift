@@ -193,7 +193,7 @@ public final class WovenServer: Sendable {
                               folder: options.dataFolder.appendingPathComponent("databases", isDirectory: true))
     registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
-    registerUsage(&routes, library: library, secrets: secrets)
+    registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
                         instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)

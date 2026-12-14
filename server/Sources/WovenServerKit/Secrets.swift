@@ -283,6 +283,13 @@ actor Secrets {
     try store.write("sign-in/" + provider, try credential.map { try JSONEncoder().encode($0) })
   }
 
+  /// Keeps a credential renewed from `old` only while `old` is still the
+  /// sign-in: one signed out or replaced meanwhile stays so.
+  func renewSubscription(_ provider: String, from old: JSONValue, to renewed: JSONValue) throws {
+    guard try subscription(provider) == old else { return }
+    try setSubscription(provider, renewed)
+  }
+
   // MARK: Local model servers (this machine only)
 
   struct SavedModelServer: Codable, Equatable {
