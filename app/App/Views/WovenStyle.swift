@@ -356,6 +356,8 @@ struct WovenPalette {
     static let success = Color(wovenColor: WovenColors.success)
     static let warning = Color(wovenColor: WovenColors.warning)
     static let danger = Color(wovenColor: WovenColors.danger)
+    /// A merged pull request, as GitHub colors one.
+    static let merged = Color.adaptiveHex(0x8250DF, dark: 0xA371F7)
     // Fixed provider series for Usage. These were checked for separation against each
     // theme's workspace surface; rows and tooltips also name each provider.
     static let usageGreen = Color.adaptiveHex(0x0D8F5A, dark: 0x45AB7F)

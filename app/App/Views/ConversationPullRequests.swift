@@ -43,7 +43,7 @@ enum PullRequestStanding {
 }
 
 /// On the top line of a chat's row in a project and the Inbox: the
-/// pull request's number in the ink of how it stands.
+/// pull request's number in the ink of how it stands, purple once merged.
 struct WorkspacePullRequestBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
@@ -55,7 +55,7 @@ struct WorkspacePullRequestBadge: View {
                 LucideIcon(glyph: .gitPullRequest, size: 10)
                 if link.kind == .pullRequest { Text("#\(link.number)").font(.system(size: 11.5)).monospacedDigit() }
             }
-            .foregroundStyle(PullRequestStanding.ink(link))
+            .foregroundStyle(link.state == .merged ? WovenPalette.merged : PullRequestStanding.ink(link))
             .help(help)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(help)
