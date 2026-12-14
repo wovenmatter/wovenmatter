@@ -110,7 +110,7 @@ Woven Matter branding.
 
 | Asset | Source | Terms and modifications |
 |---|---|---|
-| Codex | [Lobe Icons `Codex`](https://github.com/lobehub/lobe-icons/tree/master/src/Codex) | MIT-licensed color SVG retained at `docs/assets/harness-logos/codex.svg`; the app uses a transparent high-resolution PNG rendered from that source because AppKit deforms its compact compound SVG path |
+| Codex | [Lobe Icons `Codex`](https://github.com/lobehub/lobe-icons/tree/master/src/Codex) | MIT-licensed color SVG retained at `docs/assets/harness-logos/codex.svg`; the app removes the background tile, fits the viewBox to the cloud, separates SVG arc arguments for AppKit and fills the terminal mark in white |
 | OpenAI | [T3 Code `openai_dark.svg`](https://github.com/pingdotgg/t3code/blob/afa83098064e7dca524a1e42dea3de03a883a0b6/apps/marketing/public/harnesses/openai_dark.svg) | T3 Code is MIT licensed; white fill changed to a template-compatible black fill and offered as the alternate Codex harness mark |
 | Claude | [Anthropic press kit](https://www.anthropic.com/press-kit) | Official `Claude Spark - Clay.svg`; unmodified |
 | Grok | [xAI brand guidelines](https://x.ai/legal/brand-guidelines) | Official `Grok_Logomark_Dark.svg`; unmodified and used referentially as required by xAI |
