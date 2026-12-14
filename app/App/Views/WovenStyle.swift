@@ -222,16 +222,53 @@ struct HarnessLogoIcon: View {
     }
 
     var body: some View {
-        Image(assetName)
-            .renderingMode(usesTemplateRendering ? .template : .original)
-            .interpolation(.high)
-            .resizable()
-            .scaledToFit()
+        logoImage
             .frame(width: size, height: size)
             .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
     }
+
+    @ViewBuilder private var logoImage: some View {
+        let renderingMode: Image.TemplateRenderingMode = usesTemplateRendering ? .template : .original
+        #if os(macOS)
+        // A whole number of points lands on whole pixels; 11.5 would blur.
+        if let image = HarnessLogoImages.image(named: assetName, side: size.rounded()) {
+            Image(nsImage: image).renderingMode(renderingMode)
+        }
+        #else
+        Image(assetName).renderingMode(renderingMode).interpolation(.high).resizable().scaledToFit()
+        #endif
+    }
 }
+
+#if os(macOS)
+/// Harness logos drawn by AppKit at the size they show, for the scale of
+/// each screen they land on. As a resizable asset image, the 256-pixel Codex
+/// Cloud bitmap was shrunk on the GPU, which samples instead of averaging,
+/// and the Pi badges' vector edges came out harder. Both looked jagged at
+/// row sizes, worst on 1x displays.
+@MainActor
+enum HarnessLogoImages {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(named name: String, side: CGFloat) -> NSImage? {
+        let key = "\(name) \(side)"
+        if let image = cache[key] { return image }
+        guard let source = NSImage(named: name), source.size.width > 0, source.size.height > 0 else { return nil }
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+            // Fit the logo in the square, as scaledToFit does.
+            let scale = min(bounds.width / source.size.width, bounds.height / source.size.height)
+            let size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
+            NSGraphicsContext.current?.imageInterpolation = .high
+            source.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                   width: size.width, height: size.height))
+            return true
+        }
+        cache[key] = image
+        return image
+    }
+}
+#endif
 
 enum WovenTheme: String, CaseIterable, Identifiable {
     case light
