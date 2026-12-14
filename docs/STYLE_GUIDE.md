@@ -639,7 +639,10 @@ when an intentional design change is accepted.
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
   input" in warning's ink while a subagent of the chat, however deep, waits
   (approval first). The bot glyph and count show how many are working.
-  In projects, the count and chevron at bottom right fold the branch, open by default.
+  In projects, the count and chevron fold the branch. They sit just left of the
+  harness logo, which stays at the far right, or of a subagent's status. The branch is
+  open while the chat or any subagent below it works and folds once all are done.
+  The person can open or fold it until it next starts or finishes.
   Each subagent gets one connected line with its harness logo, title and status.
   A search or read filter reveals matching paths. A pinned chat or one without its
   parent on the page gets a full row with a branch glyph for a subagent.
