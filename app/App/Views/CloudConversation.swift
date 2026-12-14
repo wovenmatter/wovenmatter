@@ -44,7 +44,16 @@ struct CloudConversation: View {
     let attachments: [AgentMessageAttachmentDraft]
     /// Text cited from the chat's replies, waiting for the next message.
     var citations: [ConversationCitation] = []
-    let sendInProgress: Bool
+    let pendingSend: PendingSend?
+    private var sendInProgress: Bool { pendingSend != nil }
+
+    /// The live item can beat the request's reply. Replace the preview
+    /// on arrival, even when two consecutive messages have identical text.
+    private var preview: PendingSend? {
+        guard let pending = pendingSend ?? session?.acceptedSend,
+              pending.shouldShow(in: session) else { return nil }
+        return pending
+    }
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool
@@ -140,6 +149,7 @@ struct CloudConversation: View {
 
     @ViewBuilder var body: some View {
         let actions = refreshedRowActions()
+        let preview = self.preview
         let held = heldRows
         let rows = drawnRows(of: held)
         let hasRowsAbove = rows.count < held.count
@@ -157,7 +167,10 @@ struct CloudConversation: View {
                     // estimates can strand the bottom anchor in blank space
                     // before those rows are measured.
                     VStack(spacing: 0) {
-                        if let startingAgent, session?.hasLoaded != true {
+                        if preview != nil && held.isEmpty {
+                            // The first message takes the place of the empty chat.
+                            EmptyView()
+                        } else if let startingAgent, session?.hasLoaded != true {
                             newChatEmptyState(runtimeKind: startingAgent.runtimeKind)
                         } else if conversation == nil, let newChat {
                             newChatEmptyState(runtimeKind: newChat.runtimeKind, name: newChat.harnessName)
@@ -220,6 +233,10 @@ struct CloudConversation: View {
                                 )
                                 .equatable()
                             }
+                        }
+                        if let preview {
+                            PendingTurn(pending: preview)
+                                .padding(.top, held.isEmpty ? 0 : ConversationMetrics.turnGap)
                         }
                         Color.clear
                             .frame(height: bottomScrollClearance)
@@ -1697,6 +1714,44 @@ struct MessageRow: View, Equatable {
         }
         .fixedSize(horizontal: false, vertical: true)
         .conversationMessageHover()
+    }
+}
+
+private struct PendingTurn: View {
+    let pending: PendingSend
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ConversationMetrics.turnGap) {
+            ConversationMessageRowLayout {
+                VStack(alignment: .trailing, spacing: ConversationMetrics.labelGap) {
+                    ConversationUserMessage(content: pending.message, attachments: pending.attachments.compactMap {
+                        guard case .file(let file) = $0 else { return nil }
+                        return SessionMessageAttachment(id: file.id, kind: file.kind, fileName: file.fileName,
+                            mimeType: file.mimeType, sizeBytes: file.sizeBytes, contentHash: file.contentHash)
+                    }, references: pending.attachments.compactMap {
+                        guard case .reference(let ref) = $0 else { return nil }
+                        return SessionMessageReference(id: ref.id, kind: ref.kind, title: ref.titleSnapshot)
+                    })
+                    ConversationMessageActions(text: pending.message, createdAt: pending.started)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .conversationMessageHover()
+            VStack(alignment: .leading, spacing: 0) {
+                ConversationWorkTranscript.workingLabel(startedAt: nil)
+                    .font(.system(size: NSFont.systemFontSize).monospacedDigit())
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                if pending.worktree {
+                    ConversationThinkingLabel(text: "Creating worktree and starting chat",
+                                              systemImage: "arrow.triangle.branch", isActive: true)
+                        .padding(.top, ConversationMetrics.sectionGap)
+                }
+                ConversationRunningDots()
+                    .padding(.top, pending.worktree ? ConversationMetrics.labelGap : ConversationMetrics.entryGap)
+                    .padding(.leading, pending.worktree ? ConversationMetrics.textInset : 0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

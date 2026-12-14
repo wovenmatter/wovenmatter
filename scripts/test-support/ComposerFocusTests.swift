@@ -239,9 +239,29 @@ private struct Fixture: View {
         precondition(window.firstResponder === reply, "Dismissed a read-only selection")
     }
 
+    static func typingImmediatelyAfterSend() {
+        final class Draft { var text = "first message" }
+        let draft = Draft()
+        let editor = ComposerTextEditor(
+            text: Binding(get: { draft.text }, set: { draft.text = $0 }),
+            isFocused: .constant(true), focus: ComposerFocus(), placeholder: "Message",
+            maximumVisibleLines: 3, onSubmit: { draft.text = "" },
+            onTab: { false }, onCommandNavigation: { _ in false })
+        let coordinator = editor.makeCoordinator()
+        let view = ComposerNativeTextView()
+        view.string = draft.text
+        view.delegate = coordinator
+        editor.onSubmit()
+        // Before updateNSView has had a chance to clear the submitted text.
+        coordinator.prepareInput(for: view)
+        view.insertText("next", replacementRange: view.selectedRange())
+        precondition(draft.text == "next" && view.string == "next")
+    }
+
     static func main() {
         _ = NSApplication.shared
         textInputs()
+        typingImmediatelyAfterSend()
         competingEditors()
         panelTest(recycle: false)
         panelTest(recycle: true)

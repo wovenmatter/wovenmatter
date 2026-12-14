@@ -575,7 +575,10 @@ when an intentional design change is accepted.
   switches. A row offers Open for a link, Preview and Download for an image or
   file, and Show in conversation.
 - **Conversation progress:** use the shared elapsed work header and static semantic
-  icons with meaningful live text. Do not show busy spinners in tool-call rows,
+  icons with meaningful live text. On Send, a new or idle chat shows the message
+  and Working with the running dots immediately. A new worktree gets a setup
+  row under Working. The timer starts with the live turn.
+  Do not show busy spinners in tool-call rows,
   work-group headers, reasoning indicators, or tool-detail loading. A turn's
   thinking, commentary and tool calls start folded behind its elapsed header
   (with a chevron), while it runs and once it ends, leaving the reply, an
