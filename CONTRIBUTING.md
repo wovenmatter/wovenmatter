@@ -58,9 +58,13 @@ It runs the static checks, the server package's tests (which cover the
 library and the protocol) and the Pi Durable and bots tests. Tests must be
 deterministic, use a stand-in runtime, need no provider credentials, and make
 no real model calls. Keep the suite small: one test for each behaviour that
-would hurt if it broke. Pull request CI runs the same suite on Linux
-(`scripts/test-changes.sh --ci`) without provider, release, deployment, or
-signing credentials. Describe any platform limitation in the pull request.
+would hurt if it broke. Pull request CI always runs static checks. If the
+merge changes only Swift files under `app/App/` or Markdown at the root or
+under `docs/`, the Linux check ends there. Otherwise Swift and Node run in
+parallel on separate runners. The CI gate requires every selected job to
+pass. Run `scripts/test-changes.sh --ci` for all portable checks on Linux.
+Run the full local checks for Mac changes and describe any platform limitation
+in the pull request.
 
 ## Pull requests
 
