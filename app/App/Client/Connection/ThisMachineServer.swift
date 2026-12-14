@@ -102,7 +102,9 @@ enum ThisMachineServer {
             "ThrottleInterval": 5,
             "ExitTimeOut": exitTimeOut,
             "LimitLoadToSessionType": "Aqua",
-            "ProcessType": "Background",
+            // Not Background: the sessions' tools (agents, compilers) inherit the
+            // server's background QoS and would run on the efficiency cores only.
+            "ProcessType": "Standard",
             "WorkingDirectory": dataFolder.path,
             "StandardOutPath": log,
             "StandardErrorPath": log,
