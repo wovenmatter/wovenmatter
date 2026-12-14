@@ -4,6 +4,8 @@ enum AgentDisclosureKey {
     static let projects = "section:projects"
 }
 
+/// The disclosures the person changed from how they open by default: a
+/// section's are collapsed; a chat's subagents' are as `ProjectChatRow` says.
 enum AgentDisclosureStore {
     static let storageKey = "wovenmatter.sidebar.collapsed-agent-sections"
 
