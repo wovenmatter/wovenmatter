@@ -222,7 +222,7 @@ struct HarnessLogoIcon: View {
     }
 
     var body: some View {
-        Image(assetName)
+        let icon = Image(assetName)
             .renderingMode(usesTemplateRendering ? .template : .original)
             .interpolation(.high)
             .resizable()
@@ -230,6 +230,14 @@ struct HarnessLogoIcon: View {
             .frame(width: size, height: size)
             .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
+
+        // At sidebar and composer sizes, scaling the image layer directly can
+        // alias the silhouette and lose fine strokes. Composite at display scale.
+        if size <= 16 {
+            icon.drawingGroup()
+        } else {
+            icon
+        }
     }
 }
 
