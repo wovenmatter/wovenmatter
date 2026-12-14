@@ -65,7 +65,10 @@ private struct WorkspaceTimerEditor: View {
             Text("Session timer").font(.system(size: 16, weight: .semibold))
             Text("Send this instruction while Woven Matter is open.")
                 .font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground)
-            TextEditor(text: $draft.instruction).font(.system(size: 13)).scrollIndicators(.never)
+            TextEditor(text: $draft.instruction)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .quietTextInput()
                 .frame(height: 100).accessibilityLabel("Timer instruction")
             DatePicker("Next run", selection: $draft.nextFireAt)
             Toggle("Repeat", isOn: $draft.repeats)
@@ -73,6 +76,7 @@ private struct WorkspaceTimerEditor: View {
                 HStack {
                     Text("Every")
                     TextField("Seconds", value: $draft.intervalSeconds, format: .number)
+                        .quietTextInput()
                         .frame(width: 100).accessibilityLabel("Repeat interval in seconds")
                     Text("seconds")
                 }

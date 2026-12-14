@@ -34,7 +34,7 @@ struct BrowserPane: View {
                     if page.loading { page.stop() } else { page.reload() }
                 }
                 TextField("Search or enter address", text: $address)
-                    .textFieldStyle(.plain)
+                    .plainTextInput()
                     .focused($addressFocused)
                     .onSubmit(navigate)
                     .accessibilityLabel("Browser address")
@@ -106,7 +106,7 @@ struct BrowserPane: View {
             if showsFind {
                 HStack(spacing: 6) {
                     TextField("Find in page", text: $findText)
-                        .textFieldStyle(.plain).focused($findFocused)
+                        .plainTextInput().focused($findFocused)
                         .onSubmit { page.find(findText, forward: true, next: true) }
                     control("Previous match", symbol: "chevron.up") { page.find(findText, forward: false, next: true) }
                     control("Next match", symbol: "chevron.down") { page.find(findText, forward: true, next: true) }

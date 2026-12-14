@@ -509,9 +509,10 @@ when an intentional design change is accepted.
   Adaptive keep the one sidebar on the left; the back arrow points left.
 - **Switches:** settings pages use `SettingsSwitchToggleStyle`, with the switch on the right edge of its row like every other control. Elsewhere, use `CompactSwitchToggleStyle` for boolean controls and multi-select toggles. It supplies compact native switches in a 28 × 16-point control frame before their labels on the left, in the shared forest-green action color and is the default at the app root. iPhone Tools popouts keep native switches at 65% scale inside 44 × 44-point touch frames, with labels on the left and padding around the scroll content. Markdown task-list markers remain document content.
 - **Interaction:** keep controls compact, selection fills restrained, and focus
-  styling quiet. Popover and sheet text inputs use `quietTextInput()`
-  for a neutral border without a colored focus ring. Clicking noninteractive
-  content inside a form releases text focus without closing it.
+  styling quiet. Question cards, popovers and sheets use `quietTextInput()`
+  for a neutral border. Clicking outside an input releases its caret and lets
+  the clicked control act on the first click. Clicking within the input keeps
+  native selection and editing.
   Shared controls distinguish enabled hover, press, selection,
   and disabled states without making quiet or icon actions look primary. Do not
   add persistent colored focus rings. Preserve keyboard navigation and accessible
@@ -519,6 +520,7 @@ when an intentional design change is accepted.
 - **Text inputs:** use `WovenSearchField` for search and `.wovenInput()` for
   new text/secure fields, including desktop settings. These use
   plain native editing on the theme-whisper surface, matching sidebar chat search.
+  Use `.plainTextInput()` for fields and editors with their own surface.
   Never use `.textFieldStyle(.roundedBorder)`, native blue focus outlines, or a
   custom bright focus border on app forms. Do not disable focus or keyboard
   navigation to hide a ring. Inspect both focused and unfocused states in every

@@ -74,7 +74,6 @@ struct MachineDirectoryBrowser: View {
                     .disabled(listing == nil || loading)
             }
         }
-        .formFocusDismissal { focusedField = nil }
         .task {
             await open(initialPath)
             // A directory that is gone starts the browser at home instead.

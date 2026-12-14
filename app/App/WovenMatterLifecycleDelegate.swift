@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
+    private var textInputMonitor: Any?
     private var terminating = false
     /// Closes the CEF browsers before quitting; false keeps the app open
     /// (a page's unload prompt was declined).
@@ -12,6 +13,9 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
         super.init()
         // Workspace/browser tabs are app content, not macOS tabbed windows.
         NSWindow.allowsAutomaticWindowTabbing = false
+        textInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            TextInputFocus.handleMouseDown($0)
+        }
         let center = NotificationCenter.default
         for name in [NSApplication.didBecomeActiveNotification, NSMenu.didBeginTrackingNotification,
                      NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification] {
@@ -98,6 +102,7 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let textInputMonitor { NSEvent.removeMonitor(textInputMonitor) }
         WMBrowserRuntime.shared().finishTermination()
     }
 }

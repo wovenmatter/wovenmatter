@@ -444,13 +444,33 @@ extension Color {
     }
 }
 
+private struct QuietTextInputModifier: ViewModifier {
+    @Environment(\.wovenTheme) private var theme
+    let font: Font
+
+    func body(content: Content) -> some View {
+        content
+            .plainTextInput()
+            .font(font)
+            .foregroundStyle(WovenPalette.foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(theme.palette.input, in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: WovenMetrics.controlRadius)
+                    .stroke(theme.palette.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 /// Quiet single-line inputs use the same surface as sidebar search. Keep native
 /// editing/keyboard behavior without the platform's rounded-border focus ring.
 struct WovenInputModifier: ViewModifier {
     @Environment(\.wovenTheme) private var theme
     func body(content: Content) -> some View {
         content
-            .textFieldStyle(.plain)
+            .plainTextInput()
             .font(WovenControlMetrics.inputFont)
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, 12)
@@ -462,6 +482,17 @@ struct WovenInputModifier: ViewModifier {
 }
 
 extension View {
+    /// Apply only to the input, so nearby buttons keep keyboard focus feedback.
+    func plainTextInput() -> some View {
+        textFieldStyle(.plain)
+            .textEditorStyle(.plain)
+            .focusEffectDisabled()
+    }
+
+    func quietTextInput(font: Font = .system(size: 13)) -> some View {
+        modifier(QuietTextInputModifier(font: font))
+    }
+
     func wovenInput() -> some View { modifier(WovenInputModifier()) }
 }
 
@@ -497,7 +528,7 @@ struct WovenSearchField: View {
             LucideIcon(glyph: .searchControl, size: compact ? 12 : 14)
                 .foregroundStyle(sidebarForeground ?? WovenPalette.mutedForeground)
             let field = TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
-                .textFieldStyle(.plain)
+                .plainTextInput()
                 .font(compact ? .system(size: 12) : WovenControlMetrics.inputFont)
                 .foregroundStyle(WovenPalette.foreground)
             if let focus { field.focused(focus) } else { field }

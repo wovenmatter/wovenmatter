@@ -1310,7 +1310,11 @@ struct AttachmentPicker: View {
                         description: Text(query.isEmpty ? "Create a note in your library, then attach it here." : "Try a different search."))
                 }
             }
-            .searchable(text: $query, prompt: kind == .note ? "Search notes" : "Search conversations")
+            .safeAreaInset(edge: .top) {
+                WovenSearchField(text: $query, prompt: kind == .note ? "Search notes" : "Search conversations")
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+            }
             .navigationTitle(kind == .note ? "Attach note" : "Attach conversation")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

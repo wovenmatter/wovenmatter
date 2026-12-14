@@ -354,6 +354,8 @@ final class ComposerScrollView: NSScrollView {
         hasHorizontalScroller = false
         automaticallyAdjustsContentInsets = false
         contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        focusRingType = .none
+        composerTextView.focusRingType = .none
         documentView = composerTextView
     }
 }
