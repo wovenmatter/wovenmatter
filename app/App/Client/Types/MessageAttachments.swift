@@ -98,6 +98,13 @@ public struct AgentMessageInput: Equatable, Sendable {
     self.visibleWorkspace = visibleWorkspace
   }
 
+  /// A goal changes the session without adding a message to the transcript.
+  var goal: String? {
+    let command = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard attachments.isEmpty, command.lowercased().hasPrefix("/goal ") else { return nil }
+    return String(command.dropFirst(6))
+  }
+
   public var hasContent: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
   }

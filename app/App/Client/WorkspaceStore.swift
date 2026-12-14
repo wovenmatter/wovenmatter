@@ -395,12 +395,20 @@ final class WorkspaceStore {
     /// machine's server last said: where a new chat may start in a new worktree.
     private(set) var folderRepositories: [String: Bool] = [:]
 
-    /// Asks a folder's machine whether it is in a git repository.
+    // A quick first Send shares the composer’s in-flight Git check.
+    @ObservationIgnored private var repositoryChecks: [String: Task<Void, Never>] = [:]
+
     func loadFolderRepository(_ folderID: String, machineID: String) async {
-        guard let owner = try? server(for: machineID),
-              let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
-              folderRepositories[folderID] != reply.isRepository else { return }
-        folderRepositories[folderID] = reply.isRepository
+        if let check = repositoryChecks[folderID] { return await check.value }
+        guard let owner = try? server(for: machineID) else { return }
+        let check = Task {
+            defer { repositoryChecks[folderID] = nil }
+            guard let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
+                  folderRepositories[folderID] != reply.isRepository else { return }
+            folderRepositories[folderID] = reply.isRepository
+        }
+        repositoryChecks[folderID] = check
+        await check.value
     }
 
     /// Starts a new chat with its first message on its machine, with what
