@@ -243,10 +243,10 @@ struct HarnessLogoIcon: View {
 
 #if os(macOS)
 /// Harness logos drawn by AppKit at the size they show, for the scale of
-/// each screen they land on. As a resizable asset image, the 256-pixel Codex
-/// Cloud bitmap was shrunk on the GPU, which samples instead of averaging,
-/// and the Pi badges' vector edges came out harder. Both looked jagged at
-/// row sizes, worst on 1x displays.
+/// each screen they land on, from the logo's vector. As a resizable asset
+/// image, the Codex Cloud bitmap was shrunk on the GPU, which samples instead
+/// of averaging, and the Pi badges' edges came out harder: both looked jagged
+/// at row sizes, worst on 1x displays.
 @MainActor
 enum HarnessLogoImages {
     private static var cache: [String: NSImage] = [:]
@@ -254,14 +254,20 @@ enum HarnessLogoImages {
     static func image(named name: String, side: CGFloat) -> NSImage? {
         let key = "\(name) \(side)"
         if let image = cache[key] { return image }
-        guard let source = NSImage(named: name), source.size.width > 0, source.size.height > 0 else { return nil }
+        guard let source = NSImage(named: name) else { return nil }
+        // The catalog also keeps bitmaps of each SVG at its own size. Drawn
+        // from those, a small mark shifts and smears; the vector does not.
+        let vector = source.representations.first { $0.pixelsWide == NSImageRepMatchesDevice }
+        let natural = vector?.size ?? source.size
+        guard natural.width > 0, natural.height > 0 else { return nil }
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
             // Fit the logo in the square, as scaledToFit does.
-            let scale = min(bounds.width / source.size.width, bounds.height / source.size.height)
-            let size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
+            let scale = min(bounds.width / natural.width, bounds.height / natural.height)
+            let size = NSSize(width: natural.width * scale, height: natural.height * scale)
+            let frame = NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                               width: size.width, height: size.height)
             NSGraphicsContext.current?.imageInterpolation = .high
-            source.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
-                                   width: size.width, height: size.height))
+            if let vector { vector.draw(in: frame) } else { source.draw(in: frame) }
             return true
         }
         cache[key] = image
