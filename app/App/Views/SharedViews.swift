@@ -629,7 +629,7 @@ struct ConversationRowLabel: View {
                 Text(device)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let sessionID {
-                    WorkspaceSessionIndicators(sessionID: sessionID, showsLink: false, showsWorking: fold == nil)
+                    WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: fold == nil)
                 }
                 if let fold { fold.placeholder }
                 Group {

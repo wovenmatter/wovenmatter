@@ -42,9 +42,8 @@ enum PullRequestStanding {
     }
 }
 
-/// By a chat's row in the sidebar and the Inbox: "Waiting on #431" while
-/// the chat is idle (neither working nor waiting on the person) and watches
-/// it, else its number in the ink of how it stands.
+/// On the top line of a chat's row in a project and the Inbox: the
+/// pull request's number in the ink of how it stands, purple once merged.
 struct WorkspacePullRequestBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
@@ -52,22 +51,14 @@ struct WorkspacePullRequestBadge: View {
     var body: some View {
         if let chat = model?.workspace.conversation(id: sessionID), let link = PullRequestStanding.shown(chat.pullRequests) {
             let help = "\(link.label) \(link.title) · \(PullRequestStanding.words(link))"
-            if link.watching, chat.activity != .working, chat.activity != .blocked {
-                Text("Waiting on \(link.label)")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
-                    .help(help)
-            } else {
-                HStack(spacing: 2) {
-                    LucideIcon(glyph: .gitPullRequest, size: 10)
-                    if link.kind == .pullRequest { Text("#\(link.number)").font(.system(size: 11.5)).monospacedDigit() }
-                }
-                .foregroundStyle(PullRequestStanding.ink(link))
-                .help(help)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(help)
+            HStack(spacing: 2) {
+                LucideIcon(glyph: .gitPullRequest, size: 10)
+                if link.kind == .pullRequest { Text("#\(link.number)").font(.system(size: 11.5)).monospacedDigit() }
             }
+            .foregroundStyle(link.state == .merged ? WovenPalette.merged : PullRequestStanding.ink(link))
+            .help(help)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(help)
         }
     }
 }
