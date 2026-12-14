@@ -654,8 +654,9 @@ when an intentional design change is accepted.
   All use the same chat hover card, with
   “Subagent of” and the parent title or “Managed by” and the manager title for
   an independent chat. The count has no separate hover card.
-- **Pull requests:** a chat's linked pull request shows on the top line of
-  its project and Inbox rows as the pull-request glyph and its number, in
+- **Pull requests:** a chat's linked pull request shows at the right of its
+  Recents row and on the top line of its project and Inbox rows as the
+  pull-request glyph and its number, in
   success's ink when checks pass, GitHub's merged purple when it merged,
   danger's when checks fail or it conflicts, muted when closed, else ink. Over
   the composer, one quiet line per linked pull request or run that is open or
