@@ -695,7 +695,6 @@ struct ConversationRowLabel: View {
             HStack(spacing: 5) {
                 LucideIcon(glyph: sessionID == nil ? glyph : (isSubagent ? .gitBranch : .folder), size: 12)
                 Text(project)
-                if let sessionID { WorkspacePullRequestBadge(sessionID: sessionID).layoutPriority(1) }
                 Spacer(minLength: 0)
                 if unread { UnreadDot() }
                 if let hoverAction {
@@ -714,7 +713,7 @@ struct ConversationRowLabel: View {
                 Text(device)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let sessionID {
-                    WorkspaceSessionIndicators(sessionID: sessionID, showsLink: false, showsWorking: !hasDisclosure)
+                    WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: !hasDisclosure)
                 }
                 Group {
                     if let harnessLogo {

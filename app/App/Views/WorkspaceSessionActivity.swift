@@ -8,12 +8,10 @@ extension EnvironmentValues {
 struct WorkspaceSessionIndicators: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
-    var showsLink = true
     var showsWorking = true
     var body: some View {
         HStack(spacing: 5) {
             WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: showsWorking)
-            if showsLink { WorkspacePullRequestBadge(sessionID: sessionID) }
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")
