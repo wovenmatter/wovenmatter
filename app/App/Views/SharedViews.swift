@@ -718,7 +718,7 @@ struct ConversationRowLabel: View {
                 }
                 Group {
                     if let harnessLogo {
-                        HarnessLogoIcon(logo: harnessLogo, size: 14)
+                        HarnessLogoIcon(logo: harnessLogo, size: 13)
                     } else {
                         LucideIcon(glyph: glyph, size: 14)
                     }
