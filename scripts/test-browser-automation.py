@@ -52,7 +52,9 @@ class Page(http.server.BaseHTTPRequestHandler):
               <style>body{margin:0}a,input,span{display:block;width:200px;height:100px}</style>
               <a href="/document"><img src="/image" width="100" height="100"></a>
               <a href="mailto:test@example.test">Mail</a>
-              <input type="password"><span>Search this selection</span>''')
+              <input type="password"><span>Search this selection</span>
+              <iframe hidden src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"></iframe>
+              <iframe hidden src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/500ee5e2-7209-462c-836d-0570aed1ab24"></iframe>''')
         if self.path == "/image":
             return self.respond(b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle r="8"/></svg>',
                                 "image/svg+xml")

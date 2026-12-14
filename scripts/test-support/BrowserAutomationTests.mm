@@ -58,11 +58,21 @@ static NSDictionary *Action(WMBrowserPage *page, NSString *node, NSString *scrip
 }
 // Capture the real menu and choose commands without presenting UI or
 // touching the person's clipboard.
-class MenuProbe final : public BrowserClient {
+class MenuProbe final : public BrowserClient, public CefDialogHandler {
  public:
   using BrowserClient::BrowserClient;
   std::set<int> commands;
   int choose = -1;
+  bool askedToSave = false;
+  CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
+  bool OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode mode, const CefString &, const CefString &,
+      const std::vector<CefString> &, const std::vector<CefString> &, const std::vector<CefString> &,
+      CefRefPtr<CefFileDialogCallback> callback) override {
+    Check(mode == FILE_DIALOG_SAVE);
+    askedToSave = true;
+    callback->Cancel();
+    return true;
+  }
   bool RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
       CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu,
       CefRefPtr<CefRunContextMenuCallback> callback) override {
@@ -96,6 +106,13 @@ class MenuProbe final : public BrowserClient {
 static void TestMenus(WMBrowserPage *page, MenuProbe *probe, NSString *url) {
   [page loadURL:[url stringByAppendingString:@"menu"]];
   Until(^BOOL { return [page.title isEqualToString:@"Menu fixture"] && !page.loading; });
+  // A normal page cannot embed the viewer or a made-up extension stream.
+  std::vector<CefString> frames;
+  page->browser_->GetFrameIdentifiers(frames);
+  for (auto &id : frames) {
+    auto frame = page->browser_->GetFrameByIdentifier(id);
+    Check(!frame || ![String(frame->GetURL()) hasPrefix:PDFViewerRoot]);
+  }
   page->browser_->GetHost()->SetFocus(true);
   // Let the compositor publish hit-test data before the first click.
   page->browser_->GetMainFrame()->ExecuteJavaScript(
@@ -107,6 +124,20 @@ static void TestMenus(WMBrowserPage *page, MenuProbe *probe, NSString *url) {
   probe->Click(page, 20, 20);
   Check(items.contains(OpenLink) && items.contains(CopyLink) && items.contains(SaveLink));
   Check(items.contains(OpenMedia) && items.contains(CopyImage) && items.contains(SaveMedia));
+  NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+  CopyWebImage(page, Cef([url stringByAppendingString:@"image"]), board);
+  Until(^BOOL { return [board dataForType:NSPasteboardTypePNG].length > 0; });
+  [board clearContents];
+  page->browser_->GetMainFrame()->ExecuteJavaScript(
+      "fetch('/image').then(r=>r.blob()).then(blob=>{"
+      "const img=document.querySelector('img'); img.onload=()=>document.title=img.src;"
+      "img.src=URL.createObjectURL(blob)})", "", 0);
+  Until(^BOOL { return [page.title hasPrefix:@"blob:"]; });
+  probe->Click(page, 20, 20);
+  Check(items.contains(CopyImage) && items.contains(SaveMedia) && !items.contains(OpenMedia));
+  CopyWebImage(page, Cef(page.title), board);
+  Until(^BOOL { return [board dataForType:NSPasteboardTypePNG].length > 0; });
+  [board releaseGlobally];
   probe->Click(page, 20, 120);
   Check(items.contains(CopyLink) && !items.contains(OpenLink) && !items.contains(SaveLink));
   probe->Click(page, 20, 220);
@@ -117,17 +148,20 @@ static void TestMenus(WMBrowserPage *page, MenuProbe *probe, NSString *url) {
   probe->Click(page, 20, 312);
   Check(items.contains(MENU_ID_COPY) && items.contains(SearchSelection));
 
-  // Saving a link to an inline PDF and navigating to an attachment must
-  // both use the normal download handler.
+  // A menu save goes to the person's dialog even during automation.
+  // A tool navigation to an attachment still goes to the private folder.
   __block NSDictionary *receipt;
   page.automationMessageHandler = ^(NSString *message) {
     NSDictionary *packet = [NSJSONSerialization JSONObjectWithData:[message dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if ([packet[@"method"] isEqualToString:@"Woven.downloadComplete"]) receipt = packet[@"params"];
   };
   probe->Click(page, 20, 20, SaveLink);
-  Until(^BOOL { return receipt != nil; });
-  Check([receipt[@"status"] isEqual:@"complete"] && [receipt[@"mimeType"] isEqual:@"application/pdf"]);
-  receipt = nil;
+  Until(^BOOL { return probe->askedToSave || receipt != nil; });
+  Check(probe->askedToSave && !receipt);
+  probe->askedToSave = false;
+  probe->Click(page, 20, 20, SaveMedia);
+  Until(^BOOL { return probe->askedToSave || receipt != nil; });
+  Check(probe->askedToSave && !receipt);
   [page loadURL:[url stringByAppendingString:@"attachment"]];
   Until(^BOOL { return receipt != nil; });
   Check([receipt[@"status"] isEqual:@"complete"] && [receipt[@"name"] isEqual:@"fixture.pdf"]);

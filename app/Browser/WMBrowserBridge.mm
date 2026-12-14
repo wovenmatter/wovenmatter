@@ -44,9 +44,12 @@ static bool AllowedNavigation(NSString *url, CefRefPtr<CefFrame> frame) {
   if (AllowedURL(url)) return true;
   if (frame->IsMain() || ![url hasPrefix:PDFViewerRoot]) return false;
   static NSString *const PDFViewer = [PDFViewerRoot stringByAppendingString:@"index.html"];
-  if ([url isEqualToString:PDFViewer]) return true;
   auto parent = frame->GetParent();
-  return parent && [String(parent->GetURL()) isEqualToString:PDFViewer] &&
+  if (!parent) return false;
+  NSString *parentURL = String(parent->GetURL());
+  // Chromium verifies the PDF stream belongs to this embedding document.
+  if ([url isEqualToString:PDFViewer]) return AllowedURL(parentURL);
+  return [parentURL isEqualToString:PDFViewer] &&
       [[NSUUID alloc] initWithUUIDString:[url substringFromIndex:PDFViewerRoot.length]] != nil;
 }
 
@@ -409,9 +412,9 @@ class BrowserApp final : public CefApp, public CefBrowserProcessHandler {
 
 // Menu actions and Chromium's open-in-new-tab requests share the opener's
 // machine, tab limit and URL policy through the workspace delegate.
-static void OpenInTab(WMBrowserPage *page, NSString *url) {
+static void OpenInTab(WMBrowserPage *page, NSString *url, BOOL inBackground) {
   if (!page || page.closing || page.closed || !AllowedURL(url)) return;
-  WMBrowserPage *tab = [page.delegate browserPage:page createPopup:url];
+  WMBrowserPage *tab = [page.delegate browserPage:page createPopup:url inBackground:inBackground];
   tab.popup = YES;
   [tab loadURL:url];
 }
@@ -421,10 +424,12 @@ enum BrowserMenuCommand {
   OpenMedia, SaveMedia, CopyMediaAddress, CopyImage, CopyPageAddress, SearchSelection
 };
 
-// A link can wrap an image. Treat the two targets independently and never
-// use the unfiltered link for navigation or a download.
 static bool WebAddress(NSString *url) {
   return [url hasPrefix:@"https://"] || [url hasPrefix:@"http://"];
+}
+
+static bool MediaAddress(NSString *url) {
+  return WebAddress(url) || [url hasPrefix:@"data:image/"] || [url hasPrefix:@"blob:"];
 }
 
 static void CopyAddress(NSString *url) {
@@ -434,8 +439,9 @@ static void CopyAddress(NSString *url) {
   [board setString:url forType:NSPasteboardTypeString];
 }
 
-// Use the tab's renderer, cookies and image cache. Leave a more recent copy
-// alone if the image arrives late.
+// CEF exposes the image URL, not the painted bitmap. Ask the tab's renderer
+// for it again, using its cache and cookies. An expired URL can fail. Leave
+// a more recent copy alone if the image arrives late.
 class ImageCopy final : public CefDownloadImageCallback {
  public:
   ImageCopy(WMBrowserPage *page, NSPasteboard *board)
@@ -459,16 +465,22 @@ class ImageCopy final : public CefDownloadImageCallback {
   IMPLEMENT_REFCOUNTING(ImageCopy);
 };
 
+static void CopyWebImage(WMBrowserPage *page, const CefString &url, NSPasteboard *board) {
+  // Bound the size Chromium decodes for the clipboard. Saving still uses
+  // the original file.
+  page->browser_->GetHost()->DownloadImage(url, false, 4096, false, new ImageCopy(page, board));
+}
+
 class BrowserClient : public CefClient,
-                            public CefContextMenuHandler,
-                            public CefLifeSpanHandler,
-                            public CefDisplayHandler,
-                            public CefLoadHandler,
-                            public CefRequestHandler,
-                            public CefDownloadHandler,
-                            public CefJSDialogHandler,
-                            public CefFocusHandler,
-                            public CefMessageRouterBrowserSide::Handler {
+                      public CefContextMenuHandler,
+                      public CefLifeSpanHandler,
+                      public CefDisplayHandler,
+                      public CefLoadHandler,
+                      public CefRequestHandler,
+                      public CefDownloadHandler,
+                      public CefJSDialogHandler,
+                      public CefFocusHandler,
+                      public CefMessageRouterBrowserSide::Handler {
  public:
   explicit BrowserClient(WMBrowserPage *page) : page_(page) {}
   ~BrowserClient() override { if (passwords_) passwords_->RemoveHandler(this); }
@@ -598,7 +610,7 @@ class BrowserClient : public CefClient,
     CEF_REQUIRE_UI_THREAD();
     WMBrowserPage *page = page_;
     if (!page || page.closing || (!url.empty() && !AllowedURL(String(url)))) return true;
-    WMBrowserPage *popup = [page.delegate browserPage:page createPopup:String(url)];
+    WMBrowserPage *popup = [page.delegate browserPage:page createPopup:String(url) inBackground:NO];
     if (!popup) return true;
     popup.popup = YES;
     popup.started = YES;
@@ -687,7 +699,7 @@ class BrowserClient : public CefClient,
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
       const CefString &url, WindowOpenDisposition, bool) override {
     CEF_REQUIRE_UI_THREAD();
-    OpenInTab(page_, String(url));
+    OpenInTab(page_, String(url), NO);
     return true;
   }
   void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
@@ -696,6 +708,8 @@ class BrowserClient : public CefClient,
     // Preserve the renderer's own commands and Chromium's editing, password
     // field and spelling behavior, including disabled items.
     if (params->IsCustomMenu() || params->IsEditable()) return;
+    // A link can wrap an image. Treat the two targets independently and
+    // never use the unfiltered link for navigation or a download.
     NSString *link = String(params->GetLinkUrl());
     NSString *source = String(params->GetSourceUrl());
     NSString *media = nil;
@@ -707,25 +721,24 @@ class BrowserClient : public CefClient,
     }
     auto selection = params->GetSelectionText();
     bool hasLink = !params->GetUnfilteredLinkUrl().empty();
-    bool hasMedia = media && (WebAddress(source) || [source hasPrefix:@"data:image/"]);
+    bool hasMedia = media && (WebAddress(source) ||
+        (params->GetMediaType() == CM_MEDIATYPE_IMAGE && MediaAddress(source)));
     if (!hasLink && !hasMedia && selection.empty()) {
       // Keep CEF's Back, Forward, Print and View Source with their native state.
       int forward = menu->GetIndexOf(MENU_ID_FORWARD);
       if (forward < 0) return;
-      menu->InsertItemAt(forward + 1, browser->IsLoading() ? MENU_ID_STOPLOAD : MENU_ID_RELOAD,
-                         browser->IsLoading() ? "Stop Loading" : "Reload");
+      bool loading = browser->IsLoading();
+      menu->InsertItemAt(forward + 1, loading ? MENU_ID_STOPLOAD : MENU_ID_RELOAD,
+                         loading ? "Stop Loading" : "Reload");
       menu->AddSeparator();
       menu->AddItem(CopyPageAddress, "Copy Page URL");
       menu->AddItem(MENU_ID_SELECT_ALL, "Select All");
       return;
     }
-    // For a selection CEF already supplies Copy. Otherwise replace the
-    // generic page actions with the commands for the clicked element.
-    if (selection.empty()) menu->Clear();
-    else if (selection.length() <= 2048)
-      menu->AddItem(SearchSelection, "Search Google for Selection");
+    // Group the link, media and selection commands in that order.
+    auto copyLabel = selection.empty() ? CefString() : menu->GetLabel(MENU_ID_COPY);
+    menu->Clear();
     if (hasLink) {
-      if (menu->GetCount()) menu->AddSeparator();
       if (WebAddress(link)) {
         menu->AddItem(OpenLink, "Open Link in New Tab");
         menu->AddItem(SaveLink, "Save Link As…");
@@ -741,6 +754,11 @@ class BrowserClient : public CefClient,
       if (params->HasImageContents()) menu->AddItem(CopyImage, "Copy Image");
       menu->AddItem(CopyMediaAddress, Cef([NSString stringWithFormat:@"Copy %@ Address", media]));
     }
+    if (!selection.empty()) {
+      if (menu->GetCount()) menu->AddSeparator();
+      menu->AddItem(MENU_ID_COPY, copyLabel);
+      if (selection.length() <= 2048) menu->AddItem(SearchSelection, "Search Google for Selection");
+    }
   }
   bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
       CefRefPtr<CefContextMenuParams> params, int command, EventFlags) override {
@@ -753,16 +771,22 @@ class BrowserClient : public CefClient,
       case CopyMediaAddress: CopyAddress(String(params->GetSourceUrl())); break;
       case OpenLink: case OpenMedia: {
         NSString *url = String(command == OpenLink ? params->GetLinkUrl() : params->GetSourceUrl());
-        if (WebAddress(url)) OpenInTab(page, url);
+        if (WebAddress(url)) OpenInTab(page, url, YES);
         break;
       }
-      case SaveLink: case SaveMedia: case CopyImage: {
+      case SaveLink: case SaveMedia: {
         auto url = command == SaveLink ? params->GetLinkUrl() : params->GetSourceUrl();
-        if (!WebAddress(String(url)) && !(command != SaveLink && [String(url) hasPrefix:@"data:image/"])) break;
-        if (command == CopyImage)
-          browser->GetHost()->DownloadImage(url, false, 4096, false, new ImageCopy(page, NSPasteboard.generalPasteboard));
-        else
+        if (command == SaveLink ? WebAddress(String(url)) : MediaAddress(String(url))) {
+          // StartDownload is asynchronous. A concurrent browser tool call
+          // must not collect the person's Save As result.
+          menuDownloads_.insert(url.ToString());
           browser->GetHost()->StartDownload(url);
+        }
+        break;
+      }
+      case CopyImage: {
+        auto url = params->GetSourceUrl();
+        if (MediaAddress(String(url))) CopyWebImage(page, url, NSPasteboard.generalPasteboard);
         break;
       }
       case SearchSelection:
@@ -782,6 +806,14 @@ class BrowserClient : public CefClient,
   bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
       const CefString &name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
     CEF_REQUIRE_UI_THREAD(); WMBrowserPage *page = page_;
+    // The original URL survives redirects. Consume one menu request even
+    // when automation has already finished.
+    auto save = menuDownloads_.find(item->GetOriginalUrl().ToString());
+    if (save != menuDownloads_.end()) {
+      menuDownloads_.erase(save);
+      callback->Continue(CefString(), true);
+      return true;
+    }
     if (page.automationMessageHandler) {
       if (!page.downloadDirectory) {
         page.downloadDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"woven-download-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -822,6 +854,7 @@ class BrowserClient : public CefClient,
   }
  private:
   CefRefPtr<CefMessageRouterBrowserSide> passwords_;
+  std::multiset<std::string> menuDownloads_;
   std::map<int, __weak WMBrowserPage *> pendingPopups_;
   __weak WMBrowserPage *page_; // No CEF -> ObjC -> CEF ownership cycle.
   IMPLEMENT_REFCOUNTING(BrowserClient);

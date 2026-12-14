@@ -52,7 +52,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     /// is the session whose agent opened it.
     @discardableResult
     func openBrowser(url: String = "about:blank", load: Bool = true, fallback: URL? = nil,
-                     machine: String? = nil, session: String? = nil) -> WMBrowserPage? {
+                     machine: String? = nil, session: String? = nil, inBackground: Bool = false) -> WMBrowserPage? {
         guard tabs.browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
             notice = WorkspaceAssetTabs.Capacity.browsers.localizedDescription
             return nil
@@ -61,7 +61,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             guard let page = try createPage(machine: machine) else { return nil }
             let id = UUID()
             pages[id] = page
-            try tabs.open(.browser(id))
+            if inBackground { tabs.add(.browser(id)) } else { try tabs.open(.browser(id)) }
             newTabPages.insert(ObjectIdentifier(page))
             externalFallbacks[id] = fallback
             if load { page.loadURL(Self.reachable(url)) }
@@ -419,8 +419,8 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
     }
     /// A tab a page opens keeps its machine.
-    func browserPage(_ page: WMBrowserPage, createPopup url: String) -> WMBrowserPage? {
-        openBrowser(url: url, load: false, machine: page.machine)
+    func browserPage(_ page: WMBrowserPage, createPopup url: String, inBackground: Bool) -> WMBrowserPage? {
+        openBrowser(url: url, load: false, machine: page.machine, inBackground: inBackground)
     }
     func browserPage(_ page: WMBrowserPage, searchForText text: String) {
         if let url = BrowserAddress.search(for: text) {

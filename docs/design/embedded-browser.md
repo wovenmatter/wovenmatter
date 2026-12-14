@@ -37,7 +37,9 @@ document's address. Downloads still use Chromium's download handler.
 
 The context menu uses Chromium's hit test. A linked image has independent
 link and image actions. Only the copy command uses the unfiltered link.
-New tabs follow the opener's machine and the same tab limit as popups.
+Links and media open in the background on the opener's machine with the
+same tab limit as popups. An explicit menu save asks the person where to
+save the file even when an agent is using the tab.
 Chromium retains control of editing, spelling and renderer-supplied menus.
 
 A new tab shows at once, and an address typed into it while Chromium starts is
