@@ -64,7 +64,8 @@ static void DrainUntil(BOOL (^finished)()) {
 - (instancetype)init { if ((self = [super init])) _messages = [NSMutableArray new]; return self; }
 - (void)browserPageDidChange:(WMBrowserPage *)page {}
 - (void)browserPageDidClose:(WMBrowserPage *)page { ++_closes; }
-- (WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url { return nil; }
+- (WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url inBackground:(BOOL)inBackground { return nil; }
+- (void)browserPage:(WMBrowserPage *)page searchForText:(NSString *)text { Check(NO); }
 - (void)browserPage:(WMBrowserPage *)page showMessage:(NSString *)message { [_messages addObject:message]; }
 - (NSArray *)browserPage:(WMBrowserPage *)page passwordsForOrigin:(NSString *)origin { return @[]; }
 - (NSString *)browserPage:(WMBrowserPage *)page saveUsername:(NSString *)username password:(NSString *)password origin:(NSString *)origin { return nil; }
