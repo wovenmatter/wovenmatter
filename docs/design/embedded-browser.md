@@ -30,6 +30,18 @@ sandbox before loading CEF. Pages have no Woven bridge, no remote debugging
 port and no certificate-error bypass. A download the person starts uses a save
 dialog and never opens by itself.
 
+Chromium renders PDFs from the original response. Its built-in viewer needs
+two internal navigations, both in child frames. Only the viewer's entry page
+and a stream named by a UUID under that page are allowed. The tab keeps the
+document's address. Downloads still use Chromium's download handler.
+
+The context menu uses Chromium's hit test. A linked image has independent
+link and image actions. Only the copy command uses the unfiltered link.
+Links and media open in the background on the opener's machine with the
+same tab limit as popups. An explicit menu save asks the person where to
+save the file even when an agent is using the tab.
+Chromium retains control of editing, spelling and renderer-supplied menus.
+
 A new tab shows at once, and an address typed into it while Chromium starts is
 kept and loaded once its browser exists. Chromium starts only while a tab waits
 for it, in three steps. macOS checks the framework file off the main thread:
@@ -189,7 +201,8 @@ The CMake project has opt-in fixtures that are not part of the normal build:
 CEF with a disposable profile, a mock Keychain and a hidden window.
 `scripts/test-browser-passwords.py` and `scripts/test-browser-automation.py`
 run the last two against a built app. With just the CMake build folder and
-app path, the automation fixture checks cookie import and removal and the
-absence of password capture without running Playwright.
+app path, the automation fixture checks cookie import and removal, the
+absence of password capture, context menus and PDF rendering without
+running Playwright.
 Never point browser tests at the person's
 own Keychain, profile or provider accounts.

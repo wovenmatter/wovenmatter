@@ -2,9 +2,9 @@
 # Runs the test suite: static checks, the Swift packages (protocol, library and
 # server, through the server package) and the two Node children. No test calls
 # a provider. Macs also exercise keyboard focus in an offscreen AppKit window.
-# Pull request CI runs `--ci` on Linux.
+# Pull request CI runs the parts of --ci separately on Linux.
 #
-#   scripts/test-changes.sh [--all|--ci]
+#   scripts/test-changes.sh [--all|--ci|--static|--swift|--node]
 #
 # WOVEN_SWIFT_SCRATCH_PATH puts the Swift build somewhere of your own, so
 # parallel worktrees and agents never wait on one another's build lock.
@@ -26,6 +26,7 @@ for path in sys.argv[1:]:
 '
   check_app_imports
   python3 -B scripts/test-release-check.py
+  python3 -B scripts/test-scheduled-release.py
   echo 'Static checks passed.'
 }
 
@@ -49,12 +50,23 @@ check_app_imports() {
 # Sync, sessions and server-to-server tests for protocol/, library/ and
 # server/. They use a stand-in runtime and a stand-in tailnet. The committed
 # Package.resolved is used as it is.
-run_swift_tests() {
-  local scratch=()
-  [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || scratch=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
+run_swift_tests() (
+  local args=(--package-path server --force-resolved-versions)
+  [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || args+=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
   # Only the runtime under test should supply a model to the fake ACP agent.
-  env -u CODEX_CONFIG swift test --package-path server --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
-}
+  unset CODEX_CONFIG
+  if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
+    # Several Swift tests silently skip when the Node runtime is missing.
+    if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then
+      echo 'Swift CI requires the pinned Node release.' >&2
+      return 1
+    fi
+    swift build --build-tests "${args[@]}"
+    python3 -B scripts/test-swift-ci.py "${args[@]}"
+  else
+    swift test "${args[@]}"
+  fi
+)
 
 # Installs a Node child's committed package graph when node_modules is missing
 # or older than the lockfile, then runs its tests with the repository's Node.
@@ -65,10 +77,17 @@ run_node_tests() {
   } && "$repo_root/scripts/with-pinned-node.sh" npm test)
 }
 
+run_children() {
+  run_node_tests default-agent
+  run_node_tests bots
+}
+
 case "${1:---all}" in
+  --static) run_static_checks ;;
+  --swift) run_swift_tests --swift ;;
+  --node) run_children ;;
   --all|--ci)
     run_static_checks
-    python3 -B scripts/test-scheduled-release.py
     if [ "$(uname -s)" = Darwin ]; then
       (
         scratch="$(mktemp -d)"
@@ -81,12 +100,11 @@ case "${1:---all}" in
         "$scratch/check-note-paste"
       )
     fi
-    run_swift_tests
-    run_node_tests default-agent
-    run_node_tests bots
+    run_swift_tests "${1:---all}"
+    run_children
     ;;
   *)
-    echo 'usage: scripts/test-changes.sh [--all|--ci]' >&2
+    echo 'usage: scripts/test-changes.sh [--all|--ci|--static|--swift|--node]' >&2
     exit 64
     ;;
 esac

@@ -80,8 +80,15 @@ public enum BrowserAddress {
       let scheme = value.hasPrefix("localhost") || value.hasPrefix("127.0.0.1") ? "http" : "https"
       if let url = URL(string: scheme + "://" + value), url.host != nil { return url }
     }
+    return search(for: value)
+  }
+
+  /// A selection is always a query, even if it looks like a URL.
+  public static func search(for value: String) -> URL? {
     var search = URLComponents(string: "https://www.google.com/search")!
     search.queryItems = [URLQueryItem(name: "q", value: value)]
+    // Search providers decode an unescaped plus as a space.
+    search.percentEncodedQuery = search.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     return search.url
   }
 }
