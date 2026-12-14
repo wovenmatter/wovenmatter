@@ -9,11 +9,15 @@ struct WorkspaceSessionIndicators: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
     var showsWorking = true
-    /// Recents shows only a chat's title and unread dot, not its subagents.
+    /// Recents rows leave out a chat's subagents.
     var showsSubagents = true
+    /// Recents rows show the linked pull request's number here; project and
+    /// Inbox rows show it on their top line.
+    var showsPullRequest = false
     var body: some View {
         HStack(spacing: 5) {
             if showsSubagents { WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: showsWorking) }
+            if showsPullRequest { WorkspacePullRequestBadge(sessionID: sessionID) }
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")

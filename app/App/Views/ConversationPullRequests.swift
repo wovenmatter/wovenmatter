@@ -42,8 +42,9 @@ enum PullRequestStanding {
     }
 }
 
-/// On the top line of a chat's row in a project and the Inbox: the
-/// pull request's number in the ink of how it stands, purple once merged.
+/// On a chat's Recents row, and the top line of its row in a project and
+/// the Inbox: the pull request's number in the ink of how it stands,
+/// purple once merged.
 struct WorkspacePullRequestBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
