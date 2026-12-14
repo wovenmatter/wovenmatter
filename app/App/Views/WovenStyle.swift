@@ -200,6 +200,7 @@ enum PiDurableLogoStyle: String, AgentLogoStyle {
 struct HarnessLogoIcon: View {
     let logo: HarnessLogo
     var size: CGFloat
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(SettingsStore.self) private var settings: SettingsStore?
 
@@ -222,7 +223,7 @@ struct HarnessLogoIcon: View {
     }
 
     var body: some View {
-        Image(assetName)
+        let icon = Image(assetName)
             .renderingMode(usesTemplateRendering ? .template : .original)
             .interpolation(.high)
             .resizable()
@@ -230,6 +231,21 @@ struct HarnessLogoIcon: View {
             .frame(width: size, height: size)
             .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
+
+        if logo == .defaultAgent && size <= 16 {
+            // Feather only the outer edge of Pi's black disc. Keep the block
+            // mark fully opaque and the transition the same width in pixels.
+            let pixel = 1 / displayScale
+            icon.mask(
+                RadialGradient(
+                    colors: [.white, .clear], center: .center,
+                    startRadius: size / 2 - 1.5 * pixel,
+                    endRadius: size / 2 + pixel
+                )
+            )
+        } else {
+            icon
+        }
     }
 }
 
