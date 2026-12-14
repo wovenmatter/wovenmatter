@@ -56,6 +56,111 @@ static NSDictionary *Action(WMBrowserPage *page, NSString *node, NSString *scrip
   out.fileHandleForReading.readabilityHandler = nil;
   return result;
 }
+// Capture the real menu and choose commands without presenting UI or
+// touching the person's clipboard.
+class MenuProbe final : public BrowserClient {
+ public:
+  using BrowserClient::BrowserClient;
+  std::set<int> commands;
+  int choose = -1;
+  bool RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+      CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu,
+      CefRefPtr<CefRunContextMenuCallback> callback) override {
+    for (size_t i = 0; i < menu->GetCount(); ++i) {
+      int command = menu->GetCommandIdAt(i);
+      if (command >= 0) Check(commands.insert(command).second);
+    }
+    if (choose < 0) callback->Cancel();
+    else {
+      Check(commands.contains(choose));
+      callback->Continue(choose, CEF_EVENTFLAG_NONE);
+    }
+    return true;
+  }
+  void Click(WMBrowserPage *page, int x, int y, int command = -1) {
+    commands.clear();
+    choose = command;
+    for (const char *type : {"mousePressed", "mouseReleased"}) {
+      auto event = CefDictionaryValue::Create();
+      event->SetString("type", type);
+      event->SetString("button", "right");
+      event->SetInt("clickCount", 1);
+      event->SetInt("x", x);
+      event->SetInt("y", y);
+      Check(page->browser_->GetHost()->ExecuteDevToolsMethod(0, "Input.dispatchMouseEvent", event));
+    }
+    Until(^BOOL { return !commands.empty(); });
+  }
+};
+
+static void TestMenus(WMBrowserPage *page, MenuProbe *probe, NSString *url) {
+  [page loadURL:[url stringByAppendingString:@"menu"]];
+  Until(^BOOL { return [page.title isEqualToString:@"Menu fixture"] && !page.loading; });
+  page->browser_->GetHost()->SetFocus(true);
+  // Let the compositor publish hit-test data before the first click.
+  page->browser_->GetMainFrame()->ExecuteJavaScript(
+      "requestAnimationFrame(()=>requestAnimationFrame(()=>document.title='ready'));", "", 0);
+  Until(^BOOL { return [page.title isEqualToString:@"ready"]; });
+  probe->Click(page, 400, 200);
+  auto &items = probe->commands;
+  Check(items.contains(MENU_ID_RELOAD) && items.contains(CopyPageAddress) && items.contains(MENU_ID_PRINT));
+  probe->Click(page, 20, 20);
+  Check(items.contains(OpenLink) && items.contains(CopyLink) && items.contains(SaveLink));
+  Check(items.contains(OpenMedia) && items.contains(CopyImage) && items.contains(SaveMedia));
+  probe->Click(page, 20, 120);
+  Check(items.contains(CopyLink) && !items.contains(OpenLink) && !items.contains(SaveLink));
+  probe->Click(page, 20, 220);
+  Check(items.contains(MENU_ID_PASTE) && !items.contains(SearchSelection));
+  page->browser_->GetMainFrame()->ExecuteJavaScript(
+      "getSelection().selectAllChildren(document.querySelector('span')); document.title = 'selected'", "", 0);
+  Until(^BOOL { return [page.title isEqualToString:@"selected"]; });
+  probe->Click(page, 20, 312);
+  Check(items.contains(MENU_ID_COPY) && items.contains(SearchSelection));
+
+  // Saving a link to an inline PDF and navigating to an attachment must
+  // both use the normal download handler.
+  __block NSDictionary *receipt;
+  page.automationMessageHandler = ^(NSString *message) {
+    NSDictionary *packet = [NSJSONSerialization JSONObjectWithData:[message dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    if ([packet[@"method"] isEqualToString:@"Woven.downloadComplete"]) receipt = packet[@"params"];
+  };
+  probe->Click(page, 20, 20, SaveLink);
+  Until(^BOOL { return receipt != nil; });
+  Check([receipt[@"status"] isEqual:@"complete"] && [receipt[@"mimeType"] isEqual:@"application/pdf"]);
+  receipt = nil;
+  [page loadURL:[url stringByAppendingString:@"attachment"]];
+  Until(^BOOL { return receipt != nil; });
+  Check([receipt[@"status"] isEqual:@"complete"] && [receipt[@"name"] isEqual:@"fixture.pdf"]);
+  [page detachAutomation];
+  puts("Browser context menus and PDF downloads passed.");
+}
+
+// Check the fixture's green page actually painted. A blocked viewer also
+// finishes navigation with the correct URL and no main frame error.
+static void TestPDF(WMBrowserPage *page, NSString *url) {
+  [page loadURL:url];
+  __block BOOL painted = NO, pending = NO;
+  page.automationMessageHandler = ^(NSString *message) {
+    NSDictionary *packet = [NSJSONSerialization JSONObjectWithData:[message dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    if (![packet[@"id"] isEqual:@1]) return;
+    pending = NO;
+    NSString *data = packet[@"result"][@"data"];
+    if (!data) return;
+    NSBitmapImageRep *image = [NSBitmapImageRep imageRepWithData:[[NSData alloc] initWithBase64EncodedString:data options:0]];
+    NSColor *pixel = [[image colorAtX:image.pixelsWide / 2 y:image.pixelsHigh / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    painted = pixel.greenComponent > 0.5 && pixel.redComponent < 0.1 && pixel.blueComponent < 0.4;
+  };
+  Until(^BOOL {
+    if (!painted && !pending && !page.loading && [String(page->browser_->GetMainFrame()->GetURL()) isEqualToString:url]) {
+      pending = [page sendAutomationMessage:@"{\"id\":1,\"method\":\"Page.captureScreenshot\"}"];
+    }
+    return painted;
+  });
+  [page detachAutomation];
+  Check([page.url isEqualToString:url] && !page.errorMessage);
+  puts("Browser PDF rendering passed.");
+}
+
 static void TestAutomation(WMBrowserPage *page, NSString *node, NSString *script, NSString *url);
 int main(int argc, char **argv) {
   WMBrowserRuntime *runtime;
@@ -72,8 +177,16 @@ int main(int argc, char **argv) {
                               @"path":@"/", @"secure":@YES, @"httpOnly":@YES, @"sameSite":@2, @"priority":@1};
     runtime.startingCookies = @[session];
     WMBrowserPage *page = [runtime createPage];
+    auto *probe = new MenuProbe(page);
+    page->client_ = probe;
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,600) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    window.contentView = page.view; [page loadURL:url];
+    window.contentView = page.view;
+    // A window ordered off screen gives Chromium a live surface for hit
+    // testing, without presenting a window or taking the person's input.
+    window.ignoresMouseEvents = YES;
+    [window setFrameOrigin:NSMakePoint(-20000, -20000)];
+    [window orderFront:nil];
+    [page loadURL:url];
     Until(^BOOL { return page->browser_ && !page.loading && [page.title isEqualToString:@"Automation fixture"]; });
     // Create a second in-memory profile without navigating it.
     [runtime setLoopbackProxyPort:[NSURL URLWithString:url].port.integerValue forMachine:@"other"];
@@ -101,6 +214,10 @@ int main(int argc, char **argv) {
     Until(^BOOL { return [page.title isEqualToString:@"undefined"]; });
     puts("Browser cookie import, targeted removal and disabled password capture passed.");
     if (argc == 5) TestAutomation(page, @(argv[3]), @(argv[4]), url);
+    Check(!AllowedNavigation([PDFViewerRoot stringByAppendingString:@"index.html"], page->browser_->GetMainFrame()));
+    TestPDF(page, [url stringByAppendingString:@"document"]);
+    TestMenus(page, probe, url);
+    TestPDF(page, [url stringByAppendingString:@"embedded"]);
   } // Drain native view autoreleases before waiting for CEF shutdown.
   @autoreleasepool {
     __block BOOL stopped = NO;

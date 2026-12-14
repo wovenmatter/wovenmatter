@@ -12,24 +12,66 @@ spec = importlib.util.spec_from_file_location("password_fixture", pathlib.Path(_
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
+
+def pdf_document():
+    """One visible page with no external resources."""
+    stream = b"0 0.6 0.3 rg 0 0 300 400 re f"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources <<>> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+    ]
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data.extend(b"%d 0 obj\n%s\nendobj\n" % (index, obj))
+    start = len(data)
+    data.extend(b"xref\n0 5\n0000000000 65535 f \n")
+    for offset in offsets:
+        data.extend(b"%010d 00000 n \n" % offset)
+    data.extend(b"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
+    return data
+
+
 class Page(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
+    def respond(self, body, mime="text/html", attachment=None):
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        if attachment:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path == "/menu":
+            return self.respond(b'''<!doctype html><title>Menu fixture</title>
+              <style>body{margin:0}a,input,span{display:block;width:200px;height:100px}</style>
+              <a href="/document"><img src="/image" width="100" height="100"></a>
+              <a href="mailto:test@example.test">Mail</a>
+              <input type="password"><span>Search this selection</span>''')
+        if self.path == "/image":
+            return self.respond(b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle r="8"/></svg>',
+                                "image/svg+xml")
+        if self.path == "/embedded":
+            return self.respond(b'<!doctype html><iframe width="740" height="560" src="/document"></iframe>')
+        if self.path == "/document":
+            return self.respond(pdf_document(), "application/pdf")
+        if self.path == "/attachment":
+            return self.respond(pdf_document(), "application/pdf", "fixture.pdf")
         if self.path == "/frame":
-            body = b'<!doctype html><label for="frame-name">Frame name</label><input id="frame-name">'
-            self.send_response(200); self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+            return self.respond(b'<!doctype html><label for="frame-name">Frame name</label><input id="frame-name">')
         if self.path == "/download":
-            self.send_response(200); self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", 'attachment; filename="fixture.txt"')
-            self.send_header("Content-Length", "5"); self.end_headers(); self.wfile.write(b"hello"); return
+            return self.respond(b"hello", "application/octet-stream", "fixture.txt")
         body = b'''<!doctype html><title>Automation fixture</title>
           <label for="name">Name</label><input id="name">
           <button id="submit" onclick="document.querySelector('#result').textContent=document.querySelector('#name').value">Submit</button>
           <output id="result"></output><input id="file" type="file"><a id="download" href="/download">Download</a>
           <iframe id="subframe"></iframe><script>document.querySelector('#subframe').src=location.href.replace('127.0.0.1','localhost').split('?')[0]+'frame'</script>'''
-        self.send_response(200); self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.respond(body)
 
 def main():
     # With just the build and app, run the browser session checks without Playwright.

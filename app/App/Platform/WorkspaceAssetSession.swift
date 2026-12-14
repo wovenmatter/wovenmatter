@@ -422,6 +422,11 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     func browserPage(_ page: WMBrowserPage, createPopup url: String) -> WMBrowserPage? {
         openBrowser(url: url, load: false, machine: page.machine)
     }
+    func browserPage(_ page: WMBrowserPage, searchForText text: String) {
+        if let url = BrowserAddress.search(for: text) {
+            openBrowser(url: url.absoluteString, machine: page.machine)
+        }
+    }
     func browserPage(_ page: WMBrowserPage, showMessage message: String) { notice = message }
 
     /// Website passwords are not saved yet, so there is nothing to fill.

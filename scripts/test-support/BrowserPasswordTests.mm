@@ -24,6 +24,7 @@ static void WaitUntil(int line, BOOL (^done)()) {
 - (void)browserPageDidChange:(WMBrowserPage *)page {}
 - (void)browserPageDidClose:(WMBrowserPage *)page {}
 - (WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url { return nil; }
+- (void)browserPage:(WMBrowserPage *)page searchForText:(NSString *)text { Check(NO); }
 - (void)browserPage:(WMBrowserPage *)page showMessage:(NSString *)message { Check(NO); }
 - (NSArray<NSDictionary<NSString *,NSString *> *> *)browserPage:(WMBrowserPage *)page passwordsForOrigin:(NSString *)origin {
   Check(![origin hasSuffix:@"/"]);
