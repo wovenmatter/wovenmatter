@@ -871,9 +871,12 @@ struct ConversationComposer: View {
     }
 
     @ViewBuilder
-    private func sessionMenuIcon(kind: ComposerMenuKind, glyph: LucideGlyph, size: CGFloat) -> some View {
+    private func sessionMenuIcon(kind: ComposerMenuKind, glyph: LucideGlyph, compact: Bool) -> some View {
+        let size: CGFloat = compact ? 16 : 14
         if kind == .model, let harnessLogo {
-            HarnessLogoIcon(logo: harnessLogo, size: size)
+            // Match the sidebar's 13 pt mark without shifting the model label.
+            HarnessLogoIcon(logo: harnessLogo, size: compact ? 16 : 13)
+                .frame(width: size, height: size)
         } else {
             // The shield's drawing is narrower than the brain's, so it takes more room to look the same size.
             LucideIcon(glyph: glyph, size: kind == .permission ? size + 2 : size)
@@ -894,7 +897,7 @@ struct ConversationComposer: View {
     ) -> some View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
-                sessionMenuIcon(kind: kind, glyph: icon, size: 16)
+                sessionMenuIcon(kind: kind, glyph: icon, compact: true)
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())
             },
@@ -930,7 +933,7 @@ struct ConversationComposer: View {
                     title: showsTitle ? inlineTitle ?? title : nil,
                     maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
-                    sessionMenuIcon(kind: kind, glyph: icon, size: 14)
+                    sessionMenuIcon(kind: kind, glyph: icon, compact: false)
                 }
             }
             .fixedSize(horizontal: true, vertical: false),
