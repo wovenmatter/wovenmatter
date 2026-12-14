@@ -701,8 +701,10 @@ actor SessionManager {
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
     -> (session: Session, shown: SessionConfiguration?) {
-    let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
+    // Resolve the defaults while Git fetches and checks out the branch.
+    async let defaults = newSessionChoices(kind)
     let made = worktree ? try await newWorktree(in: folderID) : nil
+    let asked = named(given, kind: kind, current: await defaults.model)
     let session: Session
     do {
       session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory,
