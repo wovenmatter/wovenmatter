@@ -721,7 +721,7 @@ struct ConversationRowLabel: View {
                 if let sessionID {
                     WorkspaceSessionIndicators(sessionID: sessionID, showsLink: false, showsWorking: fold == nil)
                 }
-                if let fold { fold.hidden() }
+                if let fold { fold.placeholder }
                 Group {
                     if let harnessLogo {
                         HarnessLogoIcon(logo: harnessLogo, size: 14)

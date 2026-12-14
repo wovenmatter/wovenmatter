@@ -149,8 +149,17 @@ struct SubagentFold: View {
 
     /// The width of the harness logo or status at the end of a row.
     static let endWidth: CGFloat = 14
-    /// The row's inside margin, that end and the space before it.
-    static let trailingInset: CGFloat = 12 + endWidth + 5
+    /// The row's inside margin, that end and the space before it, less the
+    /// button's own padding: the chevron sits as close to the end as the
+    /// Inbox's count does.
+    static let trailingInset: CGFloat = 12 + endWidth + 5 - padding
+    private static let padding: CGFloat = 5
+
+    /// What the row keeps for the button: its width less its trailing padding,
+    /// and no height, so the line keeps its own.
+    var placeholder: some View {
+        hidden().padding(.trailing, -Self.padding).frame(height: 0)
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -158,7 +167,7 @@ struct SubagentFold: View {
             LucideIcon(glyph: .chevronDown, size: 12)
                 .rotationEffect(.degrees(expanded ? 0 : -90))
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, Self.padding)
         .frame(height: 22)
     }
 }
@@ -189,7 +198,7 @@ struct SubagentRowLabel: View {
             if unread { UnreadDot() }
             // The fold keeps the same space before the status as before a harness logo.
             HStack(spacing: 5) {
-                if let fold { fold.hidden() }
+                if let fold { fold.placeholder }
                 if let status {
                     Group {
                         switch status {
