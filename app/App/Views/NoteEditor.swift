@@ -882,8 +882,10 @@ struct NoteEditor: NSViewRepresentable {
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
         scrollView.borderType = .noBorder
+        scrollView.focusRingType = .none
 
         let textView = NoteTextView(usingTextLayoutManager: true)
+        textView.focusRingType = .none
         textView.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
         textView.formatting = controller
         controller.theme = theme

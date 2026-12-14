@@ -902,7 +902,6 @@ struct NewFolderPopover: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(16)
         .frame(width: 340)
-        .formFocusDismissal { nameFocused = false }
     }
 
     private var form: some View {
@@ -982,7 +981,6 @@ struct FolderReferencesPopover: View {
     let onChange: ([String]) -> Void
     @State private var paths: [String]
     @State private var newPath = ""
-    @FocusState private var pathFocused: Bool
 
     init(folder: WorkspaceFolderRecord, isOnThisMac: Bool, onClose: @escaping () -> Void,
          onChange: @escaping ([String]) -> Void) {
@@ -1023,7 +1021,6 @@ struct FolderReferencesPopover: View {
                 HStack {
                     TextField("Absolute path on this device", text: $newPath)
                         .quietTextInput()
-                        .focused($pathFocused)
                         .onSubmit(addPath)
                     Button("Link", action: addPath)
                         .disabled(!newPath.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"))
@@ -1038,7 +1035,6 @@ struct FolderReferencesPopover: View {
         }
         .padding(16)
         .frame(width: 380)
-        .formFocusDismissal { pathFocused = false }
     }
 
     private func addPath() {

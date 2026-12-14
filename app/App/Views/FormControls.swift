@@ -27,7 +27,7 @@ struct FormInputStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .textFieldStyle(.plain)
+            .plainTextInput()
             .font(.system(size: 13))
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, 12)

@@ -72,10 +72,6 @@ struct SettingsPage<Content: View>: View {
         .disclosureGroupStyle(SettingsDisclosureGroupStyle())
         .toggleStyle(SettingsSwitchToggleStyle())
         .environment(\.settingsFilledControls, true)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            NSApp.keyWindow?.makeFirstResponder(nil)
-        }
     }
 }
 

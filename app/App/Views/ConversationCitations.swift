@@ -142,7 +142,7 @@ private struct ConversationCitePopover: View {
         VStack(alignment: .trailing, spacing: 12) {
             if let quote {
                 TextField("Cited text", text: quote, axis: .vertical)
-                    .textFieldStyle(.plain)
+                    .plainTextInput()
                     .font(.system(size: 13))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(1...8)
@@ -153,7 +153,7 @@ private struct ConversationCitePopover: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             TextField("Add an optional comment…", text: $comment, axis: .vertical)
-                .textFieldStyle(.plain)
+                .plainTextInput()
                 .font(.system(size: 13))
                 .lineLimit(3...8)
                 .focused($focused)

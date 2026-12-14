@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Keep the native panel, editor and responder chain real. The fixture has
-// no server, dictation, attachment handling or custom theme.
+// no server, dictation, attachment handling or settings store.
 extension EnvironmentValues {
     @Entry var chatPanelPresence: ChatPanelPresence? = nil
 }
@@ -18,8 +18,8 @@ enum ComposerPasteboardAttachments {
     static func holdsAttachments(_ board: NSPasteboard) -> Bool { false }
     static func attach(from board: NSPasteboard, _ action: ([URL]) -> Bool) -> Bool { false }
 }
-enum WovenColors {
-    static func noteForeground() -> NSColor { .textColor }
+@Observable final class SettingsStore {
+    func logoStyle<Style: AgentLogoStyle>(_ style: Style.Type) -> Style { Style.defaultStyle }
 }
 
 @MainActor private final class Window: NSWindow {
@@ -180,8 +180,68 @@ private struct Fixture: View {
         precondition(window.acquisitions == 3 && window.firstResponder !== owner)
     }
 
+    static func textInputs() {
+        let frame = NSRect(x: 0, y: 0, width: 360, height: 260)
+        let window = Window(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: VStack {
+            TextField("Answer", text: .constant("Draft")).quietTextInput()
+            SecureField("Key", text: .constant("")).wovenInput()
+            TextEditor(text: .constant("Details")).quietTextInput().frame(height: 80)
+        }.padding())
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        drain()
+
+        func inputs(in view: NSView) -> [NSView] {
+            if view is NSTextField || view is NSTextView { return [view] }
+            return view.subviews.flatMap { inputs(in: $0) }
+        }
+        func click(_ point: NSPoint) {
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                                          timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: 1, clickCount: 1, pressure: 1)!
+            precondition(TextInputFocus.handleMouseDown(event) === event, "Click was consumed")
+        }
+
+        func center(of view: NSView) -> NSPoint {
+            let rect = view.bounds.intersection(view.visibleRect)
+            return view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        }
+
+        let controls = inputs(in: host)
+        precondition(controls.count == 3)
+        for control in controls {
+            let surface = control.enclosingScrollView ?? control
+            precondition(surface.focusRingType == .none, "Native focus ring on \(control)")
+            precondition(window.makeFirstResponder(control))
+            drain()
+            let editor = window.firstResponder as! NSTextView
+            click(center(of: control))
+            precondition(window.firstResponder === editor, "Click inside ended editing")
+            click(NSPoint(x: 2, y: 2))
+            drain()
+            precondition(!(window.firstResponder is NSTextView), "Click outside left the caret active")
+        }
+
+        // AppKit takes focus for the next field during normal event dispatch.
+        // A delayed dismissal must not take it back.
+        precondition(window.makeFirstResponder(controls[0]))
+        click(center(of: controls[1]))
+        precondition(window.makeFirstResponder(controls[1]))
+        drain()
+        precondition((controls[1] as? NSTextField)?.currentEditor() === window.firstResponder)
+
+        let reply = NSTextView(frame: frame)
+        reply.isEditable = false
+        window.contentView = reply
+        precondition(window.makeFirstResponder(reply))
+        click(NSPoint(x: -10, y: -10))
+        precondition(window.firstResponder === reply, "Dismissed a read-only selection")
+    }
+
     static func main() {
         _ = NSApplication.shared
+        textInputs()
         competingEditors()
         panelTest(recycle: false)
         panelTest(recycle: true)
@@ -193,6 +253,6 @@ private struct Fixture: View {
             precondition(!burst.admit(at: Double(i) / 100) { faults += 1 })
         }
         precondition(faults == 1 && burst.admit(at: 6.1))
-        print("Composer focus checks passed.")
+        print("Text input and composer focus checks passed.")
     }
 }

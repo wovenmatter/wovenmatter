@@ -83,95 +83,6 @@ struct RevealRailButton: View {
     }
 }
 
-/// Observe clicks in this form's native window without consuming control events.
-/// Native text fields do not reliably deliver their surrounding SwiftUI tap gesture.
-private struct FormFocusDismissalMonitor: NSViewRepresentable {
-    let onDismiss: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        context.coordinator.update(view: view, onDismiss: onDismiss)
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        context.coordinator.update(view: view, onDismiss: onDismiss)
-    }
-
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
-        coordinator.stop()
-    }
-
-    @MainActor
-    final class Coordinator {
-        private weak var view: NSView?
-        private var eventMonitor: Any?
-        private var onDismiss: () -> Void = {}
-
-        func update(view: NSView, onDismiss: @escaping () -> Void) {
-            self.view = view
-            self.onDismiss = onDismiss
-            guard eventMonitor == nil else { return }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-                [weak self] event in
-                guard let self, let view = self.view, let window = view.window else { return event }
-                guard event.window === window,
-                      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return event }
-                let field = (editor.delegate as? NSView) ?? editor
-                let fieldPoint = field.convert(event.locationInWindow, from: nil)
-                guard !field.bounds.contains(fieldPoint) else { return event }
-                self.onDismiss()
-                window.endEditing(for: nil)
-                window.makeFirstResponder(nil)
-                return event
-            }
-        }
-
-        func stop() {
-            if let eventMonitor {
-                NSEvent.removeMonitor(eventMonitor)
-                self.eventMonitor = nil
-            }
-        }
-    }
-}
-
-private struct QuietTextInputModifier: ViewModifier {
-    @Environment(\.wovenTheme) private var theme
-    let font: Font
-
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .font(font)
-            .foregroundStyle(WovenPalette.foreground)
-            .focusEffectDisabled()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(theme.palette.input, in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: WovenMetrics.controlRadius)
-                    .stroke(theme.palette.border, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
-extension View {
-    func formFocusDismissal(_ onDismiss: @escaping () -> Void) -> some View {
-        background {
-            FormFocusDismissalMonitor(onDismiss: onDismiss)
-                .allowsHitTesting(false)
-        }
-    }
-
-    func quietTextInput(font: Font = .system(size: 13)) -> some View {
-        modifier(QuietTextInputModifier(font: font))
-    }
-}
-
 struct ProjectNamePopover: View {
     let title: String
     var placeholder = "Project name"
@@ -208,7 +119,6 @@ struct ProjectNamePopover: View {
         }
         .padding(16)
         .frame(width: 280)
-        .formFocusDismissal { nameFocused = false }
         .task { nameFocused = true }
     }
 }
