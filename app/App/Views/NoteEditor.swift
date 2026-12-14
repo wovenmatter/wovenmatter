@@ -896,8 +896,7 @@ struct NoteEditor: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = true
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
-        // A link shows the arrow pointer, as links in replies do.
-        textView.linkTextAttributes?[.cursor] = NSCursor.arrow
+        textView.linkTextAttributes = [.foregroundColor: WovenColors.success, .underlineStyle: 0, .cursor: NSCursor.arrow]
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -1472,8 +1471,6 @@ private final class NoteTextView: NotePasteTextView, NoteFindable {
     // Each note owns its editing history; the window's title fields and other
     // editors must not become targets of these toolbar actions.
     private let noteUndoManager = UndoManager()
-    private var standardLinkTextAttributes: [NSAttributedString.Key: Any]?
-    private var didCaptureStandardLinkTextAttributes = false
     override var undoManager: UndoManager? { noteUndoManager }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
@@ -1651,17 +1648,6 @@ private final class NoteTextView: NotePasteTextView, NoteFindable {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         insertionPointColor = WovenColors.noteForeground()
-        if !didCaptureStandardLinkTextAttributes {
-            standardLinkTextAttributes = linkTextAttributes
-            didCaptureStandardLinkTextAttributes = true
-        }
-        if WovenColors.isDark(effectiveAppearance) {
-            var attributes = standardLinkTextAttributes ?? [:]
-            attributes[.foregroundColor] = WovenColors.success
-            linkTextAttributes = attributes
-        } else {
-            linkTextAttributes = standardLinkTextAttributes
-        }
         needsDisplay = true
     }
 
