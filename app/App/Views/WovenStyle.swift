@@ -243,10 +243,10 @@ struct HarnessLogoIcon: View {
 
 #if os(macOS)
 /// Harness logos drawn by AppKit at the size they show, for the scale of
-/// each screen they land on. A resizable asset image is shrunk on the GPU,
-/// which samples a large bitmap instead of averaging it: the 256-pixel Codex
-/// Cloud badge and the Pi badges, rasterized from an 800-point drawing, came
-/// out jagged at row sizes, worst on 1x displays.
+/// each screen they land on. As a resizable asset image, the 256-pixel Codex
+/// Cloud bitmap was shrunk on the GPU, which samples instead of averaging,
+/// and the Pi badges' vector edges came out harder. Both looked jagged at
+/// row sizes, worst on 1x displays.
 @MainActor
 enum HarnessLogoImages {
     private static var cache: [String: NSImage] = [:]
