@@ -192,7 +192,7 @@ struct RailRow: View {
                 Text(title)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID) }
+                if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID, showsSubagents: false) }
                 if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)

@@ -10,9 +10,11 @@ struct WorkspaceSessionIndicators: View {
     let sessionID: String
     var showsLink = true
     var showsWorking = true
+    /// Recents shows only a chat's title and unread dot, not its subagents.
+    var showsSubagents = true
     var body: some View {
         HStack(spacing: 5) {
-            WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: showsWorking)
+            if showsSubagents { WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: showsWorking) }
             if showsLink { WorkspacePullRequestBadge(sessionID: sessionID) }
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
