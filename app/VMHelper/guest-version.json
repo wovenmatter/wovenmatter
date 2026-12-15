@@ -1,10 +1,10 @@
 {
   "image": {
     "name": "Ubuntu 26.04 LTS (Resolute Raccoon) server cloud image, arm64",
-    "serial": "20261129",
-    "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-arm64.img",
-    "sha256": "acb311a9343b123eab094ffd2bc21ba29dea96a39d40f24f0aff3feef1492a89",
-    "size": 928380928
+    "serial": "20261212",
+    "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-arm64.img",
+    "sha256": "7fd0f52ad740e2ab1b174b3019eded655ed9334a5815098eb0e8c0056b9ee950",
+    "size": 929249792
   },
   "docker": {
     "repository": "https://download.docker.com/linux/ubuntu",
