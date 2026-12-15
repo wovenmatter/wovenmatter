@@ -8,20 +8,14 @@ ChatGPT plan includes them, in Codex and in Pi Durable: Fast, and Ultrafast on
 models that offer it. A speed chosen before the first message is the one it
 runs at.
 
-The composer shows the chat's project and, beside it, its device. Before the
-first message, the project selector lists **No project** and every
-project. The device selector lists the project's devices, or every device
-with **No project**; the chat keeps its harness where that is ready on the
-new device, and works in the project's folder there. **No project** gives
-the chat its own empty working directory. The first message fixes the
-project, device and working directory; start a new chat for another one. See
+Choose a project and device in the composer. A project lists its devices.
+**No project** offers every machine and gives a new chat an empty folder.
+Changing either menu after the first message moves the chat. See
 [Projects and storage](projects.md).
 
-The first message names the chat. With **Generate titles** in **Settings →
-General → Conversation titles**, on by default, your Codex account on this Mac
-writes a short title (GPT-6 Luna at medium thinking unless you choose another).
-Without it, or until the title arrives, the chat is named with the message's
-first words.
+A chat starts with the first words of your message. With **Generate titles**
+enabled in **Settings → General → Conversation titles**, Codex on the chat’s
+machine suggests a shorter title. If unavailable, the first words stay.
 
 ## Models, thinking and permissions
 
@@ -61,21 +55,16 @@ the reply stays.
 
 ## Woven tools
 
-Every agent reaches Woven Matter through the Woven MCP. With it, agents can
-read and edit notes and apps, query and write databases, search the
-Library, start or message other sessions on any of your machines and choose
-or change the model, reasoning level and permission mode they run with, talk to
-your channels, schedule tasks and timers, and use your browser in the Woven Matter
-window. Agents on any of your machines, and your channels, use the window on the
-Mac you sent your message from, or, for work nobody sent from a Mac or when
-the app is closed there, the Mac you used most recently with Woven Matter
-open. For pages you have open there, agents use your browser first, with your
-connection and sign-ins, rather than their own browser or a web fetch. The computer
-tool lets an agent see and use other apps on its own Mac once Accessibility
-and Screen Recording are allowed in **Settings → Permissions & Access**. The
-browser needs the app open on one of your Macs; the computer tool, and an
-agent's preview of a visual reply before it shows it, need it open on the
-agent's own Mac.
+Woven MCP lets agents work with notes, apps, databases and Library, manage
+sessions, message channels and schedule tasks and timers. Choose tools in
+**Settings → MCP → Woven MCP**.
+
+Browser Use lets agents and channels use your connection and sign-ins in
+the Mac window you messaged from, or the most recently used open window.
+For unattended work, enable [background browsers](notes-and-data.md#background-browsers).
+Computer Use and visual previews need the app open on the agent’s Mac.
+Allow Accessibility and Screen Recording in **Settings → Permissions &
+Access** for Computer Use.
 
 On a Mac, Codex prefers OpenAI’s Computer Use for desktop apps when your
 Codex installation offers it. **Full Access** can let Codex use an app
@@ -131,33 +120,28 @@ conversation; the choices come from the harness.
 
 ### Subagents
 
-Ask an agent to hand work to other agents, on any harness, model or machine,
-and it starts them as its subagents. Each shows in the chat as a card with its
-harness, model, status and time; click it to open its chat, or hover to stop
-it. When a subagent finishes, its result goes back to the agent that started
-it, which carries on. Stopping a chat also stops its subagents. A subagent
-never gets more permission than the chat that started it, and permission
-requests always come to you. Subagents stay out of your Inbox unless they need
-your approval; the chat's own row says when one needs your approval or an
-answer.
+Within a project, delegated work starts as a subagent unless you ask for
+an independent session. Work between different projects is independent.
+Stopping the parent stops its subagents. Independent sessions keep running.
+
+Open a subagent’s card to follow its work. Results return to the parent.
+Subagents inherit the parent’s permission limit. A parent with unrestricted
+access or a channel can grant a one-time approval. Other approvals go to
+you in the subagent’s chat.
 
 ## Chats on other machines
 
-A chat on another Mac or a Linux machine streams live from that machine while
-it is online. When that machine is offline, the chat shows its saved messages
-and sending is off until it is back. Every finished message is saved in your
-library, so every machine can read the chat.
+A remote chat streams from its machine. If it goes offline, you can read
+saved messages or move the chat to continue from the last synced copy.
+**An offline move leaves all files and unpushed changes behind.**
 
-To move a chat to another device or project, right-click it and choose
-**Move to**, then a device under a project, or under **No project**. It
-stays the same chat with all its messages. When the chat works in a git
-repository, its code comes along: its branch, commits you have not pushed,
-and uncommitted changes. If the project's folder there doesn't have the
-repository, Woven Matter asks whether to clone it there first; under **No
-project**, the clone goes where that device makes folders. Outside a git
-repository the chat just moves. The harness in the new place starts a new
-session of its own, given the conversation so far and told where the rest is
-saved, so its prompt cache starts over; the chat says where it moved.
+Use the composer menus or right-click the chat and choose **Move to**, then
+a device under a project or **No project**. With the original machine online,
+Git moves include the branch, unpushed commits and uncommitted changes.
+If the destination lacks the repository, Woven Matter asks before cloning.
+Under **No project**, it clones into the device’s projects directory.
+Outside Git, files stay behind. The harness starts a fresh session with
+the conversation so far, so its prompt cache starts over.
 
 If the agent is working when you move the chat to another device of the same
 project, it stops and picks up where it left off on the new device. Moving

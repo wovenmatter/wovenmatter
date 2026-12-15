@@ -17,14 +17,13 @@
   never reads or changes the data of an installed app. `--port PORT` puts the
   instance's server on the tailnet; `--plan` prints the instance's profile
   without building.
-- For UI work, follow [the style guide](docs/STYLE_GUIDE.md).
-- Validate: `scripts/test-changes.sh`. It runs the static checks, the server
-  package's tests (which cover `library/` and `protocol/`) and, on a Mac, an iOS
-  build of the server core and the iOS package tests. It also runs the Pi Durable
-  and bots tests. The Linux PR workflow runs the parts of `--ci` behind
-  one CI gate, with static checks alone for the Mac and documentation
-  changes described in CONTRIBUTING.md. `WOVEN_SWIFT_SCRATCH_PATH` gives a
-  run its own Swift build folder. Tests must not consume provider services.
+- Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” in UI, prompts
+  and docs. Keep internal `bots/` paths, wire names and storage keys.
+- Validate: `scripts/test-changes.sh`. It checks the tree and tests the server
+  (including `library/` and `protocol/`), Pi Durable and channels (`bots/`).
+  Macs also build the iOS server core and run iOS package tests. See
+  CONTRIBUTING.md for Linux CI scope. Set `WOVEN_SWIFT_SCRATCH_PATH` for
+  a separate Swift build folder. Tests must not consume provider services.
 - Keep one-off audit reports, generated coverage inventories, and review evidence
   out of Git. Record results in PR descriptions or external build artifacts.
 - Manual desktop releases, installation, publication and delivery require an explicit
@@ -35,7 +34,7 @@
   approval. Never use `--approved-notes` for that job. Both paths build locally,
   sign and notarize on GitHub, verify privately, and read back publication.
   Follow `.agents/skills/cut-release-wovenmatter/SKILL.md`.
-- The iPhone and iPad app lives in `ios/`. Validate it with `scripts/test-ios.sh`.
+- Validate the iPhone and iPad app in `ios/` with `scripts/test-ios.sh`.
   Its TestFlight and App Store builds follow `ios/README.md` independently
   of desktop releases. Use the iOS tooling only for iOS delivery.
 

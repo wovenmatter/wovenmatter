@@ -4,9 +4,8 @@ Woven Matter runs on Apple silicon Macs with macOS 26 or later. Download the
 DMG from [GitHub Releases](https://github.com/wovenmatter/wovenmatter/releases/latest),
 open it, and move the app into Applications.
 
-No Woven Matter account is required. Start with a harness you already use and
-have provider access for. If you already use Codex, for example, choose it for
-your first task; the app finds an existing installation.
+No Woven Matter account is required. Start with a harness you already use.
+For mobile setup, see [iPhone and iPad](../../ios/README.md).
 
 ## Set up your first agent
 
@@ -20,8 +19,7 @@ Agents**.
    **Install**. Woven Matter runs the vendor's official installer, so the same
    CLI works in Terminal.
 2. If the harness is not signed in, choose **Sign in** on its page and follow
-   the steps shown there. Installed harnesses appear in the sidebar on their
-   own.
+   the steps shown there.
 3. Optionally choose **New project** in the sidebar, with a new directory or an
    existing one. See [Projects and storage](projects.md).
 4. Choose **New chat**, or open a project and choose **New**, choose the agent, and check

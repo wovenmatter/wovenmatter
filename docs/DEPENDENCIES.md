@@ -67,14 +67,14 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   and `node.json`, the Node release of `default-agent/.node-version` with the
   Linux archives' SHA-256 from
   `server/linux-build.json`. An install sends the binary with the Mac's own
-  Pi Durable (without its macOS Node and npm), bots runtime and harness files;
+  Pi Durable (without its macOS Node and npm), channel runtime and harness files;
   their packages are plain JavaScript and identical on both systems. The
   target downloads the official Linux Node from nodejs.org and verifies that
   SHA-256 before using it. The script downloads both Linux Node archives too,
   so a build proves the recorded checksums. Release builds always build it;
   Debug builds copy one already built. Maintenance moves the toolchain and SDK
   together. A Linux machine receives a new binary only from an updated Mac app.
-- **Node** runs the two child processes, Pi Durable and the bots runtime, and
+- **Node** runs the two child processes, Pi Durable and the channel runtime, and
   the managed adapter tools. Select the newest stable release, including
   Current; do not restrict selection to LTS. Exclude nightlies and
   prereleases. CI and release builds use the same release
@@ -108,25 +108,24 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   patched inside the package.
 - **Claude Agent SDK** ships as its JavaScript library only. Its optional
   per-platform packages, each a copy of the Claude Code executable, are never
-  installed (`npm ci --omit=optional`) or shipped. Pi Durable and the bots run
+  installed (`npm ci --omit=optional`) or shipped. Pi Durable and channels run
   the machine's installed Claude Code (`claude` on the path) for queries and
   for its sign-in, so the Claude subscription needs Claude Code installed there.
-- **Bots runtime** (`bots/`) declares the same Pi family, Chord, Claude Agent
+- **Channel runtime** (`bots/`) declares the same Pi family, Chord, Claude Agent
   SDK and ws selections as `default-agent` for its type check and tests. At
   run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
-  (`bots/src/pi-durable-sdk.ts`), and packaging removes bots' own copy
-  (`scripts/prune-bots-sdk.py`). One SDK update covers both. A bot's tools
-  use their machine's own installed programs, as a session's do; nothing is
-  installed for the bots.
+  (`bots/src/pi-durable-sdk.ts`), and packaging removes the duplicate
+  (`scripts/prune-bots-sdk.py`). One SDK update covers both. Channel tools use
+  programs already installed on their machine.
 
 ## SDK updates on installed apps
 
 Settings can update Pi Durable's SDK packages (`default-agent/src/sdk.mjs`):
 it installs their latest releases, without optional packages, into a fresh
 folder in the server's data folder, checks that they load, and points
-`sdk/current` at it. Pi and bots use the whole bundled graph if the update
+`sdk/current` at it. Pi and channels use the whole bundled graph if the update
 is incomplete or older than any bundled SDK package. Running sessions
-finish their work before resuming on the selected copy. Bots on that
+finish their work before resuming on the selected copy. Channels on that
 machine restart once idle. Retired SDK and adapter copies stay available
 for lazy imports until a later update after their server exits. A failed update is discarded and
 leaves the working copy active.

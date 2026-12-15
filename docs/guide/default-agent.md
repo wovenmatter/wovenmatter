@@ -2,7 +2,7 @@
 
 **Pi Durable** is included with Woven Matter on every machine. Choose it in
 **New chat** like any other agent. It has file and shell tools, web search and
-the Woven tools. You do not need to install Pi, Node or Claude Code.
+the Woven tools. Pi and Node are included in setup.
 
 ## Connect providers
 
@@ -40,12 +40,11 @@ It applies to new conversations; the parent agent does not count.
 
 ## Where sign-ins are kept
 
-Each machine keeps its own subscription sign-ins: in the Keychain on a Mac and
-in a private file on Linux. They never enter your library. API keys are kept
-sealed in your library separately for each machine, so only that machine can
-open its copy. Agents never receive a key; the server uses it for them.
+Subscription sign-ins stay on the machine. Pi Durable and channels use
+Claude Code’s own sign-in for Claude subscriptions, so install Claude
+Code there. An Anthropic API key works independently. Codex, Grok Build
+and OpenCode keep separate sign-ins.
 
-Signing in for Pi Durable does not sign in Codex, Claude Code, Grok Build or
-OpenCode, and their own credentials are not imported.
+API keys sync through the library, encrypted separately for each machine.
 
 Next: [Connections and dictation](connections-and-dictation.md).

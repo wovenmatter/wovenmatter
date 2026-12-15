@@ -34,7 +34,7 @@ Machines on different releases stay online to each other. When a release
 changes the library they can't sync until they match, so update them all.
 Elsewhere in Settings, **Can't sync right now** opens this page.
 
-Channels are part of the app and update with it; see [Channels](channels.md).
+[Channels](channels.md) update with Woven Matter and share Pi Durable’s SDK.
 
 ## Before you update
 

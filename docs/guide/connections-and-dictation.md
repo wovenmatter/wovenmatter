@@ -10,14 +10,13 @@ Claude and Grok) belong to the machine you sign in on and are never copied to
 another one; sign in again on each machine that needs them. API keys are
 shared with every machine.
 
-**Sign in** shows the provider's steps beneath its row: ChatGPT shows a link
-and code, and **Sign in with Claude** opens Anthropic's sign-in, after which you
-paste the code it returns and choose **Continue**. Saved rows show the account
-or key label and the date added, never the secret. **Remove** disconnects a
-connection.
+Follow the steps under **Sign in**. ChatGPT uses a browser locally or a
+device code remotely. **Sign in with Claude** uses Claude Code on the
+selected machine. Paste the returned code and choose **Continue**.
 
-Pi Durable, the channels and Usage use these connections. Codex, Claude Code, Grok
-Build and OpenCode keep their own sign-ins.
+Pi Durable, channels and Usage use these connections. **Remove** disconnects
+an account or key. Removing a Claude subscription also signs Claude Code
+out on that machine.
 
 ## GitHub
 

@@ -3,10 +3,9 @@
 Woven Matter is one place for all of your coding agents. Run Pi Durable,
 Codex, Claude Code, Grok Build, and OpenCode side by side in a single Mac app.
 
-Any Mac or Linux machine on your Tailscale network (tailnet) can run Woven
-Matter, and with it your agents, your channels, or both. All of them share one
-synced library, and you manage every one of them from the Mac app. There is no
-Woven Matter account and no hosted service in between.
+Run agents and channels on any Mac or Linux machine on your Tailscale
+network (tailnet). Manage them from your Mac. They share one synced library
+without a Woven Matter account or hosted service.
 
 [Download for Mac](https://github.com/wovenmatter/wovenmatter/releases/latest) ·
 [Getting started](docs/guide/getting-started.md) ·
@@ -21,21 +20,18 @@ Woven Matter account and no hosted service in between.
 - **Run channels.** Channels are long-running agents, each with one continuous
   conversation you can start threads from, its own memory, and its own folder.
   Hand them ongoing work: watching a project or keeping track of something.
-  Each channel runs on the machine you choose for it (this Mac, another Mac,
-  or a Linux machine), like any other session there, and you can move it to
-  another later. Any channel can create, organize and message the rest.
-- **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
-  machines on your tailnet as you want. Each one can run agents, your channels,
-  or both. They all work at the same time, and you manage all of them from
-  the Mac app. A session on another machine opens just like a local one.
+  Choose a Mac or Linux machine for each channel and move it later with its
+  folder and chats. Channels can message each other across machines.
+- **Connect your machines.** Open remote sessions just like local ones.
+  The [iPhone and iPad beta](ios/README.md) connects to your machines and
+  runs Quick Chat on the device, even without a Mac.
 - **Keep one library everywhere.** Every machine keeps a full copy of your
   conversations, notes, scheduled tasks, and files, and syncs it with the others.
   **Library** collects the files, links, and photos exchanged in your
   conversations.
-- **Drive it all with Woven MCP.** Every agent on every machine gets Woven MCP.
-  With it, agents start, message, and check on sessions on any of your
-  machines, and work with your notes, history, library, scheduled tasks,
-  timers, databases, and browser.
+- **Use Woven MCP.** Choose which tools agents can use to manage sessions,
+  edit notes, search history and Library, schedule work, query databases
+  and browse the web.
 - **Keep your work beside the chat.** Open notes, apps, browser tabs, and
   document previews next to a conversation and work on them with the agent.
   Agents build apps on your live data. Notes keep a version history you can
@@ -57,8 +53,8 @@ Woven Matter account and no hosted service in between.
 - **Linux machines (optional):** x86_64 or arm64 machines on your tailnet with
   systemd that this Mac can reach over SSH. The Mac app installs Woven Matter
   on them.
-- **Tailscale (only for more than one machine):** a single Mac needs nothing
-  else. To use more machines, put each one on your tailnet.
+- **Tailscale** to connect machines and mobile devices. A single Mac works
+  on its own.
 - **Provider access** for the harnesses you use: a subscription account or an
   API key.
 
@@ -90,16 +86,16 @@ the rest keep working.
 - Sync runs between every online machine, and a machine catches up when it comes
   back online. When two machines edit the same note or app apart, the newer
   edit wins and the other is kept in its version history.
-- Machines sync only when they run the same release. Settings → Updates shows
-  which machine needs updating.
+- Different releases can sync while their libraries are compatible. If sync
+  pauses, check **Settings → Updates** for the machine that needs updating.
 
 ### Sessions across machines
 
-- A session belongs to the machine it runs on. It opens in the same
+- A session runs on one machine at a time. It opens in the same
   conversation view as a local one, and while it is open its live reply and
   your messages go straight to that machine.
-- Finished messages are saved to the library, so a machine that is offline
-  still shows its saved history.
+- Read saved messages offline or [move the chat](docs/guide/conversations.md)
+  to continue elsewhere. Files stay behind if the original machine is offline.
 - Through Woven MCP, an agent on any machine can start, message, and check on
   sessions on any other machine. The request goes straight to that machine.
 
