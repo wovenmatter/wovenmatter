@@ -45,7 +45,7 @@ in a private file on Linux. They never enter your library. API keys are kept
 sealed in your library separately for each machine, so only that machine can
 open its copy. Agents never receive a key; the server uses it for them.
 
-Signing in for Pi Durable does not sign in Codex, Claude Code, Grok Build or
-OpenCode, and their own credentials are not imported.
+Signing in for Pi Durable does not sign in Codex, Claude Code, Grok Build,
+Antigravity or OpenCode, and their own credentials are not imported.
 
 Next: [Connections and dictation](connections-and-dictation.md).

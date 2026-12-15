@@ -1,7 +1,7 @@
 # Woven Matter documentation
 
-Woven Matter runs Pi Durable, Codex, Claude Code, Grok Build and OpenCode on
-your Macs and Linux machines, with channels and one library synced across your
+Woven Matter runs Pi Durable, Codex, Claude Code, Grok Build, Antigravity and
+OpenCode on your Macs and Linux machines, with channels and one library synced across your
 machines over your own tailnet. The guides cover what you can do in the app;
 the references record the contracts behind it.
 
