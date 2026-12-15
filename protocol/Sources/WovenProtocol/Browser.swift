@@ -200,3 +200,118 @@ extension BrowserSignIns {
     return (held.values.filter { local[$0.key] != $0 }, local.keys.filter { held[$0] == nil })
   }
 }
+
+/// Separate, explicit grants for each host and for each bot on that host.
+/// The values are individual settings so unrelated edits cannot replace one another.
+public enum BackgroundAccess {
+  public static let prefix = "browser.background."
+  public static func key(machine: String, bot: String? = nil) -> String {
+    prefix + machine + (bot.map { ".bot." + $0 } ?? "")
+  }
+}
+
+public struct SetBackgroundAccess: Request {
+  public static let method = "browser.setBackgroundAccess"
+  public typealias Reply = Done
+  public let key: String
+  public let machine: String
+  public let bot: String?
+  public let enabled: Bool
+
+  public init(key: String, machine: String, bot: String?, enabled: Bool) {
+    self.key = key
+    self.machine = machine
+    self.bot = bot
+    self.enabled = enabled
+  }
+}
+
+/// A live page stays on its host. Neither pixels nor control state are synced.
+public struct LiveBrowserTab: Codable, Sendable, Identifiable, Hashable {
+  public let id: String
+  public let title: String
+  public let url: String
+}
+
+public struct LiveBrowserReply: Codable, Sendable {
+  public var tabs: [LiveBrowserTab]?
+  public var frame: String?
+  public var sequence: Int?
+  public var controlling: Bool?
+  public var busy: Bool?
+  public var url: String?
+  public init() {}
+}
+
+public struct LiveBrowserCommand: Codable, Sendable {
+  public enum Action: String, Codable, Sendable {
+    case list, frame, take, release, move, down, up, wheel, key, text, close, back, forward, reload
+  }
+  public let action: Action
+  public let tab: String?
+  public let viewer: UUID
+  public var sequence: Int?
+  public var x: Double?
+  public var y: Double?
+  public var text: String?
+
+  public init(_ action: Action, tab: String?, viewer: UUID) {
+    self.action = action
+    self.tab = tab
+    self.viewer = viewer
+  }
+}
+
+/// Only the local Mac receives the window key.
+public struct ViewLiveBrowser: Request {
+  public static let method = "browser.viewLive"
+  public typealias Reply = LiveBrowserReply
+  public let key: String
+  public let machine: String
+  public let command: LiveBrowserCommand
+  public init(key: String, machine: String, command: LiveBrowserCommand) {
+    self.key = key
+    self.machine = machine
+    self.command = command
+  }
+}
+
+/// The local server forwards only the command over its existing peer link.
+public struct RelayLiveBrowser: Request {
+  public static let method = "browser.relayLive"
+  public typealias Reply = LiveBrowserReply
+  public let command: LiveBrowserCommand
+  public init(command: LiveBrowserCommand) { self.command = command }
+}
+
+extension BrowserSignIns {
+  /// A profile read is evidence of deletion only for keys seen on an earlier
+  /// read. A vanished profile, ambiguous partition and expiry are not logouts.
+  public static func changes(in read: [BrowserCookie], last: Set<BrowserCookie.Key>,
+                             agreed: inout [BrowserCookie.Key: BrowserCookie], now: Double)
+    -> (keys: Set<BrowserCookie.Key>, changes: [BrowserCookieChange], lost: Bool) {
+    let groups = Dictionary(grouping: read.filter { !$0.isLoopback }, by: \.key)
+    let keys = Set(groups.keys)
+    let gone = last.subtracting(keys).filter { key in
+      guard let held = agreed[key] else { return false }
+      if let expires = held.expires, expires <= now + 5 { agreed[key] = nil; return false }
+      return true
+    }
+    if keys.isEmpty && gone.count >= 5 { return ([], [], true) }
+    var changes = gone.map { BrowserCookieChange(key: $0, cookie: nil, was: agreed[$0]) }
+    for (key, cookies) in groups where cookies.count == 1 {
+      let cookie = cookies[0]
+      if agreed[key]?.matches(cookie, now: now) != true {
+        changes.append(BrowserCookieChange(key: key, cookie: cookie, was: agreed[key]))
+      }
+    }
+    return (keys, changes, false)
+  }
+}
+
+/// Start a disposable blank page before granting a Linux host any secrets.
+public struct CheckBackgroundBrowser: Request {
+  public static let method = "browser.checkBackground"
+  public typealias Reply = Done
+  public init() {}
+}

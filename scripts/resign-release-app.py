@@ -133,6 +133,7 @@ def check(app):
     product = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['CFBundleExecutable']
     expected = {
         app: 'app/App/WovenMatter.entitlements',
+        app / 'Contents/Resources/default-agent/bin/browser/chrome-headless-shell': 'app/Browser/Helper.entitlements',
         app / 'Contents/Resources/default-agent/bin/node': 'default-agent/node-entitlements.plist',
     }
     for suffix in ('', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)'):

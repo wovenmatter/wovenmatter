@@ -1,3 +1,6 @@
+import Foundation
+import WovenLibrary
+@testable import WovenServerKit
 import Testing
 import WovenProtocol
 
@@ -23,4 +26,48 @@ import WovenProtocol
   #expect(updates(old, old, [fresh]).setting == [old])
   #expect(updates(old, old, []).setting == [old])
   #expect(updates(nil, nil, [fresh]).removing == [key])
+}
+
+
+@Test func backgroundCookieRecipientsFollowGrants() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder, machineName: "Desktop")
+  let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("keys")))
+  let store = BrowserStore(library: library, secrets: secrets)
+  let desktop = library.machineID
+  let host = UUID().uuidString.lowercased()
+  try await library.put("machines", id: desktop, ["platform": .text("mac")])
+  let publicKey = try #require(try await library.row("machines", id: desktop)?.values["public_key"])
+  try await library.put("machines", id: host, ["name": .text("Background"), "platform": .text("linux"), "public_key": publicKey])
+  func allow(_ machine: String, _ enabled: Bool, bot: String? = nil) async throws {
+    try await store.grant(SetBackgroundAccess(key: "", machine: machine, bot: bot, enabled: enabled))
+    await store.libraryChanged()
+  }
+  try await allow(desktop, true)
+  #expect(try await store.allowed())
+  #expect(try await !store.allowed(bot: "bot"))
+  try await allow(desktop, true, bot: "bot")
+  #expect(try await store.allowed(bot: "bot"))
+  let cookie = BrowserCookie(name: "sid", value: "fixture", domain: "example.test", path: "/", secure: true, httpOnly: true)
+  _ = try await store.save([BrowserCookieChange(key: cookie.key, cookie: cookie, was: nil)])
+  func copies() async throws -> [SyncRow] {
+    try await library.rows("browser_cookies", where: "machine_id", is: .text(host)).filter { $0.values["sealed"] != .null }
+  }
+  #expect(try await copies().isEmpty)
+  try await allow(host, true)
+  let copy = try #require(try await copies().first)
+  guard case .blob(let sealed) = copy.values["sealed"] else { Issue.record("Missing sealed copy"); return }
+  #expect(sealed.range(of: Data(cookie.value.utf8)) == nil)
+  try await allow(host, false)
+  #expect(try await copies().isEmpty)
+  try await library.put("browser_cookies", id: copy.id, ["sealed": .blob(sealed)])
+  await store.libraryChanged()
+  #expect(try await copies().isEmpty)
+  #expect(try await store.cookies() == [cookie])
+  try await allow(host, true)
+  #expect(try await copies().count == 1)
+  try await library.removeMachine(host)
+  #expect(try await copies().isEmpty)
+  await library.close()
 }

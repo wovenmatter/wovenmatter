@@ -1,4 +1,5 @@
 import SwiftUI
+import WovenProtocol
 
 struct AssetPane: View {
     @Bindable var model: ApplicationModel
@@ -11,6 +12,7 @@ struct AssetPane: View {
     let newlyCreatedNoteID: String?
     let onNewNoteFocusHandled: (String) -> Void
     let onBack: () -> Void
+    @State private var showingLive = false
     @Environment(\.wovenTheme) private var theme
 
     private var notes: [WorkspaceNoteRecord] { model.workspace.workspaceOverview?.notes ?? [] }
@@ -52,6 +54,9 @@ struct AssetPane: View {
                         }
                     }
                 }.scrollIndicators(.never)
+                if model.machines.machines.contains(where: { model.settings.values[BackgroundAccess.key(machine: $0.id)]?.bool == true }) {
+                    control("Live browsers", symbol: "rectangle.on.rectangle") { showingLive = true }
+                }
                 control("New browser tab", symbol: "plus") { assets.openBrowser() }
                 if !compact {
                     control(noteOnLeft ? "Move tabs right" : "Move tabs left",
@@ -99,6 +104,7 @@ struct AssetPane: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.palette.workspace)
+        .sheet(isPresented: $showingLive) { LiveBrowserView(model: model) }
         .background {
             Group {
                 Button("") {

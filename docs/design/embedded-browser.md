@@ -14,11 +14,12 @@ Up to ten browser tabs can be open. Popups open as tabs in the same strip.
 The browser tabs are one set on every Mac, in the synced table `browser_tabs`
 (ARCHITECTURE: the in-app browser): each tab's address, title, the machine
 whose localhost it reaches, the session that opened it, and the Mac whose page
-last reported its address. Every Mac's strip shows every tab, named for its
-machine when that is not this Mac. A tab opens its page on a Mac only once it
+last reported its address. Every Mac's strip shows every native tab. The
+localhost destination appears in its menu. A tab opens its page on a Mac only once it
 is chosen there or an agent uses it there; a page already open, and not
-loading, goes where another Mac went since it last followed. Pixels and page
-state beyond the address do not cross; the address keeps no user information
+loading, goes where another Mac went since it last followed. Native tab sync
+carries no pixels or page
+state beyond the address and the address keeps no user information
 or fragment. A page records its address only when it went somewhere itself,
 not where following another Mac led it, and its title only while this Mac is
 the one that last showed the tab, so two Macs showing one tab never send it
@@ -73,16 +74,16 @@ Chromium's profiles stay in memory and write nothing to disk: Chromium cannot
 seal site data at rest, and a saved profile would need the Keychain, which the
 app never opens for it. Site storage lasts until the app quits. Cookies, which
 hold most sign-ins, are kept by this Mac's server instead and shared with
-every Mac, session cookies included, which therefore outlast a quit, while
-**Sync sign-ins across your Macs** (Settings → Browser, the synced setting
+every Mac and authorized Linux host, session cookies included, which therefore outlast a quit, while
+**Sync browser sign-ins** (Settings → Browser, the synced setting
 `browser.signInSync`) is on, which it is unless turned off, as the GitHub
 credentials are for each new place. Turning it off clears what the Macs
 share, so turning it on again starts from what each Mac's browser holds.
 
 - **At rest.** Each cookie is one row of `browser_cookies`, sealed separately
-  for every Mac with its public key, exactly as a sealed secret is
-  (ARCHITECTURE: Sign-ins and secrets); every Mac stores its copy. A Linux
-  server has no browser and gets none. A row's name is a
+  for each recipient with its public key as a sealed secret is
+  (ARCHITECTURE, Sign-ins and secrets). Revoking a Linux grant clears that
+  host's sealed values, including late arrivals from offline peers. A row's name is a
   SHA-256 digest of the cookie's domain, path and name, and a sealed value
   opens only under its own row's name.
 - **Into Chromium.** Only this Mac's own window asks its server for the
@@ -149,10 +150,9 @@ the bridge refuses to start without that policy.
 ## Agents
 
 The Woven MCP's `browser` and `computer` tools are defined once in the server
-(`server/Sources/WovenServerKit/Tools/Catalog.swift`). Because macOS ties these
-permissions to the app, the server hands each call to the newest connected UI
-on its own Mac and waits up to 90 seconds for the answer; with no UI connected
-the call fails at once. A Linux machine has no UI, so these tools fail there.
+(`server/Sources/WovenServerKit/Tools/Catalog.swift`). For native window
+actions the selected Mac's server hands the call to its connected UI and
+waits up to 90 seconds for the answer.
 `WovenAutomationHost` carries out one call at a time, stops an action after 25
 seconds and refuses results over 1 MiB.
 
@@ -206,3 +206,38 @@ absence of password capture, context menus and PDF rendering without
 running Playwright.
 Never point browser tests at the person's
 own Keychain, profile or provider accounts.
+
+## Background browsing and live control
+
+Each authorized caller runs Chromium on the machine running its session or
+bot. The same tool uses this path for explicit background actions, unattended
+starts and starts without a reachable window. Native tab IDs remain native.
+The host supports six workers with twelve tabs each. Idle workers expire
+after thirty minutes. Pages, downloads and localhost cookies are disposable.
+
+The app carries the headless shells and Playwright. The Linux installer
+sends only the matching shell. Before enabling Linux, the Mac asks the server
+to open a blank sandboxed page without sign-ins. Missing libraries or a
+blocked sandbox prevent the grant. On distributions supported by Playwright,
+an administrator can review the required packages from the installed resources
+directory with `node/bin/node default-agent/node_modules/playwright-core/cli.js install-deps --dry-run chromium`.
+The host must allow sandboxed Chromium user namespaces under its local
+security policy. Woven leaves that policy and administrative privileges to
+the operator. The launch check can be repeated with
+`node/bin/node default-agent/src/background-browser.mjs --check`.
+
+Chromium uses an isolated context and private debugging pipe. Only the
+server opens sealed cookie rows, then passes changes over worker stdio.
+The worker reports changes on actions and periodic reads using the same
+comparison rules as the desktop. Linux keeps the private key in a file
+readable by the service user. Any program with that user's privileges can
+use the key. Revocation takes effect when received and cannot recall copies
+already read.
+
+Live browsers uses a signed local request and, for another machine, a
+server-to-server relay. The window asks for one JPEG at a time. Chromium
+keeps the newest frame, skips unchanged frames, caps each viewer's transfer
+per second and detaches after three seconds without requests. One controller
+holds the worker for ten seconds, renewed by viewing the controlled tab.
+During control the agent can list tabs only. Release, expiry or closing the
+tab lets the agent continue on the same page. Input never enters the library.
