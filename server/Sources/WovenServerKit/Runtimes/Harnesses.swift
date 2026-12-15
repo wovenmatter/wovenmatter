@@ -83,9 +83,29 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
-    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment(start).merging([cliVariable: cli]) { $1 },
+    var variables = environment(start)
+    variables[cliVariable] = cli
+    var executable = adapter.path
+    var arguments = harness.arguments
+    var tools = start.tools
+    #if os(macOS)
+    if kind == .codex, let node = Resources.node {
+      // Use the same Node as adapter installation, even with launchd's
+      // minimal PATH. Leave the person's PATH alone for the CLI and tools.
+      executable = node
+      arguments.insert(adapter.path, at: 0)
+      // Only chats need Computer Use prompts. Probes launch the CLI directly.
+      if tools != nil {
+        variables["WOVEN_NODE"] = node
+        variables["WOVEN_CODEX_CLI"] = cli
+        variables[cliVariable] = Resources.harnesses.appendingPathComponent("codex-app-server.sh").path
+        tools?.instructions += "\n" + WovenInstructions.codexComputer
+      }
+    }
+    #endif
+    return ACPProfile(kind: kind, executable: executable, arguments: arguments, environment: variables,
                       launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
-                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
+                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
     let cli = cliPath()

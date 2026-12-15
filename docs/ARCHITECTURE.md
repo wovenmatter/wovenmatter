@@ -354,6 +354,13 @@ behind one adapter interface in the server and are treated alike:
 - Codex and Claude Code run behind ACP adapters. The server installs an
   adapter by itself, with the npm bundled beside it, as soon as it finds that
   CLI without one. Installing an adapter never installs or updates the CLI.
+- Codex on a Mac loads its own desktop plugins from its usual Codex home.
+  In Mac chats, `harnesses/codex-app-server.sh` runs the installed CLI.
+  Its output filter presents Computer Use app approvals as separate requests
+  so the ACP adapter preserves the app name, warning and offered scopes.
+  The adapter's approval and sandbox policies reach Codex unchanged.
+  Only the person can answer an app approval that reaches the chat, even
+  in a subagent. Woven never installs or enables an OpenAI plugin.
 - The runtime keeps its own native log, in its own storage, in its own format.
   Pi Durable and bots use their SDK's stock SQLite storage in their own files.
 - The server keeps the runtime's process alive between turns, as a terminal

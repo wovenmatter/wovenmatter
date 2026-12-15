@@ -30,6 +30,12 @@ public enum WovenInstructions {
     use it, not simctl, to boot, install, launch and screenshot, and `computer` on the device's window to tap and type.
     """)
 
+  package static let codexComputer = """
+    - For native Mac apps, prefer OpenAI's Computer Use (`cua_repl`) when Codex offers it. Keep using Woven's \
+    `browser` for Woven tabs and `simulator` for Simulator tasks. If native Computer Use is unavailable, use \
+    Woven's `computer` when offered. Never switch tools to get around denied access or replay an uncertain action.
+    """
+
   /// A bot lives in its own container: the server embeds none of its files.
   package static let forBots = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.

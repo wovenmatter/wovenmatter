@@ -62,6 +62,9 @@ run_swift_tests() (
   [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || args+=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
   # Only the runtime under test should supply a model to the fake ACP agent.
   unset CODEX_CONFIG
+  # A shell started by Woven inherits the installed app's resource path.
+  # Exercise the harness files in this checkout.
+  unset WOVEN_RESOURCES
   if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
     # Several Swift tests silently skip when the Node runtime is missing.
     if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then
