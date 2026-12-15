@@ -10,6 +10,7 @@ struct MachineToolsHost: ToolsHost {
   let databaseList: Databases
   let bots: BotsHost
   let ui: UIToolBroker
+  let background: BackgroundBrowsers
   let gateway: GatewayStore
   let privateFiles: URL
   var pullRequests: PullRequestWatcher? = nil

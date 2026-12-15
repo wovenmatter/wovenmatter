@@ -411,6 +411,9 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     try await library.settings()
   }
   router.on(SetSetting.self) { request, _ in
+    guard !request.key.hasPrefix(BackgroundAccess.prefix) else {
+      throw ProtocolError(.refused, "Change background access in Browser settings.")
+    }
     // Only `ChooseBotsHost` and a transfer write where the bots live.
     guard request.key != botsHostSetting else {
       throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")

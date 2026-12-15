@@ -164,7 +164,7 @@ struct BrowserPane: View {
             Button("Clear", role: .destructive) { clearSignIns() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(signInSync ? "This signs you out of websites in the browser on all your Macs."
+            Text(signInSync ? "This signs you out of websites in all browsers sharing sign-ins."
                             : "This signs you out of websites in the browser on this Mac.")
         }
     }

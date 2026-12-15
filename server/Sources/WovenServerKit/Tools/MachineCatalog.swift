@@ -453,7 +453,7 @@ private let simulatorTools: [WovenTool] = [
 
 // MARK: Carried out by the UI on a Mac
 
-private let browserActions = ["tabs", "open", "focus", "close", "navigate", "snapshot", "screenshot", "click", "fill", "type",
+private let browserActions = ["tabs", "open", "background-tabs", "open-background", "focus", "close", "navigate", "snapshot", "screenshot", "click", "fill", "type",
                               "press", "scroll", "hover", "select", "check", "drag", "evaluate", "upload", "dialog", "download",
                               "downloads", "read-download"]
 
@@ -468,15 +468,14 @@ private let uiTools: [WovenTool] = [
   WovenTool(
     name: "browser",
     description: """
-      Use the person's own browser, in the Woven Matter window they see: open pages, read them, act on them.
-      It has their connection, their sign-ins and the pages they have open, and many sites block other browsers, \
-      so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
-      browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
-      used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
-      To show them a page a chat session serves, such as a dev server, `open` its localhost URL: the tab reaches the \
-      session's own machine's localhost from a window on any Mac. `navigate` keeps a tab's machine. Every Mac has \
-      the same tabs, so a `tabId` still works when the person moves to another Mac. \
-      Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
+      Use the Woven browser for the person's tabs and websites. Start with tabs or open (url).
+      A person's turn uses their Mac window when available. A native tab opened on localhost reaches the session’s own machine. \
+      Native tab IDs are shared across Macs. If a note reports a different window or a tab is gone, list tabs again. \
+      For independent work on an authorized host, open-background (url) and background-tabs use a separate \
+      live browser on this session or bot's machine. It can use shared sign-ins while sync is on. \
+      Without an open window or for unattended work, tabs and open use that browser when allowed. \
+      A live tabId stays with its original browser. Stop when the person takes control. Inspect a snapshot before acting. \
+      Other actions need tabId: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
       (selector, value), check (selector, checked), drag (selector, destination), evaluate (code), upload (selector, \
@@ -499,8 +498,23 @@ private let uiTools: [WovenTool] = [
     run: { call in
       // The caller's server chose the window; a forwarded call is carried out here.
       if call.forwarded { return try await browserHere(call) }
-      guard let window = await call.tools.browserWindow(for: call.caller) else {
-        throw ToolFailure("The browser needs the Woven Matter app open on one of the person's Macs, and it is not open on any that can be reached. Ask the person to open it, or do without.")
+      let action = try call.arguments.string("action")
+      let live = call.arguments.optionalString("tabId")?.hasPrefix("live-") == true
+      let explicit = live || action == "open-background" || action == "background-tabs"
+      let canStart = action == "tabs" || action == "open"
+      let unattended = canStart && call.caller.fromMachine == nil
+      let allowed = await call.machine.background.permits(call.caller)
+      let window = explicit || (unattended && allowed) ? nil : await call.tools.browserWindow(for: call.caller)
+      guard let window else {
+        guard explicit || (canStart && allowed) else {
+          throw ToolFailure("This browser action needs the Woven Matter app open on a reachable Mac. Background browsing is available in Settings → Browser.")
+        }
+        var input = call.arguments.value.objectValue ?? [:]
+        let operation = action == "open-background" ? "open" : action == "background-tabs" ? "tabs" : action
+        input["action"] = .string(operation)
+        let result = try await call.machine.background.run(call.caller, input: .object(input))
+        return adding(note: "Background browser on this caller’s machine. The person can watch or take control in Live Browsers.",
+                      to: automationResult(result, action: operation))
       }
       var result = try await call.forward(to: window.machineID)
       if result == nil { result = try await browserHere(call) }
