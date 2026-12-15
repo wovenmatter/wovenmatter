@@ -274,7 +274,7 @@ func aTabsLoopbackReachesNothingElse() async throws {
 /// each; signing out reaches them too. A Mac behind on a sign-in does not
 /// undo it. Loopback cookies stay where they were set, turning sync off
 /// clears what is shared, and only a Mac's own window reads them. Linux
-/// servers have no browser and hold no copy.
+/// servers require an explicit grant for their own copy.
 @Test(.enabled(if: MachinePlatform.current == .mac), .timeLimit(.minutes(1)))
 func browserSignInsReachEveryMac() async throws {
   let (a, b) = try await twoLinkedMachines()
@@ -589,6 +589,12 @@ func backgroundAccessNeedsTheSignedMacWindow() async throws {
     return
   }
   _ = try await client.call(grant)
+  let window = try await StandInWindow(client, as: "Visible")
+  let visible = try await callTool(client, from: session.id, "browser", #"{"action":"tabs"}"#, fromMachine: id)
+  #expect(visible.output?.contains("Visible") == true)
+  let unattended = try await callTool(client, from: session.id, "browser", #"{"action":"tabs"}"#)
+  #expect(unattended.output?.contains("Background browser") == true)
+  #expect(window.calls.count == 1)
   #expect(try await !callTool(client, from: session.id, "browser", tabs).failed)
   _ = try await client.call(SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: false))
   #expect(try await callTool(client, from: session.id, "browser", tabs).failed)

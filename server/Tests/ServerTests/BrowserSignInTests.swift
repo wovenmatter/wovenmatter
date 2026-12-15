@@ -1,3 +1,6 @@
+import Foundation
+import WovenLibrary
+@testable import WovenServerKit
 import Testing
 import WovenProtocol
 
@@ -25,9 +28,6 @@ import WovenProtocol
   #expect(updates(nil, nil, [fresh]).removing == [key])
 }
 
-import Foundation
-import WovenLibrary
-@testable import WovenServerKit
 
 @Test func backgroundCookieRecipientsFollowGrants() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

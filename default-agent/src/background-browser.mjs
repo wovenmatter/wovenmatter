@@ -21,6 +21,7 @@ function setupError(error) {
 const viewport = { width: 1280, height: 800 };
 const sites = [undefined, 'None', 'Lax', 'Strict'];
 const expiresIn = 10000;
+class BrowserBusy extends Error {}
 const json = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const web = url => /^https?:$/.test(new URL(url).protocol) || url === 'about:blank';
 const key = c => JSON.stringify([c.domain, c.path, c.name]);
@@ -50,11 +51,20 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
       tabs.delete(tab.id);
       if (controller?.tab === tab.id) controller = undefined;
       clearTimeout(tab.stop);
+      clearTimeout(tab.dialogTimer);
     });
     page.on('domcontentloaded', () => { page.title().then(t => { tab.title = t.slice(0, 300); }).catch(() => {}); });
     page.on('dialog', dialog => {
       const answer = tab.answer;
-      (answer?.accept ? dialog.accept(answer.text) : dialog.dismiss()).catch(() => {});
+      if (answer) {
+        (answer.accept ? dialog.accept(answer.text) : dialog.dismiss()).catch(() => {});
+      } else {
+        tab.dialog = dialog;
+        const timer = setTimeout(() => {
+          if (tab.dialog === dialog) { tab.dialog = undefined; void dialog.dismiss().catch(() => {}); }
+        }, 15000).unref();
+        tab.dialogTimer = timer;
+      }
     });
     return tab;
   }
@@ -87,7 +97,7 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
     const tab = get(id), page = tab.page;
     const owns = () => active() && controller.viewer === viewer && controller.tab === id;
     if (action === 'take') {
-      if (acting || (active() && !owns())) throw new Error('The browser is busy. Try again shortly.');
+      if (acting || (active() && !owns())) throw new BrowserBusy('The browser is busy. Try again shortly.');
       controller = { viewer, tab: id, until: Date.now() + expiresIn };
     } else if (action === 'release') {
       if (owns()) controller = undefined;
@@ -132,7 +142,8 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
 
   async function agent(input) {
     if (input.action === 'tabs') return json(list().map(({ id, ...info }) => ({ tabId: id, ...info })));
-    if (acting || active()) throw new Error('Someone has control. Wait until they release the browser.');
+    if (acting) throw new BrowserBusy('The previous browser action is still running. Try again shortly.');
+    if (active()) throw new BrowserBusy('Someone has control. Wait until they release the browser.');
     acting = true;
     try {
       await pendingInputs;
@@ -148,6 +159,15 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
         } catch (error) { await page.close().catch(() => {}); throw error; }
       }
       const tab = get(input.tabId), { page } = tab;
+      if (input.action === 'dialog') {
+        const dialog = tab.dialog;
+        if (!dialog) throw new Error('There is no pending dialog.');
+        clearTimeout(tab.dialogTimer);
+        tab.dialog = undefined;
+        if (input.accept === false) await dialog.dismiss();
+        else await dialog.accept(input.text);
+        return json({ handled:true });
+      }
       if (input.action === 'close') { await page.close(); return json({closed:true}); }
       if (input.action === 'focus') { await page.bringToFront(); return json(tabInfo(tab)); }
       if (input.action === 'downloads') return json([...downloads.values()].map(d => d.receipt));
@@ -197,7 +217,7 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
       case 'status': return { view: { tabs: list() } };
       case 'read': return { cookies: await cookies() };
       case 'apply': {
-        const rejected = [];
+        const rejected = new Map();
         for (const c of removing) {
           await context.clearCookies({ name:c.name, domain:c.domain, path:c.path });
           imported.delete(key(c));
@@ -208,10 +228,21 @@ export async function launchBrowser(executablePath, prefix = 'live-') {
             await context.addCookies([{ name, value, domain, path, secure, httpOnly, expires, sameSite:sites[c.sameSite] }]);
             imported.set(key(c), c);
           } catch {
-            rejected.push({ name, domain, path });
+            rejected.set(key(c), { name, domain, path });
           }
         }
-        return { rejected };
+        // Chromium can silently decline a cookie. Missing imports must never
+        // turn into apparent sign-outs on the next observation.
+        if (setting.length) {
+          const seen = new Set((await cookies()).map(key));
+          for (const c of setting) {
+            if (!seen.has(key(c))) {
+              imported.delete(key(c));
+              rejected.set(key(c), { name:c.name, domain:c.domain, path:c.path });
+            }
+          }
+        }
+        return { rejected: [...rejected.values()] };
       }
       default: throw new Error('Unknown browser command.');
     }
@@ -238,7 +269,7 @@ async function run() {
     }).catch(error => {
       // Raw Playwright errors can contain page content and private values.
       send({ id:packet.id, error: !worker ? setupError(error)
-        : String(error?.message).startsWith('Someone has control') ? error.message : 'Browser action failed. Check the tab, control and page state.' });
+        : error instanceof BrowserBusy ? error.message : 'Browser action failed. Check the tab, control and page state.' });
     });
   }
 }

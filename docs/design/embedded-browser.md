@@ -14,9 +14,11 @@ Up to ten browser tabs can be open. Popups open as tabs in the same strip.
 The browser tabs are one set on every Mac, in the synced table `browser_tabs`
 (ARCHITECTURE: the in-app browser): each tab's address, title, the machine
 whose localhost it reaches, the session that opened it, and the Mac whose page
-last reported its address. Every Mac's strip shows every native tab. The localhost destination appears in its menu. A tab opens its page on a Mac only once it
+last reported its address. Every Mac's strip shows every native tab. The
+localhost destination appears in its menu. A tab opens its page on a Mac only once it
 is chosen there or an agent uses it there; a page already open, and not
-loading, goes where another Mac went since it last followed. Native tab sync carries no pixels or page
+loading, goes where another Mac went since it last followed. Native tab sync
+carries no pixels or page
 state beyond the address and the address keeps no user information
 or fragment. A page records its address only when it went somewhere itself,
 not where following another Mac led it, and its title only while this Mac is

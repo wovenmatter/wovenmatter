@@ -185,9 +185,8 @@ private actor BrowserWorker {
     used = .now
     if !prepared {
       do {
-        // Check grants
-        // again before handing the new process any cookies.
-        _ = try await request(Message(kind: "read"), timeout: .seconds(25))
+        // Check grants again before handing the new process any cookies.
+        _ = try await request(Message(kind: "read"))
         let enabled = await store.enabled()
         shared = enabled
         guard try await store.allowed(bot: bot) else { throw ToolFailure("Access revoked.") }
@@ -230,7 +229,11 @@ private actor BrowserWorker {
         if shared == true { try await synchronize() }
         let count = try await request(Message(kind: "status")).view?.tabs?.count
         if count == 0 && !busy { return false }
-      } catch { return false }
+      } catch {
+        // A stalled cookie read need not take a live page down with it.
+        guard await authorized(), process.isRunning else { return false }
+        return (try? await request(Message(kind: "status"), timeout: .seconds(5))) != nil
+      }
     }
     return true
   }
