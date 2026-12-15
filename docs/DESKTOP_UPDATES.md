@@ -62,7 +62,10 @@ The disk image on each release page installs the app by hand. Source maps are
 left out of packaging; executable code, licenses and vendor signatures stay
 intact.
 
-`python3 scripts/test-updates.py` checks the update paths offline with real
+`python3 scripts/test-updates.py` first checks that patches rebuild their
+files, stay small and are made quickly, repetitive files included
+(`scripts/test-support/UpdatePatchTests.swift`, which `scripts/test-changes.sh`
+also runs on a Mac). It then checks the update paths offline with real
 signed disk images and the production generator flags: the full image and the
 assembled update each reconstruct the signed app, and a tampered archive or
 index, a stray file and a wrong source revision are refused. A fixture app on
