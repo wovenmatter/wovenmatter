@@ -577,14 +577,6 @@ final class SessionStore {
         if value != goal { goal = value }
     }
 
-    /// Moves a chat with no messages yet to another folder of its machine.
-    func chooseFolder(_ folderID: String?) async throws {
-        guard let workspace, let machineID = workspace.conversation(id: sessionID)?.machineID else {
-            throw ClientError.notConnected
-        }
-        moved(to: try await workspace.moveConversation(id: sessionID, to: machineID, folderID: folderID).machineID)
-    }
-
     /// The chat moved to `machineID`: its live view follows that machine's server from now on.
     func moved(to machineID: String) {
         namedOwnerID = nil

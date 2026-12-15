@@ -174,7 +174,8 @@ public final class WovenServer: Sendable {
     await sessions.handOff(SessionManager.HandOff(
       check: { check, machineID in _ = try await callPeer(check, on: machineID, timeout: .seconds(30)) },
       // Setting up its code there can take a while: cloning its repository, say.
-      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) }))
+      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) },
+      reaches: { machineID in await peers.client(for: machineID) != nil }))
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
@@ -611,6 +612,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(MoveSession.self) { request, _ in
     try await sessions.move(request.sessionID, to: request.machineID, folderID: request.folderID, clone: request.clone,
                             keepGoing: request.keepGoing)
+  }
+  router.on(TakeOverSession.self) { request, _ in
+    try await sessions.takeOver(request.sessionID, folderID: request.folderID)
   }
   router.on(CheckTakeSession.self) { request, caller in
     guard caller.hello.role == .server else {
