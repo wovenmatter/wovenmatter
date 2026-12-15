@@ -1,8 +1,8 @@
 import XCTest
 
 /// A fresh install with no machine connected: the app opens on Home, the
-/// four tabs are there, switch, and each stands on its own without a Mac.
-/// The Inbox says it has no chats yet, Settings opens from Home's button,
+/// five tabs are there, switch, and each stands on its own without a Mac.
+/// The Inbox says it has no chats yet, Settings has its own stack,
 /// and a page opened from Home or the Library keeps the bottom bar. A new Quick Chat fills the screen without the bar, says what
 /// it needs, and back returns to Home with the bar.
 @MainActor
@@ -63,14 +63,21 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab-home"].isSelected)
         XCTAssertTrue(any["home-connect-mac"].exists)
 
-        let home = app.buttons["tab-home"].frame
-        XCTAssertGreaterThanOrEqual(home.height, 44)
-        XCTAssertGreaterThanOrEqual(home.minY - any["home-settings"].frame.maxY, 12,
-                                    "The entire Settings button clears the bar's fade")
-        let order = ["home", "library", "usage", "inbox"].map { app.buttons["tab-\($0)"].frame.midX }
-        XCTAssertEqual(order, order.sorted(), "Home, Library, Usage, Inbox")
-        let pages = ["library": "library-databases", "usage": "usage-refresh", "inbox": "inbox-new-chat", "home": "home-new-chat"]
-        for tab in ["library", "usage", "inbox", "home"] {
+        XCTAssertFalse(any["home-settings"].exists)
+        let tabs = ["settings", "usage", "home", "library", "inbox"]
+        let frames = tabs.map { app.buttons["tab-\($0)"].frame }
+        for frame in frames {
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertTrue(app.frame.contains(frame))
+        }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "Settings, Usage, Home, Library, Inbox")
+        }
+        XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
+        let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat",
+                     "library": "library-databases", "inbox": "inbox-new-chat"]
+        for tab in tabs {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
             button.tap()
@@ -90,14 +97,21 @@ final class MobileShellUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(any["home-bots"].waitForExistence(timeout: 5), "Back returns to Home")
 
-        // Settings opens from Home's button and keeps the bar.
-        any["home-settings"].tap()
-        XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5), "Settings opens from Home")
+        // Settings keeps its page across tabs. Reselecting Settings returns to its list.
+        let settings = app.buttons["tab-settings"]
+        settings.tap()
+        XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["settings-privacy"].exists)
         XCTAssertTrue(any["settings-support"].exists)
-        XCTAssertTrue(app.buttons["tab-home"].exists, "Settings keeps the bar")
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(any["home-settings"].waitForExistence(timeout: 5), "Back returns to Home")
+        any["settings-general"].tap()
+        XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
+        app.buttons["tab-home"].tap()
+        XCTAssertTrue(any["home-new-chat"].isHittable)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any["settings-general"].isHittable)
 
         // The Library holds Databases, which opens on its stack.
         app.buttons["tab-library"].tap()

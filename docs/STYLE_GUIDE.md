@@ -842,18 +842,19 @@ Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
 The app draws chats, replies, work, notes and apps with the Mac's shared views.
 
-- **Frame:** four destinations, Home, Library, Usage and Inbox, from left to
-  right; the app opens on Home, and Settings opens from Home.
-  On iPhone they are an icon-only bottom bar on the page itself, with no plate
-  or divider. The four 21-point icons cluster in the middle, 80 points apart,
-  with 44-point touch targets. The selected icon sits on a soft 58 by 34 point
-  capsule centred 42 points above the bottom of the screen. The others are
-  muted. Content ends 8 points above the capsule and fades beneath the bar
-  over 12 points. The bar floats over the
-  pages, hides while the keyboard is up, and leaves with the push of a chat, a
-  bot's page, a note or an app, coming back on the way out. At regular width a
-  leading rail lists the four by name and stays on every page. Each destination keeps its own stack, scroll position and
-  drafts; a chat, bot, note or app opens on the stack of the tab the person is
+- **Frame:** five destinations, Settings, Usage, Home, Library and Inbox, from
+  left to right. The app opens on Home in the centre. On iPhone the icon-only
+  bottom bar sits on the page itself, with no plate or divider. The five
+  21-point icons share the available width evenly, up to 80 points apart,
+  with touch targets at least 44 points square. The selected icon sits on a
+  soft 58 by 34 point capsule centred 42 points above the bottom of the screen.
+  The others are muted. Content ends 8 points above the capsule and fades
+  beneath the bar over 12 points. The bar floats over the pages, hides while
+  the keyboard is up, and leaves with the push of a chat, a bot's page, a note
+  or an app, coming back on the way out. At regular width a leading rail lists
+  the five by name in the same order and stays on every page. Each destination
+  keeps its own stack, scroll position and drafts. A chat, bot, note or app
+  opens on the stack of the tab the person is
   on, so back returns to where they were, and choosing the tab showing returns
   it to its root. Every root page starts with the same header: the title, and
   its actions at the trailing edge.
@@ -868,8 +869,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
-  Headings fold. Settings is a round 46-point button at the bottom-left corner,
-  clear of the bar's fade, with the list fading out behind it. With no machine yet, one "Connect a device" row and one
+  Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
   their own heading, its devices and their folders in its "…" menu, and one
@@ -940,7 +940,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   period's values. This device is "This iPhone" and its Pi Durable is "Quick
   Chat". API estimates use the price list an online machine downloads. Limits
   stay in Usage on the Mac, and the page says so.
-- **Settings:** opened from Home's button, one list of an icon, a title and one
+- **Settings:** the first tab holds a list with an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
   Quick Chat, Devices and Dictation. A link from another page opens its
   Settings page on the tab showing, so back returns. Devices is the connect screen until a

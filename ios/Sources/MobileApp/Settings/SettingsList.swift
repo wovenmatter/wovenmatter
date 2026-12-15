@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Settings, opened from Home's button at the bottom-left corner: one list
-/// whose rows each open their page, as the Mac's Settings starts.
+/// The Settings tab. Each row opens its page on this tab's stack.
 struct SettingsList: View {
     @Bindable var model: MobileModel
 
@@ -43,9 +42,10 @@ struct SettingsList: View {
                     .accessibilityIdentifier("settings-support")
             }
         }
-        .settingsPage("Settings")
+        .listSectionSpacing(.compact)
         .contentMargins(.top, 4, for: .scrollContent)
-        .settingsScope(model)
+        .mobilePageTitle("Settings", root: true) { EmptyView() }
+        .settingsScope(model, active: model.tab == .settings)
     }
 
     private var devicesStatus: (text: String, tone: SettingsTone?) {
@@ -89,9 +89,10 @@ struct SettingsPageView: View {
 
 private extension View {
     /// Quick Chat's settings are this device's own.
-    func settingsScope(_ model: MobileModel) -> some View {
-        task(id: model.deviceID) {
-            guard let deviceID = model.deviceID else { return }
+    func settingsScope(_ model: MobileModel, active: Bool = true) -> some View {
+        // The tab root stays mounted even when another tab is visible.
+        task(id: active ? model.deviceID : nil) {
+            guard active, let deviceID = model.deviceID else { return }
             let connections = model.app.connections
             if connections.scope != deviceID { connections.changeScope(deviceID) }
             connections.loadAccounts(on: deviceID)

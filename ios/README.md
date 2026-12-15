@@ -45,7 +45,7 @@ a machine "can't sync right now". The development version defaults to
 
 - `Sources/MobileApp`: the SwiftUI app. `App/` (the entry point, `MobileModel`,
   which holds each tab's stack and opens every page, and `DeviceCore`, the one
-  place the UI touches the core), `Shell/` (the Settings, Home and Inbox tabs, `MobileRoute`, the
+  place the UI touches the core), `Shell/` (the Settings, Usage, Home, Library and Inbox tabs, `MobileRoute`, the
   bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
   `Bots/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and

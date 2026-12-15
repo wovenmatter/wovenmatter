@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The iPhone's bottom bar: Home, Library, Usage and Inbox as icons clustered in the middle, on
+/// The iPhone's bottom bar: five evenly spaced icons with Home centred, on
 /// the page itself, with no plate or divider. The selected icon sits
 /// full-strength on a soft capsule; the others are quieter. Content scrolls
 /// beneath it into a soft fade. It floats over the pages, so it can leave
 /// with a push without moving them.
 struct MobileTabBar: View {
-    /// From one icon's centre to the next.
-    static let spacing: CGFloat = 80
+    /// Limit the spread in landscape, sharing the available width on smaller phones.
+    static let maximumWidth: CGFloat = 400
     static let capsule = CGSize(width: 58, height: 34)
     /// The capsule's centre, above the bottom edge of the screen.
     static let centreAboveBottom: CGFloat = 42
@@ -37,6 +37,8 @@ struct MobileTabBar: View {
                 }
             }
         }
+        .frame(maxWidth: Self.maximumWidth)
+        .padding(.horizontal, 12)
         .padding(.top, Self.contentGap - (Self.touchHeight - Self.capsule.height) / 2)
         .padding(.bottom, Self.centreAboveBottom - Self.touchHeight / 2)
         .frame(maxWidth: .infinity)
@@ -72,7 +74,8 @@ private struct MobileTabButton: View {
                 }
                 .contentShape(.hoverEffect, Capsule(style: .continuous))
                 .hoverEffect(.highlight)
-                .frame(width: MobileTabBar.spacing, height: MobileTabBar.touchHeight)
+                .frame(minWidth: 44, maxWidth: .infinity)
+                .frame(height: MobileTabBar.touchHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

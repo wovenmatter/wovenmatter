@@ -9,24 +9,26 @@ import WovenProtocol
 @Observable
 final class MobileModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case home, library, usage, inbox
+        case settings, usage, home, library, inbox
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .settings: "Settings"
+            case .usage: "Usage"
             case .home: "Home"
             case .library: "Library"
-            case .usage: "Usage"
             case .inbox: "Inbox"
             }
         }
 
         var glyph: LucideGlyph {
             switch self {
+            case .settings: .settings
+            case .usage: .barChart
             case .home: .house
             case .library: .libraryBig
-            case .usage: .barChart
             case .inbox: .inbox
             }
         }
@@ -131,12 +133,6 @@ final class MobileModel {
     func open(bot target: BotTarget) {
         guard paths[tab]?.last != .bot(target) else { return }
         push(.bot(target))
-    }
-
-    /// Shows Settings on the showing tab's stack: Home's Settings button.
-    func openSettings() {
-        guard paths[tab]?.last != .settingsList else { return }
-        push(.settingsList)
     }
 
     /// Shows a Settings page on the showing tab's stack, for a link from
