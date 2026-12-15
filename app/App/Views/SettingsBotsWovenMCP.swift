@@ -115,7 +115,7 @@ struct SettingsBotWovenMCPView: View {
             )
             if let ownGroups {
                 SettingsSummaryRow("Tools", value: BotWovenToolsText.count(ownGroups), initiallyExpanded: true) {
-                    WovenToolGroupToggles(enabled: ownGroups, computerUse: BotWovenToolsText.computerUse(bots),
+                    WovenToolGroupToggles(enabled: ownGroups, computerUse: BotWovenToolsText.computerUse(bots, botID: botID),
                                           onOpenPermissions: onOpenPermissions) { group, enabled in
                         let groups = BotWovenToolsText.groups(ownGroups, group, enabled)
                         perform { try await bots.setToolGroups(botID: botID, groups) }
@@ -151,17 +151,21 @@ enum BotWovenToolsText {
         return "Own tools · " + count(own)
     }
 
-    /// Computer Use runs in the Woven Matter app on the machine bots run on: this Mac's
-    /// permissions apply only when they run here, and a Linux machine has no app to run it.
-    /// Browser Use reaches the person's window from any host.
-    static func computerUse(_ bots: BotsStore) -> String? {
-        guard let host = bots.hostMachine, !host.isThisMachine else { return nil }
-        switch host.platform {
-        case .mac:
-            return "Allows channels to see and control the desktop and apps of \(host.name), while Woven Matter is open there."
-        case .linux:
-            return "Needs channels on a Mac. Computer Use runs in the Woven Matter app, which \(host.name) does not have."
-        }
+    /// Computer Use runs in the Woven Matter app on the machine a channel runs on: this Mac's
+    /// permissions apply only to channels here, and a Linux machine has no app to run it.
+    /// Browser Use reaches the person's window from any machine.
+    static func computerUse(_ bots: BotsStore, botID: String? = nil) -> String? {
+        let machineIDs = botID.map { bots.machineID(of: $0).map { [$0] } ?? [] } ?? bots.channelMachines
+        let others = machineIDs.compactMap(bots.machine).filter { !$0.isThisMachine }
+        guard !others.isEmpty else { return nil }
+        return others.map { machine in
+            switch machine.platform {
+            case .mac:
+                "Allows channels to see and control the desktop and apps of \(machine.name), while Woven Matter is open there."
+            case .linux:
+                "Needs channels on a Mac. Computer Use runs in the Woven Matter app, which \(machine.name) does not have."
+            }
+        }.joined(separator: " ")
     }
 
     static func groups(_ groups: Set<ToolGroup>, _ group: ToolGroup, _ enabled: Bool) -> Set<ToolGroup> {

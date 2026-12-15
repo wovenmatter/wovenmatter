@@ -4,14 +4,10 @@ import { ConfigError, loadRuntimeConfig } from "./config.ts";
 import { sdkChanged, usePiDurableSDK } from "./pi-durable-sdk.ts";
 
 const USAGE = `Usage: node bots/src/cli.ts serve --config <file>
-       node bots/src/cli.ts files export|import|remove --config <file> [--dir <folder>]
 
-serve runs the Woven Matter channels runtime: every channel in one process, a WebSocket on the configured
-Unix socket for the server, each channel's tools on this machine in its own folder. The server writes
-the JSON config and supervises this process.
-
-files, while the runtime is stopped, writes each channel's files as archives in <folder>, reads such
-archives back into the channels' folders, or removes every channel's files.`;
+serve runs the Woven Matter channels runtime: every channel of this machine in one process, a WebSocket
+on the configured Unix socket for the server, each channel's tools on this machine in its own folder. The
+server writes the JSON config and supervises this process.`;
 
 async function main(argv: string[]): Promise<void> {
   const { positionals, values } = parseArgs({
@@ -19,23 +15,14 @@ async function main(argv: string[]): Promise<void> {
     allowPositionals: true,
     options: {
       config: { type: "string", short: "c" },
-      dir: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
-  const [command, action] = positionals;
+  const [command] = positionals;
   if (values.help || !command) return void console.log(USAGE);
-  if (command !== "serve" && command !== "files") throw new Error(`unknown command ${command}\n\n${USAGE}`);
+  if (command !== "serve") throw new Error(`unknown command ${command}\n\n${USAGE}`);
   if (!values.config) throw new Error(`${command} needs --config <file>`);
   const config = await usePiDurableSDK(await loadRuntimeConfig(values.config));
-  if (command === "files") {
-    if (action !== "export" && action !== "import" && action !== "remove") {
-      throw new Error(`files needs export, import or remove\n\n${USAGE}`);
-    }
-    const { botFiles } = await import("./files.ts");
-    await botFiles(config, action, values.dir);
-    process.exit(0);
-  }
   // Imported only now, so every SDK import resolves from Pi Durable's copy.
   const { startRuntime } = await import("./app.ts");
   const runtime = await startRuntime(config);
@@ -54,7 +41,7 @@ async function main(argv: string[]): Promise<void> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 
-  // Only the machine hosting bots runs this process. Inspect the whole
+  // Only a machine with channels runs this process. Inspect the whole
   // graph, including background tasks and subagents, before handing back
   // to the supervisor. Never force an update after a timeout.
   const location = config.piDurable;

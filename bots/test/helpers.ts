@@ -84,7 +84,6 @@ export async function openTestManager(
     onRecovered?: BotManagerOptions["onRecovered"];
     onBotDeleted?: BotManagerOptions["onBotDeleted"];
     onBotPurged?: BotManagerOptions["onBotPurged"];
-    createFirstBot?: boolean;
     onThreadsChanged?: BotManagerOptions["onThreadsChanged"];
     tokensPerSecond?: number;
     profiles?: BotManagerOptions["profiles"];

@@ -3,19 +3,20 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { SqliteDatabase, SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import type { LimitEntry } from "../limits.ts";
 import type { ModelCallUsage } from "../usage.ts";
+import type { CarriedLayout } from "../protocol.ts";
 
-import type { SidebarGroup } from "../protocol.ts";
-
-export type { SidebarGroup };
 /** Shared tables. Bot tables all start with `bot_<32 hex>_`, so these can never collide. */
-export const GROUPS_TABLE = "bot_groups";
 export const DELIVERIES_TABLE = "bot_deliveries";
 /** The server retries within minutes; a month is far past any retry and bounds the table. */
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const BOTS_TABLE = "bot_bots";
-/** Where each bot sits in the user's list: the sidebar and Settings → Bots show this order. */
-export const ORDER_TABLE = "bot_order";
+/**
+ * Earlier releases kept the sidebar's groups and order here; the library keeps them now
+ * (`bots.layout`). Read once to carry them over.
+ */
+const GROUPS_TABLE = "bot_groups";
+const ORDER_TABLE = "bot_order";
 export const THREADS_TABLE = "bot_threads";
 /**
  * Threads the user deleted. Pi Durable cannot delete a conversation, so its entries stay; this
@@ -24,8 +25,9 @@ export const THREADS_TABLE = "bot_threads";
 export const DELETED_THREADS_TABLE = "bot_deleted_threads";
 /** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every bot reads. */
 export const NOTES_TABLE = "bot_notes";
-/** The `bot_notes` record of what bots call the user. */
+/** The `bot_notes` records of what bots call the user and of the account notes, as earlier releases kept them. */
 export const USER_NAME = "user.name";
+export const ACCOUNT_NOTE = "account";
 /** The `bot_notes` record naming the bot made at first start, which onboarding greets with. */
 export const FIRST_BOT_NOTE = "firstBot";
 /** Marked main-model usage limits (`ModelAvailability`), so they outlive a restart. */
@@ -55,8 +57,6 @@ export type BotRecord = {
   /** Table prefix of this bot's Pi Durable session, `bot_<id without dashes>_`. */
   readonly prefix: string;
   readonly createdAt: string;
-  /** Sidebar placement. */
-  readonly groupId?: string;
   /** The model profile the bot runs (`[profiles.<id>]`); unset: the default profile. */
   readonly profile?: string;
 };
@@ -85,14 +85,11 @@ type BotRow = {
   schema_prefix: string;
   created_at: string;
   profile: string | null;
-  group_id: string | null;
 };
 /** The columns of `BOTS_TABLE` as `b`. */
-const BOT_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile, b.group_id";
-/** Bots that were never placed (none since the order was kept) come first, oldest first. */
-const BOT_ORDER = `LEFT JOIN ${ORDER_TABLE} o ON o.bot_id = b.id`;
-const BY_ORDER = "o.position IS NOT NULL, o.position, b.created_at, b.id";
-const NEXT_POSITION = `(SELECT COALESCE(MAX(position), -1) + 1 FROM ${ORDER_TABLE})`;
+const BOT_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile";
+/** Oldest first; the sidebar's order is the library's (`bots.layout`). */
+const BY_AGE = "b.created_at, b.id";
 type ThreadRow = {
   bot_id: string;
   conversation_id: number;
@@ -119,7 +116,6 @@ function toBot(row: BotRow): BotRecord {
     name: row.name,
     prefix: row.schema_prefix,
     createdAt: row.created_at,
-    ...(row.group_id ? { groupId: row.group_id } : {}),
     ...(row.profile ? { profile: row.profile } : {}),
   };
 }
@@ -167,32 +163,14 @@ async function writeMemory(
   );
 }
 
-/** A new bot goes last in the list. */
-/** Every bot in `ids`, in that order. */
-async function writeOrder(db: SqliteExecutor, ids: readonly string[]): Promise<void> {
-  for (const [position, id] of ids.entries()) {
-    await db.run(
-      `INSERT INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ?)
-        ON CONFLICT(bot_id) DO UPDATE SET position = excluded.position`,
-      id,
-      position,
-    );
-  }
-}
-
 async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
   await db.run(
-    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, profile, group_id) VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, profile) VALUES (?, ?, ?, ?, ?)`,
     record.id,
     record.name,
     record.prefix,
     record.createdAt,
     record.profile ?? null,
-    record.groupId ?? null,
-  );
-  await db.run(
-    `INSERT OR REPLACE INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ${NEXT_POSITION})`,
-    record.id,
   );
 }
 
@@ -209,9 +187,6 @@ export class BotRegistry {
   /** Creates the shared tables and their indexes when they are missing. */
   async createTables(): Promise<void> {
     await this.#db.exec(`
-      CREATE TABLE IF NOT EXISTS ${GROUPS_TABLE} (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL
-      ) STRICT;
       CREATE TABLE IF NOT EXISTS ${DELIVERIES_TABLE} (
         id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
       ) STRICT;
@@ -221,12 +196,7 @@ export class BotRegistry {
         schema_prefix TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
         deleted_at TEXT,
-        profile TEXT,
-        group_id TEXT REFERENCES ${GROUPS_TABLE}(id) ON DELETE SET NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS ${ORDER_TABLE} (
-        bot_id TEXT PRIMARY KEY REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
-        position INTEGER NOT NULL
+        profile TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
         bot_id TEXT NOT NULL REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
@@ -381,76 +351,41 @@ export class BotRegistry {
     await this.#db.run(`DELETE FROM ${DELIVERIES_TABLE} WHERE id = ?`, id);
   }
 
-  async listGroups(): Promise<SidebarGroup[]> {
-    return this.#db.all<SidebarGroup>(
-      `SELECT id, name, position FROM ${GROUPS_TABLE} ORDER BY position, id`,
-    );
-  }
-
-  async createGroup(name: string): Promise<SidebarGroup> {
-    const id = randomUUID();
-    await this.#db.run(
-      `INSERT INTO ${GROUPS_TABLE} (id, name, position) VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM ${GROUPS_TABLE}))`,
-      id,
-      name,
-    );
-    const group = (await this.listGroups()).find((group) => group.id === id);
-    if (!group) throw new Error("group was not persisted");
-    return group;
-  }
-
-  async renameGroup(id: string, name: string): Promise<SidebarGroup> {
-    const row = await this.#db.get<SidebarGroup>(
-      `UPDATE ${GROUPS_TABLE} SET name = ? WHERE id = ? RETURNING id, name, position`,
-      name,
-      id,
-    );
-    if (!row) throw new Error("no such group");
-    return row;
-  }
-
-  async deleteGroup(id: string): Promise<void> {
-    await this.#db.transaction(async (tx) => {
-      await tx.run(`UPDATE ${BOTS_TABLE} SET group_id = NULL WHERE group_id = ?`, id);
-      await tx.run(`DELETE FROM ${GROUPS_TABLE} WHERE id = ?`, id);
-    });
-  }
-
-  async reorderGroups(ids: readonly string[]): Promise<SidebarGroup[]> {
-    await this.#db.transaction(async (tx) => {
-      const rows = await tx.all<{ id: string }>(`SELECT id FROM ${GROUPS_TABLE}`);
-      if (
-        new Set(ids).size !== ids.length ||
-        rows.length !== ids.length ||
-        rows.some((row) => !ids.includes(row.id))
-      )
-        throw new Error("groupIds must contain every group exactly once");
-      for (const [position, id] of ids.entries())
-        await tx.run(`UPDATE ${GROUPS_TABLE} SET position = ? WHERE id = ?`, position, id);
-    });
-    return this.listGroups();
-  }
-
-  /** Move a bot to a group (no rule checks: see `BotManager`). */
-  async setGroup(botId: string, groupId: string | null): Promise<void> {
-    await this.#db.run(`UPDATE ${BOTS_TABLE} SET group_id = ? WHERE id = ?`, groupId, botId);
-  }
-
   /**
-   * Put every live bot in the order of `ids`, which must name each of them exactly once. Deleted
-   * bots keep their place until restored.
+   * The sidebar's groups and order as earlier releases kept them here, to carry over to the
+   * library; undefined when there is nothing to carry. A former team member is in its manager's
+   * group, as it was shown.
    */
-  async reorder(ids: readonly string[]): Promise<void> {
-    await this.#db.transaction(async (tx) => {
-      const rows = await tx.all<{ id: string }>(
-        `SELECT id FROM ${BOTS_TABLE} WHERE deleted_at IS NULL`,
-      );
-      const live = new Set(rows.map((row) => row.id));
-      const given = new Set(ids);
-      if (given.size !== ids.length || given.size !== live.size || ids.some((id) => !live.has(id))) {
-        throw new Error("botIds must contain every channel exactly once");
+  async carriedLayout(): Promise<CarriedLayout | undefined> {
+    const has = async (table: string) =>
+      (await this.#db.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, table)) !== undefined;
+    if (!(await has(GROUPS_TABLE)) || !(await has(ORDER_TABLE))) return undefined;
+    const column = async (name: string) =>
+      (await this.#db.get(`SELECT 1 FROM pragma_table_info('${BOTS_TABLE}') WHERE name = ?`, name)) !== undefined;
+    const groups = await this.#db.all<{ id: string; name: string }>(
+      `SELECT id, name FROM ${GROUPS_TABLE} ORDER BY position, id`,
+    );
+    const order = await this.#db.all<{ bot_id: string }>(`SELECT bot_id FROM ${ORDER_TABLE} ORDER BY position, bot_id`);
+    if (!groups.length && !order.length) return undefined;
+    const groupOf: Record<string, string> = {};
+    if (await column("group_id")) {
+      const member = (await column("manager_id"))
+        ? `COALESCE((SELECT m.group_id FROM ${BOTS_TABLE} m WHERE m.id = b.manager_id), b.group_id)`
+        : "b.group_id";
+      for (const row of await this.#db.all<{ id: string; group_id: string | null }>(
+        `SELECT b.id, ${member} AS group_id FROM ${BOTS_TABLE} b`,
+      )) {
+        if (row.group_id) groupOf[row.id] = row.group_id;
       }
-      await writeOrder(tx, ids);
+    }
+    return { groups, order: order.map((row) => row.bot_id), groupOf };
+  }
+
+  /** The library has the layout: the earlier copy here goes. */
+  async clearCarriedLayout(): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      await tx.run(`DELETE FROM ${ORDER_TABLE}`);
+      await tx.run(`DELETE FROM ${GROUPS_TABLE}`);
     });
   }
 
@@ -602,7 +537,7 @@ export class BotRegistry {
   /** Live bots only; soft-deleted bots are hidden. */
   async list(): Promise<BotRecord[]> {
     const rows = await this.#db.all<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b ${BOT_ORDER} WHERE b.deleted_at IS NULL ORDER BY ${BY_ORDER}`,
+      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b WHERE b.deleted_at IS NULL ORDER BY ${BY_AGE}`,
     );
     return rows.map(toBot);
   }
@@ -647,13 +582,7 @@ export class BotRegistry {
         `UPDATE ${BOTS_TABLE} SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING id`,
         id,
       );
-      if (!row) return false;
-      // It comes back last in the list, as a new bot would.
-      await tx.run(
-        `INSERT OR REPLACE INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ${NEXT_POSITION})`,
-        id,
-      );
-      return true;
+      return row !== undefined;
     });
   }
 
@@ -687,7 +616,6 @@ export class BotRegistry {
       await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE bot_id = ?`, id);
-      await tx.run(`DELETE FROM ${ORDER_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`DELETE FROM ${BOTS_TABLE} WHERE id = ?`, id);
       return tables;
     });

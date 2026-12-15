@@ -1475,7 +1475,7 @@ private let placeTools: [WovenTool] = [
 // MARK: Bots
 
 private let botListing = Listing(name: "channels", item: Shape([
-  "id": Field.string, "name": Field.string,
+  "id": Field.string, "name": Field.string, "machineID": Field.string,
 ], required: ["id"]))
 
 private let botMessageShape = Shape([
@@ -1485,14 +1485,14 @@ private let botMessageShape = Shape([
 private let botTools: [WovenTool] = [
   WovenTool(
     name: "list_channels",
-    description: "The person's channels: id and name.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
+    description: "The person's channels: id, name and the machine each runs on.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     input: schema([:]),
     output: botListing.shape.schema,
     readOnly: true,
     forBots: false,
     run: { call in
       botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name)])
+        botListing.item(["id": .string($0.id), "name": .string($0.name), "machineID": .string($0.hostMachineID)])
       })
     }),
   WovenTool(

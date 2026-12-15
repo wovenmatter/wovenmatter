@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// One push of the bots runtime's finished entries, already mapped to the
-/// library's shapes by the host's server. Saved in one transaction
+/// One push of a channels runtime's finished entries, already mapped to the
+/// library's shapes by its machine's server. Saved in one transaction
 /// with its checkpoint.
 public struct BotMirror: Sendable {
   public struct Bot: Sendable {
@@ -155,8 +155,8 @@ extension Library {
     }
   }
 
-  /// A bot purged in the runtime: its chats (with their items), its row and
-  /// its checkpoint go, in every library.
+  /// A channel purged in the runtime: its chats (with their items), its row
+  /// and its checkpoint go, in every library.
   public func purgeBot(_ botID: String) async throws {
     try await write { writer in
       let sessions = try writer.db.query("SELECT session_id FROM bot_chats WHERE bot_id = ? AND deleted = 0", [.text(botID)])
@@ -167,46 +167,62 @@ extension Library {
     }
   }
 
-  // MARK: Transfer
+  /// The machine channel `botID` runs on; nil before its machine first saved it.
+  public func botHost(_ botID: String) async throws -> String? {
+    try await read { db in
+      try db.query("SELECT machine_id FROM bots WHERE id = ? AND deleted = 0", [.text(botID)]).first?.text("machine_id")
+    }
+  }
 
-  /// What a transfer's target must hold before it becomes the host: the bots
-  /// and chats this machine's library holds as their host, and its checkpoints.
-  public func botsTransferExpected() async throws -> BotsTransferExpected {
+  /// A move's switch: channel `botID` runs on `machineID` from now on.
+  public func setBotHost(_ botID: String, _ machineID: String) async throws {
+    try await write { writer in
+      guard let row = try writer.row("bots", botID), !row.bool("deleted") else {
+        throw LibraryError(.notFound, "No channel \(botID).")
+      }
+      try Self.putChanged("bots", id: botID, ["machine_id": .text(machineID)], writer)
+    }
+  }
+
+  // MARK: Moving a channel
+
+  /// What a move's target must hold before it becomes channel `botID`'s
+  /// machine: the chats this machine's library holds of it, and its checkpoint.
+  public func botsTransferExpected(_ botID: String) async throws -> BotsTransferExpected {
     let machineID = machineID
     return try await read { db in
-      let bots = try db.query("SELECT id FROM bots WHERE machine_id = ? AND deleted = 0", [.text(machineID)])
-        .compactMap { $0.text("id") }
       let chats = try db.query("""
-        SELECT c.bot_id, c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
+        SELECT c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
           s.settled_order, s.inbox_pinned, s.created_at
         FROM bot_chats c JOIN sessions s ON s.id = c.session_id
-        WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0 AND c.kind IN ('main', 'thread')
-        """, [.text(machineID)]).map { row in
+        WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0 AND c.bot_id = ? AND c.kind IN ('main', 'thread')
+        """, [.text(machineID), .text(botID)]).map { row in
         let session = BotsTransferExpected.CarriedSession(
           title: row.text("title") ?? "", archived: row.bool("archived"), archivedAt: row.integer("archived_at") ?? 0,
           folderID: row.text("folder_id"), pinned: row.bool("pinned"), readAt: row.integer("read_at") ?? 0,
           settledAt: row.integer("settled_at") ?? 0, settledOrder: row.text("settled_order") ?? "",
           inboxPinOrder: row.integer("inbox_pinned") ?? 0,
           createdAt: row.integer("created_at") ?? 0)
-        return BotsTransferExpected.Chat(botID: row.text("bot_id") ?? "", conversationID: Int(row.integer("conversation_id") ?? 0),
+        return BotsTransferExpected.Chat(botID: botID, conversationID: Int(row.integer("conversation_id") ?? 0),
                                          session: session)
       }
       var checkpoints: [String: Int64] = [:]
-      for row in try db.query("SELECT key, entry FROM bot_checkpoints") {
-        if let key = row.text("key") { checkpoints[key] = row.integer("entry") ?? 0 }
+      let key = "bot:" + botID
+      if let row = try db.query("SELECT entry FROM bot_checkpoints WHERE key = ?", [.text(key)]).first {
+        checkpoints[key] = row.integer("entry") ?? 0
       }
-      return BotsTransferExpected(bots: bots, chats: chats, checkpoints: checkpoints)
+      return BotsTransferExpected(bots: [botID], chats: chats, checkpoints: checkpoints)
     }
   }
 
-  /// Before the bots start on a new host: a session for each chat the old
-  /// host held, under the id this machine will save it as (starting
-  /// `sessions`), with what the person set on the old one. The bots' pushes
-  /// then fill it.
-  public func carryBotChats(_ chats: [BotsTransferExpected.Chat], sessions: String) async throws {
+  /// Before a channel starts on a new machine: a session for each chat the
+  /// old machine held, under the id this machine will save it as (starting
+  /// `sessions`), with what the person set on the old one. The channel's
+  /// pushes then fill it.
+  public func carryBotChats(_ expected: BotsTransferExpected, sessions: String) async throws {
     let machineID = machineID
     try await write { writer in
-      for chat in chats {
+      for chat in expected.chats {
         let id = "bot:\(sessions):\(chat.botID):\(chat.conversationID)"
         guard try writer.row("sessions", id) == nil else { continue }
         let carried = chat.session
@@ -221,17 +237,16 @@ extension Library {
     }
   }
 
-  /// What of `expected` this machine's library does not hold yet as the bots'
-  /// host: a bot, a chat (under session ids starting `sessions`), or a live
-  /// bot's entries up to the old host's checkpoint. Nil when it
-  /// holds everything.
+  /// What of `expected` this machine's library does not hold yet: a chat
+  /// (under session ids starting `sessions`), or a live channel's entries up
+  /// to the old machine's checkpoint. Nil when it holds everything.
   public func botsTransferMissing(_ expected: BotsTransferExpected, sessions: String) async throws -> String? {
-    let machineID = machineID
-    return try await read { db in
+    try await read { db in
       var live: Set<String> = []
       for id in expected.bots {
-        guard let row = try db.query("SELECT machine_id, trashed FROM bots WHERE id = ? AND deleted = 0", [.text(id)]).first,
-              row.text("machine_id") == machineID else { return "bot \(id)" }
+        guard let row = try db.query("SELECT trashed FROM bots WHERE id = ? AND deleted = 0", [.text(id)]).first else {
+          return "channel \(id)"
+        }
         if !row.bool("trashed") { live.insert(id) }
       }
       for chat in expected.chats {
@@ -250,17 +265,27 @@ extension Library {
     }
   }
 
-  /// After a transfer away: the bot chats this machine owned
-  /// are deleted in every library (the new host saved them under its own),
-  /// and its checkpoints go. The bots' rows stay: the new host writes them.
-  public func removeBotChats() async throws {
+  /// Channel `botID`'s chats this machine saved are deleted in every library
+  /// (its new machine saves them under its own), with the sessions a move
+  /// carried over for it, and its checkpoint goes here. Its row stays: its
+  /// machine writes it.
+  public func removeBotChats(_ botID: String) async throws {
     let machineID = machineID
     try await write { writer in
-      let sessions = try writer.db.query("SELECT id FROM sessions WHERE machine_id = ? AND runtime = ? AND deleted = 0",
-                                         [.text(machineID), .text(RuntimeKind.bots.rawValue)]).compactMap { $0.text("id") }
+      let sessions = try writer.db.query("""
+        SELECT s.id FROM sessions s
+        WHERE s.machine_id = ? AND s.runtime = ? AND s.deleted = 0
+          AND (s.id IN (SELECT session_id FROM bot_chats WHERE bot_id = ?) OR s.id LIKE ? ESCAPE '\\')
+        """, [.text(machineID), .text(RuntimeKind.bots.rawValue), .text(botID),
+              .text("bot:\(Self.likeEscaped(machineID)):%:\(Self.likeEscaped(botID)):%")]).compactMap { $0.text("id") }
       for session in sessions { try writer.delete("sessions", id: session) }
-      try writer.db.run("DELETE FROM bot_checkpoints")
+      try writer.db.run("DELETE FROM bot_checkpoints WHERE key = ?", [.text("bot:" + botID)])
     }
+  }
+
+  private static func likeEscaped(_ text: String) -> String {
+    text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+      .replacingOccurrences(of: "_", with: "\\_")
   }
 
   /// The session of a bot's chat that this machine holds: its thread
@@ -295,8 +320,8 @@ extension Library {
     }
   }
 
-  /// The bots and their chats as stored here, for reading while the host
-  /// machine is away.
+  /// The channels and their chats as stored here, for reading while their
+  /// machines are away.
   public func savedBots() async throws -> SavedBots {
     let rows = try await read { db in
       (try db.query("SELECT * FROM bots WHERE deleted = 0 ORDER BY created_at, id"),

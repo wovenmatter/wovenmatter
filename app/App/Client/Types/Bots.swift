@@ -2,19 +2,17 @@ import Foundation
 import UniformTypeIdentifiers
 import WovenProtocol
 
-// What the bots views show, as the bots' host's server reports it.
+// What the channels views show, as each machine's server reports it.
 
-/// Where the bots are: the state of the bots runtime on their host.
+/// The state of one machine's channels runtime.
 enum BotsState: Equatable, Sendable {
-    /// No host is chosen, or bots are turned off there.
+    /// No channels run there.
     case off
     case starting
     case ready
-    /// The host is offline, or its server does not answer.
+    /// The machine is offline, or its server does not answer.
     case unreachable
     case failed
-    /// They are moving to another machine.
-    case transferring
 }
 
 /// What the user can do about a failed reply.
@@ -57,7 +55,12 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
+    /// The machine it runs on.
+    let machineID: String
+    let createdAt: Date
     var groupId: String?
+    /// Stopped while it moves to another machine.
+    var moving = false
     let profileId: String?
     let profileName: String?
     let defaultProfile: Bool
@@ -129,7 +132,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     let groups: [Group]
     let ungrouped: [Row]
 
-    /// Every row from top to bottom: the order Settings → Bots lists bots in too.
+    /// Every row from top to bottom: the order Settings → Channels lists them in too.
     var rows: [Row] { ungrouped + groups.flatMap(\.rows) }
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
@@ -542,6 +545,7 @@ struct PiBotModelStatusText: Equatable, Sendable {
 struct PiBotDeletedBot: Equatable, Identifiable, Sendable {
     let id: String
     let name: String
+    let machineID: String
     let deletedAt: Date
 }
 

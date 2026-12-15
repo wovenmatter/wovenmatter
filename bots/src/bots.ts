@@ -561,11 +561,12 @@ export type BotManagerOptions = {
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */
   readonly onRecovered?: (bot: BotRecord, report: RecoveryReport) => void;
-  /** Create the first bot on the first open (the app does; most tests do not). */
-  readonly createFirstBot?: boolean;
+  /** Channels a move holds: not opened until `resume`. */
+  readonly suspended?: readonly string[];
   /** A bot was created, deleted, restored or moved (pushes a refresh to clients). */
   readonly onBotsChanged?: () => void;
-  readonly onGroupsChanged?: () => void;
+  /** A channel moved away: forget it everywhere and remove its files. */
+  readonly onBotRemoved?: (botId: string) => Promise<void>;
   /** A thread of this bot was titled (pushes a thread-list refresh to clients). */
   readonly onThreadsChanged?: (botId: string) => void;
   /**
@@ -655,11 +656,14 @@ export class BotManager {
   /** Serializes re-applying every bot's model after a limit is marked or ends. */
   #reapplying: Promise<void> = Promise.resolve();
   #closed = false;
+  /** Channels stopped while they move to another machine: listed, never opened. */
+  readonly #suspended: Set<string>;
 
   readonly #options: BotManagerOptions;
 
   private constructor(options: BotManagerOptions) {
     this.#options = options;
+    this.#suspended = new Set(options.suspended ?? []);
     this.registry = new BotRegistry(options.db);
     this.titles = options.titles
       ? new ThreadTitles(options.titles, this.registry, options.onReport, (botId) =>
@@ -671,15 +675,12 @@ export class BotManager {
   static async open(options: BotManagerOptions): Promise<BotManager> {
     const manager = new BotManager(options);
     await manager.registry.createTables();
-    // The first bot and its note are one write. Opening it is like any bot's on every start: a
-    // start that fails opens the same bot again next time.
-    if (options.createFirstBot && !(await manager.registry.firstBot())) {
-      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME));
-    }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
     // Live bots only: soft-deleted bots are neither loaded nor recovered.
-    for (const record of await manager.registry.list()) await manager.get(record.id);
+    for (const record of await manager.registry.list()) {
+      if (!manager.#suspended.has(record.id)) await manager.get(record.id);
+    }
     return manager;
   }
 
@@ -895,10 +896,11 @@ export class BotManager {
     return record;
   }
 
-  /** Create a bot, last in the list. */
-  async create(name: string): Promise<BotRecord> {
-    const record = newRecord(name);
-    await this.registry.insert(record);
+  /** Create a bot. `first`: the person's first channel, which onboarding greets them with. */
+  async create(name: string, options: { readonly first?: boolean } = {}): Promise<BotRecord> {
+    const record = newRecord(checkName(name));
+    if (options.first) await this.registry.insertFirstBot(record);
+    else await this.registry.insert(record);
     await this.#start(record.id);
     this.#options.onBotsChanged?.();
     return this.record(record.id);
@@ -919,6 +921,7 @@ export class BotManager {
   /** The open bot, opening (or reopening after a failure) its Harness on demand. */
   get(id: string): Promise<Bot> {
     if (this.#closed) return Promise.reject(new Error("channel manager is closed"));
+    if (this.#suspended.has(id)) return Promise.reject(new BotRuleError("this channel is moving to another machine"));
     let bot = this.#bots.get(id);
     if (!bot) {
       bot = this.#open(id);
@@ -1057,7 +1060,6 @@ export class BotManager {
       `channel ${id}: purged (${tables.length} tables)${environment && !environment.removed ? `; environment not removed: ${environment.error}` : ""}`,
     );
     this.#options.onBotsChanged?.();
-    this.#options.onGroupsChanged?.();
     return { tables: tables.length, ...(environment ? { environment } : {}) };
   }
 
@@ -1076,53 +1078,65 @@ export class BotManager {
     return this.record(id);
   }
 
-  listGroups() {
-    return this.registry.listGroups();
+  /** Whether the channel is stopped while it moves to another machine. */
+  isSuspended(id: string): boolean {
+    return this.#suspended.has(id);
   }
 
-  async createGroup(name: string) {
-    const group = await this.registry.createGroup(checkName(name));
-    this.#options.onGroupsChanged?.();
-    return group;
-  }
-
-  async renameGroup(id: string, name: string) {
-    const group = await this.registry.renameGroup(id, checkName(name));
-    this.#options.onGroupsChanged?.();
-    return group;
-  }
-
-  async deleteGroup(id: string) {
-    await this.registry.deleteGroup(id);
-    this.#options.onGroupsChanged?.();
-    this.#options.onBotsChanged?.();
-  }
-
-  async reorderGroups(ids: readonly string[]) {
-    const groups = await this.registry.reorderGroups(ids);
-    this.#options.onGroupsChanged?.();
-    return groups;
-  }
-
-  /** Move a bot to a group (null: none). */
-  async setGroup(id: string, groupId: string | null): Promise<BotRecord> {
+  /**
+   * Stops a channel while it moves to another machine: its turns are interrupted (Pi Durable
+   * picks them up wherever it starts next) and it opens again only on `resume`.
+   */
+  async suspend(id: string): Promise<void> {
     await this.record(id);
-    if (
-      groupId !== null &&
-      !(await this.registry.listGroups()).some((group) => group.id === groupId)
-    )
-      throw new NotFoundError("no such group");
-    await this.registry.setGroup(id, groupId);
-    this.#options.onGroupsChanged?.();
+    this.#suspended.add(id);
+    await this.#closeOpen(id);
     this.#options.onBotsChanged?.();
-    return this.record(id);
   }
 
-  /** Put every live bot in the order of `ids` (each exactly once): the order the sidebar and Settings show. */
-  async reorder(ids: readonly string[]): Promise<BotRecord[]> {
-    await this.registry.reorder(ids);
+  /** The move ended without it: the channel runs here again. */
+  async resume(id: string): Promise<void> {
+    if (!this.#suspended.delete(id)) return;
+    if (await this.registry.get(id)) await this.get(id);
     this.#options.onBotsChanged?.();
-    return this.list();
+  }
+
+  /** A channel read in from another machine (`importChannel`): it opens here. */
+  async adopt(id: string): Promise<BotRecord> {
+    this.#suspended.delete(id);
+    await this.#closeOpen(id);
+    const record = await this.registry.get(id);
+    if (record) await this.get(id);
+    this.#options.onBotsChanged?.();
+    return record ?? this.#deletedRecord(id);
+  }
+
+  async #deletedRecord(id: string): Promise<BotRecord> {
+    const record = (await this.registry.listDeleted()).find((entry) => entry.id === id);
+    if (!record) throw new NotFoundError(`no channel ${id}`);
+    return record;
+  }
+
+  /**
+   * The channel runs on another machine now: it is closed, then `drop` removes its data, then
+   * `onBotRemoved` its files.
+   */
+  async remove(id: string, drop: () => Promise<void> | void): Promise<void> {
+    this.#suspended.add(id);
+    await this.#closeOpen(id);
+    await drop();
+    this.#suspended.delete(id);
+    this.#assigned.delete(id);
+    this.#status.delete(id);
+    await this.#options.onBotRemoved?.(id);
+    this.#options.onBotsChanged?.();
+  }
+
+  async #closeOpen(id: string): Promise<void> {
+    const open = this.#bots.get(id);
+    this.#bots.delete(id);
+    const bot = await open?.catch(() => undefined);
+    if (bot) await bot.harness.close(ctx);
   }
 
   /** Rename a bot. */

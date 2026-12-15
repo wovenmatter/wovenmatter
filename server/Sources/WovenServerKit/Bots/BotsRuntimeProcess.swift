@@ -7,7 +7,7 @@ import Darwin
 import Glibc
 #endif
 
-/// The bots runtime's process, as the host supervises it.
+/// The channels runtime's process, as its server supervises it.
 protocol BotsRuntimeProcess: Sendable {
   /// Returns once the process has exited, or when the waiting task is cancelled.
   func exited() async
@@ -15,15 +15,13 @@ protocol BotsRuntimeProcess: Sendable {
   func stop() async
 }
 
-/// How the host runs the bots: how the runtime is started. Tests give a
+/// How a server runs its channels: how the runtime is started. Tests give a
 /// stand-in.
 struct BotsHosting: Sendable {
   /// Starts the runtime with its config file, logging to `log`.
   var launch: @Sendable (_ config: URL, _ log: URL) throws -> any BotsRuntimeProcess
-  /// Writes each bot's folder out as an archive and back, for a transfer.
-  var files: BotsFiles = .node
-  /// Called once a transfer's target has begun to make itself the host,
-  /// before it writes the setting. Tests pause here.
+  /// Called once a move's target has begun to make itself the channel's
+  /// machine, before it writes the library row. Tests pause here.
   var committing: @Sendable () async -> Void = {}
 
   static let standard = BotsHosting(launch: { try NodeBotsRuntime(config: $0, log: $1) })
@@ -39,6 +37,10 @@ struct BotsRuntimeConfig: Encodable, Equatable {
   var dataDir: String
   var socket: String
   var piDurable: PiDurable
+  /// The shared settings (`bots.settings`), when the library has them.
+  var settings: JSONValue?
+  /// Channels a move holds: not opened.
+  var suspended: [String]
 
   /// Writes the file, readable only by this user, replacing the old one in one step.
   func write(to url: URL) throws {

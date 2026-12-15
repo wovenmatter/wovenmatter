@@ -37,7 +37,7 @@ struct BotIssueButtons: View {
     }
 }
 
-/// A bot's main chat or thread in a chat panel, from the bots' host.
+/// A bot's main chat or thread in a chat panel, from the channel's machine.
 struct BotConversationSurface: View {
     @Bindable var bots: BotsStore
     let panelID: ChatPanelID
@@ -59,13 +59,11 @@ struct BotConversationSurface: View {
     /// This machine's Profiles page, where a bot's model changes; Bot settings when unset.
     var onOpenProfiles: (() -> Void)?
 
-    /// The target belongs to the bots' host; one left from a former host does not.
-    private var isOnHost: Bool { bots.hostMachineID == target.machineID }
-    private var bot: PiBotSummary? { isOnHost ? bots.bots.first { $0.id == target.botID } : nil }
+    private var bot: PiBotSummary? { bots.bots.first { $0.id == target.botID } }
 
     var body: some View {
         Group {
-            if isOnHost, bots.isAvailable || bots.isReadingSaved {
+            if bots.isLive(target.botID) || bots.isReadingSaved(target.botID) || (bot == nil && bots.hasLoadedBots) {
                 content
             } else {
                 unavailable
@@ -114,7 +112,7 @@ struct BotConversationSurface: View {
 
     private var unavailable: some View {
         ZStack {
-            BotsUnavailableView(bots: isOnHost ? bots : nil, onOpenSettings: onOpenSettings)
+            BotsUnavailableView(bots: bots, machineID: bots.machineID(of: target.botID), onOpenSettings: onOpenSettings)
             controls
         }
     }
@@ -226,7 +224,7 @@ private struct BotConversationWorkspace: View {
                 if split {
                     pane(conversationID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
-                        .modifier(MarksBotChatRead(bots: bots, target: BotTarget(machineID: target.machineID, botID: bot.id),
+                        .modifier(MarksBotChatRead(bots: bots, target: BotTarget(machineID: bot.machineID, botID: bot.id),
                                                    active: isActive))
                     BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
                     threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
@@ -256,9 +254,9 @@ private struct BotConversationWorkspace: View {
             onActivate: onActivate,
             onClosePanel: onClosePanel,
             onAddPanel: onAddPanel,
-            onOpenThread: { onRoute(BotTarget(machineID: target.machineID, botID: bot.id, conversationID: $0, showsThreadBesideMain: true)) }
+            onOpenThread: { onRoute(BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: $0, showsThreadBesideMain: true)) }
         )
-        .id(BotConversationKey(machineID: target.machineID, botID: bot.id, conversationID: conversationID))
+        .id(BotConversationKey(machineID: bot.machineID, botID: bot.id, conversationID: conversationID))
     }
 
     private func threadPane(wide: Bool, split: Bool, insets: BotHeaderInsets, showsClose: Bool, showsAdd: Bool) -> some View {
@@ -267,11 +265,11 @@ private struct BotConversationWorkspace: View {
         if wide {
             actions.append(BotPaneAction(glyph: split ? .maximize : .columns,
                 title: split ? "Expand thread" : "Show beside Main") {
-                onRoute(BotTarget(machineID: target.machineID, botID: bot.id, conversationID: conversationID, showsThreadBesideMain: !split))
+                onRoute(BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: conversationID, showsThreadBesideMain: !split))
             })
         }
         actions.append(BotPaneAction(glyph: .close, title: "Back to Main") {
-            onRoute(BotTarget(machineID: target.machineID, botID: bot.id))
+            onRoute(BotTarget(machineID: bot.machineID, botID: bot.id))
         })
         return pane(conversationID: conversationID, insets: insets, showsClose: showsClose, showsAdd: showsAdd, actions: actions)
     }
@@ -640,7 +638,7 @@ private struct BotConversationPane: View {
 
     private var composer: some View {
         let ready = controller.isReady
-        let placeholder = !ready ? (bots.isReadingSaved ? "\(bots.displayName) is unavailable" : "Connecting…")
+        let placeholder = !ready ? (bots.isReadingSaved(bot.id) ? "\(bots.displayName(of: bot.machineID)) is unavailable" : "Connecting…")
             : isThread ? "Reply in thread…" : "Message \(bot.name)…"
         return ConversationComposer(
             placeholder: placeholder,
@@ -694,7 +692,7 @@ private struct BotConversationPane: View {
         let drafts = bots.drafts
         let key = key
         let controller = controller
-        let server = bots.server
+        let server = bots.server(for: bot.id)
         Task {
             do {
                 let added = try await PiBotAttachmentDraft.stage(urls, server: server)
@@ -956,13 +954,16 @@ struct BotDismissibleError: View {
 }
 
 struct BotsUnavailableView: View {
-    /// The bots, when the chat belongs to their host.
-    let bots: BotsStore?
+    let bots: BotsStore
+    /// The channel's machine, when it is known.
+    let machineID: String?
     let onOpenSettings: () -> Void
+
+    private var state: BotsState? { machineID.map(bots.state(of:)) }
 
     var body: some View {
         VStack(spacing: 10) {
-            if bots?.state == .starting || bots?.state == .ready {
+            if state == .starting || state == .ready {
                 ProgressView().controlSize(.small)
             } else {
                 LucideIcon(glyph: .bot, size: 20)
@@ -978,25 +979,18 @@ struct BotsUnavailableView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var name: String { bots?.displayName ?? "that machine" }
-
     private var title: String {
-        guard let bots, bots.hostMachine != nil else { return "This channel's machine isn't connected" }
-        switch bots.state {
+        guard let machineID, let state else { return "This channel's machine isn't connected" }
+        switch state {
         case .off: return "Channels are off"
         case .starting: return "Starting channels…"
         case .ready: return "Connecting…"
-        case .unreachable: return "\(name) is unavailable"
+        case .unreachable: return "\(bots.displayName(of: machineID)) is unavailable"
         case .failed: return "Channels could not start"
-        case .transferring: return "Moving channels…"
         }
     }
 
-    private var detail: String? {
-        guard let bots, bots.hostMachine != nil else { return "Choose where channels run in Settings → Channels, then try again." }
-        if bots.state == .off { return "Turn them on in Settings → Channels." }
-        return bots.message
-    }
+    private var detail: String? { machineID.flatMap(bots.message(of:)) }
 }
 
 /// What a pane waits on to show a message the Library chose.

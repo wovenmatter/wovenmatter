@@ -198,7 +198,7 @@ public final class WovenServer: Sendable {
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
                         hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
-    registerBotsTransfer(&routes, bots: bots)
+    registerBotsMove(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
                            pullRequests: pullRequests)
     registerTools(&routes, tools: tools)
@@ -234,8 +234,10 @@ public final class WovenServer: Sendable {
     }
     if let usage {
       sessions.historyTurns.set { Task { await usage.nudge() } }
-      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) }, hold: { await usage.holdBots(limit: .seconds(30)) },
-                                           release: { await usage.releaseBots() }, install: { try await usage.installBotsPlace($0) }))
+      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) },
+                                           channelPlace: { await usage.channelPlace(prefix: $0) },
+                                           installChannel: { try await usage.installChannelPlace(prefix: $0, $1) },
+                                           reset: { try await usage.resetBotsPlace() }))
     }
     let analytics = Analytics(library: library,
                               delivery: options.analyticsDelivery ?? (options.sendsAnalytics ? PostHogDelivery() : nil),
@@ -390,7 +392,7 @@ public final class WovenServer: Sendable {
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
-      // The bots stop once any transfer has ended.
+      // The channels stop once any move has ended.
       await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true
@@ -641,10 +643,6 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await library.settings()
   }
   router.on(SetSetting.self) { request, _ in
-    // Only `ChooseBotsHost` and a transfer write where the bots live.
-    guard request.key != botsHostSetting else {
-      throw ProtocolError(.badRequest, "The channels' host is chosen once, then changed by moving the channels.")
-    }
     // What runtimes were last used with and offer is written by the servers they ran on.
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
       throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")

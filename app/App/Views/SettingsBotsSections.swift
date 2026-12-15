@@ -45,7 +45,7 @@ struct SettingsBotsSectionPage: View {
     }
 
     var body: some View {
-        SettingsPage(title: section.title, detail: section.detail + " On \(bots.displayName).",
+        SettingsPage(title: section.title, detail: section.detail,
                      reservesRailControlSpace: reservesRailControlSpace, backTitle: backTitle, onBack: onBack) {
             BotSettingsErrorNotice(state: state)
             if !bots.isConnected { SettingsEmpty("Channels are not connected.") }

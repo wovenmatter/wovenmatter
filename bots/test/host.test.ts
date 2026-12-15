@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -184,39 +184,52 @@ describe("the host interface", () => {
     }
   });
 
-  it("orders channels and groups them, over the wire", async () => {
-    app = await startTestRuntime(dir.path, { models: echoModels().models });
-    const server = await FakeServer.open(app.socket, {
+  it("moves one channel to another machine's runtime and leaves the others", async () => {
+    const handlers = {
       "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": () => ({}),
-    });
+      "mirror.purge": () => ({}),
+    };
+    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models });
+    const there = await startTestRuntime(join(dir.path, "b"), { models: echoModels().models });
+    const here = await FakeServer.open(app.socket, handlers);
+    const away = await FakeServer.open(there.socket, handlers);
     type Bot = { bot: BotSummary };
+    const names = async (server: FakeServer) =>
+      (await server.request<{ bots: BotSummary[] }>("bots.list")).bots.map((bot) => bot.name);
     try {
-      const make = async (name: string) => (await server.request<Bot>("bots.create", { name })).bot;
-      const lead = await make("Lead");
-      const member = await make("Member");
-      const solo = await make("Solo");
-      const list = async () => (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
-      const names = async () => (await list()).map((bot) => bot.name);
+      const ada = (await here.request<Bot>("bots.create", { name: "Ada" })).bot;
+      await here.request<Bot>("bots.create", { name: "Bo" });
+      const sent = await (await app.manager.get(ada.id)).send("remember me");
+      await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
 
-      const { group } = await server.request<{ group: { id: string } }>("groups.create", { name: "Work" });
-      await server.request("bots.setGroup", { botId: member.id, groupId: group.id });
-      expect((await list()).find((bot) => bot.id === member.id)?.groupId).toBe(group.id);
+      // Stopped here while it moves: listed as moving, never opened.
+      await here.request("bots.suspend", { botId: ada.id });
+      const moving = (await here.request<{ bots: BotSummary[] }>("bots.list")).bots.find((bot) => bot.id === ada.id);
+      expect(moving?.moving).toBe(true);
+      await expect(here.request("message.send", { botId: ada.id, text: "hi" })).rejects.toThrow(/moving/);
 
-      // One stored order; a reorder must name every bot once and pushes a refresh.
-      const others = (await list()).filter((bot) => ![lead.id, member.id, solo.id].includes(bot.id));
-      const before = server.messages.length;
-      const { bots } = await server.request<{ bots: BotSummary[] }>("bots.reorder", {
-        botIds: [solo.id, lead.id, member.id, ...others.map((bot) => bot.id)],
-      });
-      expect(bots.map((bot) => bot.name).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
-      await server.waitFor(
-        (message) => message.type === "bots.changed" && server.messages.indexOf(message) >= before,
-      );
-      await expect(server.request("bots.reorder", { botIds: [solo.id] })).rejects.toThrow(/every channel/);
-      expect((await names()).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
+      const out = join(dir.path, "move");
+      await mkdir(out);
+      await here.request("bots.export", { botId: ada.id, dir: out });
+      expect(await away.request("bots.import", { dir: out })).toEqual({ botId: ada.id });
+      await here.request("bots.remove", { botId: ada.id });
+
+      expect(await names(here)).toEqual(["Bo"]);
+      expect(await names(away)).toEqual(["Ada"]);
+      const moved = await there.manager.get(ada.id);
+      const shown: string[] = [];
+      for await (const entry of moved.ownEntries((await moved.main()).id)) {
+        const display = displayEntry(entry);
+        if (display?.role === "user") shown.push(display.text);
+      }
+      expect(shown).toEqual(["remember me"]);
+      const again = await moved.send("still you?");
+      await expect(again.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
     } finally {
-      await server.close();
+      await here.close();
+      await away.close();
+      await there.close();
     }
   });
 

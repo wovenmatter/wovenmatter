@@ -821,8 +821,8 @@ actor UsageScanner {
   private func readStore(_ path: String, source: String, kind: PiStoreKind, size: Int64, modified: Int64, known: UsageSource?,
                          deadline: Duration? = nil, failing: Bool = false, into pass: inout Pass) async throws -> Bool {
     if kind == .bots {
-      // While the bots move, only the hold's own read is left.
-      guard !botsHeld || failing else { return true }
+      // While a moved channel's place goes in, the store is not read.
+      guard !botsHeld else { return true }
       readingBots += 1
     }
     defer { if kind == .bots { readingBots -= 1 } }
@@ -862,8 +862,7 @@ actor UsageScanner {
   /// The rows of a store read in one step.
   private let storePage: Int
 
-  /// The bots' store has one key wherever it is, so its place means the
-  /// same on every machine the bots move to.
+  /// This machine's bots store.
   static let botsStoreSource = source("bots", "store")
 
   private static func storeSource(_ kind: PiStoreKind, _ url: URL) -> String {
@@ -871,8 +870,8 @@ actor UsageScanner {
   }
 
   /// Reads the stores of `kind` to their end at once, outside the passes,
-  /// by `deadline` when one is given: the bots' before a bot is purged or
-  /// the bots move. Returns whether each was read to its end.
+  /// by `deadline` when one is given: the bots' before a channel is purged or
+  /// moves. Returns whether each was read to its end.
   @discardableResult
   func readStores(_ kind: PiStoreKind, deadline: Duration? = nil) async -> Bool {
     var pass = Pass()
@@ -906,36 +905,57 @@ actor UsageScanner {
     return (size, modified)
   }
 
-  /// The bots' store is not read while they move: not on the old host once
-  /// its place is taken, nor on the new one until the move is done.
+  /// A channel's usage place is not read over while a move puts it in place.
   private var botsHeld = false
   /// The reads of the bots' store under way.
   private var readingBots = 0
 
-  /// Stops reading the bots' store, reads it to its end once more within
-  /// `limit` when it can, and returns where it has been read to, to hand
-  /// over with the bots.
-  func holdBots(limit: Duration) async -> String? {
+  /// Waits for the reads of the bots' store under way, and starts none until `body` has run.
+  private func holdingBots<T>(_ body: () async throws -> T) async rethrows -> T {
     botsHeld = true
+    defer { botsHeld = false }
     while readingBots > 0 { try? await Task.sleep(for: .milliseconds(20)) }
-    _ = await readStores(.bots, deadline: clock() + limit)
-    guard let known = try? await library.usageSources()[Self.botsStoreSource], known.boundary == Self.start else { return nil }
-    return known.state
+    return try await body()
   }
 
-  /// Reads the bots' store again, after a move ended either way.
-  func releaseBots() {
-    botsHeld = false
+  private func botsPlace() async throws -> PiStorePlace {
+    guard let known = try await library.usageSources()[Self.botsStoreSource], known.boundary == Self.start,
+          let place = try? JSONDecoder().decode(PiStorePlace.self, from: Data(known.state.utf8)) else { return PiStorePlace() }
+    return place
   }
 
-  /// Takes over where the host the bots came from had read their store to,
-  /// before the store is here; with none, the store is read from its start.
-  /// It is not read until the move is done.
-  func installBotsPlace(_ place: String?) async throws {
-    botsHeld = true
-    while readingBots > 0 { try? await Task.sleep(for: .milliseconds(20)) }
-    try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: place == nil ? "" : Self.start,
-                                                        state: place ?? ""))
+  private func saveBotsPlace(_ place: PiStorePlace) async throws {
+    // No size or change time: the store is read again at the next pass.
+    try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: Self.start, state: try Self.encode(place)))
+  }
+
+  /// A channel's part of this machine's bots store as far as it is read, to hand over with the
+  /// channel when it moves: the store is read to its end first. Nil when it could not be.
+  func channelPlace(prefix: String) async -> String? {
+    guard await readStores(.bots, deadline: clock() + .seconds(30)),
+          let place = try? await botsPlace() else { return nil }
+    let part = PiStorePlace(entries: place.entries[prefix].map { [prefix: $0] } ?? [:],
+                            documents: place.documents[prefix].map { [prefix: $0] } ?? [:])
+    return try? Self.encode(part)
+  }
+
+  /// Takes over a moved channel's part of the place it came with, before its tables are here, so
+  /// only what the machine it came from did not count is counted here.
+  func installChannelPlace(prefix: String, _ part: String) async throws {
+    guard let moved = try? JSONDecoder().decode(PiStorePlace.self, from: Data(part.utf8)) else { return }
+    try await holdingBots {
+      var place = try await botsPlace()
+      place.entries[prefix] = moved.entries[prefix]
+      place.documents[prefix] = moved.documents[prefix]
+      try await saveBotsPlace(place)
+    }
+  }
+
+  /// This machine's bots store was removed: a new one is read from its start.
+  func resetBotsPlace() async throws {
+    try await holdingBots {
+      try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: "", state: ""))
+    }
   }
 
   // MARK: OpenCode

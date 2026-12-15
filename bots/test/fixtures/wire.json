@@ -3,7 +3,6 @@
     "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "name": "Ada",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
     "profileId": "default",
     "profileName": "Default",
     "defaultProfile": true,
@@ -27,7 +26,6 @@
     "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "name": "Max",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
     "profileId": "default",
     "profileName": "Default",
     "defaultProfile": true,
@@ -261,11 +259,6 @@
   "RuntimeStatus": {
     "bots": 3
   },
-  "SidebarGroup": {
-    "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-    "name": "Research",
-    "position": 0
-  },
   "message.event.run": {
     "type": "event",
     "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
@@ -331,9 +324,6 @@
   "message.bots.changed": {
     "type": "bots.changed"
   },
-  "message.groups.changed": {
-    "type": "groups.changed"
-  },
   "message.threads.changed": {
     "type": "threads.changed",
     "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
@@ -354,95 +344,6 @@
       9
     ]
   },
-  "reply.groups.list": {
-    "groups": [
-      {
-        "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "name": "Research",
-        "position": 0
-      }
-    ]
-  },
-  "reply.groups.create": {
-    "group": {
-      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "name": "Research",
-      "position": 0
-    }
-  },
-  "reply.groups.rename": {
-    "group": {
-      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "name": "Research",
-      "position": 0
-    }
-  },
-  "reply.groups.delete": {
-    "deleted": true
-  },
-  "reply.groups.reorder": {
-    "groups": [
-      {
-        "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "name": "Research",
-        "position": 0
-      }
-    ]
-  },
-  "reply.bots.setGroup": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
-  },
-  "reply.bots.reorder": {
-    "bots": [
-      {
-        "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "name": "Ada",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "profileId": "default",
-        "profileName": "Default",
-        "defaultProfile": true,
-        "modelStatus": {
-          "kind": "fallback",
-          "at": 1795080600000,
-          "primary": "openai-codex/gpt-6-sol",
-          "active": "anthropic/claude-opus-5",
-          "limits": [
-            {
-              "model": "openai-codex/gpt-6-sol",
-              "account": "ChatGPT account",
-              "kind": "five_hour",
-              "resetsAt": 1795084200000,
-              "retryAt": 1795084200000
-            }
-          ]
-        }
-      }
-    ]
-  },
   "reply.bots.list": {
     "bots": [
       {
@@ -457,7 +358,6 @@
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
         "profileId": "default",
         "profileName": "Default",
         "defaultProfile": true,
@@ -484,7 +384,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -514,7 +413,6 @@
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Max",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
         "profileId": "default",
         "profileName": "Default",
         "defaultProfile": true,
@@ -543,7 +441,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -577,7 +474,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -597,6 +493,24 @@
         ]
       }
     }
+  },
+  "reply.bots.suspend": {
+    "suspended": true
+  },
+  "reply.bots.resume": {
+    "resumed": true
+  },
+  "reply.bots.export": {
+    "exported": true
+  },
+  "reply.bots.import": {
+    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
+  },
+  "reply.bots.remove": {
+    "removed": true
+  },
+  "reply.settings.changed": {
+    "applied": true
   },
   "reply.onboarding.status": {
     "profileId": "default",
@@ -727,7 +641,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -825,6 +738,10 @@
   "reply.message.send": {
     "conversationId": 4,
     "submissionId": 31
+  },
+  "reply.message.fromChannel": {
+    "conversationId": 1,
+    "name": "Ada"
   },
   "reply.thread.fork": {
     "thread": {
@@ -1192,6 +1109,95 @@
     "type": "host.result",
     "id": "h-mirror.purge",
     "data": {}
+  },
+  "host.settings.write": {
+    "type": "host",
+    "id": "h-settings.write",
+    "method": "settings.write",
+    "params": {
+      "settings": {
+        "userName": "Sam",
+        "accountNotes": ""
+      }
+    }
+  },
+  "host.settings.write.result": {
+    "type": "host.result",
+    "id": "h-settings.write",
+    "data": {}
+  },
+  "host.layout.carry": {
+    "type": "host",
+    "id": "h-layout.carry",
+    "method": "layout.carry",
+    "params": {
+      "groups": [
+        {
+          "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+          "name": "Research"
+        }
+      ],
+      "order": [
+        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
+      "groupOf": {
+        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
+      }
+    }
+  },
+  "host.layout.carry.result": {
+    "type": "host.result",
+    "id": "h-layout.carry",
+    "data": {}
+  },
+  "host.channels.list": {
+    "type": "host",
+    "id": "h-channels.list",
+    "method": "channels.list",
+    "params": {}
+  },
+  "host.channels.list.result": {
+    "type": "host.result",
+    "id": "h-channels.list",
+    "data": {
+      "channels": [
+        {
+          "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+          "name": "Ada",
+          "machine": "Studio",
+          "here": true
+        },
+        {
+          "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "name": "Max",
+          "machine": "Laptop",
+          "here": false
+        }
+      ]
+    }
+  },
+  "host.channels.call": {
+    "type": "host",
+    "id": "h-channels.call",
+    "method": "channels.call",
+    "params": {
+      "request": {
+        "type": "bots.rename",
+        "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "name": "Maxine"
+      }
+    }
+  },
+  "host.channels.call.result": {
+    "type": "host.result",
+    "id": "h-channels.call",
+    "data": {
+      "bot": {
+        "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "name": "Maxine"
+      }
+    }
   },
   "host.error": {
     "type": "host.error",

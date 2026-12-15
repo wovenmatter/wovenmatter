@@ -24,16 +24,16 @@ extension BotReplyIssue {
 }
 
 extension PiBotSummary {
-    init(_ bot: BotsWire.BotSummary) {
-        self.init(id: bot.id, name: bot.name, groupId: bot.groupId, profileId: bot.profileId,
-                  profileName: bot.profileName, defaultProfile: bot.defaultProfile,
-                  modelStatus: bot.modelStatus.map(ModelStatus.init))
+    init(_ bot: BotsWire.BotSummary, machineID: String) {
+        self.init(id: bot.id, name: bot.name, machineID: machineID, createdAt: BotsDate.parse(bot.createdAt), groupId: nil,
+                  moving: bot.moving == true, profileId: bot.profileId, profileName: bot.profileName,
+                  defaultProfile: bot.defaultProfile, modelStatus: bot.modelStatus.map(ModelStatus.init))
     }
 
-    /// A bot as the library holds it: no group, profile or model status.
+    /// A channel as the library holds it: no profile or model status.
     init(saved bot: SavedBot) {
-        self.init(id: bot.id, name: bot.name, groupId: nil, profileId: nil, profileName: nil, defaultProfile: false,
-                  modelStatus: nil)
+        self.init(id: bot.id, name: bot.name, machineID: bot.hostMachineID, createdAt: bot.createdAt, groupId: nil,
+                  profileId: nil, profileName: nil, defaultProfile: false, modelStatus: nil)
     }
 }
 
@@ -66,12 +66,6 @@ extension PiBotThread {
     init(saved chat: SavedBotChat) {
         self.init(conversationId: chat.conversationID, parentConversationId: chat.parentConversationID, forkedAt: nil,
                   title: chat.session.title, createdAt: chat.session.createdAt, isPinned: chat.session.pinned)
-    }
-}
-
-extension PiBotGroup {
-    init(_ group: BotsWire.Group) {
-        self.init(id: group.id, name: group.name, position: group.position)
     }
 }
 

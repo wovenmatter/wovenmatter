@@ -1,10 +1,10 @@
 import SwiftUI
 import WovenProtocol
 
-/// Settings → Bots: the one machine bots run on, moving them to another, and a link to
-/// Settings → Updates when versions differ. Below them, the host's profiles, bots and
-/// sign-ins. The chosen machine opens its own page for status and
-/// maintenance; what bots may do through Woven MCP lives in Settings → Woven MCP.
+/// Settings → Channels: the machines channels run on, each opening its own status page,
+/// and a link to Settings → Updates when versions differ. Below them, the profiles,
+/// channels and sign-ins every channel shares. With no channel yet, it starts the first
+/// on the machine chosen. What channels may do through Woven MCP lives in Settings → Woven MCP.
 struct SettingsBotsView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
@@ -17,9 +17,9 @@ struct SettingsBotsView: View {
     var onOpenAccounts: (String) -> Void = { _ in }
 
     private var bots: BotsStore { model.bots }
-    /// A chosen machine, waiting for confirmation.
-    @State private var pendingHost: String?
-    @State private var choosing = false
+    /// The machine the first channel starts on.
+    @State private var firstMachineID = ""
+    @State private var starting = false
 
     var body: some View {
         SettingsPage(
@@ -30,89 +30,87 @@ struct SettingsBotsView: View {
             onBack: onBack
         ) {
             UpdatesStatusLink(updates: model.updates, onOpen: onOpenUpdates)
-            whereSection
-            if host != nil {
+            if bots.hasChannels {
+                whereSection
                 if bots.isConnected { SettingsBotsUserName(bots: bots) }
                 SettingsSection {
                     SettingsSummaryLink(title: "Woven MCP access", value: bots.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
                 }
+                contentSection
+            } else if bots.hasLoadedBots {
+                firstSection
             }
-            if let host, !host.isThisMachine || bots.state != .off { contentSection(host) }
         }
         .task { await bots.refresh() }
-        .confirmationDialog(confirmationTitle, isPresented: Binding(
-            get: { pendingHost != nil }, set: { if !$0 { pendingHost = nil } }
-        ), titleVisibility: .visible) {
-            Button(host == nil ? "Run channels there" : "Move channels") {
-                let target = pendingHost
-                let moving = host != nil
-                pendingHost = nil
-                choosing = true
-                Task {
-                    if let target { if moving { await bots.transfer(to: target) } else { await bots.chooseHost(target) } }
-                    choosing = false
-                }
-            }
-            Button("Cancel", role: .cancel) { pendingHost = nil }
-        } message: {
-            Text(host == nil ? "Channels start there." : "Channels stop here and start there with their folders and conversations.")
-        }
     }
 
-    // MARK: Where bots run
+    // MARK: Where channels run
 
-    /// The host, once one is chosen.
-    private var host: Machine? { bots.hostMachine }
+    /// Machines a channel can start on: this Mac first, then the others that are online.
+    private var candidates: [Machine] { bots.machineChoices.filter(\.isOnline) }
 
-    /// This Mac, then the other Woven machines that are online.
-    private var candidates: [Machine] {
-        model.machines.machines.filter { $0.isThisMachine || $0.isOnline }
+    private var firstSection: some View {
+        SettingsSection(title: "Where channels run", detail: "Each channel runs on one machine.") {
+            SettingsRow(title: "Run the first channel on") {
+                if starting { ProgressView().controlSize(.small) }
+                SettingsPicker("Run the first channel on", selection: Binding(
+                    get: { candidates.contains { $0.id == firstMachineID } ? firstMachineID : candidates.first?.id ?? "" },
+                    set: { firstMachineID = $0 }
+                ), options: candidates.map(\.id)) { id in
+                    candidates.first { $0.id == id }.map(label) ?? id
+                }
+                .disabled(starting)
+                Button("Start channels") {
+                    guard let machine = candidates.first(where: { $0.id == firstMachineID }) ?? candidates.first else { return }
+                    starting = true
+                    Task {
+                        _ = await bots.createBot(name: "Channel", on: machine.id, first: true)
+                        starting = false
+                    }
+                }
+                .disabled(starting || candidates.isEmpty)
+            }
+            if let error = bots.loadError { SettingsError(error) }
+        }
     }
 
     private var whereSection: some View {
-        SettingsSection(title: "Where channels run", detail: "Channels run on one machine.") {
-            // There is one set of bots: once they have a machine, choosing another moves them there.
-            SettingsRow(title: "Run channels on") {
-                if choosing || bots.transfer != nil { ProgressView().controlSize(.small) }
-                SettingsPicker("Run channels on", selection: Binding(
-                    get: { host?.id ?? "" },
-                    set: { if !$0.isEmpty, $0 != host?.id { pendingHost = $0 } }
-                ), options: (host == nil ? [""] : []) + candidates.map(\.id)) { id in
-                    id.isEmpty ? "Off" : candidates.first { $0.id == id }.map(label) ?? id
-                }
-                .disabled(choosing || bots.transfer != nil || (host != nil && bots.state == .unreachable))
-            }
-            if let transfer = bots.transfer { SettingsNote(BotMachineText.transfer(transfer, bots: bots, machines: candidates)) }
-            if let host {
+        SettingsSection(title: "Where channels run", detail: "Each channel runs on one machine.") {
+            ForEach(bots.channelMachines, id: \.self) { machineID in
+                let machine = bots.machine(machineID)
                 SettingsDestinationRow(
-                    title: bots.displayName,
-                    detail: BotMachineText.summary(bots),
-                    status: BotMachineText.state(bots),
-                    statusTone: BotMachineText.tone(bots),
-                    icon: { LucideIcon(glyph: host.platform == .linux ? .container : .monitor, size: 15) },
-                    action: { onOpenMachine(host.id) }
+                    title: bots.displayName(of: machineID),
+                    detail: BotMachineText.summary(bots, machineID: machineID),
+                    status: BotMachineText.state(bots, machineID: machineID),
+                    statusTone: BotMachineText.tone(bots, machineID: machineID),
+                    icon: { LucideIcon(glyph: machine?.platform == .linux ? .container : .monitor, size: 15) },
+                    action: { onOpenMachine(machineID) }
                 )
             }
-            if let error = bots.transferError ?? bots.loadError { SettingsError(error) }
+            if let error = bots.loadError { SettingsError(error) }
         }
     }
 
-    /// The host's profiles, bots, and the sign-ins its bots use.
-    @ViewBuilder private func contentSection(_ machine: Machine) -> some View {
+    /// The profiles and channels every machine shares, and the sign-ins each machine's channels use.
+    @ViewBuilder private var contentSection: some View {
         SettingsSection {
-            if bots.isConnected {
+            if let machineID = bots.settingsMachineID {
                 SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and thread titles") {
-                    onOpenSection(machine.id, .profiles)
+                    onOpenSection(machineID, .profiles)
                 }
                 SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
                                     value: bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels") {
-                    onOpenSection(machine.id, .bots)
+                    onOpenSection(machineID, .bots)
                 }
             }
-            // Bots use the subscriptions and API keys of the machine they run on.
-            SettingsSummaryLink(title: "Subscriptions & API Keys",
-                                detail: machine.isThisMachine ? "The sign-ins your channels use." : "Sign in for your channels on \(machine.name).") {
-                onOpenAccounts(machine.id)
+            // Channels use the subscriptions and API keys of the machine they run on.
+            ForEach(bots.channelMachines, id: \.self) { machineID in
+                let machine = bots.machine(machineID)
+                SettingsSummaryLink(title: "Subscriptions & API Keys",
+                                    detail: machine?.isThisMachine != false ? "The sign-ins your channels use."
+                                        : "Sign in for your channels on \(machine?.name ?? "that machine").") {
+                    onOpenAccounts(machineID)
+                }
             }
         }
     }
@@ -120,36 +118,30 @@ struct SettingsBotsView: View {
     private func label(_ machine: Machine) -> String {
         machine.isThisMachine ? "This Mac" : machine.name + (machine.platform == .linux ? " (Linux)" : "")
     }
-
-    private var confirmationTitle: String {
-        guard let pendingHost else { return "" }
-        let name = candidates.first { $0.id == pendingHost }.map(label) ?? "this machine"
-        return host == nil ? "Run channels on \(name)?" : "Move channels to \(name)?"
-    }
 }
 
 // MARK: - One machine
 
-/// The bots' host: its status. Its profiles, bots and sign-ins are on the main
-/// Bots page; the bots update with Woven Matter.
+/// A machine that runs channels: its status. The profiles, channels and sign-ins are on the
+/// main Channels page; the channels update with Woven Matter.
 struct SettingsBotsMachineView: View {
     @Bindable var bots: BotsStore
     let machineID: String
     var reservesRailControlSpace = false
     let onBack: () -> Void
 
-    private var machine: Machine? { bots.hostMachine.flatMap { $0.id == machineID ? $0 : nil } }
+    private var machine: Machine? { bots.machine(machineID) }
 
     var body: some View {
         SettingsPage(
-            title: machine == nil ? "Machine" : bots.displayName,
-            detail: machine.map { _ in BotMachineText.summary(bots) },
+            title: machine == nil ? "Machine" : bots.displayName(of: machineID),
+            detail: machine.map { _ in BotMachineText.summary(bots, machineID: machineID) },
             reservesRailControlSpace: reservesRailControlSpace,
             backTitle: "Channels",
             onBack: onBack
         ) {
-            if let machine {
-                statusSection(machine)
+            if machine != nil {
+                statusSection
             } else {
                 SettingsEmpty(bots.loadError ?? "That machine isn't connected.")
             }
@@ -157,14 +149,15 @@ struct SettingsBotsMachineView: View {
         .task { await bots.refresh() }
     }
 
-    private func statusSection(_ machine: Machine) -> some View {
-        SettingsSection {
+    private var statusSection: some View {
+        let state = bots.state(of: machineID)
+        return SettingsSection {
             SettingsRow(title: "Status") {
-                if bots.state == .starting { ProgressView().controlSize(.small) }
-                SettingsStatus(BotMachineText.state(bots), tone: BotMachineText.tone(bots))
+                if state == .starting { ProgressView().controlSize(.small) }
+                SettingsStatus(BotMachineText.state(bots, machineID: machineID), tone: BotMachineText.tone(bots, machineID: machineID))
             }
-            if let message = bots.message {
-                if bots.state == .failed { SettingsError(message) } else { SettingsNote(message) }
+            if let message = bots.message(of: machineID) {
+                if state == .failed { SettingsError(message) } else { SettingsNote(message) }
             }
         }
     }
@@ -172,52 +165,35 @@ struct SettingsBotsMachineView: View {
 
 // MARK: - Shared
 
-/// How Settings names the bots' state and contents.
+/// How Settings names a machine's channels' state and contents.
 @MainActor
 enum BotMachineText {
-    static func state(_ bots: BotsStore) -> String {
-        switch bots.state {
+    static func state(_ bots: BotsStore, machineID: String) -> String {
+        switch bots.state(of: machineID) {
         case .off: "Off"
         case .starting: "Starting"
         case .ready: "Running"
         case .unreachable: "Unavailable"
         case .failed: "Failed"
-        case .transferring: "Moving"
         }
     }
 
-    static func tone(_ bots: BotsStore) -> SettingsStatusTone {
-        switch bots.state {
+    static func tone(_ bots: BotsStore, machineID: String) -> SettingsStatusTone {
+        switch bots.state(of: machineID) {
         case .ready: .good
-        case .off, .starting, .transferring: .neutral
+        case .off, .starting: .neutral
         case .unreachable, .failed: .warning
         }
     }
 
-    /// The operating system bots run on, and how many bots once it is ready. No versions: a
-    /// machine that needs updating says so in its status and Settings → Updates.
-    static func summary(_ bots: BotsStore) -> String {
-        var parts = [bots.hostMachine?.platform.displayName ?? "Mac"]
-        if bots.state == .ready, bots.hasLoadedBots {
-            parts.append(bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels")
+    /// The operating system the channels run on, and how many channels run there. No versions:
+    /// a machine that needs updating says so in its status and Settings → Updates.
+    static func summary(_ bots: BotsStore, machineID: String) -> String {
+        var parts = [bots.machine(machineID)?.platform.displayName ?? "Mac"]
+        if bots.hasLoadedBots {
+            let count = bots.bots.filter { $0.machineID == machineID }.count
+            parts.append(count == 1 ? "1 channel" : "\(count) channels")
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// Where a transfer is: the step, and how much is sent while copying.
-    static func transfer(_ transfer: BotsTransferProgress, bots: BotsStore, machines: [Machine]) -> String {
-        let name = machines.first { $0.id == transfer.targetMachineID }.map { $0.isThisMachine ? "this Mac" : $0.name } ?? "the other machine"
-        let step = switch transfer.phase {
-        case .stopping: "Stopping channels"
-        case .exporting: "Writing out channel folders"
-        case .copying: "Copying to \(name)"
-        case .starting: "Starting channels on \(name)"
-        case .removing: "Removing channels from \(bots.displayName)"
-        }
-        guard transfer.phase == .copying, let sent = transfer.bytesSent, let total = transfer.bytesTotal, total > 0 else {
-            return step + "…"
-        }
-        let format = ByteCountFormatter()
-        return "\(step): \(format.string(fromByteCount: sent)) of \(format.string(fromByteCount: total))"
     }
 }

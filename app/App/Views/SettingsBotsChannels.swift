@@ -97,7 +97,7 @@ struct BotSettingsBots: View {
         Task {
             defer { restoring = nil }
             await state.run {
-                try await bots.restoreBot(id: bot.id)
+                try await bots.restoreBot(bot)
                 try await refresh()
                 await bots.refresh()
             }
@@ -110,7 +110,7 @@ struct BotSettingsBots: View {
             Task {
                 defer { purging = nil }
                 await state.run {
-                    let result = try await bots.purgeBot(id: bot.id)
+                    let result = try await bots.purgeBot(bot)
                     if let error = result.environmentError {
                         state.error = "\(bot.name) was deleted permanently, but its folder was not removed: \(error)"
                     }

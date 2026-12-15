@@ -20,19 +20,19 @@ final class HistoryTurnHook: Sendable {
   func tell() { action.withLock { $0 }?() }
 }
 
-/// How the bots' host keeps their usage counted across a purge and a move:
-/// it reads their store first, hands over where it read it to, and, on the
-/// machine they move to, takes that place over before the store arrives.
+/// How a machine keeps its channels' usage counted across a purge and a move:
+/// it reads its store first, hands a moving channel's place over with it,
+/// and takes over the place of a channel that arrives before its tables do.
 final class BotsUsageHook: Sendable {
   struct Actions: Sendable {
     /// Reads the store to its end; whether it could.
     var read: @Sendable () async -> Bool
-    /// Stops reading the store while the bots move, and says where it was read to.
-    var hold: @Sendable () async -> String?
-    /// Reads the store again once a move has ended, either way.
-    var release: @Sendable () async -> Void
-    /// Takes over the place a move brought, before the store is here.
-    var install: @Sendable (String?) async throws -> Void
+    /// A channel's place, by its table prefix, after reading the store to its end; nil when it could not.
+    var channelPlace: @Sendable (String) async -> String?
+    /// Takes over a channel's place that came with it, by its table prefix.
+    var installChannel: @Sendable (String, String) async throws -> Void
+    /// The store was removed: a new one is read from its start.
+    var reset: @Sendable () async throws -> Void
   }
 
   private let actions = Mutex<Actions?>(nil)
@@ -40,9 +40,9 @@ final class BotsUsageHook: Sendable {
   func set(_ value: Actions) { actions.withLock { $0 = value } }
   /// With nothing counting usage on this machine there is nothing to read.
   func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
-  func hold() async -> String? { await actions.withLock { $0 }?.hold() }
-  func release() async { await actions.withLock { $0 }?.release() }
-  func install(_ place: String?) async throws { try await actions.withLock { $0 }?.install(place) }
+  func channelPlace(prefix: String) async -> String? { await actions.withLock { $0 }?.channelPlace(prefix) }
+  func installChannel(prefix: String, _ place: String) async throws { try await actions.withLock { $0 }?.installChannel(prefix, place) }
+  func reset() async throws { try await actions.withLock { $0 }?.reset() }
 }
 
 /// Names a new chat from the person's first message, the same way for every

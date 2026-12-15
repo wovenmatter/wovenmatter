@@ -129,7 +129,7 @@ struct SettingsUpdatesView: View {
         }
     }
 
-    private func hasBots(_ machine: Machine) -> Bool { model.bots.hostMachineID == machine.id }
+    private func hasBots(_ machine: Machine) -> Bool { model.bots.channelMachines.contains(machine.id) }
 
     /// "Woven Matter 0.4.3 · Bots", the version it's on and whether its bots run there.
     private func machineSummary(_ machine: Machine) -> String {

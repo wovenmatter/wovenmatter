@@ -1,16 +1,22 @@
 import Foundation
 
-// The bots. There is one set of bots, on one host (the
-// synced setting `bots.host`, a machine identifier); only that machine's
-// server runs the bots runtime. Any server answers these: the host's server
-// itself, every other one by asking the host's server.
+// The channels (bots in code). Each channel runs on one machine, the one
+// its library row names (`SavedBot.hostMachineID`); a machine's server runs
+// a runtime for its own channels while it has any. A call about one channel
+// goes to its machine's server; any server sends it on. The runtimes share
+// their settings and the sidebar's layout through the library
+// (`bots.settings`, `bots.layout`).
 //
 // The runtime's own requests and messages are defined once, in
 // `bots/src/protocol.ts`. They pass through `BotsCall` and `SubscribeBots`
 // as JSON; `BotsWire.swift` decodes what the UI shows.
 
-/// The setting that names the bots' host.
-public let botsHostSetting = "bots.host"
+/// The channels runtimes' shared settings: the runtime's settings JSON
+/// (profiles, models, extraction…) with the person's `userName` and
+/// `accountNotes`. Written by the runtimes; each applies a change at once.
+public let botsSettingsSetting = "bots.settings"
+/// The sidebar's channel groups and order: a `BotsLayout`. Written by the app.
+public let botsLayoutSetting = "bots.layout"
 /// The setting that says which bots may use the Woven tools, and which
 /// groups of them: a `BotsWovenTools`.
 public let botsWovenToolsSetting = "bots.wovenTools"
@@ -95,38 +101,73 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
   }
 }
 
-/// What the bots runtime on the host is doing.
-public enum BotsState: String, Codable, Sendable, Hashable {
-  /// No host is chosen.
-  case off
-  case starting
-  case ready
-  /// The host's server cannot be reached.
-  case unreachable
-  /// The runtime failed; `message` says why.
-  case failed
-  /// The bots are stopped here while they move to another machine; `transfer` says how far.
-  case transferring
-}
+/// The sidebar's channel groups and order, the setting `bots.layout`. A
+/// channel it does not place is ungrouped, after those it orders, oldest first.
+public struct BotsLayout: Codable, Sendable, Hashable {
+  public struct Group: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+      self.id = id
+      self.name = name
+    }
+  }
 
-/// The bots' host and the state of its runtime.
-public struct BotsStatus: Codable, Sendable, Hashable {
-  public var hostMachineID: String?
-  public var state: BotsState
-  public var message: String?
-  /// A transfer to another machine, while one runs.
-  public var transfer: BotsTransferProgress?
+  public var groups: [Group]
+  /// Channel identifiers, in the sidebar's order.
+  public var order: [String]
+  /// A channel's group, by identifier.
+  public var groupOf: [String: String]
 
-  public init(hostMachineID: String?, state: BotsState, message: String? = nil, transfer: BotsTransferProgress? = nil) {
-    self.hostMachineID = hostMachineID
-    self.state = state
-    self.message = message
-    self.transfer = transfer
+  public init(groups: [Group] = [], order: [String] = [], groupOf: [String: String] = [:]) {
+    self.groups = groups
+    self.order = order
+    self.groupOf = groupOf
+  }
+
+  private enum CodingKeys: String, CodingKey { case groups, order, groupOf }
+
+  /// A part that is missing or not as written is empty.
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    groups = (try? container.decodeIfPresent([Group].self, forKey: .groups)) ?? []
+    order = (try? container.decodeIfPresent([String].self, forKey: .order)) ?? []
+    groupOf = (try? container.decodeIfPresent([String: String].self, forKey: .groupOf)) ?? [:]
   }
 }
 
-/// Passes one request through to the bots runtime: `request` is a request of
-/// `bots/src/protocol.ts` without its `id`. Replies with the runtime's result.
+/// What a machine's channels runtime is doing.
+public enum BotsState: String, Codable, Sendable, Hashable {
+  /// No channels run on the machine.
+  case off
+  case starting
+  case ready
+  /// The machine's server cannot be reached (the app's own state; no server sends it).
+  case unreachable
+  /// The runtime failed; `message` says why.
+  case failed
+}
+
+/// One machine's channels runtime.
+public struct BotsStatus: Codable, Sendable, Hashable {
+  public var machineID: String
+  public var state: BotsState
+  public var message: String?
+  /// A channel moving to or from this machine, while one does.
+  public var moving: BotsTransferProgress?
+
+  public init(machineID: String, state: BotsState, message: String? = nil, moving: BotsTransferProgress? = nil) {
+    self.machineID = machineID
+    self.state = state
+    self.message = message
+    self.moving = moving
+  }
+}
+
+/// Passes one request through to a channels runtime: `request` is a request
+/// of `bots/src/protocol.ts` without its `id`. One that names a channel
+/// (`botId`) runs on its machine; any other on this machine (`bots.create`
+/// starts its runtime when it has none). Replies with the runtime's result.
 /// `conversation.open` goes through `SubscribeBots` instead.
 public struct BotsCall: Request {
   public static let method = "bots.call"
@@ -135,11 +176,13 @@ public struct BotsCall: Request {
   public init(request: JSONValue) { self.request = request }
 }
 
-/// The bots runtime's messages. Without `open`, the messages for everyone
-/// (`bots.changed`, `runtime.update`…). With `open` (a `conversation.open`
-/// request), that conversation: the reply carries its snapshot and the
-/// events are its `event` messages; ending the subscription closes it in the
-/// runtime. Every subscription also hears status changes.
+/// This machine's channels runtime's messages. Without `open`, the messages
+/// for everyone (`bots.changed`, `runtime.update`…). With `open` (a
+/// `conversation.open` request), that conversation: the reply carries its
+/// snapshot and the events are its `event` messages; ending the subscription
+/// closes it in the runtime. A channel on another machine is refused with
+/// `notOwner`: the app follows each machine's server itself. Every
+/// subscription also hears status changes.
 public struct SubscribeBots: Subscription {
   public static let method = "bots.subscribe"
   public typealias Reply = BotsOpened
@@ -190,9 +233,10 @@ public enum BotsEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// A bot as the library holds it.
+/// A channel as the library holds it.
 public struct SavedBot: Codable, Sendable, Hashable, Identifiable {
   public var id: String
+  /// The machine it runs on.
   public var hostMachineID: String
   public var name: String
   public var trashed: Bool
@@ -230,8 +274,8 @@ public struct SavedBotChat: Codable, Sendable, Hashable {
   }
 }
 
-/// The bots and their chats as the library holds them, for reading while
-/// the host is away. Their items come from `SessionItems`.
+/// The channels and their chats as the library holds them, for reading while
+/// their machine is away. Their items come from `SessionItems`.
 public struct ListSavedBots: Request {
   public static let method = "bots.saved"
   public typealias Reply = SavedBots
@@ -245,34 +289,5 @@ public struct SavedBots: Codable, Sendable, Hashable {
   public init(bots: [SavedBot], chats: [SavedBotChat]) {
     self.bots = bots
     self.chats = chats
-  }
-}
-
-/// Makes `machineID` the bots' first host. `bots.host` is never written as an
-/// ordinary setting: a server accepts this only while its library names no
-/// host and holds no bots, and once every machine it reaches has answered
-/// that it knows none either. Moving the bots later is a transfer.
-public struct ChooseBotsHost: Request {
-  public static let method = "bots.chooseHost"
-  public typealias Reply = Done
-  public var machineID: String
-  public init(machineID: String) { self.machineID = machineID }
-}
-
-/// Between servers, before a first host is chosen: what this machine knows of the bots.
-public struct BotsPresence: Request {
-  public static let method = "bots.presence"
-  public typealias Reply = BotsPresenceReply
-  public init() {}
-}
-
-public struct BotsPresenceReply: Codable, Sendable, Hashable {
-  /// The host this machine's library names.
-  public var hostMachineID: String?
-  /// This machine's library holds bots, or a transfer is under way here.
-  public var hasBots: Bool
-  public init(hostMachineID: String?, hasBots: Bool) {
-    self.hostMachineID = hostMachineID
-    self.hasBots = hasBots
   }
 }

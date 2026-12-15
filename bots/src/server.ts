@@ -26,8 +26,8 @@ import {
   type ThreadSummary,
 } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
+import type { SettingsStore } from "./settings/store.ts";
 import type { BotRecord, ThreadRecord } from "./storage/registry.ts";
-import { ACCOUNT_NOTES } from "./tools.ts";
 import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -46,6 +46,20 @@ export type BotServerOptions = {
   readonly user?: { name(): Promise<string>; setName(name: string): Promise<string> };
   /** Bots' chats with a turn running; without it `runs.list` fails. */
   readonly runs?: { list(): BotRun[] };
+  /** The shared settings; without them the account notes requests fail. */
+  readonly shared?: SettingsStore;
+  /** Moving a channel to or from another machine; without it the move requests fail. */
+  readonly moves?: ChannelMoves;
+};
+
+/** What a move asks of this runtime (`move.ts`). */
+export type ChannelMoves = {
+  /** Writes the stopped channel and its files into `dir`. */
+  export(botId: string, dir: string): Promise<void>;
+  /** Reads a channel written by `export` from `dir` and opens it. Returns its id. */
+  import(dir: string): Promise<string>;
+  /** Drops the channel: it runs on the other machine now. */
+  remove(botId: string): Promise<void>;
 };
 
 export type BotServer = {
@@ -53,7 +67,6 @@ export type BotServer = {
   idleCheckpoint(): () => boolean;
   /** Tell every client the bot list changed. */
   botsChanged(): void;
-  groupsChanged(): void;
   /** Tell every client a bot's thread list changed (a thread was titled). */
   threadsChanged(botId: string): void;
   /** Tell every client a bot's memory changed (an extraction added facts). */
@@ -67,13 +80,14 @@ const botSummary = (
   record: BotRecord,
   profiles: ProfileStore | undefined,
   status?: ModelStatus,
+  moving?: boolean,
 ): BotSummary => {
   const profile = profiles?.resolve(record.profile);
   return {
     id: record.id,
     name: record.name,
     createdAt: record.createdAt,
-    ...(record.groupId ? { groupId: record.groupId } : {}),
+    ...(moving ? { moving: true as const } : {}),
     profileId: profile?.id ?? record.profile ?? "",
     profileName: profile?.name ?? "",
     defaultProfile: !record.profile || !profiles?.get(record.profile),
@@ -244,7 +258,17 @@ class Connection {
   async #handle(request: Request, afterReply: (() => void)[]): Promise<Replies[RequestType]> {
     const manager = this.#server.manager;
     const bot = (record: BotRecord) =>
-      botSummary(record, manager.profiles, manager.modelStatus(record.id));
+      botSummary(record, manager.profiles, manager.modelStatus(record.id), manager.isSuspended(record.id));
+    const moves = () => {
+      const found = this.#server.moves;
+      if (!found) throw new Error("channels cannot move on this server");
+      return found;
+    };
+    const shared = () => {
+      const found = this.#server.shared;
+      if (!found) throw new Error("the shared settings are not available on this server");
+      return found;
+    };
     const profiles = () => {
       const store = manager.profiles;
       if (!store) throw new Error("model profiles are not available on this server");
@@ -258,26 +282,29 @@ class Connection {
       };
     };
     switch (request.type) {
-      case "groups.list":
-        return { groups: await manager.listGroups() };
-      case "groups.create":
-        return { group: await manager.createGroup(request.name) };
-      case "groups.rename":
-        return { group: await manager.renameGroup(request.groupId, request.name) };
-      case "groups.delete":
-        await manager.deleteGroup(request.groupId);
-        return { deleted: true };
-      case "groups.reorder":
-        return { groups: await manager.reorderGroups(request.groupIds) };
-      case "bots.setGroup":
-        return { bot: bot(await manager.setGroup(request.botId, request.groupId)) };
-      case "bots.reorder":
-        return { bots: (await manager.reorder(request.botIds)).map(bot) };
-
       case "bots.list":
         return { bots: (await manager.list()).map(bot) };
       case "bots.create":
-        return { bot: bot(await manager.create(request.name)) };
+        return { bot: bot(await manager.create(request.name, { first: request.first === true })) };
+      case "bots.suspend":
+        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
+        await manager.suspend(request.botId);
+        return { suspended: true };
+      case "bots.resume":
+        await manager.resume(request.botId);
+        return { resumed: true };
+      case "bots.export":
+        if (!manager.isSuspended(request.botId)) throw new Error("only a stopped channel can be written out");
+        await moves().export(request.botId, request.dir);
+        return { exported: true };
+      case "bots.import":
+        return { botId: await moves().import(request.dir) };
+      case "bots.remove":
+        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
+        await moves().remove(request.botId);
+        return { removed: true };
+      case "settings.changed":
+        return { applied: await shared().replace(request.settings) };
       case "bots.delete": {
         for (const connection of this.#server.connections) {
           await connection.unsubscribeBot(request.botId);
@@ -380,12 +407,10 @@ class Connection {
         this.#server.memoryChanged(request.botId);
         return { facts: [...saved.facts] };
       }
-      case "account.notes": {
-        const note = await manager.registry.note(ACCOUNT_NOTES);
-        return note ? { notes: note.text, updatedAt: note.updatedAt } : { notes: "" };
-      }
+      case "account.notes":
+        return { notes: shared().current.accountNotes };
       case "account.setNotes":
-        await manager.registry.setNote(ACCOUNT_NOTES, request.notes);
+        await shared().update((current) => ({ ...current, accountNotes: request.notes }));
         return { saved: true };
       case "settings.accounts":
         return this.#settings().accounts();
@@ -468,6 +493,14 @@ class Connection {
           return { conversationId: conversation.id, submissionId: submission.id };
         };
         return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
+      }
+      case "message.fromChannel": {
+        const target = await manager.get(request.botId);
+        const { conversation } = await target.send(request.text, request.conversationId, request.round, undefined, {
+          routing: request.routing,
+          fromBot: request.fromBot,
+        });
+        return { conversationId: conversation.id, name: target.record.name };
       }
       case "conversation.abort": {
         const target = await manager.get(request.botId);
@@ -661,6 +694,8 @@ class Server {
   readonly #deliveries = new Map<string, Promise<unknown>>();
   readonly user: BotServerOptions["user"];
   readonly runs: BotServerOptions["runs"];
+  readonly shared: BotServerOptions["shared"];
+  readonly moves: BotServerOptions["moves"];
   readonly log: (message: string) => void;
 
   constructor(options: BotServerOptions) {
@@ -669,6 +704,8 @@ class Server {
     this.settings = options.settings;
     this.user = options.user;
     this.runs = options.runs;
+    this.shared = options.shared;
+    this.moves = options.moves;
     this.log = options.log ?? (() => {});
   }
 
@@ -725,7 +762,6 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
       return () => idle && state.received === before;
     },
     botsChanged: () => state.broadcast({ type: "bots.changed" }),
-    groupsChanged: () => state.broadcast({ type: "groups.changed" }),
     threadsChanged: (botId) => state.threadsChanged(botId),
     memoryChanged: (botId) => state.memoryChanged(botId),
     broadcast: (message) => state.broadcast(message),

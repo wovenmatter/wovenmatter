@@ -3,24 +3,26 @@ import Synchronization
 import WovenLibrary
 import WovenProtocol
 
-/// What the bots runtime asks of the server that runs it: the `host`
+/// What a channels runtime asks of the server that runs it: the `host`
 /// requests of `bots/src/protocol.ts`, implemented once, here. Each takes the
 /// request's `params` and returns its `data`.
 struct BotsHostInterface: Sendable {
   let library: Library
   let secrets: Secrets
   let tenure: BotsTenure
-  /// Where the visual replies of chats that came with the bots are fetched from.
+  /// The channels a move brings here, before the switch.
+  let receiving: BotsReceiving
+  /// Where the visual replies of chats that came with a channel are fetched from.
   let peers: PeerSync
   /// The Woven MCP, once the server has made it.
   let tools = ToolsLink()
-  /// The MCP gateway's servers, which every bot gets.
+  /// The MCP gateway's servers, which every channel gets.
   let gateway = GatewayBotsLink()
+  /// Runs a request about a channel on its machine (`BotsHost.call`).
+  let route = BotsRouteLink()
 
-  /// The host: this one.
+  /// This machine.
   private var host: String { library.machineID }
-  /// What the chats' session ids start with: this machine and its stint as the host.
-  private var sessions: String { host + ":" + tenure.current }
 
   func handle(_ method: String, _ params: JSONValue) async throws -> JSONValue {
     switch method {
@@ -92,13 +94,53 @@ struct BotsHostInterface: Sendable {
       return .object(["bots": .object(bots)])
     case "mirror.bot":
       let push = try params.decode(MirrorBot.self)
-      try await library.saveBotMirror(BotsMirrorMapping.bot(push, host: sessions))
+      let botID = push.bot.id
+      let moving = receiving.contains(botID)
+      // A late push for a channel that has moved on is not this machine's to save.
+      if !moving, let owner = try await library.botHost(botID), owner != host { return .object([:]) }
+      var mirror = BotsMirrorMapping.bot(push, host: tenure.sessions(botID))
+      // Before a move's switch the channel's row still names the machine it comes from.
+      if moving { mirror.bot = nil }
+      try await library.saveBotMirror(mirror)
+      // The move was given back while this was saved: nothing of it stays.
+      if moving, !receiving.contains(botID), try await library.botHost(botID) != host {
+        try await library.removeBotChats(botID)
+        return .object([:])
+      }
       fetchMissing(push.items.compactMap(\.visualReply?.digest) + push.items.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.purge":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("mirror.purge needs a botId.") }
+      // Only a channel this machine runs: one that moved away lives on there.
+      if let owner = try await library.botHost(botID), owner != host { return .object([:]) }
       try await library.purgeBot(botID)
       return .object([:])
+    case "settings.write":
+      guard let settings = params["settings"], settings.objectValue != nil else {
+        throw RuntimeError.failed("settings.write needs the settings.")
+      }
+      _ = try await library.setSetting(botsSettingsSetting, to: settings)
+      return .object([:])
+    case "layout.carry":
+      // An earlier release's groups and order, unless the library has a layout already.
+      if try await library.setting(botsLayoutSetting) == nil {
+        let layout = try params.decode(BotsLayout.self)
+        _ = try await library.setSetting(botsLayoutSetting, to: try JSONValue(encoding: layout))
+      }
+      return .object([:])
+    case "channels.list":
+      let names = Dictionary(try await library.machines().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+      let channels = try await library.savedBots().bots.filter { !$0.trashed }.map { bot -> JSONValue in
+        .object(["id": .string(bot.id), "name": .string(bot.name),
+                 "machine": .string(names[bot.hostMachineID] ?? bot.hostMachineID),
+                 "here": .bool(bot.hostMachineID == host)])
+      }
+      return .object(["channels": .array(channels)])
+    case "channels.call":
+      guard let request = params["request"], request.objectValue != nil else {
+        throw RuntimeError.failed("channels.call needs a request.")
+      }
+      return try await route.call(request)
     default:
       throw RuntimeError.failed("Woven Matter does not offer \(method).")
     }
@@ -195,43 +237,97 @@ struct MirrorBot: Decodable, Sendable {
   var upTo: Int64
 }
 
-/// This machine's stint as the bots' host, in `D/bots-runtime/tenure`: part
-/// of the session ids it saves their chats under. It is new each time the
-/// bots come here, so a machine they come back to never meets the sessions it
-/// deleted when they left (a deletion is final).
+/// Each channel's stint on this machine, in `D/bots-runtime/stints.json`:
+/// part of the session ids its chats are saved under. A channel that comes
+/// back after a move gets a new one, so it never meets the sessions this
+/// machine deleted when it left (a deletion is final). A channel without one
+/// uses the machine's (`D/bots-runtime/tenure`), which all the channels of an
+/// earlier release share.
 final class BotsTenure: Sendable {
-  let file: URL
-  private let cached = Mutex<String?>(nil)
+  let folder: URL
+  let machineID: String
+  private let stints = Mutex<[String: String]?>(nil)
+  private let shared = Mutex<String?>(nil)
 
-  init(file: URL) { self.file = file }
+  init(folder: URL, machineID: String) {
+    self.folder = folder
+    self.machineID = machineID
+  }
 
-  /// The current stint, begun now if there is none.
-  var current: String {
-    cached.withLock { value in
+  private var file: URL { folder.appendingPathComponent("stints.json") }
+  private var sharedFile: URL { folder.appendingPathComponent("tenure") }
+
+  /// What the session ids of `botID`'s chats start with here: this machine and the channel's stint.
+  func sessions(_ botID: String) -> String {
+    machineID + ":" + (loaded()[botID] ?? machineStint)
+  }
+
+  /// The channel arrives: a new stint.
+  func begin(_ botID: String) {
+    change { $0[botID] = String(UUID().uuidString.lowercased().prefix(8)) }
+  }
+
+  /// The channel left (or never arrived).
+  func end(_ botID: String) {
+    change { $0[botID] = nil }
+  }
+
+  private var machineStint: String {
+    shared.withLock { value in
       if let value { return value }
-      let stored = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let stored = (try? String(contentsOf: sharedFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
       let id = stored.flatMap { $0.isEmpty ? nil : $0 } ?? String(UUID().uuidString.lowercased().prefix(8))
-      if stored != id {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
-        try? id.write(to: file, atomically: true, encoding: .utf8)
-      }
+      if stored != id { save(Data(id.utf8), to: sharedFile) }
       value = id
       return id
     }
   }
 
-  /// The bots left (or never came): the next stint is a new one.
-  func end() {
-    cached.withLock { value in
-      value = nil
-      try? FileManager.default.removeItem(at: file)
+  private func loaded() -> [String: String] {
+    stints.withLock { value in
+      if let value { return value }
+      let read = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+      value = read
+      return read
     }
+  }
+
+  private func change(_ body: (inout [String: String]) -> Void) {
+    var current = loaded()
+    body(&current)
+    stints.withLock { value in
+      value = current
+      if let data = try? JSONEncoder().encode(current) { save(data, to: file) }
+    }
+  }
+
+  private func save(_ data: Data, to url: URL) {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try? data.write(to: url, options: .atomic)
+  }
+}
+
+/// The channels a move brings to this machine, before the switch.
+final class BotsReceiving: Sendable {
+  private let ids = Mutex<Set<String>>([])
+  func add(_ botID: String) { _ = ids.withLock { $0.insert(botID) } }
+  func remove(_ botID: String) { _ = ids.withLock { $0.remove(botID) } }
+  func contains(_ botID: String) -> Bool { ids.withLock { $0.contains(botID) } }
+}
+
+/// `BotsHost.call`, for a runtime's request about a channel on another machine.
+final class BotsRouteLink: Sendable {
+  typealias Route = @Sendable (JSONValue) async throws -> JSONValue
+  private let route = Mutex<Route?>(nil)
+  func attach(_ value: @escaping Route) { route.withLock { $0 = value } }
+  func call(_ request: JSONValue) async throws -> JSONValue {
+    guard let route = route.withLock({ $0 }) else { throw RuntimeError.failed("The server is not ready yet.") }
+    return try await route(request)
   }
 }
 
 /// The contract's mapping of a push to the library's sessions and items.
-/// `host` is the session prefix: the host and its stint.
+/// `host` is the session prefix: the machine and the channel's stint there.
 enum BotsMirrorMapping {
   static func botSession(host: String, botID: String, conversationID: Int) -> String {
     "bot:\(host):\(botID):\(conversationID)"

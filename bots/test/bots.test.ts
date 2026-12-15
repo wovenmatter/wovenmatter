@@ -11,7 +11,6 @@ import {
   FIRST_BOT_NOTE,
   MEMORY_TABLE,
   NOTES_TABLE,
-  ORDER_TABLE,
   prefixedObjects,
   THREADS_TABLE,
 } from "../src/storage/registry.ts";
@@ -124,8 +123,8 @@ describe("channel lifecycle", () => {
       expect(await t.manager.restore(alpha.id)).toMatchObject({ id: alpha.id, name: "Alpha" });
       expect(await t.manager.restore(alpha.id)).toBeUndefined();
       expect(await t.manager.listDeleted()).toEqual([]);
-      // A restored bot comes back last in the list.
-      expect((await t.manager.list()).map((record) => record.name)).toEqual(["Beta", "Alpha"]);
+      // A restored channel comes back in its place: the list is by age.
+      expect((await t.manager.list()).map((record) => record.name)).toEqual(["Alpha", "Beta"]);
 
       const restored = await t.manager.get(alpha.id);
       expect(restored.harness).not.toBe(bot.harness);
@@ -202,7 +201,6 @@ describe("channel lifecycle", () => {
   it("purges only a deleted bot: every row and table of it, nothing of the others", async () => {
     const purged: string[] = [];
     const t = await openTestManager(join(dir.path, "bots.sqlite"), {
-      createFirstBot: true,
       onBotPurged: async (botId) => {
         purged.push(botId);
         return { removed: true };
@@ -249,7 +247,6 @@ describe("channel lifecycle", () => {
       // Every table under its prefix, its thread rows and its registry row are gone.
       expect(await prefixedObjects(t.db, a.prefix)).toEqual([]);
       expect(await t.db.all(`SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
-      expect(await t.db.all(`SELECT * FROM ${ORDER_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
       expect(await t.db.all(`SELECT * FROM ${BOTS_TABLE} WHERE id = ?`, a.id)).toEqual([]);
       expect(await t.manager.listDeleted()).toEqual([]);
       await expect(t.manager.get(a.id)).rejects.toThrow(NotFoundError);
@@ -259,9 +256,9 @@ describe("channel lifecycle", () => {
       // Other bots and shared tables are untouched, and Beta still works.
       expect(await prefixedObjects(t.db, b.prefix)).toEqual(betaObjects);
       expect(await t.manager.registry.listThreads(b.id)).toEqual(betaThreads);
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME, "Beta"]);
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Beta"]);
       expect(await t.manager.registry.note("account")).toMatchObject({ text: "plans" });
-      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 2 });
+      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 1 });
       const again = await beta.send("still here?");
       await expect(again.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
     } finally {
@@ -269,9 +266,10 @@ describe("channel lifecycle", () => {
     }
   });
 
-  it("makes one first channel on the first start, an ordinary channel that greets once and never comes back", async () => {
+  it("makes a first channel that greets once, an ordinary channel that never comes back", async () => {
     const path = join(dir.path, "bots.sqlite");
-    let t = await openTestManager(path, { createFirstBot: true });
+    let t = await openTestManager(path);
+    await t.manager.create(FIRST_BOT_NAME, { first: true });
     const first = await t.manager.firstBot();
     try {
       expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME]);
@@ -294,7 +292,7 @@ describe("channel lifecycle", () => {
       await t.close();
     }
     // A restart with no bots left makes none.
-    t = await openTestManager(path, { createFirstBot: true });
+    t = await openTestManager(path);
     try {
       expect(await t.manager.list()).toEqual([]);
       expect(await t.manager.firstBot()).toBeUndefined();
@@ -316,7 +314,7 @@ describe("channel lifecycle", () => {
       createdAt: new Date().toISOString(),
     });
     await stopped.close();
-    const t = await openTestManager(path, { createFirstBot: true });
+    const t = await openTestManager(path);
     try {
       expect((await t.manager.list()).map((bot) => bot.id)).toEqual([id]);
       expect((await t.manager.firstBot())?.id).toBe(id);
@@ -351,7 +349,7 @@ describe("channel lifecycle", () => {
     );
     await earlier.close();
 
-    const t = await openTestManager(path, { createFirstBot: true });
+    const t = await openTestManager(path);
     try {
       expect((await t.manager.list()).map((bot) => [bot.id, bot.name])).toEqual([
         [admin, "Admin Bot"],
@@ -380,63 +378,3 @@ async function texts(bot: Bot, conversationId?: number): Promise<string[]> {
   });
 }
 
-describe("order", () => {
-  let dir: Awaited<ReturnType<typeof tempDir>>;
-  beforeEach(async () => {
-    dir = await tempDir();
-  });
-  afterEach(async () => {
-    await dir.cleanup();
-  });
-
-  const names = async (t: Awaited<ReturnType<typeof openTestManager>>) =>
-    (await t.manager.list()).map((bot) => bot.name);
-
-  it("lists channels kept before the order existed by age, ahead of channels made since", async () => {
-    const t = await openTestManager(join(dir.path, "bots.sqlite"));
-    try {
-      await t.manager.create("A");
-      await t.manager.create("B");
-      await t.db.run(`DELETE FROM ${ORDER_TABLE}`);
-      await t.manager.create("C");
-      expect(await names(t)).toEqual(["A", "B", "C"]);
-    } finally {
-      await t.close();
-    }
-  });
-
-  it("keeps one order for every channel: new and restored channels go last", async () => {
-    const path = join(dir.path, "bots.sqlite");
-    let t = await openTestManager(path);
-    const ids: string[] = [];
-    try {
-      for (const name of ["A", "B", "C"]) ids.push((await t.manager.create(name)).id);
-      const [a, b, c] = ids as [string, string, string];
-      expect(await names(t)).toEqual(["A", "B", "C"]);
-      expect((await t.manager.reorder([c, a, b])).map((bot) => bot.name)).toEqual(["C", "A", "B"]);
-
-      // Every live bot exactly once.
-      await expect(t.manager.reorder([c, a])).rejects.toThrow();
-      await expect(t.manager.reorder([c, a, a])).rejects.toThrow();
-      await expect(t.manager.reorder([c, a, b, botPrefix(a)])).rejects.toThrow();
-      expect(await names(t)).toEqual(["C", "A", "B"]);
-
-      await t.manager.create("D");
-      expect(await names(t)).toEqual(["C", "A", "B", "D"]);
-      await t.manager.delete(c);
-      const live = (await t.manager.list()).map((bot) => bot.id);
-      await t.manager.reorder([...live].reverse());
-      expect(await names(t)).toEqual(["D", "B", "A"]);
-      await t.manager.restore(c);
-      expect(await names(t)).toEqual(["D", "B", "A", "C"]);
-    } finally {
-      await t.close();
-    }
-    t = await openTestManager(path);
-    try {
-      expect(await names(t)).toEqual(["D", "B", "A", "C"]);
-    } finally {
-      await t.close();
-    }
-  });
-});

@@ -33,7 +33,7 @@ struct SettingsAccountsView: View {
                 SettingsPicker(SignInMachinePicker.title,
                                selection: Binding(get: { machineID ?? "" }, set: { select($0) }),
                                options: SignInMachinePicker.options(model.machines.machines, selected: machineID)) { id in
-                    SignInMachinePicker.label(id, machines: model.machines.machines, botsHost: model.bots.hostMachineID)
+                    SignInMachinePicker.label(id, machines: model.machines.machines, channelMachines: model.bots.channelMachines)
                 }
             }
             .disabled(agent.busy)
@@ -93,10 +93,10 @@ enum SignInMachinePicker {
         return ids.isEmpty ? [""] : ids
     }
 
-    static func label(_ id: String, machines: [Machine], botsHost: String?) -> String {
+    static func label(_ id: String, machines: [Machine], channelMachines: [String]) -> String {
         guard let machine = machines.first(where: { $0.id == id }) else { return "This Mac" }
         let name = machine.isThisMachine ? "This Mac (\(machine.name))" : machine.name
-        return machine.id == botsHost ? "\(name) · \(botsMark)" : name
+        return channelMachines.contains(machine.id) ? "\(name) · \(botsMark)" : name
     }
 }
 

@@ -201,6 +201,8 @@ export class LibraryMirror {
   /** Every bot (deleted ones too). */
   async sweep(): Promise<void> {
     const registry = this.#manager.registry;
+    // Read even with no channels here: it drops the copies of channels purged while the server was away.
+    if (!this.#closed && this.#host.connected) await this.#loadCheckpoints().catch(() => {});
     const ids = [
       ...(await registry.list().catch(() => [])),
       ...(await registry.listDeleted().catch(() => [])),
@@ -217,6 +219,15 @@ export class LibraryMirror {
     } catch (error) {
       this.#log(`channel ${botId}: library copy not removed yet: ${(error as Error).message}`);
     }
+  }
+
+  /** The channel moved to another machine: nothing more of it is pushed from here. */
+  forget(botId: string): void {
+    const timer = this.#timers.get(botId);
+    if (timer) clearTimeout(timer);
+    this.#timers.delete(botId);
+    this.#meta.delete(botId);
+    void this.#checkpoints?.then((checkpoints) => checkpoints.bots.delete(botId)).catch(() => {});
   }
 
   /** Send everything new for one bot; one flush at a time per bot. */
@@ -264,7 +275,8 @@ export class LibraryMirror {
   }
 
   async #flushBot(botId: string): Promise<void> {
-    if (this.#closed || !this.#host.connected) return;
+    // A channel that is moving is pushed again only if it stays.
+    if (this.#closed || !this.#host.connected || this.#manager.isSuspended(botId)) return;
     const registry = this.#manager.registry;
     const live = await registry.get(botId);
     const record: (BotRecord & { deletedAt?: string }) | undefined =

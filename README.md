@@ -21,9 +21,9 @@ Woven Matter account and no hosted service in between.
 - **Run channels.** Channels are long-running agents, each with one continuous
   conversation you can start threads from, its own memory, and its own folder.
   Hand them ongoing work: watching a project or keeping track of something.
-  Your channels run together on one machine you choose (this Mac, another Mac,
-  or a Linux machine), like any other session there. Any channel can create,
-  organize and message the rest.
+  Each channel runs on the machine you choose for it (this Mac, another Mac,
+  or a Linux machine), like any other session there, and you can move it to
+  another later. Any channel can create, organize and message the rest.
 - **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
   machines on your tailnet as you want. Each one can run agents, your channels,
   or both. They all work at the same time, and you manage all of them from
@@ -66,7 +66,7 @@ Woven Matter account and no hosted service in between.
 
 | Machine | Role |
 | --- | --- |
-| Mac | The full interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs your channels if you choose this Mac for them. Closing the window leaves that server running. |
+| Mac | The full interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs the channels you choose this Mac for. Closing the window leaves that server running. |
 | Linux machine | Headless. One Woven server runs agents, your channels, or both, along with a library copy and Woven MCP. The Mac app installs and updates it over SSH. |
 
 You can have as many Macs and Linux machines as you want, and they all work in
@@ -105,14 +105,15 @@ the rest keep working.
 
 ### Channels
 
-- All of your channels live on one machine, chosen in
-  **Settings → Channels**. A Node runtime there runs every channel's agent loop
-  on Pi Durable.
-- A channel's tools run directly on that machine, as you, in the channel's own
+- Each channel lives on one machine, chosen when you make it and changed with
+  **Move to**. A Node runtime on each machine with channels runs their agent
+  loops on Pi Durable.
+- A channel's tools run directly on its machine, as you, in the channel's own
   folder, the way a session's do. Nothing isolates a channel from the rest of
   the machine.
 - Channel chats are saved to the library, so you can read them
-  when the channels' machine is away.
+  when a channel's machine is away. Profiles and settings are shared by every
+  machine.
 
 ## Documentation
 

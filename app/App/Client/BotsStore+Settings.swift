@@ -1,8 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// Settings → Bots: profiles, models, bots and memory.
-/// Each read and change is one `BotsCall` to the host's server.
+/// Settings → Channels: profiles, models, channels and memory.
+/// A read or change about one channel goes to its machine's server; the rest to the
+/// machine that answers what every channel shares.
 extension BotsStore {
     // MARK: Profiles and models
 
@@ -42,10 +43,12 @@ extension BotsStore {
 
     // MARK: Bots
 
+    /// The deleted channels of every machine whose channels run.
     func deletedBots() async throws -> [PiBotDeletedBot] {
-        try await call("bots.listDeleted", as: BotsWire.DeletedBotsList.self).bots.map {
-            PiBotDeletedBot(id: $0.id, name: $0.name, deletedAt: BotsDate.parse($0.deletedAt))
+        try await callEach("bots.listDeleted", as: BotsWire.DeletedBotsList.self).flatMap { machine, list in
+            list.bots.map { PiBotDeletedBot(id: $0.id, name: $0.name, machineID: machine, deletedAt: BotsDate.parse($0.deletedAt)) }
         }
+        .sorted { $0.deletedAt > $1.deletedAt }
     }
 
     func renameBot(id: String, name: String) async throws {
@@ -56,12 +59,12 @@ extension BotsStore {
         _ = try await call("bots.setProfile", ["botId": .string(botID), "profileId": profileID.map(JSONValue.string) ?? .null])
     }
 
-    func restoreBot(id: String) async throws {
-        _ = try await call("bots.restore", ["botId": .string(id)])
+    func restoreBot(_ bot: PiBotDeletedBot) async throws {
+        _ = try await call(on: bot.machineID, "bots.restore", ["botId": .string(bot.id)])
     }
 
-    func purgeBot(id: String) async throws -> PiBotPurgeResult {
-        let result = try await call("bots.purge", ["botId": .string(id)], as: BotsWire.PurgeResult.self)
+    func purgeBot(_ bot: PiBotDeletedBot) async throws -> PiBotPurgeResult {
+        let result = try await call(on: bot.machineID, "bots.purge", ["botId": .string(bot.id)], as: BotsWire.PurgeResult.self)
         return PiBotPurgeResult(environmentError: result.environment?.error)
     }
 

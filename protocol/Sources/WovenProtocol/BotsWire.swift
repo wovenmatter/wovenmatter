@@ -33,18 +33,18 @@ public enum BotsWire {
     public var id: String
     public var name: String
     public var createdAt: String
-    public var groupId: String?
     public var profileId: String
     public var profileName: String
     public var defaultProfile: Bool
     public var modelStatus: ModelStatusSummary?
+    /// Stopped here while it moves to another machine.
+    public var moving: Bool?
   }
 
   public struct DeletedBotSummary: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var createdAt: String
-    public var groupId: String?
     public var profileId: String
     public var profileName: String
     public var defaultProfile: Bool
@@ -59,22 +59,6 @@ public enum BotsWire {
     public var forkedAt: Int
     public var title: String?
     public var createdAt: String
-  }
-
-  public struct Group: Codable, Sendable, Hashable, Identifiable {
-    public var id: String
-    public var name: String
-    public var position: Int
-  }
-
-  /// `groups.create`.
-  public struct GroupResult: Codable, Sendable, Hashable {
-    public var group: Group
-  }
-
-  /// `groups.list`.
-  public struct GroupsList: Codable, Sendable, Hashable {
-    public var groups: [Group]
   }
 
   /// `bots.list`.
@@ -333,7 +317,6 @@ public enum BotsWire {
   public enum Message: Codable, Sendable, Hashable {
     case event(botId: String, conversationId: Int, event: StreamEvent)
     case botsChanged
-    case groupsChanged
     case threadsChanged(botId: String)
     case memoryChanged(botId: String)
     case userChanged
@@ -350,7 +333,6 @@ public enum BotsWire {
                       conversationId: try container.decode(Int.self, forKey: .conversationId),
                       event: try container.decode(StreamEvent.self, forKey: .event))
       case "bots.changed": self = .botsChanged
-      case "groups.changed": self = .groupsChanged
       case "threads.changed": self = .threadsChanged(botId: try container.decode(String.self, forKey: .botId))
       case "memory.changed": self = .memoryChanged(botId: try container.decode(String.self, forKey: .botId))
       case "user.changed": self = .userChanged
@@ -372,7 +354,6 @@ public enum BotsWire {
         try container.encode(conversationId, forKey: .conversationId)
         try container.encode(event, forKey: .event)
       case .botsChanged: try container.encode("bots.changed", forKey: .type)
-      case .groupsChanged: try container.encode("groups.changed", forKey: .type)
       case .threadsChanged(let botId):
         try container.encode("threads.changed", forKey: .type)
         try container.encode(botId, forKey: .botId)

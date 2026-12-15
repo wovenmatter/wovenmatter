@@ -3,7 +3,7 @@ import Observation
 import WovenProtocol
 
 struct BotConversationKey: Hashable, Sendable {
-    /// The bots' host.
+    /// The channel's machine when the chat was opened.
     let machineID: String
     let botID: String
     /// nil is the bot's main chat.
@@ -11,8 +11,8 @@ struct BotConversationKey: Hashable, Sendable {
 }
 
 /// One open bot conversation: its history, the reply being written, and messages not yet
-/// recorded. While a pane shows it, it follows one `SubscribeBots(open:)` on the host's server;
-/// while the host is away it shows the conversation's saved items.
+/// recorded. While a pane shows it, it follows one `SubscribeBots(open:)` on the server of the
+/// channel's machine; while that machine is away it shows the conversation's saved items.
 @MainActor
 @Observable
 final class BotChatStore {
@@ -50,7 +50,7 @@ final class BotChatStore {
 
     /// Ready to take a message: subscribed, loaded, and showing the conversation asked for.
     var isReady: Bool {
-        guard isLive, bots?.isConnected == true, !loading, let viewedID else { return false }
+        guard isLive, bots?.isLive(key.botID) == true, !loading, let viewedID else { return false }
         return key.conversationID.map { $0 == viewedID } ?? (viewedID == mainID)
     }
 
@@ -81,8 +81,8 @@ final class BotChatStore {
     private func open() {
         close()
         loading = true
-        guard let bots, let server = bots.server else { return }
-        if bots.isConnected {
+        guard let bots, let server = bots.server(for: key.botID) else { return }
+        if bots.isLive(key.botID) {
             var request: [String: JSONValue] = ["type": .string("conversation.open"), "botId": .string(key.botID)]
             if let conversationID = key.conversationID { request["conversationId"] = .integer(Int64(conversationID)) }
             following = Task { [weak self] in
@@ -95,7 +95,7 @@ final class BotChatStore {
                     self?.loading = false
                 })
             }
-        } else if bots.isReadingSaved {
+        } else if bots.isReadingSaved(key.botID) {
             following = Task { [weak self] in await self?.loadSaved() }
         }
     }
@@ -255,7 +255,7 @@ final class BotDraftStore {
     struct Draft: Equatable {
         var text = ""
         var attachments: [PiBotAttachmentDraft] = []
-        /// Images, already in the bots' host's content store.
+        /// Images, already in the channel's machine's content store.
         var images: [AgentFileAttachmentDraft] = []
 
         /// Adds what was staged, each image once; refuses images past what one message takes.

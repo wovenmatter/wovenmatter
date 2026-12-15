@@ -133,7 +133,7 @@ when an intentional design change is accepted.
   - **Your machines:** no subtitle. One expandable row per machine, named as on
     the tailnet, this Mac first, then other Macs, then other machines. The
     closed row shows only its name, its Woven Matter or Woven server version,
-    **Channels** on the one machine that runs channels, and a status; it has no Update
+    **Channels** on each machine that runs channels, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
     Woven Matter", then each harness, each with its own **Update**. Channels never
     show a version of their own; they update with Woven Matter on their machine.
@@ -165,19 +165,24 @@ when an intentional design change is accepted.
   below Inbox and above the Projects heading. It opens the channel list where a project's
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
-  open. The list's header reads "Channels" with the channel count and the channels' host; right-click
-  it or the Channels row for New group… and Channel settings…. Without a host the list is one
-  Set up channels row. A channel's row shows its icon and name with the last
+  open. The list's header reads "Channels" with the channel count; right-click
+  it or the Channels row for New group… and Channel settings…. With no channel anywhere the
+  list is one Set up channels row. A channel's row shows its icon and name with the last
   message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
-  theirs too. A group's channels are not indented. The list shows New channel, the channels
+  theirs too. A group's channels are not indented. New channel asks for a name and, when
+  more than one machine is online, which machine it "Runs on" (This Mac first and chosen).
+  The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
-  below the channel rows above them. A channel's context menu is Rename, Move up, Move down,
-  Move to group and Delete…; Move up or down at the end of a list is disabled.
+  below the channel rows above them. The groups and the order sync, the same on every
+  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
+  (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
+  list is disabled. Moving to another machine is only in that menu: the list has no machine
+  headings to drag onto. While a channel moves its row says "Moving" with how far.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -187,16 +192,16 @@ when an intentional design change is accepted.
   that is unavailable. Everything about channels is native and uses the
   components regular chats and Settings use: the shared transcript text, user bubble and
   composer, and Settings sections and rows. A thread sits beside its channel's main chat
-  at 760 points and wider. Message actions appear on hover. Channels run on one machine.
-  **Settings → Channels** holds one "Run channels on" choice (Off, This Mac, or another Mac or
-  Linux machine), the chosen machine's row, and a
-  "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns channels off
-  everywhere else; channels and their folders move with them. Below it, for the
-  chosen machine: a "Your name" row, then the Woven MCP access link, then summary links to
-  Profiles, Channels, and the
-  chosen machine's Subscriptions & API Keys. Profiles and channels are summary rows that
-  open for editing, and Back from them returns to Channels. The machine's row opens its
-  own page for status only. The channels update with the app.
+  at 760 points and wider. Message actions appear on hover. Each channel runs on one machine.
+  **Settings → Channels**, before any channel exists, holds "Where channels run" with a
+  "Run the first channel on" choice (This Mac first) and Start channels, which makes the
+  first channel there. After that, "Where channels run" lists each machine that runs
+  channels with its status and channel count; a machine's row opens its own page for
+  status only. Below it: a "Your name" row, then the Woven MCP access link, then summary
+  links to Profiles, Channels, and each of those machines' Subscriptions & API Keys.
+  Profiles and channels are summary rows that open for editing, and Back from them returns
+  to Channels. Profiles and settings are the same on every machine. The channels update
+  with the app.
   Channels' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Channels
   shows it as one summary link. Apple Devices
   shows only a version status link to Updates. Channels use Subscriptions & API Keys on the

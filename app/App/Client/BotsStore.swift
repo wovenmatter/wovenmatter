@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// A bots request the runtime or the host's server refused, in its own words.
+/// A channels request a runtime or a server refused, in its own words.
 struct BotsCallError: LocalizedError, Equatable {
     let message: String
     var errorDescription: String? { message }
@@ -10,10 +10,10 @@ struct BotsCallError: LocalizedError, Equatable {
     static let notConnected = BotsCallError(message: "Channels are not connected.")
 }
 
-/// The bots on the bots' host: bots, groups, threads and onboarding. There is one set
-/// of bots, on one machine chosen from the Woven machines. The UI connects to the
-/// host's server directly for the bots; while that machine
-/// is away, the bots and their chats show what this Mac's library holds.
+/// The channels on every machine: each machine's server runs its own channels, and the
+/// UI follows each one directly. A channel on a machine that is away shows what this Mac's
+/// library holds. Groups and order are the synced setting `bots.layout`; what every channel
+/// shares (profiles, models, your name) is answered by any machine's runtime.
 @MainActor
 @Observable
 final class BotsStore {
@@ -28,109 +28,141 @@ final class BotsStore {
     @ObservationIgnored private weak var connections: MachineConnections?
     /// This Mac, named with what the person sends so the replies' browser calls use its window.
     var thisMachineID: String? { library?.remote?.machine.id }
-    /// The host's server, connected to directly; this Mac's until a host is known.
-    var server: ServerConnection? { connections?.connection(for: hostMachineID) ?? library }
     @ObservationIgnored private weak var machines: MachinesStore?
     @ObservationIgnored private weak var settings: SettingsStore?
     /// The sessions behind the bot chats, for whether each is unread.
     @ObservationIgnored private weak var workspace: WorkspaceStore?
-    @ObservationIgnored private var following: Task<Void, Never>?
+    /// One follower per machine connection.
+    @ObservationIgnored private var followers: [ObjectIdentifier: (connection: ServerConnection, task: Task<Void, Never>)] = [:]
+    /// The machine each followed connection's runtime reported.
+    @ObservationIgnored private var machineOfConnection: [ObjectIdentifier: String] = [:]
 
-    /// Follows the bots on the host's server for as long as the app runs, moving to
-    /// another machine's when the host changes. While the host cannot be reached the
-    /// bots read as unreachable, from the library.
+    /// Follows the channels on every machine's server for as long as the app runs.
     func attach(_ connections: MachineConnections, machines: MachinesStore, settings: SettingsStore, workspace: WorkspaceStore) {
         self.library = connections.local
         self.connections = connections
         self.machines = machines
         self.settings = settings
         self.workspace = workspace
-        following?.cancel()
-        following = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let server = self?.server else {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    continue
-                }
-                let live = Task { [weak self] in
-                    await server.follow(SubscribeBots(), reply: { [weak self] opened in
-                        self?.apply(opened.status, reload: true)
-                    }, event: { [weak self] event in
-                        self?.receive(event)
-                    })
-                }
-                while !Task.isCancelled, let self, self.server === server {
-                    if !server.isConnected, server !== library, let host = hostMachineID, state != .unreachable {
-                        apply(BotsStatus(hostMachineID: host, state: .unreachable), reload: true)
-                    }
-                    try? await Task.sleep(for: .milliseconds(500))
-                }
-                live.cancel()
-            }
+        followConnections()
+        connections.whenChanged { [weak self] in self?.followConnections() }
+    }
+
+    /// Starts following each connection not followed yet, and stops those gone.
+    private func followConnections() {
+        guard let connections else { return }
+        let current = connections.all
+        let ids = Set(current.map(ObjectIdentifier.init))
+        for (id, follower) in followers where !ids.contains(id) {
+            follower.task.cancel()
+            followers[id] = nil
+            if let machine = machineOfConnection.removeValue(forKey: id) { forget(machine) }
         }
+        for connection in current where followers[ObjectIdentifier(connection)] == nil {
+            let id = ObjectIdentifier(connection)
+            let task = Task { [weak self] in
+                await connection.follow(SubscribeBots(), reply: { [weak self] opened in
+                    self?.machineOfConnection[id] = opened.status.machineID
+                    self?.apply(opened.status, reload: true)
+                }, event: { [weak self] event in
+                    self?.receive(event, from: id)
+                })
+            }
+            followers[id] = (connection, task)
+        }
+        // A connection that dropped or came back changes what is live.
+        refreshLiveness()
     }
 
-    // MARK: Host
+    // MARK: Machines
 
-    /// The runtime's state as the server last reported it.
-    private var status: BotsStatus?
+    /// Each machine's runtime as its server last reported it, by machine id.
+    private(set) var statuses: [String: BotsStatus] = [:]
 
-    /// The machine the bots live on; nil until one is chosen.
-    var hostMachineID: String? {
-        // An empty or unset setting is no host.
-        (status?.hostMachineID ?? settings?.values[botsHostSetting]?.string).flatMap { $0.isEmpty ? nil : $0 }
+    /// Machines that can run channels: this Mac first, then the others.
+    var machineChoices: [Machine] { machines?.machines ?? [] }
+
+    func machine(_ id: String?) -> Machine? { id.flatMap { id in machines?.machines.first { $0.id == id } } }
+
+    /// "This Mac", or the machine's name.
+    func displayName(of machineID: String?) -> String {
+        guard let machine = machine(machineID) else { return "Channels" }
+        return machine.isThisMachine ? "This Mac" : machine.name
     }
-    var hostMachine: Machine? { hostMachineID.flatMap { id in machines?.machines.first { $0.id == id } } }
 
-    /// The bots runtime on the host.
-    var state: BotsState {
-        guard hostMachineID != nil else { return .off }
-        switch status?.state {
+    /// A machine's runtime: unreachable while the UI cannot reach its server.
+    func state(of machineID: String) -> BotsState {
+        guard connections?.isConnected(machineID) == true else {
+            return hostsChannels(machineID) ? .unreachable : .off
+        }
+        switch statuses[machineID]?.state {
         case .ready: return .ready
         case .unreachable: return .unreachable
         case .failed: return .failed
-        case .transferring: return .transferring
-        case .off, .starting, nil: return .starting
+        case .starting: return .starting
+        case .off, nil: return hostsChannels(machineID) ? .starting : .off
         }
     }
 
-    /// A transfer to another machine, while one runs.
-    var transfer: BotsTransferProgress? { status?.transfer }
-    /// Why the last transfer failed.
-    private(set) var transferError: String?
+    /// Why a machine's runtime is in its state, when its server says.
+    func message(of machineID: String) -> String? { statuses[machineID]?.message }
 
-    /// Moves the bots to `machineID`: the host's server stops them, sends them, and
-    /// they start there. Returns once they run there or the transfer failed.
-    func transfer(to machineID: String) async {
-        transferError = nil
-        do {
-            guard let server else { throw ClientError.notConnected }
-            _ = try await server.call(TransferBots(targetMachineID: machineID))
-        } catch {
-            transferError = (error as? ProtocolError)?.message ?? error.localizedDescription
-        }
+    /// The machines that run channels, or have them saved: this Mac first.
+    var channelMachines: [String] {
+        var ids = Set(statuses.filter { $0.value.state != .off }.map(\.key))
+        ids.formUnion(savedBots.filter { !$0.trashed }.map(\.hostMachineID))
+        let order = machineChoices.map(\.id)
+        return ids.sorted { (order.firstIndex(of: $0) ?? .max, $0) < (order.firstIndex(of: $1) ?? .max, $1) }
     }
 
-    /// Why the runtime is in its state, when the server says.
-    var message: String? { status?.message }
-
-    /// "This Mac", or the host's name.
-    var displayName: String {
-        guard let hostMachine else { return "Channels" }
-        return hostMachine.isThisMachine ? "This Mac" : hostMachine.name
+    private func hostsChannels(_ machineID: String) -> Bool {
+        savedBots.contains { $0.hostMachineID == machineID && !$0.trashed } || liveBots[machineID]?.isEmpty == false
     }
 
-    /// Makes `machineID` the bots' first host. This Mac's server refuses while any machine it
-    /// reaches knows of bots: moving the bots is a transfer, not a new host.
-    func chooseHost(_ machineID: String) async {
-        guard hostMachineID == nil else { return }
-        do {
-            guard let library else { throw ClientError.notConnected }
-            _ = try await library.call(ChooseBotsHost(machineID: machineID))
-            loadError = nil
-        } catch {
-            loadError = (error as? ProtocolError)?.message ?? error.localizedDescription
+    private func isReady(_ machineID: String) -> Bool { state(of: machineID) == .ready }
+
+    /// The machine a channel runs on.
+    func machineID(of botID: String) -> String? {
+        if let machine = liveBots.first(where: { $0.value.contains { $0.id == botID } })?.key { return machine }
+        return savedBots.first { $0.id == botID }?.hostMachineID
+    }
+
+    /// The server of the channel's machine.
+    func server(for botID: String) -> ServerConnection? { connections?.connection(for: machineID(of: botID)) ?? library }
+
+    /// The channel's machine's runtime is connected.
+    func isLive(_ botID: String) -> Bool { machineID(of: botID).map(isReady) ?? false }
+    /// The channel's machine is away: it shows what the library holds.
+    func isReadingSaved(_ botID: String) -> Bool {
+        guard let machine = machineID(of: botID) else { return false }
+        return state(of: machine) == .unreachable
+    }
+
+    /// A channel moving to another machine, while it does.
+    func moving(_ botID: String) -> BotsTransferProgress? {
+        statuses.values.lazy.compactMap(\.moving).first { $0.botID == botID }
+    }
+
+    /// The machine whose runtime answers what every channel shares: this Mac's when it runs channels.
+    var settingsMachineID: String? {
+        if let here = thisMachineID, isReady(here) { return here }
+        return statuses.keys.sorted().first(where: isReady)
+    }
+
+    // MARK: Moving a channel
+
+    /// Moves a channel to another machine; returns once it runs there or the move failed.
+    func move(botID: String, to machineID: String) async {
+        await attempt {
+            guard let server = server(for: botID), server.isConnected else { throw BotsCallError.notConnected }
+            do {
+                _ = try await server.call(MoveChannel(botID: botID, targetMachineID: machineID))
+            } catch let error as ProtocolError {
+                throw BotsCallError(message: error.message)
+            }
         }
+        await loadSavedChats()
+        for machine in Array(statuses.keys) where isReady(machine) { await loadBots(on: machine) }
     }
 
     // MARK: Bot access
@@ -177,19 +209,51 @@ final class BotsStore {
         try await settings.set(botsWovenToolsSetting, to: try JSONValue(encoding: tools))
     }
 
-    // MARK: Bots runtime
+    // MARK: Channels runtimes
 
-    /// Connected to the bots runtime on the host's server.
-    var isConnected: Bool { state == .ready && server?.isConnected == true }
-    /// The host is away: the bots and their chats show what the library holds.
-    var isReadingSaved: Bool { hostMachineID != nil && state == .unreachable }
-    var isAvailable: Bool { hostMachine != nil && state == .ready }
+    /// Some machine's runtime is connected: what every channel shares can be read and changed.
+    var isConnected: Bool { settingsMachineID != nil }
 
-    private(set) var hasLoadedBots = false
-    private(set) var bots: [PiBotSummary] = []
-    private(set) var groups: [PiBotGroup] = []
-    /// Counts moves shown before they are saved: a read begun before one is out of date.
-    @ObservationIgnored private var listsShown = 0
+    /// Each ready machine's channels, as its runtime lists them.
+    private var liveBots: [String: [PiBotSummary]] = [:]
+    /// The channels as the library holds them.
+    private var savedBots: [SavedBot] = []
+    private var savedLoaded = false
+    /// The sidebar's layout, shown before its write comes back.
+    private var pendingLayout: BotsLayout?
+
+    /// Every channel's list has been read once.
+    var hasLoadedBots: Bool { savedLoaded && channelMachines.allSatisfy { !isReady($0) || liveBots[$0] != nil } }
+    /// Some channel exists, live or saved.
+    var hasChannels: Bool { !bots.isEmpty || savedBots.contains { !$0.trashed } }
+
+    /// Every channel, in the sidebar's order, with its group.
+    var bots: [PiBotSummary] {
+        var all: [PiBotSummary] = []
+        for machine in channelMachines {
+            if isReady(machine), let live = liveBots[machine] {
+                all += live
+            } else {
+                all += savedBots.filter { $0.hostMachineID == machine && !$0.trashed }.map(PiBotSummary.init(saved:))
+            }
+        }
+        let layout = self.layoutSetting
+        let place = Dictionary(layout.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = Set(layout.groups.map(\.id))
+        return all.sorted { lhs, rhs in
+            (place[lhs.id] ?? .max, lhs.createdAt, lhs.id) < (place[rhs.id] ?? .max, rhs.createdAt, rhs.id)
+        }.map { bot in
+            var bot = bot
+            bot.groupId = layout.groupOf[bot.id].flatMap { groups.contains($0) ? $0 : nil }
+            return bot
+        }
+    }
+
+    /// The groups, in their order.
+    var groups: [PiBotGroup] {
+        layoutSetting.groups.enumerated().map { PiBotGroup(id: $1.id, name: $1.name, position: $0) }
+    }
+
     /// Each bot's threads, once loaded.
     private(set) var threadsByBot: [String: [PiBotThread]] = [:]
     private(set) var onboarding: PiBotOnboardingStatus?
@@ -209,10 +273,9 @@ final class BotsStore {
 
     func threads(for botID: String) -> [PiBotThread] { PiBotThread.sorted(threadsByBot[botID] ?? []) }
 
-    /// Bot chats on the host as the library holds them: which
-    /// session holds which chat.
+    /// Bot chats as the library holds them, each saved by its channel's machine.
     private(set) var savedChats: [SavedBotChat] = []
-    /// Each bot's chats with a turn running, while the runtime is live.
+    /// Each bot's chats with a turn running, while its runtime is live.
     private var runs: [String: BotRun] = [:]
     /// Per `runs.list` being read: the bots whose pushes arrived meanwhile, which are newer than that list.
     @ObservationIgnored private var runsPushedWhileListing: [UUID: Set<String>] = [:]
@@ -224,44 +287,77 @@ final class BotsStore {
     }
     /// Bots whose threads have been asked for, so a change reads them again.
     @ObservationIgnored private var loadedThreads: Set<String> = []
-    /// Whether the last status was live; a change reopens every open chat.
-    @ObservationIgnored private var wasLive: Bool?
+    /// The machines whose runtime was live when last looked at; a change reopens their open chats.
+    @ObservationIgnored private var liveMachines: Set<String> = []
 
-    /// Reads the bots again: from the runtime, or from the library while the host is away.
+    /// The sidebar's layout: the setting, or the change being saved.
+    private var layoutSetting: BotsLayout {
+        if let pendingLayout { return pendingLayout }
+        return (settings?.values[botsLayoutSetting]).flatMap { try? $0.decode(BotsLayout.self) } ?? BotsLayout()
+    }
+
+    /// Reads every machine's channels again, and the library's.
     func refresh() async {
-        if isConnected { await loadLive() } else if isReadingSaved { await loadSaved() }
+        await loadSavedChats()
+        for machine in Array(statuses.keys) where isReady(machine) { await loadLive(machine) }
+        if settingsMachineID != nil {
+            await loadUserName()
+            await refreshOnboarding()
+        }
     }
 
     func apply(_ status: BotsStatus, reload: Bool = false) {
-        let previousHost = hostMachineID
-        self.status = status
-        let live = state == .ready
-        let changed = wasLive != live
-        wasLive = live
-        // A runtime that stopped or cannot be reached runs nothing that shows.
-        if !live, !runs.isEmpty { runs = [:] }
-        if changed {
-            for chat in chats.values { chat.reopen() }
+        let machine = status.machineID
+        statuses[machine] = status
+        let changed = refreshLiveness()
+        if reload || changed.contains(machine) {
+            Task { [weak self] in
+                guard let self else { return }
+                if isReady(machine) { await loadLive(machine) } else { liveBots[machine] = nil }
+                await loadSavedChats()
+                if settingsMachineID != nil { await loadUserName(); await refreshOnboarding() }
+            }
         }
-        if changed || reload { Task { await refresh() } }
-        if hostMachineID != previousHost { Task { await loadSavedChats() } }
     }
 
-    private func receive(_ event: BotsEvent) {
+    /// A machine's server is gone.
+    private func forget(_ machine: String) {
+        statuses[machine] = nil
+        liveBots[machine] = nil
+        refreshLiveness()
+    }
+
+    /// Notes which machines are live; the open chats of one that changed follow it again, and a
+    /// runtime that is not live runs nothing that shows. Returns the machines that changed.
+    @discardableResult
+    private func refreshLiveness() -> Set<String> {
+        let live = Set(statuses.keys.filter(isReady))
+        let changed = live.symmetricDifference(liveMachines)
+        guard !changed.isEmpty else { return [] }
+        liveMachines = live
+        for machine in changed where !live.contains(machine) {
+            for botID in runs.keys where machineID(of: botID) == machine { runs[botID] = nil }
+        }
+        for chat in chats.values where changed.contains(machineID(of: chat.key.botID) ?? chat.key.machineID) { chat.reopen() }
+        return changed
+    }
+
+    private func receive(_ event: BotsEvent, from connection: ObjectIdentifier) {
         switch event {
-        case .status(let status): apply(status)
+        case .status(let status):
+            machineOfConnection[connection] = status.machineID
+            apply(status)
         case .message(let value):
-            guard let message = try? value.decode(BotsWire.Message.self) else { return }
-            receive(message)
+            guard let message = try? value.decode(BotsWire.Message.self), let machine = machineOfConnection[connection] else { return }
+            receive(message, from: machine)
         }
     }
 
-    private func receive(_ message: BotsWire.Message) {
+    private func receive(_ message: BotsWire.Message, from machine: String) {
         switch message {
         case .botsChanged:
             settingsRevision += 1
-            Task { await loadBots() }
-        case .groupsChanged: Task { await loadGroups() }
+            Task { await loadBots(on: machine) }
         case .threadsChanged(let botID):
             if loadedThreads.contains(botID) { Task { await loadThreads(botID: botID) } }
         case .memoryChanged: memoryRevision += 1
@@ -277,32 +373,17 @@ final class BotsStore {
         }
     }
 
-    private func loadLive() async {
-        async let bots: Void = loadBots()
-        async let groups: Void = loadGroups()
-        async let user: Void = loadUserName()
-        async let onboarding: Void = refreshOnboarding()
-        async let runs: Void = loadRuns()
-        _ = await (bots, groups, user, onboarding, runs)
-        for botID in loadedThreads { await loadThreads(botID: botID) }
+    private func loadLive(_ machine: String) async {
+        await loadBots(on: machine)
+        await loadRuns(on: machine)
+        for botID in loadedThreads where machineID(of: botID) == machine { await loadThreads(botID: botID) }
     }
 
-    private func loadBots() async {
-        let shown = listsShown
+    private func loadBots(on machine: String) async {
         await load { [self] in
-            let list = try await call("bots.list", as: BotsWire.BotsList.self)
-            // A move shown since this read began is newer than what it read.
-            guard isConnected, shown == listsShown else { return }
-            bots = list.bots.map(PiBotSummary.init)
-            hasLoadedBots = true
-        }
-    }
-
-    private func loadGroups() async {
-        let shown = listsShown
-        await load { [self] in
-            let list = try await call("groups.list", as: BotsWire.GroupsList.self)
-            if isConnected, shown == listsShown { groups = list.groups.map(PiBotGroup.init) }
+            let list = try await call(on: machine, "bots.list", as: BotsWire.BotsList.self)
+            guard isReady(machine) else { return }
+            liveBots[machine] = list.bots.map { PiBotSummary($0, machineID: machine) }
         }
     }
 
@@ -313,71 +394,51 @@ final class BotsStore {
         }
     }
 
-    /// Which chats have a turn running, read whenever the runtime is reached anew;
-    /// `runs.changed` keeps it level after that. A
-    /// push that arrives while the list is read is newer than it and stays.
-    private func loadRuns() async {
+    /// Which chats have a turn running on one machine, read whenever its runtime is reached
+    /// anew; `runs.changed` keeps it level after that. A push that arrives while the list is
+    /// read is newer than it and stays.
+    private func loadRuns(on machine: String) async {
         let listing = UUID()
         runsPushedWhileListing[listing] = []
         defer { runsPushedWhileListing[listing] = nil }
         await load { [self] in
-            let list = try await call("runs.list", as: BotsWire.RunsList.self)
-            guard isConnected else { return }
+            let list = try await call(on: machine, "runs.list", as: BotsWire.RunsList.self)
+            guard isReady(machine) else { return }
             let pushed = runsPushedWhileListing[listing] ?? []
-            var listed = Dictionary(list.runs.map { ($0.botId, BotRun(main: $0.main, threads: Set($0.threads))) },
-                                    uniquingKeysWith: { $1 })
-            for botID in pushed { listed[botID] = runs[botID] }
-            runs = listed
+            for botID in runs.keys where machineID(of: botID) == machine && !pushed.contains(botID) { runs[botID] = nil }
+            for run in list.runs where !pushed.contains(run.botId) {
+                runs[run.botId] = BotRun(main: run.main, threads: Set(run.threads))
+            }
         }
     }
 
-    /// The bots and their chats as the library holds them.
-    private func loadSaved() async {
-        guard let library, let host = hostMachineID else { return }
-        do {
-            let saved = try await library.call(ListSavedBots())
-            guard !isConnected else { return }
-            savedChats = saved.chats.filter { $0.session.machineID == host }
-            bots = saved.bots.filter { $0.hostMachineID == host && !$0.trashed }
-                .sorted { $0.createdAt < $1.createdAt }
-                .map(PiBotSummary.init(saved:))
-            groups = []
-            threadsByBot = Dictionary(uniqueKeysWithValues: bots.map { bot in
-                (bot.id, savedChats.filter { $0.kind == .thread && $0.botID == bot.id }.map(PiBotThread.init(saved:)))
-            })
-            onboarding = nil
-            hasLoadedBots = true
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
-        }
-    }
-
-    /// Which session holds which chat on the host, read again when the library's bots
-    /// or bot chats change and when the host changes. It leaves the bots and threads
-    /// that show alone, live or saved.
+    /// The channels and their chats as the library holds them, read again when the library's
+    /// bots or bot chats change. A channel's chats are those its machine saved; a channel whose
+    /// machine is away shows its threads from them.
     func loadSavedChats() async {
-        guard let library, let host = hostMachineID else {
-            if !savedChats.isEmpty { savedChats = [] }
-            return
-        }
-        guard let saved = try? await library.call(ListSavedBots()), host == hostMachineID else { return }
-        let chats = saved.chats.filter { $0.session.machineID == host }
+        guard let library, let saved = try? await library.call(ListSavedBots()) else { return }
+        let hosts = Dictionary(saved.bots.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
+        let chats = saved.chats.filter { hosts[$0.botID] == $0.session.machineID }
+        if saved.bots != savedBots { savedBots = saved.bots }
         if chats != savedChats { savedChats = chats }
+        savedLoaded = true
+        for bot in saved.bots where !bot.trashed && !isReady(bot.hostMachineID) {
+            threadsByBot[bot.id] = chats.filter { $0.kind == .thread && $0.botID == bot.id }.map(PiBotThread.init(saved:))
+        }
     }
 
     // MARK: Activity
 
     /// A bot's main chat or own thread is running a turn.
     func isRunning(_ target: BotTarget) -> Bool {
-        guard isConnected else { return false }
+        guard isLive(target.botID) else { return false }
         guard let run = runs[target.botID] else { return false }
         return target.conversationID.map { run.threads.contains($0) } ?? run.main
     }
 
     /// One of the bot's own threads is running a turn.
     func isAnyThreadRunning(botID: String) -> Bool {
-        guard isConnected else { return false }
+        guard isLive(botID) else { return false }
         return runs[botID]?.threads.isEmpty == false
     }
 
@@ -468,14 +529,14 @@ final class BotsStore {
 
     /// Every bot's main chat and own threads, newest first.
     var chatSummaries: [BotChatSummary] {
-        guard let host = hostMachineID, let workspace else { return [] }
+        guard let workspace else { return [] }
         let names = Dictionary(bots.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let records = Dictionary((workspace.workspaceOverview?.botChats ?? []).map { ($0.id, $0) },
                                  uniquingKeysWith: { first, _ in first })
         return savedChats.compactMap { chat -> BotChatSummary? in
             // A deleted bot's chats stay in the library, but not here.
             guard let record = records[chat.session.id], !hasLoadedBots || names[chat.botID] != nil else { return nil }
-            let target = BotTarget(machineID: host, botID: chat.botID,
+            let target = BotTarget(machineID: chat.session.machineID, botID: chat.botID,
                                    conversationID: chat.kind == .thread ? chat.conversationID : nil)
             let botName = names[chat.botID]
             let title = chat.kind == .main ? (botName ?? record.title) : record.title
@@ -497,9 +558,24 @@ final class BotsStore {
 
     // MARK: Requests
 
-    /// One request of `bots/src/protocol.ts`, to the host's server.
+    /// One request of `bots/src/protocol.ts`: one about a channel (`botId`) to its machine's
+    /// server, any other to the machine whose runtime answers what every channel shares.
     func call(_ type: String, _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
-        guard let server, isConnected else { throw BotsCallError.notConnected }
+        if let botID = fields["botId"]?.string {
+            guard let machine = machineID(of: botID) ?? settingsMachineID else { throw BotsCallError.notConnected }
+            return try await call(on: machine, type, fields)
+        }
+        guard let machine = settingsMachineID else { throw BotsCallError.notConnected }
+        return try await call(on: machine, type, fields)
+    }
+
+    func call<T: Decodable>(_ type: String, _ fields: [String: JSONValue] = [:], as: T.Type) async throws -> T {
+        try await call(type, fields).decode(T.self)
+    }
+
+    /// One request to one machine's server.
+    func call(on machine: String, _ type: String, _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
+        guard let server = connections?.connection(for: machine), server.isConnected else { throw BotsCallError.notConnected }
         var request = fields
         request["type"] = .string(type)
         do {
@@ -509,11 +585,20 @@ final class BotsStore {
         }
     }
 
-    func call<T: Decodable>(_ type: String, _ fields: [String: JSONValue] = [:], as: T.Type) async throws -> T {
-        try await call(type, fields).decode(T.self)
+    func call<T: Decodable>(on machine: String, _ type: String, _ fields: [String: JSONValue] = [:], as: T.Type) async throws -> T {
+        try await call(on: machine, type, fields).decode(T.self)
     }
 
-    /// A read: its failure is reported where the bots' state shows.
+    /// A request to every machine whose runtime is live, each answer with its machine.
+    func callEach<T: Decodable>(_ type: String, as: T.Type) async throws -> [(machine: String, reply: T)] {
+        var replies: [(String, T)] = []
+        for machine in channelMachines where isReady(machine) {
+            replies.append((machine, try await call(on: machine, type, as: T.self)))
+        }
+        return replies
+    }
+
+    /// A read: its failure is reported where the channels' state shows.
     private func load(_ work: () async throws -> Void) async {
         do {
             try await work()
@@ -531,48 +616,81 @@ final class BotsStore {
 
     // MARK: Sidebar commands
 
-    func createBot(name: String) async -> PiBotSummary? {
+    /// Makes a channel on `machineID`, starting the channels there when none run yet.
+    func createBot(name: String, on machineID: String, first: Bool = false) async -> PiBotSummary? {
         var created: PiBotSummary?
-        await attempt { created = PiBotSummary(try await call("bots.create", ["name": .string(name)], as: BotsWire.BotResult.self).bot) }
-        await loadBots()
+        await attempt {
+            var fields: [String: JSONValue] = ["name": .string(name)]
+            if first { fields["first"] = .bool(true) }
+            let bot = try await createCall(on: machineID, fields)
+            created = PiBotSummary(bot, machineID: machineID)
+        }
+        await loadBots(on: machineID)
+        if first { await refreshOnboarding() }
         return created
+    }
+
+    /// `bots.create` goes to a machine whose runtime may not run yet.
+    private func createCall(on machine: String, _ fields: [String: JSONValue]) async throws -> BotsWire.BotSummary {
+        guard let server = connections?.connection(for: machine), server.isConnected else { throw BotsCallError.notConnected }
+        var request = fields
+        request["type"] = .string("bots.create")
+        do {
+            return try await server.call(BotsCall(request: .object(request))).decode(BotsWire.BotResult.self).bot
+        } catch let error as ProtocolError {
+            throw BotsCallError(message: error.message)
+        }
     }
 
     func rename(botID: String, name: String) async {
         await attempt { _ = try await call("bots.rename", ["botId": .string(botID), "name": .string(name)]) }
-        await loadBots()
+        if let machine = machineID(of: botID) { await loadBots(on: machine) }
     }
 
     func delete(botID: String) async {
         await attempt { _ = try await call("bots.delete", ["botId": .string(botID)]) }
-        await loadBots()
+        if let machine = machineID(of: botID) { await loadBots(on: machine) }
+    }
+
+    /// Shows the layout change at once, then saves it; a failed save shows the stored one again.
+    private func changeLayout(_ change: (inout BotsLayout) -> Void) {
+        var layout = layoutSetting
+        // Every channel shown has its place, so moving one keeps the rest where they are.
+        layout.order = bots.map(\.id)
+        change(&layout)
+        pendingLayout = layout
+        Task {
+            await attempt {
+                guard let settings else { throw BotsCallError.notConnected }
+                try await settings.set(botsLayoutSetting, to: try JSONValue(encoding: layout))
+            }
+            if pendingLayout == layout { pendingLayout = nil }
+        }
     }
 
     func createGroup(name: String, adding botID: String? = nil) async {
-        await attempt {
-            let group = try await call("groups.create", ["name": .string(name)], as: BotsWire.GroupResult.self).group
-            if let botID {
-                _ = try await call("bots.setGroup", ["botId": .string(botID), "groupId": .string(group.id)])
-            }
+        changeLayout { layout in
+            let id = UUID().uuidString.lowercased()
+            layout.groups.append(.init(id: id, name: name))
+            if let botID { layout.groupOf[botID] = id }
         }
-        await loadGroups()
-        await loadBots()
     }
 
     func renameGroup(id: String, name: String) async {
-        await attempt { _ = try await call("groups.rename", ["groupId": .string(id), "name": .string(name)]) }
-        await loadGroups()
+        changeLayout { layout in
+            if let index = layout.groups.firstIndex(where: { $0.id == id }) { layout.groups[index].name = name }
+        }
     }
 
     func deleteGroup(id: String) async {
-        await attempt { _ = try await call("groups.delete", ["groupId": .string(id)]) }
-        await loadGroups()
-        await loadBots()
+        changeLayout { layout in
+            layout.groups.removeAll { $0.id == id }
+            layout.groupOf = layout.groupOf.filter { $0.value != id }
+        }
     }
 
-    private var groupOrder: [String] { groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id) }
+    private var groupOrder: [String] { groups.map(\.id) }
 
-    /// Moves at once, then saves; a failed save reads the groups again.
     func moveGroup(id: String, by offset: Int) {
         var ids = groupOrder
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
@@ -591,71 +709,41 @@ final class BotsStore {
     }
 
     private func reorderGroups(_ ids: [String]) {
-        groups = groups.map { group in
-            var group = group
-            group.position = ids.firstIndex(of: group.id) ?? group.position
-            return group
-        }
-        listsShown += 1
-        Task {
-            await attempt { _ = try await call("groups.reorder", ["groupIds": .array(ids.map(JSONValue.string))]) }
-            await loadGroups()
+        changeLayout { layout in
+            let byID = Dictionary(layout.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            layout.groups = ids.compactMap { byID[$0] }
         }
     }
 
-    /// Moves a bot one place up (-1) or down (1) in its list in the sidebar, at once; the
-    /// order is stored for every bot, so Settings → Bots shows the same order.
+    /// Moves a channel one place up (-1) or down (1) in its list in the sidebar, at once.
     func moveBot(id: String, by offset: Int) {
         guard let ids = layout.order(moving: id, by: offset) else { return }
-        saveBots(order: ids)
+        changeLayout { $0.order = ids }
     }
 
-    /// Puts a dragged bot on the other side of the bot it was dropped on, at once. Dropped
-    /// beside a bot in another group, or outside any group, it moves to that list first.
+    /// Puts a dragged channel on the other side of the one it was dropped on, at once. Dropped
+    /// beside a channel in another group, or outside any group, it moves to that list first.
     func moveBot(id: String, to targetID: String, _ placement: DropPlacement) {
         let group = layout.dropGroup(moving: id, beside: targetID)
-        if let group { showGroup(botID: id, groupID: group?.id) }
-        let ids = layout.order(moving: id, to: targetID, placement)
+        var moved = layout
+        if let group {
+            moved = PiBotSidebarLayout(bots: bots.map { bot in
+                var bot = bot
+                if bot.id == id { bot.groupId = group?.id }
+                return bot
+            }, groups: groups)
+        }
+        let ids = moved.order(moving: id, to: targetID, placement)
         guard group != nil || ids != nil else { return }
-        saveBots(order: ids, group: group.map { ($0?.id, id) })
-    }
-
-    /// Shows the order, and the group change first, then saves them.
-    private func saveBots(order ids: [String]?, group: (groupID: String?, botID: String)? = nil) {
-        if let ids {
-            let byID = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            bots = ids.compactMap { byID[$0] } + bots.filter { !ids.contains($0.id) }
-        }
-        listsShown += 1
-        Task {
-            await attempt {
-                if let group {
-                    _ = try await call("bots.setGroup", ["botId": .string(group.botID), "groupId": group.groupID.map(JSONValue.string) ?? .null])
-                }
-                if let ids { try await reorder(ids) }
-            }
-            await loadBots()
-        }
-    }
-
-    private func reorder(_ ids: [String]) async throws {
-        let list = try await call("bots.reorder", ["botIds": .array(ids.map(JSONValue.string))], as: BotsWire.BotsList.self)
-        if isConnected { bots = list.bots.map(PiBotSummary.init) }
-    }
-
-    private func showGroup(botID: String, groupID: String?) {
-        bots = bots.map { bot in
-            guard bot.id == botID else { return bot }
-            var bot = bot
-            bot.groupId = groupID
-            return bot
+        changeLayout { layout in
+            if let group { layout.groupOf[id] = group?.id }
+            if let ids { layout.order = ids }
         }
     }
 
     /// Moves at once, then saves.
     func setGroup(botID: String, groupID: String?) {
-        showGroup(botID: botID, groupID: groupID)
-        saveBots(order: nil, group: (groupID, botID))
+        changeLayout { $0.groupOf[botID] = groupID }
     }
 
     func setPinned(botID: String, conversationID: Int, pinned: Bool) async {
@@ -667,11 +755,11 @@ final class BotsStore {
     }
 
     func loadThreads(botID: String) async {
-        guard isConnected else { return }
+        guard isLive(botID) else { return }
         loadedThreads.insert(botID)
         await load { [self] in
             let list = try await call("threads.list", ["botId": .string(botID)], as: BotsWire.ThreadsList.self)
-            if isConnected { threadsByBot[botID] = list.threads.map(PiBotThread.init) }
+            if isLive(botID) { threadsByBot[botID] = list.threads.map(PiBotThread.init) }
         }
     }
 
@@ -712,7 +800,7 @@ final class BotsStore {
 
     /// The open chat for one bot conversation (nil is its main chat), kept while the window lasts.
     func conversation(botID: String, conversationID: Int?) -> BotChatStore {
-        let key = BotConversationKey(machineID: hostMachineID ?? "", botID: botID, conversationID: conversationID)
+        let key = BotConversationKey(machineID: machineID(of: botID) ?? "", botID: botID, conversationID: conversationID)
         if let chat = chats[key] { return chat }
         let chat = BotChatStore(key: key, bots: self)
         chats[key] = chat

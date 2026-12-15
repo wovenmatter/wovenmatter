@@ -540,7 +540,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   let latest = try #require(try await a.updateSession(chat.id, settled: true).settledOrder)
   #expect(latest > again)
 
-  let transfer = try await a.botsTransferExpected()
-  try await b.carryBotChats(transfer.chats, sessions: "b")
+  let move = try await a.botsTransferExpected("b1")
+  try await b.carryBotChats(move, sessions: "b")
   #expect(try await b.session("bot:b:b1:1")?.settledOrder == again)
 }

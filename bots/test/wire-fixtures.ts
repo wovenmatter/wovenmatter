@@ -22,7 +22,6 @@ import type {
   RequestType,
   RuntimeStatus,
   ServerMessage,
-  SidebarGroup,
   StreamEvent,
   ThreadSummary,
 } from "../src/protocol.ts";
@@ -32,17 +31,13 @@ export const FIXTURES = fileURLToPath(new URL("./fixtures/wire.json", import.met
 const ADA = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
 const FIRST = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
 const MAX = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
-const GROUP = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const AT = "2026-11-19T09:30:00.000Z";
 const MS = 1_795_080_600_000;
-
-const group = { id: GROUP, name: "Research", position: 0 } satisfies SidebarGroup;
 
 const bot = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
-  groupId: GROUP,
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
@@ -185,7 +180,6 @@ const pushes = {
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.bots.changed": { type: "bots.changed" },
-  "message.groups.changed": { type: "groups.changed" },
   "message.threads.changed": { type: "threads.changed", botId: ADA },
   "message.memory.changed": { type: "memory.changed", botId: ADA },
   "message.user.changed": { type: "user.changed" },
@@ -193,13 +187,6 @@ const pushes = {
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
-  "groups.list": { groups: [group] },
-  "groups.create": { group },
-  "groups.rename": { group },
-  "groups.delete": { deleted: true },
-  "groups.reorder": { groups: [group] },
-  "bots.setGroup": { bot },
-  "bots.reorder": { bots: [bot] },
   "bots.list": { bots: [first, bot] },
   "bots.create": { bot },
   "bots.delete": { deleted: true },
@@ -207,6 +194,12 @@ const replies = {
   "bots.restore": { restored: true, bot },
   "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
   "bots.rename": { bot },
+  "bots.suspend": { suspended: true },
+  "bots.resume": { resumed: true },
+  "bots.export": { exported: true },
+  "bots.import": { botId: ADA },
+  "bots.remove": { removed: true },
+  "settings.changed": { applied: true },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },
   "profiles.list": profiles,
@@ -224,6 +217,7 @@ const replies = {
   "conversation.close": { closed: true },
   "conversation.abort": { conversationId: 1, stopped: true },
   "message.send": { conversationId: 4, submissionId: 31 },
+  "message.fromChannel": { conversationId: 1, name: "Ada" },
   "thread.fork": { thread },
   "thread.setTitle": { thread },
   "thread.setPinned": { thread },
@@ -300,6 +294,14 @@ const hostCalls = {
     {},
   ),
   ...host("mirror.purge", { botId: MAX }, {}),
+  ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
+  ...host(
+    "layout.carry",
+    { groups: [{ id: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f", name: "Research" }], order: [ADA, MAX], groupOf: { [ADA]: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f" } },
+    {},
+  ),
+  ...host("channels.list", {}, { channels: [{ id: ADA, name: "Ada", machine: "Studio", here: true }, { id: MAX, name: "Max", machine: "Laptop", here: false }] }),
+  ...host("channels.call", { request: { type: "bots.rename", botId: MAX, name: "Maxine" } }, { bot: { id: MAX, name: "Maxine" } }),
   "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the channels." } satisfies HostReply,
 };
 
@@ -316,7 +318,6 @@ export function wireFixtures(): Record<string, unknown> {
     ModelCatalog: catalog,
     AccountsSummary: accounts,
     RuntimeStatus: runtimeStatus,
-    SidebarGroup: group,
     ...pushes,
     ...Object.fromEntries(
       (Object.entries(replies) as [RequestType, unknown][]).map(([type, value]) => [`reply.${type}`, value]),

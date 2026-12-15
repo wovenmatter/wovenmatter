@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
@@ -19,17 +20,18 @@ import { ServerCredentials } from "./host/credentials.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
 import { LibraryMirror } from "./mirror.ts";
+import { exportChannel, importChannel, removeChannel } from "./move.ts";
 import { FileModelsStore } from "./model-catalog.ts";
 import { checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
 import { wovenTools } from "./woven-tools.ts";
 import { ProfileStore } from "./profiles.ts";
 import { BotRuns } from "./runs.ts";
-import { type BotServer, startServer } from "./server.ts";
+import { type BotServer, type ChannelMoves, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
-import { SettingsStore } from "./settings/store.ts";
+import { SettingsStore, startingSettings } from "./settings/store.ts";
 import { openSharedDatabase } from "./storage/database.ts";
-import { BotRegistry, USER_NAME } from "./storage/registry.ts";
+import { ACCOUNT_NOTE, BotRegistry, USER_NAME } from "./storage/registry.ts";
 import { TitleGenerator } from "./titles.ts";
 import { type BotPlatform, checkUserName, forgetBotMessages } from "./tools.ts";
 
@@ -75,8 +77,25 @@ export async function startRuntime(
   let memory: MemoryExtractor | undefined;
   let mirror: LibraryMirror | undefined;
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
-  const settings = options.settings ?? (await SettingsStore.open(config.paths.settings));
   const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
+  const db = await openSharedDatabase(config.paths.database);
+  const registry = new BotRegistry(db);
+  await registry.createTables();
+  // The library's settings, or this machine's from an earlier release, carried over once the
+  // server is reached.
+  let carrySettings = false;
+  const settings =
+    options.settings ??
+    (await (async () => {
+      const start = await startingSettings(config.settings, config.paths.settings, async () => ({
+        userName: (await registry.note(USER_NAME))?.text.trim(),
+        accountNotes: (await registry.note(ACCOUNT_NOTE))?.text,
+      }));
+      carrySettings = start.carry;
+      return new SettingsStore(start.settings, async (value) => {
+        await host.call("settings.write", { settings: value });
+      });
+    })());
   const runs = new BotRuns({
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
@@ -98,17 +117,20 @@ export async function startRuntime(
     get maxRoundsPerRequest() {
       return settings.current.bot_to_bot.max_rounds_per_request;
     },
-    userName: async () => (await registry.note(USER_NAME))?.text.trim() || undefined,
+    userName: async () => settings.current.userName.trim() || undefined,
     setUserName: async (name) => {
       const saved = checkUserName(name);
-      await registry.setNote(USER_NAME, saved);
+      await settings.update((current) => ({ ...current, userName: saved }));
       server?.broadcast({ type: "user.changed" });
       return saved;
     },
+    accountNotes: () => settings.current.accountNotes,
+    setAccountNotes: async (notes) => {
+      await settings.update((current) => ({ ...current, accountNotes: notes }));
+    },
+    channels: async () => (await host.call("channels.list", {})).channels,
+    elsewhere: (request) => host.call("channels.call", { request }),
   };
-  const db = await openSharedDatabase(config.paths.database);
-  const registry = new BotRegistry(db);
-  await registry.createTables();
   const env: BotEnvironmentAdapter | undefined =
     options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.files));
   try {
@@ -189,12 +211,11 @@ export async function startRuntime(
     const images = await createNodePiImages();
     const opened = await BotManager.open({
       db,
-      createFirstBot: true,
+      suspended: config.suspended,
       onBotsChanged: () => {
         server?.botsChanged();
         void mirror?.sweep();
       },
-      onGroupsChanged: () => server?.groupsChanged(),
       onThreadsChanged: (botId) => {
         server?.threadsChanged(botId);
         mirror?.schedule(botId);
@@ -260,6 +281,12 @@ export async function startRuntime(
         await env.purge(botId);
         return { removed: true };
       },
+      onBotRemoved: async (botId) => {
+        runs.forget(botId);
+        forgetBotMessages(platform, botId);
+        mirror?.forget(botId);
+        await env?.purge(botId);
+      },
       titles,
       onReport: (error) => log(`thread title: ${String(error)}`),
       onRecovered: (bot, report) => {
@@ -276,7 +303,33 @@ export async function startRuntime(
     });
     manager = opened;
     mirror = new LibraryMirror({ manager: opened, host, log, ...options.mirror });
-    for (const record of await opened.list()) mirror.attach(await opened.get(record.id));
+    for (const record of await opened.list()) {
+      if (!opened.isSuspended(record.id)) mirror.attach(await opened.get(record.id));
+    }
+    // Another machine changed the shared settings.
+    settings.onReplace(async (next, previous) => {
+      const profilesBefore = JSON.stringify(profilesToRaw(normalizeProfiles(previous)));
+      if (JSON.stringify(profilesToRaw(normalizeProfiles(next))) !== profilesBefore) {
+        profiles.replace(normalizeProfiles(next));
+      }
+      if (next.userName !== previous.userName) server?.broadcast({ type: "user.changed" });
+      server?.botsChanged();
+    });
+    const moves: ChannelMoves = {
+      export: async (botId, dir) => {
+        await exportChannel(config.paths.database, botId, join(dir, "channel.sqlite"));
+        await env?.exportFiles(botId, join(dir, "files.tar"));
+      },
+      import: async (dir) => {
+        const botId = await importChannel(config.paths.database, join(dir, "channel.sqlite"));
+        const files = join(dir, "files.tar");
+        if (env && existsSync(files)) await env.importFiles(botId, files);
+        else await env?.purge(botId);
+        await opened.adopt(botId);
+        return botId;
+      },
+      remove: (botId) => opened.remove(botId, () => removeChannel(config.paths.database, botId)),
+    };
     const extraction = settings.current.extraction;
     memory = extraction.enabled
       ? new MemoryExtractor({
@@ -309,9 +362,33 @@ export async function startRuntime(
         name: async () => (await platform.userName?.()) ?? "",
         setName: (name) => platform.setUserName?.(name) ?? Promise.resolve(""),
       },
+      shared: settings,
+      moves,
       log,
     });
     memory?.start();
+    // What an earlier release kept on this machine alone moves to the library once: its settings,
+    // and its sidebar groups and order.
+    let carrying: Promise<void> | undefined;
+    const carry = () => {
+      carrying ??= (async () => {
+        if (carrySettings) {
+          await host.call("settings.write", { settings: settings.current });
+          carrySettings = false;
+        }
+        const layout = await registry.carriedLayout();
+        if (layout) {
+          await host.call("layout.carry", layout);
+          await registry.clearCarriedLayout();
+        }
+      })()
+        .catch((error: unknown) => log(`carry-over: ${String(error)}`))
+        .finally(() => {
+          carrying = undefined;
+        });
+    };
+    const stopCarry = host.onConnected(carry);
+    carry();
     return {
       db,
       models,
@@ -328,6 +405,7 @@ export async function startRuntime(
         return !active && stillIdle() && !host.pending && !memory?.busy && !opened.titles?.busy;
       },
       async close() {
+        stopCarry();
         await server?.close();
         runs.close();
         await mirror?.close();

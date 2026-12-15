@@ -45,6 +45,13 @@ export const runtimeConfigSchema = z.strictObject({
    * (`pi-durable-sdk.ts`). The server always sends it.
    */
   piDurable: z.strictObject({ bundle: absolute, directory: absolute }).optional(),
+  /**
+   * The shared settings as the library holds them (`bots.settings`), the same for every machine's
+   * channels; absent while the library has none.
+   */
+  settings: z.unknown().optional(),
+  /** Channels a move holds: not opened when the runtime starts. */
+  suspended: z.array(z.string().uuid()).default([]),
 });
 
 export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
@@ -120,6 +127,9 @@ export const isReasoning = (value: unknown): value is Reasoning =>
 /** A profile's memory extraction level until the user picks another. */
 export const DEFAULT_MEMORY_REASONING: Reasoning = "medium";
 
+/** The longest account notes. */
+export const ACCOUNT_NOTES_CHARS = 8000;
+
 /** `profiles.<id>` keys. */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -129,11 +139,16 @@ const modelRef = z
   .describe("provider/model-id");
 
 /**
- * Settings the runtime owns and edits live (Settings → Bots in the Woven UI): model profiles, the
- * thread-title model, memory extraction, compaction and bot-to-bot limits. Kept in
- * `<dataDir>/settings.json`; no secrets.
+ * Settings the runtimes edit live (Settings → Channels in the Woven UI): model profiles, the
+ * thread-title model, memory extraction, compaction, channel-to-channel limits, what channels call
+ * the user and the user's account notes. One value for every machine's channels, kept in the
+ * library (`bots.settings`); no secrets. Earlier releases kept it in `<dataDir>/settings.json`.
  */
 export const settingsSchema = z.strictObject({
+  /** What channels call the user; "" for no name yet. */
+  userName: z.string().max(80).default(""),
+  /** The user's free-text notes on their plans and spending, which every channel reads. */
+  accountNotes: z.string().max(ACCOUNT_NOTES_CHARS).default(""),
   defaultProfile: z.string().regex(PROFILE_ID).default("default"),
   profiles: z
     .record(

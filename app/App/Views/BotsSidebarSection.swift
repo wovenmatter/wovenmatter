@@ -16,7 +16,7 @@ enum BotThreadDisclosure {
     }
 }
 
-/// The bots on the bots' host, which the Bots row opens where a folder's
+/// The channels on every machine, which the Channels row opens where a folder's
 /// contents open.
 struct SidebarBotsPage: View {
     let side: SidebarSide
@@ -52,11 +52,10 @@ struct SidebarBotsPage: View {
     }
 
     @ViewBuilder private var list: some View {
-        if let machineID = bots.hostMachineID {
+        if bots.hasChannels || !bots.hasLoadedBots {
             BotsSidebarSection(
                 bots: bots,
-                machineID: machineID,
-                selectedTarget: selectedTarget?.machineID == machineID ? selectedTarget : nil,
+                selectedTarget: selectedTarget,
                 isWorkspaceDestination: isWorkspaceDestination,
                 disclosureRaw: $disclosureRaw,
                 onSelect: actions.onSelectBot,
@@ -67,11 +66,11 @@ struct SidebarBotsPage: View {
     }
 
     private var subtitle: String {
-        guard bots.hostMachineID != nil else { return "Not set up" }
+        // Until the channels load, a count of none would be wrong.
+        guard bots.hasLoadedBots else { return " " }
+        guard bots.hasChannels else { return "Not set up" }
         let count = bots.bots.count
-        // Until the bots load, a count of none would be wrong.
-        if count == 0, !bots.isConnected { return bots.displayName }
-        return "\(count) \(count == 1 ? "bot" : "bots") · \(bots.displayName)"
+        return "\(count) \(count == 1 ? "channel" : "channels")"
     }
 }
 
@@ -90,7 +89,6 @@ struct BotsMenu: ViewModifier {
                     newGroupName = ""
                     creatingGroup = true
                 }
-                .disabled(!bots.isConnected)
                 Button("Channel settings…", action: onOpenSettings)
             }
             .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
@@ -106,8 +104,6 @@ struct BotsMenu: ViewModifier {
 
 struct BotsSidebarSection: View {
     @Bindable var bots: BotsStore
-    /// The bots' host.
-    let machineID: String
     let selectedTarget: BotTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
@@ -117,6 +113,7 @@ struct BotsSidebarSection: View {
     @AppStorage(BotThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
     @State private var creatingBot = false
     @State private var newBotName = ""
+    @State private var newBotMachineID = ""
     @State private var renamingBotID: String?
     @State private var renamedBotName = ""
     @State private var deletingBot: PiBotSummary?
@@ -137,10 +134,7 @@ struct BotsSidebarSection: View {
             // A thread opened from chat must be visible in the sidebar.
             if let target = selectedTarget, target.conversationID != nil { setExpanded(target.botID, true) }
         }
-        .onChange(of: bots.isConnected) { _, connected in
-            if connected { Task { await loadExpandedThreads() } }
-        }
-        .task(id: bots.bots.map(\.id)) { await loadExpandedThreads() }
+        .task(id: bots.bots.filter { bots.isLive($0.id) }.map(\.id)) { await loadExpandedThreads() }
     }
 
     @ViewBuilder private var content: some View {
@@ -157,7 +151,7 @@ struct BotsSidebarSection: View {
     }
 
     @ViewBuilder private var statusRow: some View {
-        if let text = statusText {
+        ForEach(statusTexts, id: \.self) { text in
             Button(action: onOpenSettings) {
                 Text(text)
                     .font(.system(size: 11))
@@ -173,30 +167,56 @@ struct BotsSidebarSection: View {
         }
     }
 
-    private var statusText: String? {
-        switch bots.state {
-        case .ready: bots.isConnected ? nil : "Connecting to your channels…"
-        case .starting: "Starting channels…"
-        case .off: "Channels are off"
-        case .unreachable: "\(bots.displayName) is unavailable"
-        case .failed: "Channels could not start"
-        case .transferring: "Moving channels…"
+    /// What keeps a machine's channels from running, once for each different reason.
+    private var statusTexts: [String] {
+        var texts: [String] = []
+        for machine in bots.channelMachines {
+            let text: String? = switch bots.state(of: machine) {
+            case .ready: nil
+            case .starting: "Starting channels…"
+            case .off: "Channels are off"
+            case .unreachable: "\(bots.displayName(of: machine)) is unavailable"
+            case .failed: "Channels could not start"
+            }
+            if let text, !texts.contains(text) { texts.append(text) }
         }
+        return texts
     }
+
+    /// Machines a new channel can start on: this Mac first.
+    private var newBotMachines: [Machine] { bots.machineChoices.filter(\.isOnline) }
 
     private var newBotRow: some View {
         RailRow(icon: .plus, title: "New channel", hoverID: "bots:new") {
             newBotName = ""
+            newBotMachineID = newBotMachines.first?.id ?? ""
             creatingBot = true
         }
-        .disabled(!bots.isConnected)
+        .disabled(newBotMachines.isEmpty)
         .popover(isPresented: $creatingBot, arrowEdge: .trailing) {
             BotNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newBotName,
                            onCancel: { creatingBot = false }) {
                 let name = trimmed(newBotName)
+                let machineID = newBotMachineID
                 creatingBot = false
                 Task {
-                    if let bot = await bots.createBot(name: name) { onSelect(BotTarget(machineID: machineID, botID: bot.id)) }
+                    if let bot = await bots.createBot(name: name, on: machineID) {
+                        onSelect(BotTarget(machineID: machineID, botID: bot.id))
+                    }
+                }
+            } accessory: {
+                if newBotMachines.count > 1 {
+                    HStack {
+                        Text("Runs on").font(.system(size: 12.5))
+                        Spacer()
+                        Picker("Runs on", selection: $newBotMachineID) {
+                            ForEach(newBotMachines) { machine in
+                                Text(bots.displayName(of: machine.id)).tag(machine.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
                 }
             }
         }
@@ -308,7 +328,7 @@ struct BotsSidebarSection: View {
         let bot = row.bot
         let expanded = expandedThreads.contains(bot.id)
         let onMain = isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == nil
-        let main = BotTarget(machineID: machineID, botID: bot.id)
+        let main = BotTarget(machineID: bot.machineID, botID: bot.id)
         // While its threads are hidden, the bot's row also shows theirs.
         let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
         let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
@@ -372,7 +392,7 @@ struct BotsSidebarSection: View {
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
-                let target = BotTarget(machineID: machineID, botID: bot.id, conversationID: thread.conversationId)
+                let target = BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: thread.conversationId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
@@ -404,6 +424,7 @@ struct BotsSidebarSection: View {
             .disabled(layout.order(moving: bot.id, by: 1) == nil)
         Divider()
         moveToGroupMenu(bot)
+        moveToMachineMenu(bot)
         Divider()
         Button("Delete…", role: .destructive) { deletingBot = bot }
     }
@@ -426,11 +447,34 @@ struct BotsSidebarSection: View {
         }
     }
 
+    /// Other machines the channel can move to.
+    @ViewBuilder private func moveToMachineMenu(_ bot: PiBotSummary) -> some View {
+        let others = bots.machineChoices.filter { $0.id != bot.machineID }
+        if !others.isEmpty {
+            Menu("Move to") {
+                ForEach(others) { machine in
+                    Button(bots.displayName(of: machine.id)) { Task { await bots.move(botID: bot.id, to: machine.id) } }
+                        .disabled(!machine.isOnline)
+                }
+            }
+            .disabled(isMoving(bot) || !bots.isLive(bot.id))
+        }
+    }
+
+    private func isMoving(_ bot: PiBotSummary) -> Bool { bot.moving || bots.moving(bot.id) != nil }
+
     private func statusLabel(_ bot: PiBotSummary) -> String? {
+        if let move = bots.moving(bot.id) {
+            if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
+                return "Moving \(Int(Double(sent) / Double(total) * 100))%"
+            }
+            return "Moving…"
+        }
+        if bot.moving { return "Moving…" }
         switch bot.modelStatus?.kind {
-        case .paused: "Out of usage"
-        case .fallback: "Fallback"
-        case .returned, nil: nil
+        case .paused: return "Out of usage"
+        case .fallback: return "Fallback"
+        case .returned, nil: return nil
         }
     }
 
@@ -447,8 +491,7 @@ struct BotsSidebarSection: View {
     }
 
     private func loadExpandedThreads() async {
-        guard bots.isConnected else { return }
-        let present = Set(bots.bots.map(\.id))
+        let present = Set(bots.bots.filter { bots.isLive($0.id) }.map(\.id))
         for botID in expandedThreads.intersection(present) where bots.threadsByBot[botID] == nil {
             await bots.loadThreads(botID: botID)
         }
@@ -542,13 +585,15 @@ private struct BotListRow: View {
     }
 }
 
-private struct BotNamePopover: View {
+private struct BotNamePopover<Accessory: View>: View {
     let title: String
     let placeholder: String
     let actionTitle: String
     @Binding var name: String
     let onCancel: () -> Void
     let onCommit: () -> Void
+    /// More choices under the name.
+    @ViewBuilder var accessory: () -> Accessory
     @FocusState private var focused: Bool
 
     private var canCommit: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -561,6 +606,7 @@ private struct BotNamePopover: View {
                 .quietTextInput()
                 .onSubmit { if canCommit { onCommit() } }
                 .onChange(of: name) { _, value in if value.count > 80 { name = String(value.prefix(80)) } }
+            accessory()
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
@@ -570,5 +616,13 @@ private struct BotNamePopover: View {
         .padding(16)
         .frame(width: 280)
         .task { focused = true }
+    }
+}
+
+extension BotNamePopover where Accessory == EmptyView {
+    init(title: String, placeholder: String, actionTitle: String, name: Binding<String>,
+         onCancel: @escaping () -> Void, onCommit: @escaping () -> Void) {
+        self.init(title: title, placeholder: placeholder, actionTitle: actionTitle, name: name,
+                  onCancel: onCancel, onCommit: onCommit, accessory: { EmptyView() })
     }
 }

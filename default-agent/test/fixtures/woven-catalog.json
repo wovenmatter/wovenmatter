@@ -1638,7 +1638,7 @@
     "readOnly" : true
   },
   {
-    "description" : "The person's channels: id and name.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
+    "description" : "The person's channels: id, name and the machine each runs on.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1657,6 +1657,9 @@
           "items" : {
             "properties" : {
               "id" : {
+                "type" : "string"
+              },
+              "machineID" : {
                 "type" : "string"
               },
               "name" : {

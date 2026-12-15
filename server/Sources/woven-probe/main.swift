@@ -48,9 +48,8 @@ let usage = """
     databases | db-create NAME | db-execute ID SQL | db-query ID SQL | db-delete ID
     channels                             the channels and their chats as the library holds them
     bots-call JSON                   pass one request to the channels runtime, e.g. '{"type":"bots.list"}'
-    bots-follow [OPEN_JSON]          print the channels' status and messages (or one opened conversation's)
-    bots-host MACHINE                choose the channels' first host, as Settings → Channels does
-    bots-transfer MACHINE            move the channels to that machine, as Settings → Channels does
+    bots-follow [OPEN_JSON]          print this machine's channels' status and messages (or one opened conversation's)
+    bots-move CHANNEL MACHINE        move one channel to that machine, as the sidebar's Move to does
   """
 
 func fail(_ message: String) -> Never {
@@ -457,12 +456,9 @@ do {
   case "bots-call":
     let request = try Wire.decoder.decode(JSONValue.self, from: Data(argument(0, "JSON").utf8))
     out(json(try await client.call(BotsCall(request: request))))
-  case "bots-host":
-    _ = try await client.call(ChooseBotsHost(machineID: argument(0, "MACHINE")))
-    out("chosen")
-  case "bots-transfer":
-    _ = try await client.call(TransferBots(targetMachineID: argument(0, "MACHINE")))
-    out("transferred")
+  case "bots-move":
+    _ = try await client.call(MoveChannel(botID: argument(0, "CHANNEL"), targetMachineID: argument(1, "MACHINE")))
+    out("moved")
   case "bots-follow":
     let open = try arguments.first.map { try Wire.decoder.decode(JSONValue.self, from: Data($0.utf8)) }
     let subscription = try await client.subscribe(SubscribeBots(open: open))
