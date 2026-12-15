@@ -51,8 +51,8 @@ for it when it greets you.
 ## A channel's folder
 
 Creating a channel makes a folder named after it on the machine it runs on, in
-the same place as new projects' folders: `~/Woven Matter` unless you chose
-another place. Its shell commands start there, and what it keeps there moves
+a `Channels` folder beside new projects' folders: `~/Woven Matter/Channels`
+unless you chose another place. Its shell commands start there, and what it keeps there moves
 with it when you move the channel to another machine. Deleting a channel
 permanently removes its folder.
 

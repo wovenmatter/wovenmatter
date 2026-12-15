@@ -118,11 +118,13 @@ private func managedDirectory(of folder: Folder, machineID: String, root: URL) t
 }
 
 /// A new empty directory in `root`, named after the project; a number is
-/// added when that name is taken.
+/// added when that name is taken. `Channels` is always taken: channels keep
+/// their folders there.
 private func makeDirectory(named name: String, in root: URL) throws -> URL {
   let base = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   for attempt in 1...1000 {
+    if attempt == 1, base.lowercased() == "channels" { continue }
     let url = root.appendingPathComponent(attempt == 1 ? base : "\(base) \(attempt)", isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

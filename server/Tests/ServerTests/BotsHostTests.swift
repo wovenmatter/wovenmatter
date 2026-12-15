@@ -245,7 +245,7 @@ private final class Gate: Sendable {
 
 /// What each channel's folder holds on `server`.
 private func botFiles(_ server: TestServer) -> [String: Data] {
-  let folders = server.folder.appendingPathComponent("folders", isDirectory: true)
+  let folders = server.folder.appendingPathComponent("folders/Channels", isDirectory: true)
   var files: [String: Data] = [:]
   for bot in (try? FileManager.default.contentsOfDirectory(atPath: folders.path)) ?? [] {
     files[bot] = try? Data(contentsOf: folders.appendingPathComponent(bot).appendingPathComponent("notes.txt"))
@@ -304,7 +304,7 @@ private struct TestServer {
       try StandInBotsRuntime.save(channels, bots)
       FileManager.default.createFile(atPath: bots.appendingPathComponent("bots.sqlite").path, contents: nil)
       for (bot, notes) in files {
-        let own = folder.appendingPathComponent("folders/\(bot)", isDirectory: true)
+        let own = folder.appendingPathComponent("folders/Channels/\(bot)", isDirectory: true)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         try notes.write(to: own.appendingPathComponent("notes.txt"))
       }

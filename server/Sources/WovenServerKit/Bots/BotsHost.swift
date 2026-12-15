@@ -121,6 +121,8 @@ actor BotsHost {
 
   var runtimeFolder: URL { dataFolder.appendingPathComponent("bots-runtime", isDirectory: true) }
   var botsFolder: URL { dataFolder.appendingPathComponent("bots", isDirectory: true) }
+  /// Where each channel's folder is made: `Channels` in the folders root, apart from projects' folders.
+  var channelFolders: URL { foldersRoot.appendingPathComponent("Channels", isDirectory: true) }
   var configURL: URL { runtimeFolder.appendingPathComponent("config.json") }
   private var logURL: URL { runtimeFolder.appendingPathComponent("runtime.log") }
   /// Channels live here: the runtime's store is here.
@@ -298,7 +300,7 @@ actor BotsHost {
     let settings = try await library.setting(botsSettingsSetting)?.value
     sharedSettings = settings
     let config = BotsRuntimeConfig(
-      dataDir: botsFolder.path, folders: foldersRoot.path, socket: socketPath,
+      dataDir: botsFolder.path, folders: channelFolders.path, socket: socketPath,
       piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path),
       settings: settings, suspended: heldChannels, earlierEngine: earlierEngine)
     try config.write(to: configURL)
