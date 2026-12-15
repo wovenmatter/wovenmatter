@@ -34,10 +34,11 @@ def verify(folder, version, revision):
     build = record['build']
     assert isinstance(build, int) and not isinstance(build, bool) and build > 0
     asset = f'WovenMatter_{version}_{build}_arm64.dmg'
-    # The assembled update is its pack and signed index, or nothing.
+    # The assembled update, its pack and signed index: without it every
+    # installed app would download the whole disk image.
     assembly = record.get('assembly_assets')
     pack = f'WovenMatter_{version}_{build}_arm64.pack'
-    assert assembly in ([], [pack, 'assembly.json']), 'Invalid assembled update assets'
+    assert assembly == [pack, 'assembly.json'], 'The release has no assembled update'
     assert record == dict(version=version, build=build, source_revision=revision,
                           full_asset=asset, assembly_assets=assembly, public_ed_key=PUBLIC_KEY), 'Unexpected release record'
     assert re.fullmatch('[0-9a-f]{40}', revision)
@@ -66,13 +67,11 @@ def verify(folder, version, revision):
     assert not item.findall(SPARKLE + 'deltas'), 'Releases offer no deltas'
     assert int(full[0].attrib['length']) == (folder / asset).stat().st_size
     assert full[0].attrib.get(SPARKLE + 'edSignature'), 'Unsigned update enclosure'
-    if assembly:
-        # The index's first line is its signature (verify-update-signatures.swift).
-        index = json.loads((folder / 'assembly.json').read_text().split('\n', 1)[1])
-        assert (index['version'], index['build'], index['pack'], index['full']) == (
-            version, build, prefix + pack, int(full[0].attrib['length'])), 'Assembled update differs from the release'
-    print(f'Verified update inventory: v{version} build {build} at {revision}'
-          + (', with an assembled update.' if assembly else ', full-only.'))
+    # The index's first line is its signature (verify-update-signatures.swift).
+    index = json.loads((folder / 'assembly.json').read_text().split('\n', 1)[1])
+    assert (index['version'], index['build'], index['pack'], index['full']) == (
+        version, build, prefix + pack, int(full[0].attrib['length'])), 'Assembled update differs from the release'
+    print(f'Verified update inventory: v{version} build {build} at {revision}, with an assembled update.')
     return record
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@
 //
 //   build    --app APP --version V --build B --pack-url URL --full BYTES --appcast APPCAST
 //            --key KEYFILE --sign-update TOOL --public-key KEY --out DIR
-//            [--previous-index FILE [--previous-pack FILE]] [--previous-app APP] [--patch-limit SECONDS]
+//            [--previous-index FILE --previous-pack FILE] [--previous-app APP]
 //      Writes DIR/assembly.json (signed), the pack named by URL, and the canonical
 //      archive (for verification only; it is never uploaded). With the previous
 //      index's own pack, files it already holds are copied from it, not compressed again.
@@ -134,7 +134,6 @@ func build(_ arguments: Arguments) async throws {
     let key = arguments.required("key"), signer = arguments.required("sign-update")
     guard let build = Int(arguments.required("build")), let full = Int(arguments.required("full")) else { fail("Invalid number") }
     let version = arguments.required("version")
-    let patchLimit = Double(arguments.optional("patch-limit") ?? "900")!
     let started = Date()
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
@@ -230,18 +229,24 @@ func build(_ arguments: Arguments) async throws {
     }.sorted { $0.size > $1.size }
     var patches: [String: Data] = [:]
     let budget = Budget(Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.45))
-    let deadline = Date().addingTimeInterval(patchLimit)
     let patchStarted = Date()
+    // Every changed larger file gets its patch: one left out would make every
+    // installed app download that file whole, so any that cannot be made fails.
     DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
         let job = jobs[index]
-        // A patch needs about twelve times the file in memory; one that cannot fit is left out.
+        // A patch needs about twelve times the file in memory.
         let cost = job.size * 12
-        guard Date() < deadline, let previousApp, cost <= budget.total else { return }
+        guard let previousApp, cost <= budget.total else {
+            lock.withLock { failure = UA.Failure("\(job.path) is too large to patch in this machine's memory.") }
+            return
+        }
         budget.take(cost)
         defer { budget.give(cost) }
-        guard Date() < deadline,
-              let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),
-              let new = try? Data(contentsOf: app.appendingPathComponent(job.path)) else { return }
+        guard let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),
+              let new = try? Data(contentsOf: app.appendingPathComponent(job.path)) else {
+            lock.withLock { failure = UA.Failure("Could not read both copies of \(job.path) to patch it.") }
+            return
+        }
         let patch = onLargeStack { UA.Patch.make(old: old, new: new) }
         guard let applied = try? UA.Patch.apply(old: old, patch: patch), applied == new,
               let packed = try? UA.compress(patch) else {

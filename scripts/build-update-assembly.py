@@ -31,7 +31,7 @@ def tool(*args):
     return subprocess.check_output([str(TOOL), *map(str, args)], text=True)
 
 
-def build(dmg, version, build_number, appcast, output, key, tools, previous_release=None, prefix=None, notarized=True, patch_limit=900):
+def build(dmg, version, build_number, appcast, output, key, tools, previous_release=None, prefix=None, notarized=True):
     pack_name = f'WovenMatter_{version}_{build_number}_arm64.pack'
     prefix = prefix or f'https://github.com/wovenmatter/wovenmatter/releases/download/v{version}/'
     pack_url = prefix + pack_name
@@ -56,8 +56,7 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         public = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['SUPublicEDKey']
         args = ['build', '--app', app, '--version', version, '--build', build_number, '--pack-url', pack_url,
                 '--full', dmg.stat().st_size, '--appcast', appcast, '--key', key,
-                '--sign-update', tools / 'bin/sign_update', '--public-key', public, '--out', work / 'out',
-                '--patch-limit', patch_limit]
+                '--sign-update', tools / 'bin/sign_update', '--public-key', public, '--out', work / 'out']
         with paths.mounted_app(previous_dmgs[0]) if previous_dmgs else nullcontext() as previous:
             if previous:
                 args += ['--previous-app', previous]
@@ -107,6 +106,14 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         for name in ['assembly.json', pack_name]:
             subprocess.run(['cp', out / name, output / name], check=True)
         sizes = ', '.join(f'{downloaded:,} bytes from {name}' for name, downloaded in reports)
+        # The app takes the assembled update only when it is clearly smaller than
+        # the disk image (DesktopUpdater.swift); otherwise the published release's
+        # users would download the whole image anyway.
+        full = dmg.stat().st_size
+        for name, downloaded in reports:
+            if name == 'previous' and not downloaded * 100 < full * 85:
+                raise ValueError(f'From the published release a client would download {downloaded:,} of the '
+                                 f'{full:,}-byte disk image, so the app would not use the assembled update.')
         print(f'Assembled update verified: {(output / pack_name).stat().st_size:,}-byte pack; a client downloads {sizes}.')
 
 
@@ -132,7 +139,5 @@ if __name__ == '__main__':
     parser.add_argument('--previous', type=Path,
                         help='folder holding the published release and, in assembly/, '
                              'the newest published assembled update (scripts/prepare-previous-release.py)')
-    parser.add_argument('--patch-limit', type=int, default=900)
     args = parser.parse_args()
-    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous,
-          patch_limit=args.patch_limit)
+    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous)

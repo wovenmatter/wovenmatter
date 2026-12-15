@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real update round trips, with no provider, Apple, or production access: a signed
-full update with an assembled update continued from the previous release, a
-full-only release, and a fixture app that Sparkle updates across two releases
+full update with an assembled update continued from the previous release, the
+refusal of a release without a usable assembled update, and a fixture app that Sparkle updates across two releases
 through an assembled update, then relaunches."""
 from functools import partial
 import hashlib
@@ -304,12 +304,18 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
         assert report['downloaded'] < limit, f'Build {build} downloaded {report["downloaded"]:,} bytes'
         shutil.rmtree(root / f'from-{build}')
 
-    # Full-only, as when the assembled update is left out.
+    # A release without its assembled update is refused: every installed app
+    # would download the whole disk image.
     output = release('full', new)
-    assets.prepare(output, '0.3.0', 2, 'a' * 40)
-    run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public)
+    fails(lambda: assets.prepare(output, '0.3.0', 2, 'a' * 40))
+    # So is one the published release's app would not use, being no smaller than the image.
+    unrelated = dmg(2, 'new', os.urandom(len(runtime)), 'unrelated')
+    output = release('unrelated', unrelated)
+    fails(lambda: assembly.build(output / 'WovenMatter_0.3.0_2_arm64.dmg', '0.3.0', 2, output / 'appcast.xml', output,
+                                 keyfile, tools, previous, prefix=PREFIX, notarized=False))
     print(f'Update round trips passed: {full.stat().st_size:,}-byte full update and its assembled update, '
-          'each reconstructing the signed app; tampering, stray files and a wrong source revision are refused.')
+          'each reconstructing the signed app; tampering, stray files, a wrong source revision, a missing '
+          'assembled update and one no smaller than the image are refused.')
 
     # Sparkle installs an assembled update in a real app: build 1 fetches only
     # what it lacks of build 3 (its runtime through the chain of patches 1→2→3),

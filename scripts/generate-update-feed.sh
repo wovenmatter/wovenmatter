@@ -10,9 +10,9 @@ output="${4:?}"
 # (scripts/prepare-previous-release.py). Empty or absent: it starts fresh.
 previous="${5:-}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
-# How long building and verifying the assembled update may take before the
-# release ships without it.
-assembly_limit="${WOVENMATTER_ASSEMBLY_TIME_LIMIT:-900}"
+# A guard against a hung build: the assembled update takes a few minutes, and
+# a release without one fails.
+assembly_limit=900
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
@@ -30,10 +30,11 @@ else
   previous=''
 fi
 
-# A generator bug, not a slow patch: annotated so a green release run shows it.
-warn() {
-  echo "$1"
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$1"; fi
+# Annotated so the failed release run shows why.
+fatal() {
+  echo "$1" >&2
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$1"; fi
+  exit 1
 }
 
 cp "$dmg" "$archives/$asset"
@@ -55,14 +56,14 @@ cp "$archives/$asset" "$archives/appcast.xml" "$output/"
 
 # The assembled update (docs/DESKTOP_UPDATES.md): what an installed earlier
 # release downloads instead of the disk image, continuing the published
-# release's patch chains. One that fails to build or verify is left out, and
-# installed apps download the disk image.
+# release's patch chains. Without it every installed app downloads the whole
+# disk image, so a release whose assembled update fails to build or verify fails.
 echo "Building the assembled update, limited to ${assembly_limit}s."
 started=$SECONDS
 status=0
 python3 - "$assembly_limit" "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
   "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
-  --patch-limit $((assembly_limit / 2)) ${previous:+--previous "$previous"} <<'PY' || status=$?
+  ${previous:+--previous "$previous"} <<'PY' || status=$?
 import os, signal, subprocess, sys
 # Its own process group, so passing the limit stops every tool it started:
 # asked first, so it detaches its disk images and removes its files.
@@ -86,9 +87,9 @@ if [ "$status" -eq 0 ]; then
   cp "$assembly/assembly.json" "$assembly/WovenMatter_${version}_${build}_arm64.pack" "$output/"
   echo "Built and verified the assembled update in $((SECONDS - started))s."
 elif [ "$status" -eq 124 ]; then
-  warn "The assembled update passed its ${assembly_limit}s limit; this release ships without it."
+  fatal "The assembled update passed its ${assembly_limit}s limit; the release stops without it."
 else
-  warn "The assembled update failed to build or verify after $((SECONDS - started))s; this release ships without it."
+  fatal "The assembled update failed to build or verify after $((SECONDS - started))s; the release stops without it."
 fi
 # Writes release-build.json and SHA256SUMS.txt, then checks the exact inventory.
 swift "$repo_root/scripts/verify-update-signatures.swift" "$output"
