@@ -228,7 +228,7 @@ struct UsagePage: View {
                 }
                 if !model.app.machines.isConnected {
                     Button { model.openConnect() } label: {
-                        HomeRowLabel(title: "Connect your Mac", subtitle: "Its usage and its other machines’ show here.") {
+                        HomeRowLabel(title: "Connect a device", subtitle: "See usage across your machines.") {
                             HomeGlyph(glyph: .monitor)
                         }
                     }

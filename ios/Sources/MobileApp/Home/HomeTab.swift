@@ -82,11 +82,11 @@ struct HomeTab: View {
     // MARK: No machine yet
 
     @ViewBuilder private var connectRows: some View {
-        row(glyph: .monitor, title: "Connect your Mac", identifier: "home-connect-mac") {
+        row(glyph: .monitor, title: "Connect a device", identifier: "home-connect-mac") {
             model.openConnect()
         }
         .padding(.top, 4)
-        HomeCaption("Use your Mac’s agents and projects here, with your chats, notes and apps on both.")
+        HomeCaption("Connect to one Mac or Linux machine to find your other devices on Tailscale.")
             .homeRow()
             .accessibilityIdentifier("home-connect-mac-caption")
     }

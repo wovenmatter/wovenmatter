@@ -154,8 +154,11 @@ machine.
   connection link for the TestFlight beta. They carry the same short code,
   which can also be entered directly. It encodes only that Mac's tailnet
   address and port. Tailscale still decides who may connect.
-  The code is six characters, four
-  more for a port other than 47337, with check bits that catch a typo.
+  The code is six characters, four more for a port other than 47337,
+  with check bits that catch a typo. A person can also enter a machine's
+  Tailscale IPv4 address or MagicDNS name and optional port. The device
+  resolves a name once through the system resolver, accepts only a numeric
+  address in the Tailscale IPv4 range (100.64/10) and uses the same connection path as a QR code.
 - **Addresses.** From any server it reaches, a device learns every machine's
   address (`machines.list`) and remembers them on the device, so it works with
   whichever machines are online, the first Mac or not. Its UI follows the

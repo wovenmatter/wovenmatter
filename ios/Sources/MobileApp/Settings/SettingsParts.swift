@@ -6,7 +6,7 @@ enum SettingsPage: Hashable {
     case general
     /// The person's machines, or the connect screen before there are any.
     case devices
-    /// Connecting again with a new code, once machines are connected.
+    /// Connect another machine without forgetting known ones.
     case connect
     case quickChat
     case providers

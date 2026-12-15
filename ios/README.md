@@ -18,14 +18,20 @@ Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
 
 ## Connecting
 
-One of the person's Macs shows a QR code and a short code in Settings → Apple
-Devices. Both carry only that Mac's tailnet address and port; there is no
-secret, nothing to approve and no pairing, and Tailscale decides who may
-connect. The phone must be on the same tailnet, with the Tailscale app running.
-In Settings → Devices the person scans the code or types it (any case, dashes
-optional, or the link). The core dials that Mac, learns every machine's
-address from it and remembers them, so it works with whichever machines are
-online. Disconnect forgets the machines; the device keeps its library.
+With Tailscale connected on both devices, open Settings → Devices → iOS
+on a Mac running Woven Matter. On the phone, open Settings → Devices and
+scan the QR code or paste the connection link. The short code also works.
+All three carry only the Mac's Tailscale address and port. Tailscale decides
+who may connect.
+
+Alternatively, choose Name or IP and enter a Mac or Linux machine's MagicDNS
+name or Tailscale IPv4 address. Include `:port` for a custom port. Only
+addresses in the Tailscale IPv4 range are used.
+
+The phone remembers the other machines the first one knows and connects to
+each directly. Even if the first machine goes away permanently, the phone
+can reconnect to the others and learn about new machines from them.
+Disconnect forgets the machines and keeps the device's library.
 
 A link opened outside the app, `wovenmatter://connect/<code>`, opens Settings →
 Devices and connects.

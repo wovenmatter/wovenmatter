@@ -21,7 +21,7 @@ struct DevicesPage: View {
                     SettingsHeader(title: "Your devices", detail: "The Mac and Linux machines your chats run on.")
                 }
                 Section {
-                    SettingsLinkRow(title: "Connect with a new code", page: .connect)
+                    SettingsLinkRow(title: "Connect another device", page: .connect)
                         .accessibilityIdentifier("devices-new-code")
                     SettingsActionRow(title: "Disconnect", destructive: true) { confirmsDisconnect = true }
                         .disabled(disconnecting)
@@ -52,7 +52,7 @@ struct DevicesPage: View {
     }
 }
 
-/// Connecting again with a new code, after moving tailnets, say.
+/// Connect to another machine without forgetting known ones.
 struct ConnectPage: View {
     @Bindable var model: MobileModel
     @Bindable var connector: MachineConnector

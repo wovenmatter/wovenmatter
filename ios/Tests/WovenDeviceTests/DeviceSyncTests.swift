@@ -10,8 +10,18 @@ import WovenServerCore
 // the device opens (an in-memory one in place of the tailnet). Sync through a
 // real server over WebSocket is covered in server/Tests (DeviceTests).
 
-private struct NoPeers: Peers {
-  func reached() async -> [String: PeerStatus] { [:] }
+private final class TestDirectory: Peers {
+  private let entries = Mutex<[String: PeerStatus]>([:])
+
+  func advertise(_ library: Library, at address: String) async throws {
+    let machine = try #require(try await library.machine(library.machineID))
+    entries.withLock {
+      $0[machine.id] = PeerStatus(online: true, syncs: true, appVersion: appVersion,
+                                  address: address, port: wovenPort, machine: machine)
+    }
+  }
+
+  func reached() async -> [String: PeerStatus] { entries.withLock { $0 } }
   func changes() async -> AsyncStream<Void> { AsyncStream { _ in } }
   func fetchContent(_ digest: String) async -> Bool { false }
   func client(for machineID: String) async -> Client? { nil }
@@ -73,7 +83,7 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   let macFolder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-mac-\(UUID().uuidString)")
   let mac = try await Library.open(folder: macFolder, machineName: "Studio", platform: .mac)
   let core = try await ServerCore.start(library: mac, appVersion: appVersion, runtimes: [StandInRuntime()],
-                                        dataFolder: macFolder, peers: NoPeers())
+                                        dataFolder: macFolder, peers: TestDirectory())
   @Sendable func connect(_ origin: Caller.Origin) -> any MessageTransport {
     let (ours, theirs) = InMemoryTransport.pair()
     Task { await core.serve(theirs, origin: origin) }
@@ -218,4 +228,73 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   #expect(try await eventually { again.device.library.machineID != removed })
   #expect(try await again.device.library.sessions().isEmpty)
   #expect(!FileManager.default.fileExists(atPath: phone.folder.appendingPathComponent("machines.json").path))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func learnedMachinesStayReachableAfterTheFirstMacIsGoneAndThePhoneRestarts() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let miniFolder = root.appendingPathComponent("mini")
+  let airFolder = root.appendingPathComponent("air")
+  let linuxFolder = root.appendingPathComponent("linux")
+  let mini = try await Library.open(folder: miniFolder, machineName: "Mini", platform: .mac)
+  let air = try await Library.open(folder: airFolder, machineName: "Air", platform: .mac)
+  let linux = try await Library.open(folder: linuxFolder, machineName: "Linux", platform: .linux)
+  let miniPeers = TestDirectory(), airPeers = TestDirectory()
+  try await miniPeers.advertise(air, at: dotted(100, 65, 1, 2))
+  let miniCore = try await ServerCore.start(library: mini, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                            dataFolder: miniFolder, peers: miniPeers)
+  let airCore = try await ServerCore.start(library: air, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                           dataFolder: airFolder, peers: airPeers)
+  let linuxCore = try await ServerCore.start(library: linux, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                             dataFolder: linuxFolder, peers: TestDirectory())
+  defer {
+    Task {
+      await miniCore.stop(); await airCore.stop(); await linuxCore.stop()
+      await mini.close(); await air.close(); await linux.close()
+      try? FileManager.default.removeItem(at: root)
+    }
+  }
+
+  // Setting the connections to nil makes the Mini permanently unavailable.
+  let miniConnections = Mutex<[any MessageTransport]?>([])
+  let dial: Machines.Dial = { host, _ in
+    let (ours, theirs) = InMemoryTransport.pair()
+    let service: ServerCore
+    switch host {
+    case dotted(100, 65, 1, 1):
+      try miniConnections.withLock { connections in
+        guard connections != nil else { throw ConnectionClosed() }
+        connections?.append(theirs)
+      }
+      service = miniCore
+    case dotted(100, 65, 1, 2): service = airCore
+    case dotted(100, 65, 1, 3): service = linuxCore
+    default: throw ConnectionClosed()
+    }
+    Task { await service.serve(theirs, origin: .tailnet(name: "phone")) }
+    return ours
+  }
+  func online(_ phone: Device) async throws -> Set<String> {
+    Set(try await phone.ui.call(ListMachines()).filter(\.online).map(\.machine.id))
+  }
+
+  let phone = try await Device.start(Model(), folder: root.appendingPathComponent("phone"), dial: dial)
+  try await phone.device.add(#require(MachineAddress(dotted(100, 65, 1, 1))))
+  try #require(try await eventually { try await online(phone) == [mini.machineID, air.machineID] })
+  miniConnections.withLock { connections in
+    connections?.forEach { $0.close() }
+    connections = nil
+  }
+  try #require(try await eventually { try await online(phone) == [air.machineID] })
+  let note = try await phone.ui.call(CreateArtifact(kind: .note, title: "After Mini went away"))
+  #expect(try await eventually { (try? await air.artifact(note.artifact.id)) != nil })
+  await phone.device.stop()
+
+  // Only the Air can tell the relaunched phone about the Linux machine.
+  try await airPeers.advertise(linux, at: dotted(100, 65, 1, 3))
+  let again = try await Device.start(Model(), folder: phone.folder, dial: dial)
+  try #require(try await eventually { try await online(again) == [air.machineID, linux.machineID] })
+  let second = try await again.ui.call(CreateArtifact(kind: .note, title: "After restart"))
+  #expect(try await eventually { (try? await linux.artifact(second.artifact.id)) != nil })
+  await again.device.stop()
 }

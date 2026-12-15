@@ -7,6 +7,27 @@ import XCTest
 /// it needs, and back returns to Home with the bar.
 @MainActor
 final class MobileShellUITests: XCTestCase {
+    func testConnectOffersScanLinkAndManualAddress() {
+        let app = XCUIApplication()
+        app.launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["home-connect-mac"].waitForExistence(timeout: 10))
+        any["home-connect-mac"].tap()
+        XCTAssertTrue(any["connect-scan"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["connect-code"].exists)
+        app.segmentedControls["connect-method"].buttons.element(boundBy: 1).tap()
+        let field = app.textFields["connect-address"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("127.0.0.1")
+        any["connect-submit"].tap()
+        XCTAssertTrue(any["connect-status"].waitForExistence(timeout: 5))
+        app.segmentedControls["connect-method"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.textFields["connect-code"].waitForExistence(timeout: 5))
+        XCTAssertFalse(any["connect-status"].exists)
+        XCTAssertFalse(any["connect-submit"].isEnabled)
+    }
+
     func testFreshInstallShowsHomeTabsAndChatPage() {
         let app = XCUIApplication()
         app.launch()

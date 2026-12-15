@@ -36,6 +36,11 @@ final class DeviceCore {
         try await device.add(code)
     }
 
+    func add(_ address: MachineAddress) async throws {
+        guard let device else { throw Failure.notStarted }
+        try await device.add(address)
+    }
+
     /// Forgets every machine; the device keeps its library.
     func disconnect() async {
         await device?.disconnect()

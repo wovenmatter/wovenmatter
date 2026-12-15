@@ -178,7 +178,7 @@ private struct ScheduledTasksEmptyState: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 360)
                     .padding(.top, 8)
-                Button("Connect your Mac") { model.openConnect() }
+                Button("Connect a device") { model.openConnect() }
                     .buttonStyle(WovenPrimaryButtonStyle())
                     .padding(.top, 22)
                     .accessibilityIdentifier("scheduled-tasks-connect-mac")

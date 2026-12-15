@@ -75,6 +75,13 @@ public final class WovenDevice: Sendable {
     return ui
   }
 
+  /// A name or address uses the same discovery and persistence as a code.
+  public func add(_ address: MachineAddress) async throws {
+    let code = try await address.resolve()
+    try Task.checkCancellation()
+    try await add(code)
+  }
+
   /// Dials the Mac a scanned or typed code names, learns every machine's
   /// address from it and remembers them. Throws `DeviceConnectionError`.
   public func add(_ code: ConnectionCode) async throws {

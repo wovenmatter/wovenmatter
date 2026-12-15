@@ -139,7 +139,7 @@ private struct DatabasesEmptyState: View {
                     .font(.title3.weight(.semibold))
                     .padding(.top, 18)
                 Text(reason == .noMachine
-                     ? "Databases live on your Macs and Linux machines, where agents make and update them for your notes and apps. Connect your Mac to browse them here."
+                     ? "Databases live on your Macs and Linux machines, where agents make and update them for your notes and apps. Connect a device to browse them here."
                      : "Databases live on your Macs and Linux machines. None of them is online right now; their databases show here when one is.")
                     .font(.callout)
                     .foregroundStyle(WovenPalette.mutedForeground)
@@ -148,7 +148,7 @@ private struct DatabasesEmptyState: View {
                     .frame(maxWidth: 360)
                     .padding(.top, 8)
                 if reason == .noMachine {
-                    Button("Connect your Mac") { model.openConnect() }
+                    Button("Connect a device") { model.openConnect() }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)
                         .accessibilityIdentifier("databases-connect-mac")

@@ -869,7 +869,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
   Headings fold. Settings is a round 46-point button at the bottom-left corner,
-  above the bar, with the list fading out behind it. With no machine yet, one "Connect your Mac" row and one
+  above the bar, with the list fading out behind it. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
   their own heading, its devices and their folders in its "…" menu, and one
@@ -888,7 +888,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   order, under "Bots" and how many there are and where; a row opens its channel
   and its chevron its threads. At regular width the list sits beside the open
   channel. With no machine running bots it says what bots are and that they are
-  set up on a Mac, with Connect your Mac while no machine is connected.
+  set up on a Mac, with Connect a device while no machine is connected.
 - **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,
   a search field and one filter button. Its menu holds check rows in flat
@@ -917,7 +917,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Delete, which asks first; New task opens the Mac sheet's fields as a form.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
-  Connect your Mac.
+  Connect a device.
 - **Library:** the Mac's one stream under Search Library, with the type
   selector (All, Links, Images, Files) beneath it and the order, sender,
   project, agent type and time span in one filter menu in the bar. 25 items a
@@ -932,7 +932,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   scrolls both ways under the column names, and a row opens with each value in
   full. The device holds none of its own and reads them from a connected
   machine. With no machine connected it says databases live on your machines
-  and offers Connect your Mac.
+  and offers Connect a device.
 - **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
@@ -943,10 +943,10 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
 - **Settings:** opened from Home's button, one list of an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
   Quick Chat, Devices and Dictation. A link from another page opens its
-  Settings page on the tab showing, so back returns. Devices is the connect screen until a Mac is
-  connected (Scan code, the typed code and Connect), then lists every machine
-  with its status, Connect with a new code, and Disconnect, which asks first. It
-  is "Connect" and a "code", never pairing. Machines on any releases connect;
+  Settings page on the tab showing, so back returns. Devices is the connect screen until a
+  machine is connected. Offer Scan QR code, Link or code, and Name or IP.
+  Once connected, list every machine with its status, Connect another device,
+  and Disconnect, which asks first. Use "Connect", never pairing. Machines on any releases connect;
   one whose library has another shape reads "Can't sync right now", as on a Mac,
   and the Devices row says so.
 

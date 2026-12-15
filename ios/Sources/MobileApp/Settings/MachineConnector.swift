@@ -3,9 +3,7 @@ import Observation
 import WovenDevice
 import WovenProtocol
 
-/// Connecting this device to the person's machines with a code from one of
-/// their Macs: the typed text, and how the attempt is going. The device's
-/// core dials that Mac and learns where every other machine is.
+/// Connect to one machine, then learn about the others through it.
 @MainActor
 @Observable
 final class MachineConnector {
@@ -17,51 +15,59 @@ final class MachineConnector {
         case failed(String)
     }
 
-    /// What the person typed or pasted: a code in any case, with or without
-    /// dashes, or a connection link.
+    // A valid short code can also be a MagicDNS name. Never guess which one.
+    enum Input { case link, address }
+    var input: Input = .link {
+        didSet {
+            if oldValue != input {
+                text = ""
+                phase = .idle
+            }
+        }
+    }
+
     var text = "" {
         didSet {
-            guard text != oldValue else { return }
-            submitted = false
-            if case .failed = phase { phase = .idle }
+            if text != oldValue, case .failed = phase { phase = .idle }
         }
     }
     private(set) var phase: Phase = .idle
-    /// The person tried to connect with what is typed.
-    private var submitted = false
     @ObservationIgnored private var attempt: Task<Void, Never>?
 
-    var code: ConnectionCode? { ConnectionCode(text) }
     var isBusy: Bool { phase == .connecting || phase == .finding }
+    var canSubmit: Bool { !isBusy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// Why the text is not a code: as soon as it cannot become one, or once
-    /// the person tries it. A six-character code may still be the start of a
-    /// ten-character one.
-    var problem: String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard code == nil, !trimmed.isEmpty else { return nil }
-        if trimmed.contains("://") { return "That link isn’t a connection link from Woven Matter." }
-        let symbols = trimmed.filter { $0 != "-" && !$0.isWhitespace }
-        let impossible = symbols.count >= 10 || symbols.contains { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
-        guard impossible || submitted else { return nil }
-        return "Check the code against your Mac; a character is off."
-    }
-
-    /// Connects with what is typed, or says why it is not a code.
     func submit(model: MobileModel, done: @escaping @MainActor () -> Void = {}) {
-        guard let code else { return submitted = true }
-        connect(code, model: model, done: done)
+        guard canSubmit else { return }
+        switch input {
+        case .link:
+            guard let code = ConnectionCode(text) else {
+                return fail("Paste a Woven Matter connection link or check the code on your Mac.")
+            }
+            connect(code, model: model, done: done)
+        case .address:
+            guard let address = MachineAddress(text) else {
+                return fail("Enter a Tailscale device name or its 100.x.x.x address.")
+            }
+            start(model: model, done: done) { try await model.device.add(address) }
+        }
     }
 
-    /// Dials the Mac `code` names. On success the text clears and `done` runs
-    /// once the machines are listed.
     func connect(_ code: ConnectionCode, model: MobileModel, done: @escaping @MainActor () -> Void = {}) {
-        attempt?.cancel()
+        input = .link
         text = code.code
+        start(model: model, done: done) { try await model.device.add(code) }
+    }
+
+    private func start(model: MobileModel, done: @escaping @MainActor () -> Void,
+                       add: @escaping @MainActor () async throws -> Void) {
+        attempt?.cancel()
         phase = .connecting
         attempt = Task {
             do {
-                try await model.device.add(code)
+                try Task.checkCancellation()
+                try await add()
+                try Task.checkCancellation()
             } catch {
                 guard !Task.isCancelled else { return }
                 phase = .failed(Self.message(for: error))
@@ -95,10 +101,12 @@ final class MachineConnector {
 
     static func message(for error: any Error) -> String {
         switch error as? DeviceConnectionError {
+        case .unresolved:
+            error.localizedDescription
         case .unreachable:
-            "Nothing answered at that code. Check that Tailscale is on for this \(ThisDevice.kind) and that the Mac is awake."
+            "Check that the computer is awake, Woven Matter is running and both devices are on the same tailnet."
         case .notWoven:
-            "Something answered there, but it isn’t Woven Matter. Check the code against your Mac."
+            "Woven Matter didn’t answer at that address. Check the connection details."
         case nil:
             error.localizedDescription
         }

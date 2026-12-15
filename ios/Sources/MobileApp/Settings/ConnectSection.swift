@@ -4,8 +4,7 @@ import UIKit
 import VisionKit
 import WovenProtocol
 
-/// The connect screen's rows: where the code is on the Mac, Scan code, and a
-/// field for typing or pasting it, with Connect.
+/// The same connection choices on first use and when adding another machine.
 struct ConnectSection: View {
     @Bindable var model: MobileModel
     @Bindable var connector: MachineConnector
@@ -20,7 +19,7 @@ struct ConnectSection: View {
             Button {
                 startScanning()
             } label: {
-                Label("Scan code", systemImage: "qrcode.viewfinder")
+                Label("Scan QR code", systemImage: "qrcode.viewfinder")
                     .foregroundStyle(WovenPalette.foreground)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -30,13 +29,21 @@ struct ConnectSection: View {
             .settingsRow()
             .accessibilityIdentifier("connect-scan")
         } header: {
-            SettingsHeader(title: "Connect to your Mac",
-                           detail: "Open Settings → Apple Devices in Woven Matter on your Mac, with both on the same tailnet.")
+            SettingsHeader(title: "Connect a device",
+                           detail: "Use the same tailnet. Find the QR code and connection link on your Mac in Settings → Devices → iOS.")
         }
         Section {
-            TextField("Code or link", text: $connector.text)
+            Picker("Connect using", selection: $connector.input) {
+                Text("Link or code").tag(MachineConnector.Input.link)
+                Text("Name or IP").tag(MachineConnector.Input.address)
+            }
+            .pickerStyle(.segmented)
+            .disabled(connector.isBusy)
+            .settingsFieldRow()
+            .accessibilityIdentifier("connect-method")
+            TextField(connector.input == .link ? "Paste link or type code" : "Tailscale name or IP", text: $connector.text)
                 .font(.body.monospaced())
-                .textInputAutocapitalization(.characters)
+                .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.asciiCapable)
                 .submitLabel(.go)
@@ -45,18 +52,21 @@ struct ConnectSection: View {
                 .disabled(connector.isBusy)
                 .wovenInput()
                 .settingsFieldRow()
-                .accessibilityLabel("Connection code")
-                .accessibilityIdentifier("connect-code")
-            SettingsCaption("Your library syncs with your devices. Remote chats and bots send messages and attachments to the AI providers configured on those devices.")
+                .accessibilityLabel(connector.input == .link ? "Connection link or code" : "Tailscale name or IP")
+                .accessibilityIdentifier(connector.input == .link ? "connect-code" : "connect-address")
+            if connector.input == .address {
+                SettingsCaption("Use the name shown in Tailscale, such as mac-mini, or the computer’s Tailscale IPv4 address.")
+            }
             SettingsPrimaryButton("Connect") {
                 fieldFocused = false
                 connector.submit(model: model, done: done)
             }
-            .disabled(connector.code == nil || connector.isBusy)
+            .disabled(!connector.canSubmit)
             .accessibilityIdentifier("connect-submit")
             if let line = statusLine {
                 SettingsCaption(line.text, isError: line.isError).accessibilityIdentifier("connect-status")
             }
+            SettingsCaption("Connect once to find your other machines. Remote chats and bots send messages and attachments to the AI providers on those machines.")
             if cameraDenied, let url = URL(string: UIApplication.openSettingsURLString) {
                 Link("Allow camera access", destination: url)
                     .foregroundStyle(WovenPalette.success)
@@ -78,10 +88,10 @@ struct ConnectSection: View {
 
     private var statusLine: (text: String, isError: Bool)? {
         switch connector.phase {
-        case .connecting: ("Connecting to your Mac…", false)
+        case .connecting: ("Connecting…", false)
         case .finding: ("Finding your devices…", false)
         case .failed(let message): (message, true)
-        case .idle: connector.problem.map { ($0, true) }
+        case .idle: nil
         }
     }
 
@@ -89,7 +99,7 @@ struct ConnectSection: View {
     private func startScanning() {
         cameraDenied = false
         guard DataScannerViewController.isSupported else {
-            return connector.fail("This \(ThisDevice.kind) can’t scan codes here. Type the code instead.")
+            return connector.fail("This \(ThisDevice.kind) can’t scan codes here. Paste the link or enter a device name.")
         }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -105,7 +115,7 @@ struct ConnectSection: View {
 
     private func denied() {
         cameraDenied = true
-        connector.fail("Woven Matter can’t use the camera. Allow it in Settings, or type the code.")
+        connector.fail("Woven Matter can’t use the camera. Paste the link or enter a device name.")
     }
 }
 
@@ -119,7 +129,7 @@ private struct CodeScannerPage: View {
         NavigationStack {
             CodeScanner(found: found, failed: failed)
                 .ignoresSafeArea()
-                .navigationTitle("Scan code")
+                .navigationTitle("Scan QR code")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -146,7 +156,7 @@ private struct CodeScanner: UIViewControllerRepresentable {
             try scanner.startScanning()
         } catch {
             let failed = failed
-            Task { @MainActor in failed("The camera could not start. Type the code instead.") }
+            Task { @MainActor in failed("The camera could not start. Paste the link or enter a device name.") }
         }
         return scanner
     }

@@ -112,7 +112,7 @@ private struct BotsEmptyState: View {
                     .frame(maxWidth: 360)
                     .padding(.top, 8)
                 if !hasMachine {
-                    Button("Connect your Mac") { model.openConnect() }
+                    Button("Connect a device") { model.openConnect() }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)
                         .accessibilityIdentifier("bots-connect-mac")

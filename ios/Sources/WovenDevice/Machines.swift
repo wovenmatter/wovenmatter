@@ -86,6 +86,7 @@ actor Machines: Peers {
       throw DeviceConnectionError.unreachable(address: code.address, port: code.port)
     }
     defer { Task { await client.close() } }
+    try Task.checkCancellation()
     book.set(remote.machine.id, .init(name: remote.machine.name, host: code.address, port: code.port,
                                       appVersion: remote.appVersion))
     await learn(from: client)
@@ -317,6 +318,8 @@ actor Machines: Peers {
 
 /// Why a connection code did not connect, for the person.
 public enum DeviceConnectionError: Error, LocalizedError, Sendable, Hashable {
+  /// A name produced no Tailscale IPv4 address.
+  case unresolved
   /// Nothing answered there.
   case unreachable(address: String, port: Int)
   /// Something answered that is not a Woven Matter server.
@@ -324,6 +327,8 @@ public enum DeviceConnectionError: Error, LocalizedError, Sendable, Hashable {
 
   public var errorDescription: String? {
     switch self {
+    case .unresolved:
+      "Couldn’t find that name on your tailnet. Check MagicDNS or enter the Tailscale IP address."
     case .unreachable(let address, let port):
       "Nothing answered at \(address):\(port). Check that the Mac is on and that Tailscale is connected on both."
     case .notWoven(let address, let port):
