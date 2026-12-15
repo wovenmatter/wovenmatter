@@ -1,5 +1,159 @@
 [
   {
+    "description" : "Ask the person privately for a password or credential. Never ask in chat or include a secret in arguments.\nDefault: specify certificatePath or gatewayServer to get a single-use secretRef for use_secret.\nOnly for commands without a supported destination, explicitly request file delivery. Read the file inside the\ncommand via stdin, never print it or pass the value in arguments, and delete it when done. Expires in 24 hours.\nOn pending, call again with the same arguments and returned clientRequestId until resolved.\nOn a transport timeout, retry with the same clientRequestId. If declined, do not ask again.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "bearer" : {
+          "description" : "Prepend Bearer to the gateway header.",
+          "type" : "boolean"
+        },
+        "certificatePath" : {
+          "description" : "Absolute path to the PKCS#12 file to import on this Mac.",
+          "type" : "string"
+        },
+        "clientRequestId" : {
+          "description" : "Optional retry key for this request within the running turn.",
+          "type" : "string"
+        },
+        "delivery" : {
+          "description" : "Default secretRef. File grants read access to commands.",
+          "enum" : [
+            "secretRef",
+            "file"
+          ],
+          "type" : "string"
+        },
+        "fields" : {
+          "items" : {
+            "additionalProperties" : false,
+            "properties" : {
+              "label" : {
+                "description" : "Field label.",
+                "type" : "string"
+              },
+              "name" : {
+                "description" : "Unique identifier.",
+                "type" : "string"
+              },
+              "optional" : {
+                "description" : "May be omitted.",
+                "type" : "boolean"
+              }
+            },
+            "required" : [
+              "name",
+              "label"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        },
+        "gatewayField" : {
+          "description" : "Existing secret header or environment variable. Omit for OAuth client secret.",
+          "type" : "string"
+        },
+        "gatewayServer" : {
+          "description" : "Existing MCP Gateway server. Requires local approval.",
+          "type" : "string"
+        },
+        "label" : {
+          "description" : "Card title.",
+          "type" : "string"
+        },
+        "placeholder" : {
+          "description" : "Input hint.",
+          "type" : "string"
+        },
+        "reason" : {
+          "description" : "Why it is needed and where to find it.",
+          "type" : "string"
+        },
+        "timeoutMs" : {
+          "description" : "Wait from 1000 to 3600000 ms. Default ten minutes.",
+          "type" : "integer"
+        },
+        "url" : {
+          "description" : "Optional HTTPS setup page.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "label",
+        "reason"
+      ],
+      "type" : "object"
+    },
+    "name" : "request_secret",
+    "outputSchema" : {
+      "properties" : {
+        "clientRequestId" : {
+          "type" : "string"
+        },
+        "file" : {
+          "type" : "string"
+        },
+        "files" : {
+          "type" : "object"
+        },
+        "secretRef" : {
+          "type" : "string"
+        },
+        "status" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "status"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Consume a secretRef once for the exact operation approved in request_secret. Returns status only.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "secretRef" : {
+          "description" : "The reference, never the password.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "secretRef"
+      ],
+      "type" : "object"
+    },
+    "name" : "use_secret",
+    "outputSchema" : {
+      "properties" : {
+        "clientRequestId" : {
+          "type" : "string"
+        },
+        "file" : {
+          "type" : "string"
+        },
+        "files" : {
+          "type" : "object"
+        },
+        "secretRef" : {
+          "type" : "string"
+        },
+        "status" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "status"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
     "description" : "List agent sessions (chats) on every machine, newest first: id, title, runtime, machine, last activity, and whether a turn is running.\nFilter by machine or by words in the title; a machine named is asked for its own sessions, which includes those it started a moment ago. `you` marks your own session.",
     "images" : false,
     "inputSchema" : {

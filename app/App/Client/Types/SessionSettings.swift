@@ -1,4 +1,5 @@
 import Foundation
+import WovenProtocol
 
 /// Label and description for one value a session option can take.
 struct SessionOptionMetadata: Hashable, Sendable {
@@ -200,6 +201,7 @@ struct SessionFormField: Identifiable, Hashable, Sendable {
 /// One shape for everything a running turn asks the person, on every runtime.
 struct SessionInteraction: Identifiable, Hashable, Sendable {
     enum Request: Hashable, Sendable {
+        case secret(SecretCard, canSubmit: Bool)
         /// Permission to run a tool; the options are the runtime's own.
         case approval(title: String, options: [SessionChoice])
         case questions(title: String?, questions: [SessionQuestion])

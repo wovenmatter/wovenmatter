@@ -149,6 +149,8 @@ public final class WovenServer: Sendable {
                                   foldersRoot: options.foldersRoot,
                                   toolAccess: { toolKeys.access($0, servers: await gateway.store.launchNames()) },
                                   code: GitCodeMover())
+    let privateFiles = options.dataFolder.appendingPathComponent("private-inputs")
+    SecretFiles.resume(in: privateFiles)
     await sessions.start()
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     let pullRequests = PullRequestWatcher(library: library, sessions: sessions, reader: options.gitHubReader)
@@ -185,6 +187,12 @@ public final class WovenServer: Sendable {
     }
     // This machine's own routes, beside the core's.
     var routes = Router()
+    routes.on(SubmitSecret.self) { request, caller in
+      let local: Bool
+      if case .local = caller.origin { local = true } else { local = false }
+      try await sessions.host(for: request.sessionID).submitSecret(request, local: local)
+      return Done()
+    }
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerDirectories(&routes, library: library)
     registerStorage(&routes, dataFolder: options.dataFolder)
@@ -202,7 +210,9 @@ public final class WovenServer: Sendable {
     registerBotsEngine(&routes, bots: bots)
     let ui = UIToolBroker()
     let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
-                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui, pullRequests: pullRequests), peers: peers)
+                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui,
+                                                  gateway: gateway.store, privateFiles: privateFiles,
+                                                  pullRequests: pullRequests), peers: peers)
     registerTools(&routes, tools: tools, ui: ui)
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)

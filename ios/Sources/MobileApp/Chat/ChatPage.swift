@@ -81,7 +81,9 @@ struct ChatPage: View {
     private var bottomStack: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let session = chat.session, let interaction = session.interactions.first {
-                SessionInteractionCard(interaction: interaction) { response in
+                SessionInteractionCard(interaction: interaction, submit: { values in
+                    await session.submitSecret(interaction.id, values: values)
+                }) { response in
                     Task { await session.answer(interaction.id, with: response) }
                 }
                 .disabled(!session.isOwnerReachable)

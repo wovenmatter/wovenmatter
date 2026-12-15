@@ -24,6 +24,11 @@ when an intentional design change is accepted.
   The selected theme controls native appearance on macOS, iPhone, and iPad.
   Filled primary actions retain British Racing Green. Keep spacing, radii, and
   surface treatments consistent with adjacent screens; keep exact values in code.
+- **Chat interactions** use a quiet sentence-case heading above a rounded,
+  bordered surface. Keep choices in full-width rows with their descriptions.
+  Scroll long lists inside the card so the actions stay visible. A private
+  request has a masked field with a reveal control, Save securely beside
+  the field and Decline beside the destination and access disclosure.
 - **Typography:** use the macOS system font and the existing size/weight
   hierarchy. Use monospaced text for code and monospaced digits for aligned
   numeric displays.

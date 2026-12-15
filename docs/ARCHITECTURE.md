@@ -1262,7 +1262,7 @@ window holds, and returns a screenshot; it saves nothing.
   beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
-  `send_file`, `simulator`, `watch_pull_request` and `unwatch_pull_request`) is
+  `send_file`, `simulator`, `request_secret`, `use_secret`, `watch_pull_request` and `unwatch_pull_request`) is
   always offered to sessions. Bots are offered only the tools meant for them,
   and a call to any other is refused. Bots have the same groups, in the synced
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
@@ -1492,6 +1492,23 @@ transfer.
   back.
 
 ## Sign-ins and secrets
+
+- A running chat can call `request_secret`. Only the card description is
+  live prompt state. The UI submits values directly to the session owner
+  with `SubmitSecret`. They never travel as a prompt answer, a chat message,
+  a runtime event or an argument to an agent tool. Stop, timeout, decline
+  and turn end close the prompt. A retry key lasts for that turn.
+- By default the owner keeps a value in memory for at most 24 hours.
+  Only that session can call `use_secret` with the returned reference.
+  The owner removes it before trying the approved operation, even on
+  failure. The operation is fixed before asking. A Mac can import the
+  selected PKCS#12 bytes into Keychain. A local UI can approve saving a
+  secret to an existing MCP gateway field through the gateway's save
+  request. Its normal sealed sync and destination checks apply.
+- Explicit file delivery instead returns paths to owner-only files outside
+  the workspace. Processes running as that user can read and copy them.
+  The owner schedules removal after 24 hours and resumes cleanup on start.
+  No reference can be exchanged for a file.
 
 - Harness CLIs keep their own sign-ins on each machine.
 - Subscription sign-ins (ChatGPT, Claude, Grok) are per machine and stay in the
