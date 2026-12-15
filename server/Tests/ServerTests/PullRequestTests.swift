@@ -57,7 +57,8 @@ private struct Machine {
   }
 
   func readSoon(_ sessionID: String) async throws {
-    await (try #require(await server.bots.toolsForTests)).pullRequests?.readSoon(sessionID)
+    let host = try #require(await server.bots.toolsForTests?.host as? MachineToolsHost)
+    await host.pullRequests?.readSoon(sessionID)
   }
 
   func rows(_ sessionID: String) async throws -> [PullRequestRow] { try await server.library.pullRequestRows(sessionID: sessionID) }

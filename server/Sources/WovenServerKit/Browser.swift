@@ -9,7 +9,7 @@ import Crypto
 
 /// The in-app browser's tabs, one set for every Mac, and the sign-ins its
 /// pages share (ARCHITECTURE: the in-app browser). Each cookie is sealed for
-/// every Mac as a sealed secret is, and only this Mac's own window, which
+/// each eligible machine. Only this Mac's own window, which
 /// shows the key the Keychain gives only to this program, reads them, opened,
 /// while sign-in sync is on.
 actor BrowserStore {
@@ -18,14 +18,14 @@ actor BrowserStore {
   /// Cookies opened from this machine's rows, by row id, with the stamp each was opened at.
   private var opened: [String: (stamp: String, cookie: BrowserCookie)] = [:]
   /// The machines that have been given a copy of every cookie this one holds.
-  private var sealedFor: Set<String> = []
+  private var sealedFor: Set<String>?
 
   init(library: Library, secrets: Secrets) {
     self.library = library
     self.secrets = secrets
   }
 
-  private var machineID: String { library.machineID }
+  nonisolated var machineID: String { library.machineID }
 
   // MARK: Tabs
 
@@ -122,6 +122,8 @@ actor BrowserStore {
 
   /// Clears every shared sign-in on every machine.
   func clear() async throws {
+    opened.removeAll()
+    sealedFor = nil
     var names: Set<String> = []
     for row in try await library.rows("browser_cookies") {
       if case .text(let name)? = row.values["name"], row.values["sealed"] != .null { names.insert(name) }
@@ -134,31 +136,49 @@ actor BrowserStore {
   /// that joined gets its copy.
   func libraryChanged() async {
     if await enabled() {
-      await sealForEveryMac()
+      try? await reconcileRecipients()
     } else {
       try? await clear()
     }
   }
 
-  /// Gives each Mac that has never had a copy of a cookie this one holds its
-  /// copy. A row emptied by a removal stays empty. Runs only when the Macs
-  /// that can be sealed for change.
-  private func sealForEveryMac() async {
-    guard let machines = try? await macs(), machines != sealedFor else { return }
-    defer { sealedFor = machines }
+  /// Backfill a newly granted Linux host. Revocation clears
+  /// the sealed copies even across a server restart. A later explicit grant
+  /// can repopulate a cleared row, but a site sign-out must stay cleared.
+  private func reconcileRecipients() async throws {
+    let machines = try await recipients()
+    let linux = try await library.machines().filter { $0.platform == .linux }
+    for host in linux where !machines.contains(host.id) {
+      guard try await library.setting(BackgroundAccess.key(machine: host.id))?.value.bool == false else { continue }
+      let ids = try await library.rows("browser_cookies", where: "machine_id", is: .text(host.id))
+        .filter { $0.values["sealed"] != .null }.map(\.id)
+      if !ids.isEmpty { try await library.put("browser_cookies", rows: [], deleting: ids) }
+    }
+    // A late sync can bring sealed copies from an offline Mac even after
+    // the grant was withdrawn. Always scrub those before taking the fast path.
+    guard machines != sealedFor else { return }
+    guard machines.contains(machineID) else { opened.removeAll(); sealedFor = machines; return }
+    var grants = [String: String]()
+    for host in linux where machines.contains(host.id) {
+      grants[host.id] = try await library.row("settings", id: BackgroundAccess.key(machine: host.id))?.stamp
+    }
     guard let rows = try? await library.rows("browser_cookies", where: "machine_id", is: .text(machineID)) else { return }
     var writes: [(id: String, values: [String: SQLValue])] = []
     for row in rows {
       guard case .text(let name)? = row.values["name"], case .blob(let sealed)? = row.values["sealed"],
             let value = try? await secrets.open(sealed, name: Self.sealName(name)) else { continue }
       var missing: Set<String> = []
-      for machine in machines where (try? await library.row("browser_cookies", id: "\(name):\(machine)")) ?? nil == nil {
+      for machine in machines where machine != machineID {
+        if let row = try await library.row("browser_cookies", id: "\(name):\(machine)") {
+          guard row.values["sealed"] == .null, let grant = grants[machine], row.stamp < grant else { continue }
+        }
         missing.insert(machine)
       }
       guard !missing.isEmpty, let copies = try? await secrets.seal(value, name: Self.sealName(name), for: missing) else { continue }
       writes += copies.map { ("\(name):\($0.key)", ["name": .text(name), "machine_id": .text($0.key), "sealed": .blob($0.value)]) }
     }
-    if !writes.isEmpty { try? await library.put("browser_cookies", rows: writes) }
+    if !writes.isEmpty { try await library.put("browser_cookies", rows: writes) }
+    sealedFor = machines
   }
 
   /// Whether `shown` is the window's key, compared in constant time.
@@ -168,6 +188,9 @@ actor BrowserStore {
   }
 
   private func requireEnabled() async throws {
+    if MachinePlatform.current == .linux, try await !allowed() {
+      throw ProtocolError(.refused, "Background browser access is disabled.")
+    }
     guard await enabled() else { throw ProtocolError(.refused, "Sign-in sync is off.") }
   }
 
@@ -213,22 +236,48 @@ actor BrowserStore {
     return SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// The Macs that can be sealed for. A Linux server has no browser and
-  /// gets no copy.
-  private func macs() async throws -> Set<String> {
-    let macs = Set(try await library.machines().filter { $0.platform == .mac }.map(\.id))
-    return try await secrets.sealableMachines().intersection(macs)
+  func allowed(bot: String? = nil) async throws -> Bool {
+    guard !library.isRemoved,
+          try await library.setting(BackgroundAccess.key(machine: machineID))?.value.bool == true else { return false }
+    guard let bot else { return true }
+    return try await library.setting(BackgroundAccess.key(machine: machineID, bot: bot))?.value.bool == true
   }
 
-  /// Seals each cookie under its name for every Mac, and clears each name in
+  func needsCheck(_ change: SetBackgroundAccess) async throws -> Bool {
+    guard change.enabled, change.bot == nil else { return false }
+    return try await library.machine(change.machine)?.platform == .linux
+  }
+
+  func grant(_ change: SetBackgroundAccess) async throws {
+    guard try await library.machine(change.machine) != nil,
+          !change.machine.contains("."), change.bot?.isEmpty != true else {
+      throw ProtocolError(.badRequest, "Choose an existing machine.")
+    }
+    let key = BackgroundAccess.key(machine: change.machine, bot: change.bot)
+    _ = try await library.setSetting(key, to: .bool(change.enabled))
+  }
+
+  /// Desktop profiles are always eligible. A Linux host needs explicit consent.
+  private func recipients() async throws -> Set<String> {
+    var result = Set<String>()
+    for machine in try await library.machines() {
+      if machine.platform == .mac { result.insert(machine.id) }
+      else if try await library.setting(BackgroundAccess.key(machine: machine.id))?.value.bool == true {
+        result.insert(machine.id)
+      }
+    }
+    return try await secrets.sealableMachines().intersection(result)
+  }
+
+  /// Seals each cookie under its name for every recipient, and clears each name in
   /// `clearing` for every machine that has a row of it.
   private func write(cookies: [(name: String, cookie: BrowserCookie)], clearing: Set<String>) async throws {
     guard !cookies.isEmpty || !clearing.isEmpty else { return }
-    let macs = try await macs()
+    let destinations = try await recipients()
     var rows: [(id: String, values: [String: SQLValue])] = []
     for (name, cookie) in cookies {
       let value = try JSONEncoder().encode(cookie)
-      for (machine, sealed) in try await secrets.seal(value, name: Self.sealName(name), for: macs) {
+      for (machine, sealed) in try await secrets.seal(value, name: Self.sealName(name), for: destinations) {
         rows.append(("\(name):\(machine)", ["name": .text(name), "machine_id": .text(machine), "sealed": .blob(sealed)]))
       }
     }
@@ -246,7 +295,7 @@ actor BrowserStore {
   }
 }
 
-func registerBrowser(_ router: inout Router, browser: BrowserStore) {
+func registerBrowser(_ router: inout Router, browser: BrowserStore, background: BackgroundBrowsers, peers: PeerSync) {
   /// Only this Mac's own window reads or writes its browser's tabs.
   @Sendable func ownWindow(_ caller: Caller) throws {
     guard case .local = caller.origin, caller.hello.role == .ui else {
@@ -257,9 +306,45 @@ func registerBrowser(_ router: inout Router, browser: BrowserStore) {
   /// for this program, never to another program of the same user.
   @Sendable func signedWindow(_ caller: Caller, _ key: String) async throws {
     try ownWindow(caller)
-    guard let shown = Data(base64Encoded: key), await browser.isWindowKey(shown) else {
+    guard MachinePlatform.current == .mac, let shown = Data(base64Encoded: key), await browser.isWindowKey(shown) else {
       throw ProtocolError(.refused, "Only Woven Matter's own window uses its sign-ins.")
     }
+  }
+  router.on(SetBackgroundAccess.self) { request, caller in
+    try await signedWindow(caller, request.key)
+    if try await browser.needsCheck(request) {
+      guard let peer = await peers.client(for: request.machine) else {
+        throw ProtocolError(.notFound, "Connect the machine first so Woven Matter can check Chromium.")
+      }
+      _ = try await peer.call(CheckBackgroundBrowser(), timeout: .seconds(20))
+    }
+    try await browser.grant(request)
+    return Done()
+  }
+  router.on(CheckBackgroundBrowser.self) { _, caller in
+    guard case .tailnet = caller.origin, caller.hello.role == .server, caller.hello.machine.platform == .mac,
+          MachinePlatform.current == .linux, let node = Resources.node else {
+      throw ProtocolError(.refused, "Browser check unavailable.")
+    }
+    let script = Resources.defaultAgent.appendingPathComponent("src/background-browser.mjs")
+    let check = await ChildProcess.run(node, [script.path, "--check"], mergeErrors: false, timeout: .seconds(15))
+    guard check.status == 0 else {
+      let message = check.output.trimmingCharacters(in: .whitespacesAndNewlines)
+      throw ProtocolError(.failed, message.isEmpty ? "Update the server and check its Chromium dependencies." : message)
+    }
+    return Done()
+  }
+  router.on(ViewLiveBrowser.self) { request, caller in
+    try await signedWindow(caller, request.key)
+    if request.machine == background.machineID { return try await background.view(request.command, from: background.machineID) }
+    guard let peer = await peers.client(for: request.machine) else { throw ProtocolError(.notFound, "Machine offline.") }
+    return try await peer.call(RelayLiveBrowser(command: request.command), timeout: .seconds(10))
+  }
+  router.on(RelayLiveBrowser.self) { request, caller in
+    guard case .tailnet = caller.origin, caller.hello.role == .server, caller.hello.machine.platform == .mac else {
+      throw ProtocolError(.refused, "A live view needs a Mac server.")
+    }
+    return try await background.view(request.command, from: caller.hello.machine.id)
   }
   router.on(ListBrowserTabs.self) { _, caller in
     try ownWindow(caller)

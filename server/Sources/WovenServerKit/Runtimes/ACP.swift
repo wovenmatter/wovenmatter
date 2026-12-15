@@ -59,7 +59,7 @@ struct ACPProfile: Sendable {
   var tools: ToolAccess?
 
   /// The name Woven gives itself to an agent.
-  static let clientName = "Woven Matter"
+  static let clientName = wovenClientName
 }
 
 /// The ACP extension a runtime takes mid-turn input through.
@@ -783,7 +783,7 @@ actor ACPState {
     return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [])
   }
 
-  static let standardSpeed = SessionOption(id: "standard", name: "Standard")
+  static let standardSpeed = SessionChoices.standardSpeed
 
   /// Takes in whatever configuration a response or update carries.
   func capture(_ value: JSONValue) {

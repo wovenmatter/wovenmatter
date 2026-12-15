@@ -871,14 +871,16 @@ struct CloudConversation: View {
 
     /// The chat can't move now: it is in Trash, moving or sending, or still arriving here.
     private var movesDisabled: Bool {
-        conversation?.isArchived != false || choosingProject || sendInProgress || model.workspace.isArriving(conversation?.id)
+        guard let conversation, model.machines.machine(id: conversation.machineID) != nil else { return true }
+        return conversation.isArchived || choosingProject || sendInProgress || model.workspace.isArriving(conversation.id)
     }
 
     /// The devices the chat can run on: its own, and each that is online with
     /// its harness ready. One where its project has no folder takes it into no
     /// project, and says so.
     private func moveDevices(_ conversation: WorkspaceConversationRecord) -> [ComposerDevice] {
-        guard let runtime = conversation.runtimeKind else { return [] }
+        guard model.machines.machine(id: conversation.machineID) != nil,
+              let runtime = conversation.runtimeKind else { return [] }
         let project = model.workspace.project(containing: conversation.folderID)
         let machines = model.machines.machines.filter {
             $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)

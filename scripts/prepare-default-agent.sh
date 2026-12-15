@@ -73,6 +73,9 @@ find "$output/node_modules" -type f -name '*.map' -delete
 
 mkdir -p "$output/bin"
 cp "$cache/bin/node" "$output/bin/node"
+if [ "$output" != "$agent_root" ]; then
+  python3 "$repo_root/scripts/prepare-browser.py" "$output" "$node_arch"
+fi
 cp "$cache/LICENSE" "$output/bin/NODE-LICENSE"
 # SDK maintenance runs npm with the signed bundled Node, without relying on a system install.
 mkdir -p "$output/lib/npm"
@@ -82,5 +85,11 @@ install -m 0644 "$npm_provenance" "$output/lib/npm/woven-provenance.json"
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
   timestamp=--timestamp=none
   if [ "${CONFIGURATION:-Debug}" = Release ] && [ "$EXPANDED_CODE_SIGN_IDENTITY" != - ]; then timestamp=--timestamp; fi
+  if [ "$output" != "$agent_root" ]; then
+    for lib in "$output/bin/browser/"*.dylib; do
+      codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$timestamp" "$lib"
+    done
+    codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$timestamp" --entitlements "$repo_root/app/Browser/Helper.entitlements" "$output/bin/browser/chrome-headless-shell"
+  fi
   codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$timestamp" --entitlements "$repo_root/default-agent/node-entitlements.plist" "$output/bin/node"
 fi

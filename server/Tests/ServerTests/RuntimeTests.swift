@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
+@testable import WovenServerCore
 @testable import WovenServerKit
 #if canImport(CryptoKit)
 import CryptoKit

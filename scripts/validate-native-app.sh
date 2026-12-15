@@ -16,7 +16,12 @@ esac
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMultipleInstancesProhibited' "$info_plist")" = true
 # The app's own program is this Mac's background server (app/App/ServerEntry.swift).
 # grep reads all input (no -q): an early exit would SIGPIPE nm under pipefail.
-nm -j "$main_executable" | grep WovenServerKit >/dev/null
+# Xcode links the server into the debug dylib for development instances.
+server_code="$main_executable"
+if [[ "$bundle_id" == wovenmatter.desktop.dev.* && -f "$main_executable.debug.dylib" ]]; then
+  server_code="$main_executable.debug.dylib"
+fi
+nm -j "$server_code" | grep WovenServerKit >/dev/null
 
 # The Woven VM helper exists on Apple silicon builds only (the guest is arm64).
 vm_helper="${app}/Contents/Helpers/WovenMatterVMHelper"
@@ -62,6 +67,12 @@ subprocess.run(['codesign', '--verify', '--strict', str(root / 'cua-driver')], c
 PY
 python3 "$(cd "$(dirname "$0")" && pwd)/validate-cua.py" "${resources}/Cua/cua-driver"
 test -x "${resources}/default-agent/bin/node"
+for folder in bin/browser browser-x86_64 browser-aarch64; do
+  test -x "${resources}/default-agent/$folder/chrome-headless-shell"
+  test -s "${resources}/default-agent/$folder/LICENSE.headless_shell"
+done
+codesign --verify --strict "${resources}/default-agent/bin/browser/chrome-headless-shell"
+test -f "${resources}/default-agent/src/background-browser.mjs"
 test -f "${resources}/default-agent/src/main.mjs"
 test -f "${resources}/default-agent/node_modules/@earendil-works/pi-coding-agent/package.json"
 test -f "${resources}/default-agent/node_modules/@earendil-works/pi-durable/package.json"
