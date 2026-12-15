@@ -258,7 +258,7 @@ private let placeTools: [WovenTool] = [
     }),
   WovenTool(
     name: "search_library",
-    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat, bot chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
+    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat and channel chat, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
     input: schema(["query": text("Words to look for."),
                    "kind": choice(LibraryItemKind.allCases.map(\.rawValue), "Only this kind.")]),
     output: libraryListing.shape.schema,
@@ -276,51 +276,49 @@ private let placeTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Bots and the Forum
+// MARK: Bots
 
-private let botListing = Listing(name: "bots", item: Shape([
-  "id": Field.string, "name": Field.string, "manager": Field.boolean, "orchestrator": Field.boolean,
+private let botListing = Listing(name: "channels", item: Shape([
+  "id": Field.string, "name": Field.string, "machineID": Field.string,
 ], required: ["id"]))
 
 private let botMessageShape = Shape([
-  "botID": Field.string, "conversationID": Field.integer,
-], required: ["botID", "conversationID"])
+  "channelID": Field.string, "conversationID": Field.integer,
+], required: ["channelID", "conversationID"])
 
 private let botTools: [WovenTool] = [
   WovenTool(
-    name: "list_bots",
-    description: "The person's bots: id, name, role.\nTheir chats and the Forum are sessions you can read with `read_session` (see `list_sessions`).",
+    name: "list_channels",
+    description: "The person's channels: id, name and the machine each runs on.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     input: schema([:]),
     output: botListing.shape.schema,
     readOnly: true,
     forBots: false,
     run: { call in
       botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name),
-                         "manager": .bool($0.manager), "orchestrator": .bool($0.orchestrator)])
+        botListing.item(["id": .string($0.id), "name": .string($0.name), "machineID": .string($0.hostMachineID)])
       })
     }),
   WovenTool(
-    name: "message_bot",
+    name: "message_channel",
     description: """
-      Send a message to a bot. By default it goes to the chat the bot most recently messaged this session from. \
-      If that chat is gone, the last message came from the Forum, or the bot never messaged this session, \
-      it goes to the main chat.
-      Set `threadID` for an existing thread of this bot or `mainChat` to go straight to the main chat. \
+      Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. \
+      If that chat is gone or the channel never messaged this session, it goes to the main chat.
+      Set `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. \
       These choices are mutually exclusive. Returns the `conversationID` that received the message. \
-      The bot answers in its own time. Fails while the machine that runs the bots is offline.
+      The channel answers in its own time. Fails while the channel's machine is offline.
       """,
-    input: schema(["botID": text("The bot."), "text": text("The message."),
-                   "threadID": integer("An existing thread of this bot."),
+    input: schema(["channelID": text("The channel."), "text": text("The message."),
+                   "threadID": integer("An existing thread of this channel."),
                    "mainChat": flag("Send to the main chat.")],
-                  required: ["botID", "text"]),
+                  required: ["channelID", "text"]),
     output: botMessageShape.schema,
     forBots: false,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
       let author = try await tools.author(call.caller)
-      let botID = try call.arguments.string("botID")
+      let botID = try call.arguments.string("channelID")
       var request: [String: JSONValue] = [
         "type": .string("message.send"), "botId": .string(botID),
         "text": .string(try call.arguments.string("text")),
@@ -331,7 +329,7 @@ private let botTools: [WovenTool] = [
       let mainChat = call.arguments.bool("mainChat") == true
       let threadID = call.arguments.int("threadID")
       if let given = call.arguments["threadID"], given != .null, (threadID ?? -1) < 0 {
-        throw ToolFailure("Give a nonnegative integer `threadID` for an existing thread of this bot.")
+        throw ToolFailure("Give a nonnegative integer `threadID` for an existing thread of this channel.")
       }
       if let threadID {
         guard !mainChat else { throw ToolFailure("Choose either `threadID` or `mainChat`.") }
@@ -347,7 +345,7 @@ private let botTools: [WovenTool] = [
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
       }
       let reply = try await call.machine.bots.call(.object(request), caller: tools.localCaller)
-      return botMessageShape.result(["botID": .string(botID), "conversationID": reply["conversationId"]])
+      return botMessageShape.result(["channelID": .string(botID), "conversationID": reply["conversationId"]])
     }),
 ]
 
@@ -472,7 +470,7 @@ private let uiTools: [WovenTool] = [
       A person's turn uses their Mac window when available. A native tab opened on localhost reaches the session’s own machine. \
       Native tab IDs are shared across Macs. If a note reports a different window or a tab is gone, list tabs again. \
       For independent work on an authorized host, open-background (url) and background-tabs use a separate \
-      live browser on this session or bot's machine. It can use shared sign-ins while sync is on. \
+      live browser on this session or channel's machine. It can use shared sign-ins while sync is on. \
       Without an open window or for unattended work, tabs and open use that browser when allowed. \
       A live tabId stays with its original browser. Stop when the person takes control. Inspect a snapshot before acting. \
       Other actions need tabId: \
@@ -572,7 +570,7 @@ private let uiTools: [WovenTool] = [
     images: true,
     readOnly: true,
     run: { call in
-      // A bot runs in its own machine: nothing on this one is read for it.
+      // A channel's visual reply carries its images itself: nothing on disk is read for it.
       let fromBot = call.caller.botID != nil
       let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromBot: fromBot), readingDisk: !fromBot)
       let width = call.arguments.int("width") ?? 720
@@ -590,11 +588,13 @@ private let uiTools: [WovenTool] = [
     }),
 ]
 
-/// A browser call carried out by the UI on this Mac.
+/// A browser call carried out by the UI on this Mac. A tab a session or a
+/// channel opens belongs to the caller's machine, so its localhost is that
+/// machine's own.
 private func browserHere(_ call: ToolRequest) async throws -> ToolResult {
   automationResult(
     try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
-                                 machineID: call.caller.botID == nil ? call.caller.machineID : nil,
+                                 machineID: call.caller.machineID,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")
 }

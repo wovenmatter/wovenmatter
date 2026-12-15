@@ -394,11 +394,6 @@ export function liveCatalog(provider: Provider, options: LiveCatalogOptions = {}
   return { provider: wrapped, restore: (stored) => show(checked(stored), { fills: stale(stored) }) };
 }
 
-/** `liveCatalog(provider).provider`, for a caller that restores through `Models.refresh()`. */
-export function withLiveCatalog(provider: Provider, options: LiveCatalogOptions = {}): Provider {
-  return liveCatalog(provider, options).provider;
-}
-
 const PROVIDER_FILE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** Catalogs on disk, one private file per provider, each bounded in size. */

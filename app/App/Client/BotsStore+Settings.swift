@@ -1,8 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// Settings → Bots: profiles, models, bots and teams, containers and memory.
-/// Each read and change is one `BotsCall` to the host's server.
+/// Settings → Channels: profiles, models, channels and memory.
+/// A read or change about one channel goes to its machine's server; the rest to the
+/// machine that answers what every channel shares.
 extension BotsStore {
     // MARK: Profiles and models
 
@@ -33,23 +34,14 @@ extension BotsStore {
         return list
     }
 
-    /// Returns the roles as saved.
-    func setRoles(_ roles: PiBotRoles) async throws -> PiBotRoles {
-        var fields: [String: JSONValue] = ["titlesReasoning": .string(roles.titlesReasoning)]
-        if !roles.titles.isEmpty { fields["titles"] = .string(roles.titles) }
-        return PiBotRoles(try await call("models.setRoles", fields, as: BotsWire.RolesResult.self).roles)
-    }
+    // MARK: Bots
 
-    // MARK: Bots and teams
-
+    /// The deleted channels of every machine whose channels run.
     func deletedBots() async throws -> [PiBotDeletedBot] {
-        try await call("bots.listDeleted", as: BotsWire.DeletedBotsList.self).bots.map {
-            PiBotDeletedBot(id: $0.id, name: $0.name, deletedAt: BotsDate.parse($0.deletedAt))
+        try await callEach("bots.listDeleted", as: BotsWire.DeletedBotsList.self).flatMap { machine, list in
+            list.bots.map { PiBotDeletedBot(id: $0.id, name: $0.name, machineID: machine, deletedAt: BotsDate.parse($0.deletedAt)) }
         }
-    }
-
-    func setOrchestrator(botID: String?) async throws {
-        _ = try await call("bots.setOrchestrator", ["botId": botID.map(JSONValue.string) ?? .null])
+        .sorted { $0.deletedAt > $1.deletedAt }
     }
 
     func renameBot(id: String, name: String) async throws {
@@ -60,37 +52,13 @@ extension BotsStore {
         _ = try await call("bots.setProfile", ["botId": .string(botID), "profileId": profileID.map(JSONValue.string) ?? .null])
     }
 
-    /// Puts a bot on `managerID`'s team, or off any team with nil. The server keeps teams one
-    /// level deep and makes a bot a manager exactly while someone is on its team.
-    func setTeam(botID: String, managerID: String?) async throws {
-        _ = try await call("bots.setTeam", ["botId": .string(botID), "managerId": managerID.map(JSONValue.string) ?? .null])
+    func restoreBot(_ bot: PiBotDeletedBot) async throws {
+        _ = try await call(on: bot.machineID, "bots.restore", ["botId": .string(bot.id)])
     }
 
-    func replaceManager(managerID: String, newManagerID: String) async throws {
-        _ = try await call("bots.replaceManager", ["managerId": .string(managerID), "newManagerId": .string(newManagerID)])
-    }
-
-    func restoreBot(id: String) async throws {
-        _ = try await call("bots.restore", ["botId": .string(id)])
-    }
-
-    func purgeBot(id: String) async throws -> PiBotPurgeResult {
-        let result = try await call("bots.purge", ["botId": .string(id)], as: BotsWire.PurgeResult.self)
+    func purgeBot(_ bot: PiBotDeletedBot) async throws -> PiBotPurgeResult {
+        let result = try await call(on: bot.machineID, "bots.purge", ["botId": .string(bot.id)], as: BotsWire.PurgeResult.self)
         return PiBotPurgeResult(environmentError: result.environment?.error)
-    }
-
-    // MARK: Containers
-
-    func environment(botID: String) async throws -> PiBotEnvironment {
-        PiBotEnvironment(try await call("bots.environment", ["botId": .string(botID)], as: BotsWire.EnvironmentResult.self).environment)
-    }
-
-    func stopBot(id: String) async throws {
-        _ = try await call("bots.stop", ["botId": .string(id)])
-    }
-
-    func rebuildBot(id: String) async throws {
-        _ = try await call("bots.rebuild", ["botId": .string(id)])
     }
 
     // MARK: Memory

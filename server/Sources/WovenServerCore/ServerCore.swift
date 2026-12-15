@@ -83,7 +83,7 @@ public final class ServerCore: Sendable {
   package let sessions: SessionManager
   package let listening = Listening()
   private let router: Router
-  private let titles: Titles
+  package let titles: Titles
   /// Counts the usage of the runtimes' own stores, when the core started alone.
   private let usage: UsageScanner?
   /// The subagents of this host's sessions, when the core started alone.
@@ -402,8 +402,8 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     return try await sessions.take(request, bundle: bundle, from: caller.hello.machine.id)
   }
 
-  // The bots' chats and Forum as saved in the library, for reading while
-  // their host is away.
+  // The channels' chats as saved in the library, for reading while a
+  // channel's machine is away.
   router.on(ListSavedBots.self) { _, _ in
     try await library.savedBots()
   }
@@ -413,10 +413,6 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   router.on(SetSetting.self) { request, _ in
     guard !request.key.hasPrefix(BackgroundAccess.prefix) else {
       throw ProtocolError(.refused, "Change background access in Browser settings.")
-    }
-    // Only `ChooseBotsHost` and a transfer write where the bots live.
-    guard request.key != botsHostSetting else {
-      throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")
     }
     // What runtimes were last used with and offer is written by the servers they ran on.
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {

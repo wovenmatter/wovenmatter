@@ -323,22 +323,18 @@ public enum Schema {
     Table("bots", .newestWins, [
       .text("machine_id", ""),
       .text("name", ""),
-      .integer("manager", 0),
-      .text("manager_id"),
-      .integer("orchestrator", 0),
       // Deleted in the runtime but restorable there.
       .integer("trashed", 0),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // Which bot conversation or Forum room a session holds. `id` is the
+    // Which bot conversation a session holds. `id` is the
     // session's identifier.
     Table("bot_chats", .newestWins, [
       .text("session_id", ""),
-      // Empty for a Forum room.
       .text("bot_id", ""),
-      // The runtime's conversation, or the Forum room.
+      // The runtime's conversation.
       .integer("conversation_id", 0),
-      // "main", "thread", "forum" (the Forum itself) or "forumThread".
+      // "main" or "thread".
       .text("kind", ""),
       .integer("parent_conversation_id"),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
@@ -545,8 +541,8 @@ public enum Schema {
       .text("permission", ""),
     ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
-    // for a bot's conversations, "forum" for the Forum. Kept by the library,
-    // not the bots' folder, so bots moved to another machine save their
+    // for a bot's conversations. Kept by the library,
+    // not the bots' folder, so a channel moved to another machine saves its
     // history again there, in sessions that machine owns.
     Table("bot_checkpoints", .local, [
       .key("key"),
@@ -688,6 +684,12 @@ public enum Schema {
     // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
     if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
       try connection.execute("ALTER TABLE bots DROP COLUMN kind")
+    }
+    // `bots.manager`, `manager_id` and `orchestrator` held teams; there are none now.
+    for column in ["manager", "manager_id", "orchestrator"] {
+      if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = ?", [.text(column)]).isEmpty {
+        try connection.execute("ALTER TABLE bots DROP COLUMN \(column)")
+      }
     }
   }
 

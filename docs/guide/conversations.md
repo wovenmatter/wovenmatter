@@ -48,8 +48,8 @@ message then goes to the other harness with the conversation so far, and a
 **Context handoff** line in the chat marks the change. Each reply starts
 with the harness and model that answered it. Going back to a
 harness the chat used before picks up its own session there, given only what
-was said since. The switch waits for a running turn to end, and bots' chats
-stay with the bots. Switching away ends background commands the harness was
+was said since. The switch waits for a running turn to end, and channels' chats
+stay with the channels. Switching away ends background commands the harness was
 running for the chat.
 
 ## Following the work
@@ -65,8 +65,8 @@ Every agent reaches Woven Matter through the Woven MCP. With it, agents can
 read and edit notes and apps, query and write databases, search the
 Library, start or message other sessions on any of your machines and choose
 or change the model, reasoning level and permission mode they run with, talk to
-your bots, schedule tasks and timers, and use your browser in the Woven Matter
-window. Agents on any of your machines, and your bots, use the window on the
+your channels, schedule tasks and timers, and use your browser in the Woven Matter
+window. Agents on any of your machines, and your channels, use the window on the
 Mac you sent your message from, or, for work nobody sent from a Mac or when
 the app is closed there, the Mac you used most recently with Woven Matter
 open. For pages you have open there, agents use your browser first, with your
@@ -108,7 +108,7 @@ use the arrow to save it, or the menu to open it in its own app or reveal it
 in Finder; right-click an image for the same. The file is stored with the chat
 and syncs with it, so it opens on any of your Macs, even when the machine the
 agent ran on is off, and it is in the **Library** under **Sent to me**. Every
-agent can do this, on a Mac or a Linux machine, and so can your bots, from
+agent can do this, on a Mac or a Linux machine, and so can your channels, from
 their files. A file can be at most 25 MB. An agent that only writes a path in
 its reply has not handed you the file; ask it to send the file instead.
 

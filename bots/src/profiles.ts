@@ -39,14 +39,14 @@ export type ProfileInput = {
 export type ProfileWrite = ProfileSet & { readonly previous?: ProfileSet };
 
 export type ProfileStoreOptions = {
-  /** Writes the profiles to settings.json; omitted (tests): memory only. */
+  /** Writes the profiles to the shared settings; omitted (tests): memory only. */
   readonly persist?: (set: ProfileWrite) => Promise<void>;
   /** Throws for a model this server does not know (Settings' model check). */
   readonly checkModel?: (ref: string) => void;
 };
 
 /**
- * The live model profiles. Changes apply without a restart: they are written to settings.json
+ * The live model profiles. Changes apply without a restart: they are written to the shared settings
  * and listeners re-apply the main model to the
  * affected bots, which takes effect from their next request.
  */
@@ -215,12 +215,17 @@ export class ProfileStore {
     };
   }
 
+  /** The shared settings changed on another machine: take its profiles, without writing them back. */
+  replace(set: ProfileSet): Promise<void> {
+    return this.#change(() => ({ next: set, result: undefined }), false);
+  }
+
   /** Serialize changes: compute, persist, swap, notify. */
-  #change<T>(compute: (set: ProfileSet) => { next: ProfileSet; result: T }): Promise<T> {
+  #change<T>(compute: (set: ProfileSet) => { next: ProfileSet; result: T }, persist = true): Promise<T> {
     const run = this.#queue.then(async () => {
       const previous = this.#set;
       const { next, result } = compute(previous);
-      await this.#options.persist?.({ ...next, previous });
+      if (persist) await this.#options.persist?.({ ...next, previous });
       this.#set = next;
       for (const listener of this.#listeners) await listener(previous);
       return result;

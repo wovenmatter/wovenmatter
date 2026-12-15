@@ -8,10 +8,9 @@ public enum WovenInstructions {
   package static let text = about(preview: """
     `preview_html` can check it first.
     """, reports: """
-    Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
-    If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
-    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
-    When your reply goes to a bot automatically, do not message it the result.
+    Reply to a channel with `message_channel`. It reaches the chat the channel last messaged this session from. \
+    If the thread was deleted or the channel has never messaged the session, it reaches the channel's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
+    When your reply goes to a channel automatically, do not message it the result.
     """, subagents: """
     - For passwords and credentials open `request_secret`, never ask in chat. Prefer one-use references with `use_secret`. Never display secret values.
     - Within a project always start subagents unless the person explicitly requests an independent session. \
@@ -36,12 +35,12 @@ public enum WovenInstructions {
     Woven's `computer` when offered. Never switch tools to get around denied access or replay an uncertain action.
     """
 
-  /// A bot lives in its own container: the server embeds none of its files.
+  /// The server embeds none of a bot's files.
   package static let forBots = about(preview: """
-    `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
+    `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a channel.
     """, reports: """
     Within a project start a subagent unless the person explicitly requests an independent session. Across projects \
-    sessions are always independent. By default a session you start reports to the chat you started it from (your main chat from the Forum) each time a turn \
+    sessions are always independent. By default a session you start reports to the chat you started it from each time a turn \
     you asked for ends, with its result: don't poll it or ask it to report back. `read_session` shows how it is doing. \
     A question it stops on comes to you too: answer it yourself with `answer_session`; only if you truly need the \
     person, ask them in this conversation, then answer it.
@@ -147,7 +146,7 @@ public enum WovenInstructions {
   /// browser and computer use).
   public static let forDevice = """
     You are running inside Woven Matter, in its app on the person's iPhone or iPad. \
-    Woven keeps notes, apps (live HTML documents), every agent session, and the bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them.
+    Woven keeps notes, apps (live HTML documents), every agent session, and the channels, all synced across the person's machines. Use the `woven` tools to work with them.
 
     \(readFirst)
     \(documents)
@@ -185,7 +184,7 @@ public enum WovenInstructions {
   private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
-    bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
+    channels, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
     \(readFirst)

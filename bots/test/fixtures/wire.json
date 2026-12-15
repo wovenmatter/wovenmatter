@@ -3,10 +3,6 @@
     "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "name": "Ada",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "manager": false,
-    "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-    "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-    "orchestrator": false,
     "profileId": "default",
     "profileName": "Default",
     "defaultProfile": true,
@@ -30,10 +26,6 @@
     "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "name": "Max",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "manager": false,
-    "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-    "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-    "orchestrator": false,
     "profileId": "default",
     "profileName": "Default",
     "defaultProfile": true,
@@ -122,146 +114,6 @@
     "running": true,
     "streaming": "Looking at the log"
   },
-  "ForumState": {
-    "mainRoomId": 1,
-    "paused": false,
-    "latestPostId": 7,
-    "bots": [
-      {
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "active": true
-      },
-      {
-        "botId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "active": false
-      }
-    ],
-    "threads": [
-      {
-        "roomId": 3,
-        "parentPostId": 7,
-        "title": "The build",
-        "preview": "The build is fixed.",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "pinned": true,
-        "replies": 2,
-        "botIds": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-        ]
-      }
-    ]
-  },
-  "ForumRoomSnapshot": {
-    "subscriptionId": 2,
-    "roomId": 3,
-    "mainRoomId": 1,
-    "parent": {
-      "id": 7,
-      "roomId": 1,
-      "author": "bot",
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "text": "The build is fixed.",
-      "visualReply": {
-        "title": "Build times",
-        "height": 320,
-        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "size": 2048
-      },
-      "mentions": [
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ],
-      "scheduled": true,
-      "auto": true,
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "thread": {
-        "roomId": 3,
-        "replies": 2
-      },
-      "unanswered": [
-        {
-          "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-          "name": "Max",
-          "reason": "No model selected yet.",
-          "issue": "signIn"
-        }
-      ]
-    },
-    "posts": [
-      {
-        "id": 8,
-        "roomId": 3,
-        "author": "user",
-        "name": "",
-        "text": "Thanks",
-        "createdAt": "2026-11-19T09:30:00.000Z"
-      }
-    ],
-    "hasEarlier": false,
-    "thinking": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    ]
-  },
-  "ForumPost": {
-    "id": 7,
-    "roomId": 1,
-    "author": "bot",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "name": "Ada",
-    "text": "The build is fixed.",
-    "visualReply": {
-      "title": "Build times",
-      "height": 320,
-      "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-      "size": 2048
-    },
-    "mentions": [
-      "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-    ],
-    "scheduled": true,
-    "auto": true,
-    "createdAt": "2026-11-19T09:30:00.000Z",
-    "thread": {
-      "roomId": 3,
-      "replies": 2
-    },
-    "unanswered": [
-      {
-        "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-        "name": "Max",
-        "reason": "No model selected yet.",
-        "issue": "signIn"
-      }
-    ]
-  },
-  "ForumThreadSummary": {
-    "roomId": 3,
-    "parentPostId": 7,
-    "title": "The build",
-    "preview": "The build is fixed.",
-    "createdAt": "2026-11-19T09:30:00.000Z",
-    "pinned": true,
-    "replies": 2,
-    "botIds": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-    ]
-  },
-  "ForumScheduleSummary": {
-    "id": "standup",
-    "text": "Standup: what are you working on?",
-    "mentions": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    ],
-    "everyone": true,
-    "repeat": "weekly",
-    "time": "09:00",
-    "weekday": 1,
-    "at": 1795080600000,
-    "timeZone": "Europe/Berlin",
-    "nextAt": 1795167000000
-  },
   "ProfilesList": {
     "defaultId": "default",
     "profiles": [
@@ -292,28 +144,6 @@
     "mainModelAvailable": true,
     "signedIn": true,
     "needed": false
-  },
-  "EnvironmentSummary": {
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "state": "running",
-    "busy": "a turn is running",
-    "lastActivity": 1795080600000,
-    "services": [
-      {
-        "name": "dev-server",
-        "command": "npm run dev",
-        "cwd": "/workspace/app",
-        "running": true,
-        "pid": 412,
-        "since": "2026-11-19T09:30:00.000Z",
-        "restarts": 1,
-        "lastExit": {
-          "code": 1,
-          "signal": null,
-          "at": "2026-11-19T09:30:00.000Z"
-        }
-      }
-    ]
   },
   "ModelCatalog": {
     "providers": [
@@ -390,10 +220,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -425,23 +251,6 @@
         }
       ]
     }
-  },
-  "RuntimeStatus": {
-    "environment": "mac-vm",
-    "bots": 3,
-    "image": {
-      "tag": "wovenmatter-bots:0123456789abcdef",
-      "base": "ubuntu:26.10",
-      "node": "26.15.0",
-      "playwright": "1.66.0",
-      "staleBots": 1,
-      "outdatedBots": 2
-    }
-  },
-  "SidebarGroup": {
-    "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-    "name": "Research",
-    "position": 0
   },
   "message.event.run": {
     "type": "event",
@@ -508,9 +317,6 @@
   "message.bots.changed": {
     "type": "bots.changed"
   },
-  "message.groups.changed": {
-    "type": "groups.changed"
-  },
   "message.threads.changed": {
     "type": "threads.changed",
     "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
@@ -519,64 +325,8 @@
     "type": "memory.changed",
     "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
   },
-  "message.forum.post": {
-    "type": "forum.post",
-    "post": {
-      "id": 7,
-      "roomId": 1,
-      "author": "bot",
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "text": "The build is fixed.",
-      "visualReply": {
-        "title": "Build times",
-        "height": 320,
-        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "size": 2048
-      },
-      "mentions": [
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ],
-      "scheduled": true,
-      "auto": true,
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "thread": {
-        "roomId": 3,
-        "replies": 2
-      },
-      "unanswered": [
-        {
-          "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-          "name": "Max",
-          "reason": "No model selected yet.",
-          "issue": "signIn"
-        }
-      ]
-    }
-  },
-  "message.forum.thinking": {
-    "type": "forum.thinking",
-    "roomId": 1,
-    "botIds": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    ]
-  },
-  "message.forum.changed": {
-    "type": "forum.changed"
-  },
   "message.user.changed": {
     "type": "user.changed"
-  },
-  "message.bots.environment.changed": {
-    "type": "bots.environment.changed",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "state": "stopped"
-  },
-  "message.runtime.update": {
-    "type": "runtime.update",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "phase": "rolledBack",
-    "error": "health check failed"
   },
   "message.runs.changed": {
     "type": "runs.changed",
@@ -587,116 +337,12 @@
       9
     ]
   },
-  "message.runs.forumChanged": {
-    "type": "runs.forumChanged",
-    "roomIds": [
-      1,
-      7
-    ]
-  },
-  "reply.groups.list": {
-    "groups": [
-      {
-        "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "name": "Research",
-        "position": 0
-      }
-    ]
-  },
-  "reply.groups.create": {
-    "group": {
-      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "name": "Research",
-      "position": 0
-    }
-  },
-  "reply.groups.rename": {
-    "group": {
-      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "name": "Research",
-      "position": 0
-    }
-  },
-  "reply.groups.delete": {
-    "deleted": true
-  },
-  "reply.groups.reorder": {
-    "groups": [
-      {
-        "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "name": "Research",
-        "position": 0
-      }
-    ]
-  },
-  "reply.bots.setGroup": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
-  },
-  "reply.bots.reorder": {
-    "bots": [
-      {
-        "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "name": "Ada",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "manager": false,
-        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "orchestrator": false,
-        "profileId": "default",
-        "profileName": "Default",
-        "defaultProfile": true,
-        "modelStatus": {
-          "kind": "fallback",
-          "at": 1795080600000,
-          "primary": "openai-codex/gpt-6-sol",
-          "active": "anthropic/claude-opus-5",
-          "limits": [
-            {
-              "model": "openai-codex/gpt-6-sol",
-              "account": "ChatGPT account",
-              "kind": "five_hour",
-              "resetsAt": 1795084200000,
-              "retryAt": 1795084200000
-            }
-          ]
-        }
-      }
-    ]
-  },
   "reply.bots.list": {
     "bots": [
       {
         "id": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "name": "Bot",
+        "name": "Channel",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "manager": false,
-        "orchestrator": false,
         "profileId": "default",
         "profileName": "Default",
         "defaultProfile": true
@@ -705,10 +351,6 @@
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "manager": false,
-        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "orchestrator": false,
         "profileId": "default",
         "profileName": "Default",
         "defaultProfile": true,
@@ -735,10 +377,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -768,10 +406,6 @@
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Max",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "manager": false,
-        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-        "orchestrator": false,
         "profileId": "default",
         "profileName": "Default",
         "defaultProfile": true,
@@ -800,10 +434,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -829,7 +459,7 @@
     "tables": 9,
     "environment": {
       "removed": false,
-      "error": "the engine is unavailable"
+      "error": "permission denied"
     }
   },
   "reply.bots.rename": {
@@ -837,10 +467,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -861,66 +487,23 @@
       }
     }
   },
-  "reply.bots.setTeam": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
+  "reply.bots.suspend": {
+    "suspended": true
   },
-  "reply.bots.replaceManager": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
+  "reply.bots.resume": {
+    "resumed": true
   },
-  "reply.bots.setOrchestrator": {
-    "bot": null
+  "reply.bots.export": {
+    "exported": true
+  },
+  "reply.bots.import": {
+    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
+  },
+  "reply.bots.remove": {
+    "removed": true
+  },
+  "reply.settings.changed": {
+    "applied": true
   },
   "reply.onboarding.status": {
     "profileId": "default",
@@ -1051,10 +634,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
       "profileId": "default",
       "profileName": "Default",
       "defaultProfile": true,
@@ -1152,6 +731,10 @@
   "reply.message.send": {
     "conversationId": 4,
     "submissionId": 31
+  },
+  "reply.message.fromChannel": {
+    "conversationId": 1,
+    "name": "Ada"
   },
   "reply.thread.fork": {
     "thread": {
@@ -1296,10 +879,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -1309,371 +888,11 @@
       "max"
     ]
   },
-  "reply.models.setRoles": {
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
-    "restartRequired": false
-  },
   "reply.models.setContextWindow": {
     "saved": true
   },
-  "reply.bots.environment": {
-    "environment": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "state": "running",
-      "busy": "a turn is running",
-      "lastActivity": 1795080600000,
-      "services": [
-        {
-          "name": "dev-server",
-          "command": "npm run dev",
-          "cwd": "/workspace/app",
-          "running": true,
-          "pid": 412,
-          "since": "2026-11-19T09:30:00.000Z",
-          "restarts": 1,
-          "lastExit": {
-            "code": 1,
-            "signal": null,
-            "at": "2026-11-19T09:30:00.000Z"
-          }
-        }
-      ]
-    }
-  },
-  "reply.bots.rebuild": {
-    "rebuilt": true
-  },
-  "reply.bots.stop": {
-    "stopped": true
-  },
-  "reply.runtime.update": {
-    "started": true
-  },
-  "reply.runtime.status": {
-    "environment": "mac-vm",
-    "bots": 3,
-    "image": {
-      "tag": "wovenmatter-bots:0123456789abcdef",
-      "base": "ubuntu:26.10",
-      "node": "26.15.0",
-      "playwright": "1.66.0",
-      "staleBots": 1,
-      "outdatedBots": 2
-    }
-  },
   "reply.tools.refresh": {
     "refreshing": true
-  },
-  "reply.forum.get": {
-    "mainRoomId": 1,
-    "paused": false,
-    "latestPostId": 7,
-    "bots": [
-      {
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "active": true
-      },
-      {
-        "botId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "active": false
-      }
-    ],
-    "threads": [
-      {
-        "roomId": 3,
-        "parentPostId": 7,
-        "title": "The build",
-        "preview": "The build is fixed.",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "pinned": true,
-        "replies": 2,
-        "botIds": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-        ]
-      }
-    ]
-  },
-  "reply.forum.open": {
-    "subscriptionId": 2,
-    "roomId": 3,
-    "mainRoomId": 1,
-    "parent": {
-      "id": 7,
-      "roomId": 1,
-      "author": "bot",
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "text": "The build is fixed.",
-      "visualReply": {
-        "title": "Build times",
-        "height": 320,
-        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "size": 2048
-      },
-      "mentions": [
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ],
-      "scheduled": true,
-      "auto": true,
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "thread": {
-        "roomId": 3,
-        "replies": 2
-      },
-      "unanswered": [
-        {
-          "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-          "name": "Max",
-          "reason": "No model selected yet.",
-          "issue": "signIn"
-        }
-      ]
-    },
-    "posts": [
-      {
-        "id": 8,
-        "roomId": 3,
-        "author": "user",
-        "name": "",
-        "text": "Thanks",
-        "createdAt": "2026-11-19T09:30:00.000Z"
-      }
-    ],
-    "hasEarlier": false,
-    "thinking": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    ]
-  },
-  "reply.forum.close": {
-    "closed": true
-  },
-  "reply.forum.abort": {
-    "roomId": 3,
-    "stopped": [
-      "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    ]
-  },
-  "reply.forum.posts": {
-    "posts": [
-      {
-        "id": 7,
-        "roomId": 1,
-        "author": "bot",
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "name": "Ada",
-        "text": "The build is fixed.",
-        "visualReply": {
-          "title": "Build times",
-          "height": 320,
-          "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "size": 2048
-        },
-        "mentions": [
-          "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-        ],
-        "scheduled": true,
-        "auto": true,
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "thread": {
-          "roomId": 3,
-          "replies": 2
-        },
-        "unanswered": [
-          {
-            "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-            "name": "Max",
-            "reason": "No model selected yet.",
-            "issue": "signIn"
-          }
-        ]
-      }
-    ],
-    "hasEarlier": true
-  },
-  "reply.forum.post": {
-    "post": {
-      "id": 7,
-      "roomId": 1,
-      "author": "bot",
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "text": "The build is fixed.",
-      "visualReply": {
-        "title": "Build times",
-        "height": 320,
-        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "size": 2048
-      },
-      "mentions": [
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ],
-      "scheduled": true,
-      "auto": true,
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "thread": {
-        "roomId": 3,
-        "replies": 2
-      },
-      "unanswered": [
-        {
-          "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-          "name": "Max",
-          "reason": "No model selected yet.",
-          "issue": "signIn"
-        }
-      ]
-    }
-  },
-  "reply.forum.thread.create": {
-    "thread": {
-      "roomId": 3,
-      "parentPostId": 7,
-      "title": "The build",
-      "preview": "The build is fixed.",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "pinned": true,
-      "replies": 2,
-      "botIds": [
-        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ]
-    }
-  },
-  "reply.forum.thread.setTitle": {
-    "thread": {
-      "roomId": 3,
-      "parentPostId": 7,
-      "title": "The build",
-      "preview": "The build is fixed.",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "pinned": true,
-      "replies": 2,
-      "botIds": [
-        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ]
-    }
-  },
-  "reply.forum.thread.setPinned": {
-    "thread": {
-      "roomId": 3,
-      "parentPostId": 7,
-      "title": "The build",
-      "preview": "The build is fixed.",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "pinned": true,
-      "replies": 2,
-      "botIds": [
-        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      ]
-    }
-  },
-  "reply.forum.thread.delete": {
-    "deleted": true
-  },
-  "reply.forum.setPaused": {
-    "mainRoomId": 1,
-    "paused": false,
-    "latestPostId": 7,
-    "bots": [
-      {
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "active": true
-      },
-      {
-        "botId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "active": false
-      }
-    ],
-    "threads": [
-      {
-        "roomId": 3,
-        "parentPostId": 7,
-        "title": "The build",
-        "preview": "The build is fixed.",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "pinned": true,
-        "replies": 2,
-        "botIds": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-        ]
-      }
-    ]
-  },
-  "reply.forum.setBotActive": {
-    "mainRoomId": 1,
-    "paused": false,
-    "latestPostId": 7,
-    "bots": [
-      {
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-        "active": true
-      },
-      {
-        "botId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "active": false
-      }
-    ],
-    "threads": [
-      {
-        "roomId": 3,
-        "parentPostId": 7,
-        "title": "The build",
-        "preview": "The build is fixed.",
-        "createdAt": "2026-11-19T09:30:00.000Z",
-        "pinned": true,
-        "replies": 2,
-        "botIds": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-        ]
-      }
-    ]
-  },
-  "reply.forum.schedules.list": {
-    "schedules": [
-      {
-        "id": "standup",
-        "text": "Standup: what are you working on?",
-        "mentions": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-        ],
-        "everyone": true,
-        "repeat": "weekly",
-        "time": "09:00",
-        "weekday": 1,
-        "at": 1795080600000,
-        "timeZone": "Europe/Berlin",
-        "nextAt": 1795167000000
-      }
-    ]
-  },
-  "reply.forum.schedules.save": {
-    "schedules": [
-      {
-        "id": "standup",
-        "text": "Standup: what are you working on?",
-        "mentions": [
-          "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-        ],
-        "everyone": true,
-        "repeat": "weekly",
-        "time": "09:00",
-        "weekday": 1,
-        "at": 1795080600000,
-        "timeZone": "Europe/Berlin",
-        "nextAt": 1795167000000
-      }
-    ]
-  },
-  "reply.forum.schedules.delete": {
-    "schedules": []
   },
   "reply.runs.list": {
     "runs": [
@@ -1684,9 +903,6 @@
           4
         ]
       }
-    ],
-    "forumRoomIds": [
-      7
     ]
   },
   "reply.user.get": {
@@ -1696,9 +912,6 @@
     "name": "Sam"
   },
   "reply.message.send.duplicate": {
-    "duplicate": true
-  },
-  "reply.forum.post.duplicate": {
     "duplicate": true
   },
   "host.credentials": {
@@ -1740,57 +953,6 @@
     "id": "h-credentials.update",
     "data": {}
   },
-  "host.git.setup": {
-    "type": "host",
-    "id": "h-git.setup",
-    "method": "git.setup",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    }
-  },
-  "host.git.setup.result": {
-    "type": "host.result",
-    "id": "h-git.setup",
-    "data": {
-      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada",
-      "hasToken": true,
-      "identity": {
-        "name": "Sam",
-        "email": "sam@example.com"
-      }
-    }
-  },
-  "host.git.agent": {
-    "type": "host",
-    "id": "h-git.agent",
-    "method": "git.agent",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "message": "AAAAAQs="
-    }
-  },
-  "host.git.agent.result": {
-    "type": "host.result",
-    "id": "h-git.agent",
-    "data": {
-      "message": "AAAAAQw="
-    }
-  },
-  "host.tools.access": {
-    "type": "host",
-    "id": "h-tools.access",
-    "method": "tools.access",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    }
-  },
-  "host.tools.access.result": {
-    "type": "host.result",
-    "id": "h-tools.access",
-    "data": {
-      "allowed": false
-    }
-  },
   "host.mirror.checkpoints": {
     "type": "host",
     "id": "h-mirror.checkpoints",
@@ -1803,10 +965,6 @@
     "data": {
       "bots": {
         "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": 12
-      },
-      "forum": 7,
-      "seats": {
-        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": 20
       }
     }
   },
@@ -1818,9 +976,6 @@
       "bot": {
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
-        "manager": false,
-        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-        "orchestrator": false,
         "deleted": false,
         "createdAt": "2026-11-19T09:30:00.000Z"
       },
@@ -1906,87 +1061,6 @@
     "id": "h-mirror.bot",
     "data": {}
   },
-  "host.mirror.forum": {
-    "type": "host",
-    "id": "h-mirror.forum",
-    "method": "mirror.forum",
-    "params": {
-      "rooms": [
-        {
-          "roomId": 1,
-          "createdAt": "2026-11-19T09:30:00.000Z"
-        },
-        {
-          "roomId": 3,
-          "parentPostId": 7,
-          "title": "The build",
-          "pinned": false,
-          "createdAt": "2026-11-19T09:30:00.000Z"
-        }
-      ],
-      "posts": [
-        {
-          "id": 7,
-          "roomId": 1,
-          "author": "bot",
-          "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "name": "Ada",
-          "text": "The build is fixed.",
-          "createdAt": 1795080600000
-        },
-        {
-          "id": 8,
-          "roomId": 3,
-          "author": "user",
-          "name": "",
-          "text": "Thanks",
-          "createdAt": 1795080600000
-        },
-        {
-          "id": 9,
-          "roomId": 1,
-          "author": "bot",
-          "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "name": "Ada",
-          "text": "",
-          "visualReply": {
-            "title": "Build times",
-            "height": 320,
-            "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "size": 2048
-          },
-          "createdAt": 1795080600000
-        }
-      ],
-      "seatItems": [
-        {
-          "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-          "name": "Ada",
-          "item": {
-            "key": "21",
-            "conversationId": 1,
-            "createdAt": 1795080600000,
-            "kind": "tool",
-            "tool": {
-              "name": "bash",
-              "input": "{\"command\":\"npm test\"}",
-              "output": "ok",
-              "failed": false
-            }
-          }
-        }
-      ],
-      "seats": {
-        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": 21
-      },
-      "upTo": 9
-    }
-  },
-  "host.mirror.forum.result": {
-    "type": "host.result",
-    "id": "h-mirror.forum",
-    "data": {}
-  },
   "host.mirror.purge": {
     "type": "host",
     "id": "h-mirror.purge",
@@ -2000,9 +1074,113 @@
     "id": "h-mirror.purge",
     "data": {}
   },
+  "host.settings.write": {
+    "type": "host",
+    "id": "h-settings.write",
+    "method": "settings.write",
+    "params": {
+      "settings": {
+        "userName": "Sam",
+        "accountNotes": ""
+      }
+    }
+  },
+  "host.settings.write.result": {
+    "type": "host.result",
+    "id": "h-settings.write",
+    "data": {}
+  },
+  "host.layout.carry": {
+    "type": "host",
+    "id": "h-layout.carry",
+    "method": "layout.carry",
+    "params": {
+      "groups": [
+        {
+          "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+          "name": "Research"
+        }
+      ],
+      "order": [
+        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
+      "groupOf": {
+        "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
+      }
+    }
+  },
+  "host.layout.carry.result": {
+    "type": "host.result",
+    "id": "h-layout.carry",
+    "data": {}
+  },
+  "host.channels.list": {
+    "type": "host",
+    "id": "h-channels.list",
+    "method": "channels.list",
+    "params": {}
+  },
+  "host.channels.list.result": {
+    "type": "host.result",
+    "id": "h-channels.list",
+    "data": {
+      "channels": [
+        {
+          "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+          "name": "Ada",
+          "machine": "Studio",
+          "here": true
+        },
+        {
+          "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "name": "Max",
+          "machine": "Laptop",
+          "here": false
+        }
+      ]
+    }
+  },
+  "host.channels.call": {
+    "type": "host",
+    "id": "h-channels.call",
+    "method": "channels.call",
+    "params": {
+      "request": {
+        "type": "bots.rename",
+        "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "name": "Maxine"
+      }
+    }
+  },
+  "host.channels.call.result": {
+    "type": "host.result",
+    "id": "h-channels.call",
+    "data": {
+      "bot": {
+        "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "name": "Maxine"
+      }
+    }
+  },
+  "host.titles.generate": {
+    "type": "host",
+    "id": "h-titles.generate",
+    "method": "titles.generate",
+    "params": {
+      "text": "Plan the move to Lisbon"
+    }
+  },
+  "host.titles.generate.result": {
+    "type": "host.result",
+    "id": "h-titles.generate",
+    "data": {
+      "title": "Lisbon move plan"
+    }
+  },
   "host.error": {
     "type": "host.error",
-    "id": "h-git.setup",
-    "message": "No machine runs the bots."
+    "id": "h-credentials",
+    "message": "No machine runs the channels."
   }
 }

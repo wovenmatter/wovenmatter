@@ -205,10 +205,9 @@ public final class WovenServer: Sendable {
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
-                        instance: options.instance, hosting: options.botsHosting)
+                        foldersRoot: options.foldersRoot, instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
-    registerBotsTransfer(&routes, bots: bots)
-    registerBotsEngine(&routes, bots: bots)
+    registerBotsMove(&routes, bots: bots)
     let browser = BrowserStore(library: library, secrets: secrets)
     let background = BackgroundBrowsers(store: browser)
     registerBrowser(&routes, browser: browser, background: background, peers: peers)
@@ -248,8 +247,9 @@ public final class WovenServer: Sendable {
     }
     if let usage {
       sessions.historyTurns.set { Task { await usage.nudge() } }
-      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) }, hold: { await usage.holdBots(limit: .seconds(30)) },
-                                           release: { await usage.releaseBots() }, install: { try await usage.installBotsPlace($0) }))
+      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) },
+                                           channelPlace: { await usage.channelPlace(prefix: $0) },
+                                           installChannel: { try await usage.installChannelPlace(prefix: $0, $1) }))
     }
     let analytics = Analytics(library: library,
                               delivery: options.analyticsDelivery ?? (options.sendsAnalytics ? PostHogDelivery() : nil),
@@ -258,6 +258,7 @@ public final class WovenServer: Sendable {
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let core = ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
                           foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
+    await bots.offerTitles(core.titles)
     let pending = PendingServer()
     let tailnet = options.tailnet
 
@@ -418,8 +419,7 @@ public final class WovenServer: Sendable {
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
-      // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
-      // where sudo asks for no password.
+      // The channels stop once any move has ended.
       await self.background.stop()
       await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in

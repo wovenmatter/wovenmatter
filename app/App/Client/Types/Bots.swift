@@ -2,19 +2,17 @@ import Foundation
 import UniformTypeIdentifiers
 import WovenProtocol
 
-// What the bots views show, as the bots' host's server reports it.
+// What the channels views show, as each machine's server reports it.
 
-/// Where the bots are: the state of the bots runtime on their host.
+/// The state of one machine's channels runtime.
 enum BotsState: Equatable, Sendable {
-    /// No host is chosen, or bots are turned off there.
+    /// No channels run there.
     case off
     case starting
     case ready
-    /// The host is offline, or its server does not answer.
+    /// The machine is offline, or its server does not answer.
     case unreachable
     case failed
-    /// They are moving to another machine.
-    case transferring
 }
 
 /// What the user can do about a failed reply.
@@ -57,31 +55,16 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
-    let manager: Bool
-    let managerId: String?
-    let orchestrator: Bool
+    /// The machine it runs on.
+    let machineID: String
+    let createdAt: Date
     var groupId: String?
+    /// Stopped while it moves to another machine.
+    var moving = false
     let profileId: String?
     let profileName: String?
     let defaultProfile: Bool
     let modelStatus: ModelStatus?
-
-    /// What a bot does, separate from its name.
-    var role: String {
-        if orchestrator { return "Orchestrator" }
-        return manager ? "Manager" : "Bot"
-    }
-
-    /// Whether it can go on a team: teams are one level deep, so not while it manages one,
-    /// and never the orchestrator, which is above every team.
-    var canJoinTeam: Bool { !orchestrator && !manager }
-
-    /// The bots whose team it can join, in list order: any other bot that is not on a team
-    /// itself. Joining one that has no team yet makes it a manager.
-    func teamLeads(in bots: [PiBotSummary]) -> [PiBotSummary] {
-        guard canJoinTeam else { return [] }
-        return bots.filter { $0.id != id && $0.managerId == nil }
-    }
 }
 
 struct PiBotThread: Equatable, Identifiable, Sendable {
@@ -108,7 +91,7 @@ struct PiBotThread: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A bot's main channel or own thread, the Forum or a Forum thread, as the Inbox lists it.
+/// A bot's main chat or own thread, as the Inbox lists it.
 struct BotChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String
     let target: BotTarget
@@ -132,13 +115,11 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
     var position: Int
 }
 
-/// Sidebar placement: the orchestrator, then every bot outside a group, then the groups
-/// in their stored order. Within each list bots keep their stored order, and team members
-/// nest under their manager when both are in the same list.
+/// Sidebar placement: every bot outside a group, then the groups in their stored
+/// order. Within each list bots keep their stored order.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
         let bot: PiBotSummary
-        let isTeamMember: Bool
         var id: String { bot.id }
     }
 
@@ -148,108 +129,58 @@ struct PiBotSidebarLayout: Equatable, Sendable {
         var id: String { group.id }
     }
 
-    let pinned: [Row]
     let groups: [Group]
     let ungrouped: [Row]
 
-    /// Every row from top to bottom: the order Settings → Bots lists bots in too.
-    var rows: [Row] { pinned + ungrouped + groups.flatMap(\.rows) }
+    /// Every row from top to bottom: the order Settings → Channels lists them in too.
+    var rows: [Row] { ungrouped + groups.flatMap(\.rows) }
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
-        let orchestrator = bots.filter { $0.orchestrator && ($0.groupId.map(known.contains) != true) }
-        let top = Set(orchestrator.map(\.id))
-        let orchestratorIDs = Set(orchestrator.map(\.id))
-        let remaining = bots.filter { !top.contains($0.id) }
-        func isInGroup(_ bot: PiBotSummary) -> Bool { bot.groupId.map(known.contains) == true }
-        // A member of the orchestrator's own team stays with it unless grouped elsewhere.
-        let orchestratorMembers = remaining.filter {
-            !isInGroup($0) && $0.managerId.map(orchestratorIDs.contains) == true && !$0.manager
-        }
-        let memberIDs = Set(orchestratorMembers.map(\.id))
-        pinned = orchestrator.map { Row(bot: $0, isTeamMember: false) }
-            + orchestratorMembers.map { Row(bot: $0, isTeamMember: true) }
         self.groups = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map { group in
-            Group(group: group, rows: Self.rows(remaining.filter { $0.groupId == group.id }))
+            Group(group: group, rows: bots.filter { $0.groupId == group.id }.map { Row(bot: $0) })
         }
-        ungrouped = Self.rows(remaining.filter { !isInGroup($0) && !memberIDs.contains($0.id) })
-    }
-
-    private static func rows(_ bots: [PiBotSummary]) -> [Row] {
-        let here = Set(bots.map(\.id))
-        var result: [Row] = []
-        for bot in bots where !(bot.managerId.map(here.contains) ?? false) {
-            result.append(Row(bot: bot, isTeamMember: false))
-            for member in bots where member.managerId == bot.id {
-                result.append(Row(bot: member, isTeamMember: true))
-            }
-        }
-        return result
+        ungrouped = bots.filter { $0.groupId.map(known.contains) != true }.map { Row(bot: $0) }
     }
 
     /// Every bot's id in the order shown after moving `botID` one place up (-1) or down (1)
-    /// in its own list: among its team's members for a member, else among the bots and teams
-    /// beside it, where a manager moves with its team. Nil when it is already at that end.
+    /// in its own list. Nil when it is already at that end.
     func order(moving botID: String, by offset: Int) -> [String]? {
-        var lists = blockLists
-        guard let (l, b, m) = Self.locate(botID, in: lists) else { return nil }
-        if m == 0 {
-            guard lists[l].indices.contains(b + offset) else { return nil }
-            lists[l].swapAt(b, b + offset)
-        } else {
-            // A member moves among the members; its manager stays first.
-            guard m + offset >= 1, m + offset < lists[l][b].count else { return nil }
-            lists[l][b].swapAt(m, m + offset)
-        }
-        return lists.flatMap { $0.flatMap { $0 } }
+        var lists = idLists
+        guard let (l, i) = Self.locate(botID, in: lists), lists[l].indices.contains(i + offset) else { return nil }
+        lists[l].swapAt(i, i + offset)
+        return lists.flatMap { $0 }
     }
 
     /// Every bot's id in the order shown after dropping `botID` before or after `targetID` in
-    /// the same list: a bot or team beside another, or a member beside a member of its team.
-    /// Nil when they are not in the same list, or nothing would change.
+    /// the same list. Nil when they are not in the same list, or nothing would change.
     func order(moving botID: String, to targetID: String, _ placement: DropPlacement) -> [String]? {
-        var lists = blockLists
-        guard let (l, b, m) = Self.locate(botID, in: lists), let (tl, tb, tm) = Self.locate(targetID, in: lists),
-              l == tl else { return nil }
-        if m == 0, tm == 0 {
-            guard let blocks = lists[l].moving(lists[l][b], to: lists[l][tb], placement) else { return nil }
-            lists[l] = blocks
-        } else if m > 0, tm > 0, b == tb {
-            guard let members = Array(lists[l][b].dropFirst()).moving(botID, to: targetID, placement) else { return nil }
-            lists[l][b] = [lists[l][b][0]] + members
-        } else {
-            return nil
-        }
-        return lists.flatMap { $0.flatMap { $0 } }
+        var lists = idLists
+        guard let (l, _) = Self.locate(botID, in: lists), let (tl, _) = Self.locate(targetID, in: lists), l == tl,
+              let moved = lists[l].moving(botID, to: targetID, placement) else { return nil }
+        lists[l] = moved
+        return lists.flatMap { $0 }
     }
 
     /// The group to move `botID` into, or `.some(nil)` for no group, when it is dropped beside
-    /// `targetID` in another list. Nil within one list, for the orchestrator's list at the top,
-    /// and for a team member, which moves only with its manager.
+    /// `targetID` in another list. Nil within one list.
     func dropGroup(moving botID: String, beside targetID: String) -> PiBotGroup?? {
-        let lists = blockLists
-        guard let (l, _, m) = Self.locate(botID, in: lists), let (tl, _, tm) = Self.locate(targetID, in: lists),
-              l != tl, m == 0, tm == 0, l > 0, tl > 0,
-              rows.first(where: { $0.bot.id == botID })?.bot.managerId == nil else { return nil }
-        // Lists are the pinned top, the ungrouped bots, then each group.
-        return .some(tl == 1 ? nil : groups[tl - 2].group)
+        let lists = idLists
+        guard let (l, _) = Self.locate(botID, in: lists), let (tl, _) = Self.locate(targetID, in: lists),
+              l != tl else { return nil }
+        // Lists are the ungrouped bots, then each group.
+        return .some(tl == 0 ? nil : groups[tl - 1].group)
     }
 
-    /// Each list as blocks: a bot and the members shown under it.
-    private var blockLists: [[[String]]] {
-        ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
-            rows.reduce(into: [[String]]()) { blocks, row in
-                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
-            }
-        }
+    /// Each list's bot ids: the ungrouped bots, then each group's.
+    private var idLists: [[String]] {
+        ([ungrouped] + groups.map(\.rows)).map { $0.map(\.bot.id) }
     }
 
-    /// The list, block and place in the block of `botID`.
-    private static func locate(_ botID: String, in lists: [[[String]]]) -> (Int, Int, Int)? {
-        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
-              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
-              let m = lists[l][b].firstIndex(of: botID) else { return nil }
-        return (l, b, m)
+    /// The list and place in the list of `botID`.
+    private static func locate(_ botID: String, in lists: [[String]]) -> (Int, Int)? {
+        guard let l = lists.firstIndex(where: { $0.contains(botID) }), let i = lists[l].firstIndex(of: botID) else { return nil }
+        return (l, i)
     }
 }
 
@@ -333,8 +264,8 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
     /// What the file chooser offers: images and the text files bots read.
     static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
 
-    /// Files dropped, pasted or chosen in a bot's or the Forum's composer:
-    /// images go into the host's content store, to reach the model as images;
+    /// Files dropped, pasted or chosen in a bot's composer:
+    /// images go into the content store of the channel's machine, to reach the model as images;
     /// text files become message text.
     @MainActor
     static func stage(_ urls: [URL], server: ServerConnection?) async throws
@@ -403,14 +334,8 @@ struct PiBotProviderModels: Equatable, Identifiable, Sendable {
     let models: [PiBotModelOption]
 }
 
-struct PiBotRoles: Equatable, Sendable {
-    var titles: String
-    var titlesReasoning: String
-}
-
 struct PiBotModelCatalog: Equatable, Sendable {
     var providers: [PiBotProviderModels]
-    var roles: PiBotRoles
     var reasoningLevels: [String]
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
@@ -598,7 +523,7 @@ struct PiBotModelStatusText: Equatable, Sendable {
         }
         if status.kind == .paused {
             lines.append(others.isEmpty
-                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Bots → Profiles."
+                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Channels → Profiles."
                 : "\(botName) is out of usage: every fallback is out too.")
         } else {
             lines.append("\(botName) is now using \(status.active ?? primaryModel) until then.")
@@ -609,16 +534,17 @@ struct PiBotModelStatusText: Equatable, Sendable {
     }
 }
 
-// MARK: - Bots, containers, setup
+// MARK: - Bots and setup
 
 struct PiBotDeletedBot: Equatable, Identifiable, Sendable {
     let id: String
     let name: String
+    let machineID: String
     let deletedAt: Date
 }
 
 struct PiBotPurgeResult: Equatable, Sendable {
-    /// Why the bot's files and container were not removed, when they were not.
+    /// Why the bot's folder was not removed, when it was not.
     let environmentError: String?
 }
 
@@ -629,127 +555,3 @@ struct PiBotOnboardingStatus: Equatable, Sendable {
     let needed: Bool
 }
 
-/// A bot's container.
-struct PiBotEnvironment: Equatable, Sendable {
-    enum State: Equatable, Sendable { case missing, running, stopped, unavailable }
-    let state: State
-    /// Why a running bot is not idle now.
-    let busy: String?
-
-    var stateText: String {
-        switch state {
-        case .running: busy.map { "Running · \($0)" } ?? "Running"
-        case .stopped: "Stopped · starts on its next tool call"
-        case .missing: "Not created yet"
-        case .unavailable: "Unavailable"
-        }
-    }
-}
-
-/// A bots update running on the host: which bot it is on, and how far.
-struct BotsUpdateProgress: Equatable, Sendable {
-    let botID: String?
-    let text: String
-    /// The runtime reported an error with it.
-    var failed = false
-}
-
-// MARK: - Resources
-
-/// Byte counts for the bots' host. nil means no cap.
-struct BotResourceSettings: Equatable, Sendable {
-    static let gib: Int64 = 1 << 30
-    static let defaults = BotResourceSettings(poolBytes: 8 * gib, perBotBytes: 4 * gib, diskBytes: 50 * gib)
-
-    /// The memory every bot shares: the VM on a Mac, the engine's slice on Linux.
-    var poolBytes: Int64?
-    /// Each bot's container memory limit.
-    var perBotBytes: Int64?
-    /// One total cap on bot storage.
-    var diskBytes: Int64?
-}
-
-struct BotMachineCapacity: Equatable, Sendable {
-    var memoryBytes: Int64
-    var diskTotalBytes: Int64
-    var diskFreeBytes: Int64
-    /// What bots already store; lowering the disk cap stops here.
-    var diskUsedByBotsBytes: Int64?
-}
-
-/// The rules in Settings → Bots → Resources, without any view.
-enum BotResourcePolicy {
-    static let gib = BotResourceSettings.gib
-    /// Below this much memory left over, the machine itself suffers.
-    static let machineReserveBytes: Int64 = 4 * gib
-
-    enum Warning: Equatable, Sendable {
-        case poolLeavesLittleMemory(leftBytes: Int64)
-        case diskCapExceedsFree(freeBytes: Int64)
-    }
-
-    /// Whole gigabytes from 1 GB to the machine's memory.
-    static func poolChoices(_ capacity: BotMachineCapacity) -> [Int64] {
-        stride(from: gib, through: max(gib, capacity.memoryBytes / gib * gib), by: Int(gib)).map { $0 }
-    }
-
-    /// Whole gigabytes up to the pool, or up to the machine's memory with no pool cap.
-    static func perBotChoices(pool: Int64?, _ capacity: BotMachineCapacity) -> [Int64] {
-        let ceiling = pool ?? max(gib, capacity.memoryBytes / gib * gib)
-        return stride(from: gib, through: max(gib, ceiling), by: Int(gib)).map { $0 }
-    }
-
-    static func diskChoices(_ capacity: BotMachineCapacity) -> [Int64] {
-        let total = max(gib, capacity.diskTotalBytes / gib * gib)
-        var values: [Int64] = [5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 4_000].map { $0 * gib }.filter { $0 <= total }
-        if values.last != total { values.append(total) }
-        return values
-    }
-
-    /// The defaults, fitted to a machine smaller than they assume.
-    static func defaults(for capacity: BotMachineCapacity) -> BotResourceSettings {
-        validated(.defaults, capacity)
-    }
-
-    /// Brings every value inside its range: the pool within 1 GB…machine memory, per-bot within
-    /// the pool, and disk within the disk's size and at least what bots already use.
-    static func validated(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> BotResourceSettings {
-        var result = settings
-        let memory = max(gib, capacity.memoryBytes)
-        if let pool = result.poolBytes { result.poolBytes = min(max(gib, pool), memory) }
-        if let perBot = result.perBotBytes { result.perBotBytes = min(max(gib, perBot), result.poolBytes ?? memory) }
-        if let disk = result.diskBytes {
-            let floor = max(gib, capacity.diskUsedByBotsBytes ?? 0)
-            result.diskBytes = min(max(floor, disk), max(floor, capacity.diskTotalBytes))
-        }
-        return result
-    }
-
-    static func warnings(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> [Warning] {
-        var result: [Warning] = []
-        // No cap can take everything, so it leaves the machine nothing it can count on.
-        let left = capacity.memoryBytes - (settings.poolBytes ?? capacity.memoryBytes)
-        if left < machineReserveBytes { result.append(.poolLeavesLittleMemory(leftBytes: max(0, left))) }
-        if (settings.diskBytes ?? Int64.max) > capacity.diskFreeBytes + (capacity.diskUsedByBotsBytes ?? 0) {
-            result.append(.diskCapExceedsFree(freeBytes: capacity.diskFreeBytes))
-        }
-        return result
-    }
-
-    static func text(_ warning: Warning) -> String {
-        switch warning {
-        case .poolLeavesLittleMemory(let left):
-            "This leaves \(format(left)) for everything else on this machine. Keep at least 4 GB free."
-        case .diskCapExceedsFree(let free):
-            "This is more than the \(format(free)) free on this disk. Bots stop saving files when the disk fills."
-        }
-    }
-
-    static func format(_ bytes: Int64?) -> String {
-        guard let bytes else { return "No cap" }
-        let gigabytes = Double(bytes) / Double(gib)
-        if gigabytes >= 1_000 { return String(format: gigabytes.truncatingRemainder(dividingBy: 1_000) == 0 ? "%.0f TB" : "%.1f TB", gigabytes / 1_000) }
-        if gigabytes >= 10 || gigabytes.rounded() == gigabytes { return String(format: "%.0f GB", gigabytes.rounded()) }
-        return String(format: "%.1f GB", gigabytes)
-    }
-}

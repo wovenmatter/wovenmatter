@@ -3,7 +3,6 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { BotManager } from "./bots.ts";
 import { DEFAULT_MEMORY_REASONING, parseModelRef } from "./config.ts";
 import { type CronSchedule, parseCron, zonedParts } from "./cron.ts";
-import { DELIVERY_KIND } from "./storage/forum.ts";
 import { displayEntry } from "./transcript.ts";
 import { replyUsage } from "./usage.ts";
 
@@ -27,9 +26,6 @@ export function memorySection(facts: readonly string[]): string | undefined {
     ...facts.map((fact) => `- ${fact}`),
   ].join("\n");
 }
-
-/** How a Forum seat's input is labelled in the extraction transcript. */
-export const FORUM_SPEAKER = "group chat (posts by the user and by other bots, each named)";
 
 /** The request sent to the extraction model. */
 export function extractionPrompt(existing: readonly string[], transcript: string): string {
@@ -104,7 +100,7 @@ export class MemoryEditError extends Error {
 export function editFacts(facts: readonly string[], edit: MemoryEdit): string[] {
   const at = edit.kind === "add" ? -1 : facts.indexOf(edit.fact);
   if (edit.kind !== "add" && at < 0) {
-    throw new MemoryEditError("that fact is no longer in this bot's memory; reload and try again");
+    throw new MemoryEditError("that fact is no longer in this channel's memory; reload and try again");
   }
   if (edit.kind === "delete") return facts.filter((_, index) => index !== at);
   const text = edit.text.trim().replace(/\s+/g, " ");
@@ -237,11 +233,11 @@ export class MemoryExtractor {
         try {
           const added = await this.extract(botId);
           this.#failedAt.delete(botId);
-          if (added) this.#log(`memory: bot ${botId}: ${added} new fact(s)`);
+          if (added) this.#log(`memory: channel ${botId}: ${added} new fact(s)`);
         } catch (error) {
           this.#failedAt.set(botId, this.#now());
           if (!this.#abort.signal.aborted) {
-            this.#log(`memory: bot ${botId}: ${error instanceof Error ? error.message : error}`);
+            this.#log(`memory: channel ${botId}: ${error instanceof Error ? error.message : error}`);
           }
         }
       }
@@ -268,10 +264,7 @@ export class MemoryExtractor {
         if (!shown || !text) continue;
         const clipped =
           text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
-        // A Forum seat's input holds posts by the user and by other bots, each under its
-        // author's name: it must not read as the user speaking.
-        const who = entry.kind === DELIVERY_KIND ? FORUM_SPEAKER : shown.role;
-        lines.push({ id: entry.id, text: `${who}: ${clipped}` });
+        lines.push({ id: entry.id, text: `${shown.role}: ${clipped}` });
       }
     }
     if (checkpoint === memory.checkpoint) return 0;

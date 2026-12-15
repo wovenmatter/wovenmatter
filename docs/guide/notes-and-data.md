@@ -39,8 +39,8 @@ newer edit becomes current and the other is kept in its version history.
 ## Library
 
 **Library** is one stream of everything you and your agents sent each other: the
-links in messages, the images and the files, from every machine's chats, your
-bots' chats and the Forum. Notes and apps are not in it; notes are in the
+links in messages, the images and the files, from every machine's chats and your
+channels' chats. Notes and apps are not in it; notes are in the
 sidebar and apps are on the **Apps** page.
 
 - A link is a web address written in a message, including the sources an agent
@@ -49,15 +49,15 @@ sidebar and apps are on the **Apps** page.
 - An image or file is one attached to a message.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
-Sent to me), **Project** (one or more projects, No project, or Bots), **Agent type** (Bots for your bots'
-chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
+Sent to me), **Project** (one or more projects, No project, or Channels), **Agent type** (Channels for your channels'
+chats), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 The stream shows 25 items at a time; move between pages with the arrows under
 it.
 
 Click a link to open it in your browser. Click an image or file to preview it,
 or choose **Download** to save a copy; one from another machine is fetched for
-you. **Show in conversation** opens the chat, bot chat or Forum room it came
+you. **Show in conversation** opens the chat or channel chat it came
 from at its message.
 
 ## Preview documents
@@ -71,7 +71,7 @@ Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 The browser opens in the pane beside the chat; the tab-strip plus opens another
 tab. Its menu offers **Find in Page…** and **Clear Browser Data…**. Agents use
 this same browser through the browser tool, so you can watch what they do.
-Agents on your other machines and your bots use it too: they get the window on
+Agents on your other machines and your channels use it too: they get the window on
 the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
 A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
@@ -102,7 +102,7 @@ this off with **Sync browser sign-ins** in Settings → Browser.
 ### Background browsers
 
 In **Settings → Browser**, enable each machine where agents can browse
-without an open Mac window. Bots also need individual permission. With
+without an open Mac window. Channels also need individual permission. With
 sign-in sync on, enabled Linux machines receive encrypted copies of your
 cookies. Trust every program running as your Linux user with those sign-ins.
 An offline machine receives changes when it reconnects.

@@ -301,7 +301,7 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   // A bot with no chat here gives its sessions no parent, and its tool list has none of the new tools.
   let tools = try await machine.tools
   let byBot = await tools.call("start_session", arguments: .object([
-    "runtime": .string("crewA"), "title": .string("For a bot"), "message": .string("Done")]),
+    "runtime": .string("crewA"), "title": .string("For a channel"), "message": .string("Done")]),
     caller: ToolCaller(machineID: machine.server.machineID, botID: "bot"), forwarded: true)
   let botChild = try #require(byBot.structuredContent?["sessionID"]?.string, "\(text(byBot))")
   #expect(try await machine.server.library.session(botChild)?.parentID == nil)
@@ -1339,7 +1339,7 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let prefix = "bot:\(UUID().uuidString):b1"
   let threadID = "\(prefix):7", mainID = "\(prefix):1"
   try await machine.server.library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
+    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
                            pinned: false, createdAt: Date()),
             BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,

@@ -266,9 +266,9 @@ struct WorkspaceView: View {
         .debugCommand("new:", startDebugChat)
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
-        // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots;
+        // `bot:ID` opens a bot's chat; `bots-settings` Settings > Bots;
         // `bots` the bot list in the sidebar; `project:ID` a project (`project:` All projects).
-        .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
+        .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.machineID(of: $0) ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
         .debugRequest("bots") { showPage(.bots) }
         .debugRequest("inbox") { showPage(.inbox) }
@@ -813,7 +813,7 @@ struct WorkspaceView: View {
     }
 
     private func selectDefaults() {
-        // A bot channel is a complete selection; there is no chat to restore.
+        // A bot's main chat is a complete selection; there is no chat to restore.
         if chatPanels.activeBotTarget != nil { return }
         // A successful creation may arrive before the read projection. Keep its
         // selected ID until the next snapshot instead of restoring an older chat.
@@ -825,12 +825,11 @@ struct WorkspaceView: View {
         // A panel without a chat shows its new chat.
     }
 
-    /// Opens the chat, bot chat or Forum room a Library item was sent in, at
+    /// Opens the chat or bot chat a Library item was sent in, at
     /// its message; a chat no longer in the sidebar shows the message alone.
     private func showInConversation(_ item: WorkspaceLibraryItem) {
         if let chat = item.item.bot {
-            let target = botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID,
-                                   host: model.bots.hostMachineID ?? item.item.machineID)
+            let target = botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID)
             model.bots.pendingMessage = BotMessageTarget(botID: target.botID, conversationID: chat.conversationID,
                                                          entry: chat.entry, sequence: item.item.sequence)
             selectBot(target)
@@ -843,15 +842,12 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Where a bot chat or Forum room opens, on the machine that runs the bots.
-    private func botTarget(_ kind: SavedBotChat.Kind, botID: String?, conversationID: Int,
-                           host: String? = nil) -> BotTarget {
-        let host = host ?? model.bots.hostMachineID ?? ""
+    /// Where a channel chat opens, on the machine that runs the channel.
+    private func botTarget(_ kind: SavedBotChat.Kind, botID: String, conversationID: Int) -> BotTarget {
+        let host = model.bots.machineID(of: botID) ?? ""
         switch kind {
-        case .main: return BotTarget(machineID: host, botID: botID ?? "")
-        case .thread: return BotTarget(machineID: host, botID: botID ?? "", conversationID: conversationID)
-        case .forum: return .forum(machineID: host)
-        case .forumThread: return .forum(machineID: host, roomID: conversationID)
+        case .main: return BotTarget(machineID: host, botID: botID)
+        case .thread: return BotTarget(machineID: host, botID: botID, conversationID: conversationID)
         }
     }
 
@@ -874,9 +870,9 @@ struct WorkspaceView: View {
             switch page {
             case .accounts:
                 // Bots use the sign-ins of the machine they run on.
-                model.navigation.pendingConnectionsScope = target.machineID
+                model.navigation.pendingConnectionsScope = model.bots.machineID(of: target.botID) ?? target.machineID
             case .botProfiles:
-                model.navigation.pendingBotProfilesMachine = target.machineID
+                model.navigation.pendingBotProfiles = true
                 openBotSettings()
             }
             return .handled
@@ -1858,10 +1854,10 @@ struct WorkspaceSurface: View {
                 actions.openSettings = onOpenBotSettings
                 actions.openConnections = {
                     // Bots use the sign-ins of the machine they run on.
-                    model.navigation.pendingConnectionsScope = target.machineID
+                    model.navigation.pendingConnectionsScope = model.bots.machineID(of: target.botID) ?? target.machineID
                 }
                 actions.openProfiles = {
-                    model.navigation.pendingBotProfilesMachine = target.machineID
+                    model.navigation.pendingBotProfiles = true
                     onOpenBotSettings()
                 }
             }, navigate: navigatePanels) { inputs, actions in

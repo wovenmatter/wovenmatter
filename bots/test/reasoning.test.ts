@@ -256,9 +256,8 @@ describe("memory extraction reasoning settings", () => {
     const app = await startTestRuntime(dir.path, { models: echoModels().models });
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": () => ({}),
-      "mirror.forum": () => ({}),
     });
     try {
       const listed = await server.request<ProfilesList>("profiles.list");

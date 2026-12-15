@@ -7,7 +7,7 @@ enum InboxKind: String, CaseIterable, Sendable {
     case bots
 }
 
-/// One Inbox row: a chat, a bot's channel or thread, the Forum or a Forum thread.
+/// One Inbox row: a chat, or a bot's main chat or thread.
 private enum InboxItem: Identifiable {
     case chat(WorkspaceConversationRecord)
     case bot(BotChatSummary)
@@ -71,7 +71,7 @@ private struct InboxSectionRow: Identifiable {
     var id: String { "\(section):\(item.id)" }
 }
 
-/// Every chat, bot chat and Forum room the person has not settled, from every
+/// Every chat and bot chat the person has not settled, from every
 /// project, newest first. Above them, under Pinned, are those pinned in the Inbox,
 /// which is apart from a chat's pin in its project, and below them, under Working,
 /// every other thread with a turn running, those waiting on the person first.
@@ -101,7 +101,6 @@ struct SidebarInboxPage: View {
     @State private var projectID: String?
     @State private var botID: String?
     @State private var groupID: String?
-    @State private var teamID: String?
     @State private var pinnedOpen = true
     @State private var workingOpen = true
     @AppStorage("wovenmatter.layout.inbox-settled-open") private var settledOpen = false
@@ -255,12 +254,12 @@ struct SidebarInboxPage: View {
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    /// A device or project choice narrows the list to chats, and a bot, group or
-    /// team choice to bots.
+    /// A device or project choice narrows the list to chats, and a bot or group
+    /// choice to bots.
     private var showsChats: Bool { kind != .bots && !botFiltered }
     private var showsBots: Bool { kind != .chats && !chatFiltered }
     private var chatFiltered: Bool { machineID != nil || projectID != nil }
-    private var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
+    private var botFiltered: Bool { botID != nil || groupID != nil }
 
     private func matches(_ fields: String?...) -> Bool {
         query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
@@ -354,25 +353,22 @@ struct SidebarInboxPage: View {
 
     private var isFiltering: Bool { kind != .all || chatFiltered || botFiltered }
 
-    /// The bot passes the Bot, Group and Team choices.
+    /// The bot passes the Bot and Group choices.
     private func botFilter(_ id: String) -> Bool {
         guard botID == nil || id == botID else { return false }
         let bot = bots.bots.first { $0.id == id }
         if let groupID, bot?.groupId != groupID { return false }
-        if let teamID, id != teamID, bot?.managerId != teamID { return false }
         return true
     }
 
-    /// What each filter can still choose, so none points at a device, project, bot, group
-    /// or team that is gone, or a project that joined another.
+    /// What each filter can still choose, so none points at a device, project, bot or group
+    /// that is gone, or a project that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
         for project in model.projects { choices.insert("project:\(project.id)") }
-        choices.insert("bot:\(BotTarget.forumBotID)")
         for bot in bots.bots { choices.insert("bot:\(bot.id)") }
         for group in bots.groups { choices.insert("group:\(group.id)") }
-        for manager in teams { choices.insert("team:\(manager.id)") }
         return choices
     }
 
@@ -381,13 +377,6 @@ struct SidebarInboxPage: View {
         if let projectID, !choices.contains("project:\(projectID)") { self.projectID = nil }
         if let botID, !choices.contains("bot:\(botID)") { self.botID = nil }
         if let groupID, !choices.contains("group:\(groupID)") { self.groupID = nil }
-        if let teamID, !choices.contains("team:\(teamID)") { self.teamID = nil }
-    }
-
-    /// Managers with a team, named by the manager.
-    private var teams: [PiBotSummary] {
-        let managers = Set(bots.bots.compactMap(\.managerId))
-        return bots.bots.filter { managers.contains($0.id) }
     }
 
     private func clearFilters() {
@@ -396,15 +385,14 @@ struct SidebarInboxPage: View {
         projectID = nil
         botID = nil
         groupID = nil
-        teamID = nil
     }
 
     /// One filter button in the header's corner, as a project has, opening the
-    /// choices: what to show, then device and project for chats, bot, group and
-    /// team for bots.
+    /// choices: what to show, then device and project for chats, bot and group
+    /// for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, device, project, bot, group or team") {
+                         help: "Filter by chats or channels, device, project, channel or group") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
@@ -418,9 +406,9 @@ struct SidebarInboxPage: View {
     @ViewBuilder
     private var filterChoicesList: some View {
         RailFilterSection(title: "Show")
-        RailFilterChoice(title: "Chats and bots", chosen: kind == .all) { kind = .all }
+        RailFilterChoice(title: "Chats and channels", chosen: kind == .all) { kind = .all }
         RailFilterChoice(title: "Chats", chosen: kind == .chats) { chooseChats { kind = .chats } }
-        RailFilterChoice(title: "Bots", chosen: kind == .bots) { chooseBots { kind = .bots } }
+        RailFilterChoice(title: "Channels", chosen: kind == .bots) { chooseBots { kind = .bots } }
         if kind != .bots {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
@@ -441,9 +429,8 @@ struct SidebarInboxPage: View {
             }
         }
         if kind != .chats {
-            RailFilterSection(title: "Bot")
-            RailFilterChoice(title: "All bots", chosen: botID == nil) { botID = nil }
-            RailFilterChoice(title: "Forum", chosen: botID == BotTarget.forumBotID) { chooseBots { botID = BotTarget.forumBotID } }
+            RailFilterSection(title: "Channel")
+            RailFilterChoice(title: "All channels", chosen: botID == nil) { botID = nil }
             ForEach(bots.bots) { bot in
                 RailFilterChoice(title: bot.name, chosen: botID == bot.id) { chooseBots { botID = bot.id } }
             }
@@ -452,13 +439,6 @@ struct SidebarInboxPage: View {
                 RailFilterChoice(title: "All groups", chosen: groupID == nil) { groupID = nil }
                 ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
                     RailFilterChoice(title: group.name, chosen: groupID == group.id) { chooseBots { groupID = group.id } }
-                }
-            }
-            if !teams.isEmpty {
-                RailFilterSection(title: "Team")
-                RailFilterChoice(title: "All teams", chosen: teamID == nil) { teamID = nil }
-                ForEach(teams) { manager in
-                    RailFilterChoice(title: manager.name, chosen: teamID == manager.id) { chooseBots { teamID = manager.id } }
                 }
             }
         }
@@ -474,10 +454,9 @@ struct SidebarInboxPage: View {
         choose()
         botID = nil
         groupID = nil
-        teamID = nil
     }
 
-    /// A bot, group or team choice clears the chat choices, which would hide every bot.
+    /// A bot or group choice clears the chat choices, which would hide every bot.
     private func chooseBots(_ choose: () -> Void) {
         choose()
         machineID = nil

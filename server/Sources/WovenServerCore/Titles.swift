@@ -63,6 +63,14 @@ package final class Titles: Sendable {
     _ = try? await library.updateSession(sessionID, title: title)
   }
 
+  /// A title for a channel's thread from its first message, made as a chat's is; nil when
+  /// titles are off, the title runtime is missing, or it made none.
+  package func title(for text: String) async -> String? {
+    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime),
+          let title = try? await generate(text, with: runtime), !title.isEmpty else { return nil }
+    return title
+  }
+
   /// Generation is on until the person turns it off.
   private func enabled() async -> Bool {
     guard case .bool(let enabled)? = try? await library.setting(ConversationTitles.enabledSetting)?.value else {

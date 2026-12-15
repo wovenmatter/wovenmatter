@@ -32,36 +32,36 @@ const absolute = z.string().min(1).max(4096).refine(isAbsolute, "must be absolut
 
 /**
  * The runtime configuration the server writes at each start (`D/bots-runtime/config.json`): the
- * bots folder, the socket it listens on, the container engine, the bot image and limits. No
- * secrets, tokens or machine identifiers.
+ * bots folder, the socket it listens on and this machine's Pi Durable. No secrets, tokens or
+ * machine identifiers.
  */
 export const runtimeConfigSchema = z.strictObject({
   /** The bots folder: everything a bot is, with nothing tied to this machine. */
   dataDir: absolute,
+  /**
+   * Where each channel gets a folder of its own, named after it: the place Woven Matter makes new
+   * projects' folders.
+   */
+  folders: absolute,
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
-  engine: z.strictObject({
-    socket: absolute,
-    kind: z.enum(["linux-dockerd", "mac-vm"]),
-  }),
-  /**
-   * The bot image. A name without a tag (`wovenmatter-bots`) gets a content-hash tag of
-   * bots/image and is built through the Engine API when missing; a name with a tag is used as is.
-   */
-  image: z.strictObject({ tag: z.string().min(1).max(256) }),
-  limits: z.strictObject({
-    /** Container memory limit per bot; null: no cap. */
-    botMemoryBytes: z
-      .number()
-      .int()
-      .min(64 * 1024 * 1024)
-      .nullable(),
-  }),
   /**
    * This machine's Pi Durable (absolute paths): bots load the SDK copy it runs
    * (`pi-durable-sdk.ts`). The server always sends it.
    */
   piDurable: z.strictObject({ bundle: absolute, directory: absolute }).optional(),
+  /**
+   * The shared settings as the library holds them (`bots.settings`), the same for every machine's
+   * channels; absent while the library has none.
+   */
+  settings: z.unknown().optional(),
+  /** Channels a move holds: not opened when the runtime starts. */
+  suspended: z.array(z.string().uuid()).default([]),
+  /**
+   * The Docker socket of the engine earlier releases ran channels' tools in, while it is still
+   * there: their files are carried into their folders (`carry.ts`).
+   */
+  earlierEngine: absolute.optional(),
 });
 
 export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
@@ -69,6 +69,8 @@ export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
     readonly dataDir: string;
     readonly database: string;
     readonly settings: string;
+    /** Where each channel's own folder, its tools' working directory, is made. */
+    readonly folders: string;
     /** Claude Code's private directory for API-key requests: this machine's, beside the socket. */
     readonly claude: string;
   };
@@ -87,6 +89,7 @@ export function validateRuntimeConfig(input: unknown, source = "config"): Runtim
       dataDir,
       database: resolve(dataDir, "bots.sqlite"),
       settings: resolve(dataDir, "settings.json"),
+      folders: resolve(raw.folders),
       claude: resolve(dirname(raw.socket), "claude-agent"),
     },
   };
@@ -134,6 +137,9 @@ export const isReasoning = (value: unknown): value is Reasoning =>
 /** A profile's memory extraction level until the user picks another. */
 export const DEFAULT_MEMORY_REASONING: Reasoning = "medium";
 
+/** The longest account notes. */
+export const ACCOUNT_NOTES_CHARS = 8000;
+
 /** `profiles.<id>` keys. */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -143,11 +149,16 @@ const modelRef = z
   .describe("provider/model-id");
 
 /**
- * Settings the runtime owns and edits live (Settings → Bots in the Woven UI): model profiles, the
- * thread-title model, memory extraction, compaction and bot-to-bot limits. Kept in
- * `<dataDir>/settings.json`; no secrets.
+ * Settings the runtimes edit live (Settings → Channels in the Woven UI): model profiles, memory
+ * extraction, compaction, channel-to-channel limits, what channels call
+ * the user and the user's account notes. One value for every machine's channels, kept in the
+ * library (`bots.settings`); no secrets. Earlier releases kept it in `<dataDir>/settings.json`.
  */
 export const settingsSchema = z.strictObject({
+  /** What channels call the user; "" for no name yet. */
+  userName: z.string().max(80).default(""),
+  /** The user's free-text notes on their plans and spending, which every channel reads. */
+  accountNotes: z.string().max(ACCOUNT_NOTES_CHARS).default(""),
   defaultProfile: z.string().regex(PROFILE_ID).default("default"),
   profiles: z
     .record(
@@ -178,13 +189,6 @@ export const settingsSchema = z.strictObject({
         pool: [],
       },
     }),
-  titles: z
-    .strictObject({
-      // Unset: the default profile's main model titles threads.
-      model: modelRef.optional(),
-      reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
-    })
-    .prefault({}),
   /** The context window chosen for a model that has a choice; without one, its first. */
   contextWindows: z.record(modelRef, z.number().int().positive()).default({}),
   extraction: z
@@ -239,7 +243,7 @@ export type PoolModel = {
 export type Profile = {
   readonly id: string;
   readonly name: string;
-  /** `provider/model-id` of the main channel and every thread; unset until the user picks one. */
+  /** `provider/model-id` of the main chat and every thread; unset until the user picks one. */
   readonly main?: string;
   /** The reasoning level of the main model and its fallbacks (each runs its nearest supported level). */
   readonly reasoning: Reasoning;

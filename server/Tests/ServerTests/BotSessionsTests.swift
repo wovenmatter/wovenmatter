@@ -53,7 +53,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
 
   // The bot lives on the Studio; the Laptop has a folder of its own.
   try await a.server.library.saveBotMirror(BotMirror(
-    bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: .init(id: "b1", name: "Scout", trashed: false,
                createdAt: Date()),
     chats: [.init(sessionID: "bot:studio:b1:1", botID: "b1", conversationID: 1, kind: .main,
                   parentConversationID: nil, title: "Scout", pinned: false, createdAt: Date())],
@@ -127,7 +127,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(try await eventually {
     let read = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot).structuredContent
     let transcript = read?["text"]?.string ?? ""
-    return read?["state"]?.string == "idle" && transcript.contains("Scout: Keep going.") && transcript.contains("This message is from the bot")
+    return read?["state"]?.string == "idle" && transcript.contains("Scout: Keep going.") && transcript.contains("This message is from the channel")
   })
   // The last item read is the last thing said, not the turn's end.
   let last = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID), "limit": .integer(1)]),
@@ -154,11 +154,11 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   await a.server.discoverMachines()
   await b.server.discoverMachines()
 
-  // The bot and its main chat live on the Studio, which hosts the bots; the
+  // The bot and its main chat live on the Studio, which runs the channel; the
   // thread it speaks from is not saved yet.
   let prefix = "bot:\(UUID().uuidString):b1"
   let chatID = "\(prefix):7", mainID = "\(prefix):1"
-  let bot1 = BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
+  let bot1 = BotMirror.Bot(id: "b1", name: "Scout", trashed: false,
                            createdAt: Date())
   let main = BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                             title: "Scout", pinned: false, createdAt: Date())

@@ -36,15 +36,14 @@ struct SettingsBrowserView: View {
                     let enabled = settings.values[BackgroundAccess.key(machine: machine.id)]?.bool == true
                     SettingsToggleRow(title: machine.name, detail: machine.platform.displayName,
                                       isOn: grant(machine.id))
-                    if machine.id == model.bots.hostMachineID {
-                        ForEach(model.bots.bots.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { bot in
-                            SettingsToggleRow(title: bot.name, detail: "Bot on " + machine.name,
-                                              isOn: grant(machine.id, bot: bot.id))
-                                .padding(.leading, 20).disabled(!enabled)
-                        }
+                    ForEach(model.bots.bots.filter { $0.machineID == machine.id }
+                        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { bot in
+                        SettingsToggleRow(title: bot.name, detail: "Channel on " + machine.name,
+                                          isOn: grant(machine.id, bot: bot.id))
+                            .padding(.leading, 20).disabled(!enabled)
                     }
                 }
-                SettingsNote("Only enable machines you trust. Agents and programs running as the Linux user can read its keys and access all shared sign-ins. Bots also need their own permission. Offline machines receive changes when they reconnect.")
+                SettingsNote("Only enable machines you trust. Agents and programs running as the Linux user can read its keys and access all shared sign-ins. Channels also need their own permission. Offline machines receive changes when they reconnect.")
                 if let failure { SettingsNote(failure) }
             }
             .disabled(saving || !settings.isCurrent)

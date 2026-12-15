@@ -522,25 +522,25 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 @Test func settlingOrdersChatsAcrossMachinesIndependentlyOfActivity() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b")
   let chat = try await a.createSession(runtime: .codex, title: "Older chat")
-  let forum = BotMirror.Chat(sessionID: "forum:a:1", botID: nil, conversationID: 1, kind: .forum,
-                             parentConversationID: nil, title: "Forum", pinned: false, createdAt: Date().addingTimeInterval(60))
-  try await a.saveBotMirror(BotMirror(bot: nil, chats: [forum], items: [], checkpoint: "forum", upTo: 0))
-  let first = try #require(try await a.updateSession(forum.sessionID, settled: true).settledOrder)
+  let botChat = BotMirror.Chat(sessionID: "bot:a:b1:1", botID: "b1", conversationID: 1, kind: .main,
+                               parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date().addingTimeInterval(60))
+  try await a.saveBotMirror(BotMirror(bot: nil, chats: [botChat], items: [], checkpoint: "bot:b1", upTo: 0))
+  let first = try #require(try await a.updateSession(botChat.sessionID, settled: true).settledOrder)
   try await sync(b, from: a)
   let second = try #require(try await b.updateSession(chat.id, settled: true).settledOrder)
   #expect(second > first)
   try await sync(a, from: b)
   #expect(try await a.session(chat.id)?.settledOrder == second)
-  #expect(try await a.updateSession(forum.sessionID, title: "Renamed", read: true).settledOrder == first)
-  #expect(try await a.updateSession(forum.sessionID, settled: false).settledOrder == nil)
-  let again = try #require(try await a.updateSession(forum.sessionID, settled: true).settledOrder)
+  #expect(try await a.updateSession(botChat.sessionID, title: "Renamed", read: true).settledOrder == first)
+  #expect(try await a.updateSession(botChat.sessionID, settled: false).settledOrder == nil)
+  let again = try #require(try await a.updateSession(botChat.sessionID, settled: true).settledOrder)
   #expect(again > second)
 
   // Settling a chat again moves it ahead even without an intervening un-settle.
   let latest = try #require(try await a.updateSession(chat.id, settled: true).settledOrder)
   #expect(latest > again)
 
-  let transfer = try await a.botsTransferExpected()
-  try await b.carryBotChats(transfer.chats, sessions: "b")
-  #expect(try await b.session("forum:b:1")?.settledOrder == again)
+  let move = try await a.botsTransferExpected("b1")
+  try await b.carryBotChats(move, sessions: "b")
+  #expect(try await b.session("bot:b:b1:1")?.settledOrder == again)
 }

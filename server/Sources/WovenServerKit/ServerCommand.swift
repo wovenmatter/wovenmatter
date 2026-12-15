@@ -124,7 +124,6 @@ public enum ServerCommand {
       runtimes: standardRuntimes(dataFolder: URL(fileURLWithPath: folder, isDirectory: true)) + (standIn ? [StandInRuntime()] : []),
       foldersRoot: foldersRoot)
     options.tailnetPort = tailnetPort
-    // A development instance on Linux also runs its bots in its own engine, `woven-bots-engine-NAME`.
     options.instance = instance
     options.offersStandIn = standIn
     options.learnsRuntimeOptions = true

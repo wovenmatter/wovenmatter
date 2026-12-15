@@ -226,16 +226,17 @@ struct LinuxInstall: Sendable {
       """)
   }
 
-  /// Before the server goes: the bots' container engine of this account, by
-  /// its installed root-owned copy, where sudo needs no password. It never
-  /// asks, and a failure leaves the engine as it is. The UI asks the server
-  /// to remove it first; this is for a server that could not be asked.
+  /// The container engine earlier releases ran channels' tools in, as root, removed by its
+  /// installed root-owned copy where sudo needs no password. It never asks, and a failure
+  /// leaves the engine as it is.
   static func engineRemoval(instance: String?) -> String {
     let helper = "/usr/local/lib/woven-bots-engine\(instance.map { "-" + $0 } ?? "")/bots-engine"
     let options = instance.map { " --instance \($0)" } ?? ""
+    let pythons = ["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin", "/usr/local/sbin"]
+      .map { $0 + "/python3" }.joined(separator: " ")
     return """
       if [ -f \(helper) ]; then
-        for python in \(BotsEngineSudo.folders.map { $0 + "/python3" }.joined(separator: " ")); do
+        for python in \(pythons); do
           if [ -x "$python" ] && [ "$(stat -Lc %u "$python" 2>/dev/null)" = 0 ]; then
             sudo -n "$python" -I \(helper)\(options) uninstall --user "$(id -un)" </dev/null >/dev/null 2>&1 || true
             break

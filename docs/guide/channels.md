@@ -1,0 +1,118 @@
+# Channels
+
+A channel is a long-running agent with one continuous conversation. It keeps its
+memory and its own folder between conversations, so you can hand it ongoing
+work: watching a project or keeping notes on something. Channels run on Pi
+Durable and use the models you connect in Woven Matter.
+
+## Create a channel
+
+1. Choose **Channels** in the sidebar, then **New channel**.
+2. Name it and choose the machine it **Runs on**: this Mac, another Mac, or a
+   Linux machine on your tailnet. Select **Create**.
+3. For your first channel, sign in to a provider in **Subscriptions & API
+   Keys** if you haven't yet, then choose a model and select **Use this
+   model**. Channels use that model by default, and your first channel greets
+   you in its chat and asks what to call you.
+
+Different channels can run on different machines; each stays on its own. To
+move a channel, right-click it and choose **Move to**, then a machine. It
+stops, then starts there with its folder and conversations; if the move fails,
+it stays where it was. Your other channels keep running.
+
+Channels run on their machine the way a session does, as you. Each channel works
+in its own folder there; its tools (shell, read, write and edit) can reach
+anything you can on that machine. They use that machine's subscriptions and API
+keys, its GitHub access, and its installed tools. Profiles, models and your name
+are the same for every channel, on every machine.
+
+## Work with channels
+
+Each channel has a main chat; start a thread from any message to work on
+something separately. Any channel can create, rename or organize other channels
+and choose which models they use, or you can do it yourself. Right-click a
+channel to **Rename** it, **Move up** or **Move down**, **Move to group**,
+**Move to** another machine, or **Delete…** it. A deleted channel can be
+restored from Settings → Channels.
+
+Drag channels in the list to reorder them or put them in a group, as you do with
+projects. New channels go at the end. Groups and the order are the same on
+every Mac, and Settings → Channels shows the same order.
+
+Channel chats are saved in your library, so every machine can read them, even
+while a channel's machine is away. They stay out of your regular chat lists.
+
+### Your name
+
+Channels call you "the user" until they know your name. Set it in **Settings →
+Channels** under **Your name**, or tell any channel. Your first channel asks
+for it when it greets you.
+
+## A channel's folder
+
+Creating a channel makes a folder named after it on the machine it runs on, in
+the same place as new projects' folders: `~/Woven Matter` unless you chose
+another place. Its shell commands start there, and what it keeps there moves
+with it when you move the channel to another machine. Deleting a channel
+permanently removes its folder.
+
+When a channel fetches a page with its own fetch tool, it tells the site it is
+`WovenMatter-Bot`, with a link to this project. It sends nothing about you.
+
+## Settings for your channels
+
+Settings → Channels lists these below **Woven MCP access**:
+
+- **Profiles**: the main model for a channel's main chat and threads and its
+  reasoning level (High unless you pick another), fallback models, a pool of
+  models for subagents, and the memory extraction model and its reasoning level
+  (Medium unless you pick another). The main model picks each subagent's model
+  and reasoning level. Threads are named the way your chats are, with the
+  title setup in **Settings → General → Conversation titles**. Under
+  **Available models**, **Subscriptions & API Keys** opens the sign-ins your
+  channels use; a channel uses those of the machine it runs on.
+- **Channels**: each channel's name and profile, in the sidebar's order. This
+  page also has each channel's memory, and deleted channels you can **Restore**.
+
+**Woven MCP access** on the main Channels page opens **Settings → Woven MCP**.
+There **Give channels Woven MCP** turns the Woven tools on or off for every
+channel. **Tools for every channel** has the same switches as the tools for new
+chats: Notes, Conversation history, Session management, Timers, Scheduled
+tasks, Library, Browser Use and Computer Use. Computer Use is off until you
+turn it on. Each channel has a row that opens its own page, where you can
+revoke or reinstate its access, or give it its own tools in place of the ones
+for every channel. These stay as you set them while Give channels Woven MCP is
+off, and apply when it is on again. A change reaches the channels at once.
+
+With the Woven tools, a channel can show a chart or something else interactive
+as a visual reply in its own chats and preview it first, as agents do, with any
+images inside the visual reply itself. A channel can hand you a file from its
+folder, such as a PDF or a screenshot, the way agents do: it arrives on its
+message in its chat or thread, and opens and saves on any of your Macs. With Browser Use a channel can use your browser
+in the Woven Matter window, wherever the channel runs, with your connection and
+sign-ins. It gets the window on the Mac you sent your message from, or,
+when the channel works on its own or the app is closed there, the Mac you used
+most recently with Woven Matter open. With Computer Use, once you have allowed
+it, a channel can use the apps of the Mac it runs on, as agents do; that runs
+in the Woven Matter app there, so channels on a Linux machine don't have it.
+
+A channel can also send work off to your agents on any of your machines: it
+starts a session there in a project you have, sends it more, stops it, and
+reads how it is going. Tell it the harness, model, reasoning level (or thinking
+or effort level) and permission mode to use, and it starts the session with
+them or switches a session it started to them; it can see what every session
+runs with, and what each harness offers on each machine. Whatever you leave out
+is what a new chat there starts with. The session sees who wrote to it and, for
+a thread, its title and conversation id. When the session reports back using
+`message_channel`, it replies to the chat the channel last messaged it from. If
+the thread was deleted or the channel hasn't written to the session, the reply goes to the channel's main chat. The
+agent can choose an existing thread with `threadID` or the main chat with
+`mainChat`. You create threads yourself from a message in the channel's chat.
+
+Channels can also message each other, on any of your machines. You can ask a channel to send to an
+existing thread with `threadID` or straight to the main chat with `mainChat`.
+By default it replies to the chat the other channel last wrote from in this
+conversation. When there is no such chat or the sending thread was deleted, the
+message goes to the other channel's main chat.
+
+Next: [Your machines](machines.md) or [Updates](updates.md).

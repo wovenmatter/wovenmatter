@@ -239,8 +239,8 @@ public struct SessionItem: Codable, Sendable, Hashable, Identifiable {
   public var sequence: Int
   public var createdAt: Date
   public var content: ItemContent
-  /// Who said it, in a chat with more than one speaker (the Forum). Nil is
-  /// the person, or the session's own runtime.
+  /// Who sent it, when another session or a bot did. Nil is the person, or
+  /// the session's own runtime.
   public var author: ItemAuthor?
 
   public init(id: String, sessionID: String, sequence: Int, createdAt: Date, content: ItemContent,

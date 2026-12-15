@@ -18,7 +18,7 @@ package struct WovenTool: Sendable {
   package var images = false
   /// It changes nothing.
   package var readOnly = false
-  /// Offered to bots too; bots have their own tools for bots and the Forum.
+  /// Offered to bots too; bots have their own tools for bots.
   package var forBots = true
   /// A session or a bot may use it when it may use one of these; none means always.
   package var groups: Set<ToolGroup> = []
@@ -115,7 +115,7 @@ package final class WovenTools: Sendable {
     self.sessions = sessions
     self.host = host
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
-      guard let host else { throw ProtocolError(.failed, "No bots here.") }
+      guard let host else { throw ProtocolError(.failed, "No channels here.") }
       return try await host.callBot(request)
     }
     self.catalog = catalog
@@ -148,7 +148,7 @@ package final class WovenTools: Sendable {
   package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
                     botGroups: Set<ToolGroup>? = nil, botFile: BotFile? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
-    guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
+    guard tool.forBots || caller.botID == nil else { return .error("Channels cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
     if !forwarded, let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
       if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
@@ -156,7 +156,7 @@ package final class WovenTools: Sendable {
       }
       if caller.sessionID == nil, let botID = caller.botID {
         let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
-        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this bot.") }
+        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }

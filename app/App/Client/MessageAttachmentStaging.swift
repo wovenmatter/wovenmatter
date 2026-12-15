@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import WovenProtocol
 
 /// Files attached in a composer, put into the content store of the server
-/// that runs what they are sent to: a session's owner, or the bots' host.
+/// that runs what they are sent to: a session's owner, or a channel's machine.
 @MainActor
 enum MessageAttachmentStaging {
     /// The largest image read to be made ready for models; it is sent far smaller.

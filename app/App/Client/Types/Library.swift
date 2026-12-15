@@ -65,14 +65,14 @@ enum LibraryAgentType {
   static let all: [RuntimeKind] = [.bots] + AgentRuntimeKind.presentationOrder.map(\.runtime)
 
   static func name(_ runtime: RuntimeKind) -> String {
-    runtime == .bots ? "Bots" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
+    runtime == .bots ? "Channels" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
   }
 }
 
 /// A link, image or file exchanged in a chat, as the Library lists it.
 struct WorkspaceLibraryItem: Equatable, Identifiable, Sendable {
   let item: WovenProtocol.LibraryItem
-  /// Where its chat is: "Bots", or the project and its folder.
+  /// Where its chat is: "Channels", or the project and its folder.
   let placeName: String
 
   var id: String { item.id }

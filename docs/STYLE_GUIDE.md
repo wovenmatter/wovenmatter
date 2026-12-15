@@ -122,10 +122,10 @@ when an intentional design change is accepted.
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, Browser, MCP, Devices, Apple
+  Subscriptions & API Keys, GitHub, Agents, Channels, Browser, MCP, Devices, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
   two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
-  Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
+  Access, Woven MCP, Channels, and Updates return to the page whose link opened them.
 - **Updates:** the one home for versions and updates.
   - **The top row:** "This Mac · Woven Matter X" ("Woven Matter development
     build" in development), always subtitled "This updates the Woven Matter
@@ -138,17 +138,13 @@ when an intentional design change is accepted.
   - **Your machines:** no subtitle. One expandable row per machine, named as on
     the tailnet, this Mac first, then other Macs, then other machines. The
     closed row shows only its name, its Woven Matter or Woven server version,
-    **Bots** on the one machine that runs bots, and a status; it has no Update
+    **Channels** on each machine that runs channels, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
-    Woven Matter", "Update just the bots" where they run, then each harness,
-    each with its own **Update**. Bots never show a version of their own; their
-    row says "Up to date" or "Update available" from what an update would
-    change. Updating everything on the bots' machine includes the bots, unless
-    its Woven Matter updates too: then the bots wait for it to restart.
+    Woven Matter", then each harness, each with its own **Update**. Channels never
+    show a version of their own; they update with Woven Matter on their machine.
   - **Updates run side by side:** starting one never disables the others. Only
     the rows an update covers show "Updating…"; a button whose parts are all
-    already updating waits. The one exception: the bots and their machine's
-    Woven Matter never update at once, since its restart would cut the bots off.
+    already updating waits.
   - **Plain copy:** subtitles are full sentences saying what the row updates.
     No "How it works" section; the rows explain themselves.
   - **No update counts:** each row says "Update available" itself.
@@ -170,63 +166,47 @@ when an intentional design change is accepted.
   the website parts, then the contact and policy links, and at the bottom the
   one switch, which applies to the library. Change the page and the policy
   together.
-- **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
-  below Inbox and above the Projects heading. It opens the bot list where a project's
+- **Channels:** a Channels row with the channel icon sits in the navigation rail's top actions,
+  below Inbox and above the Projects heading. It opens the channel list where a project's
   contents open, in its place, and changes the main area as opening a project does;
-  opening a project replaces the bot list again. The row is selected while the list is
-  open. The list's header reads "Bots" with the bot count and the bots' host; right-click
-  it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row shows its icon and name with the last
+  opening a project replaces the channel list again. The row is selected while the list is
+  open. The list's header reads "Channels" with the channel count; right-click
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
   message's time at the far right, then one line of that message under them. The last message
-  is the newest sent or received in its main channel or, while its threads are hidden, in any
+  is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
-  opens its main channel; a chevron inside the row reveals its threads, pinned first and then newest
-  created. Thread dropdowns start closed. A bot's row and its thread rows show the working
-  sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
-  theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
-  that room. Only team members are indented, one step in
-  under their manager; a group's bots are not. The list shows New bot, the Forum, the bots outside groups, then the groups,
-  which sit together with no space between them, 8 points below the bot rows
-  above them. A
-  bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
-  orchestrator, which join no team), Move to group (not on team members, who move with
-  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
-  the bots, with the same row, chevron and thread rows and "Paused" as its trailing word.
-  It opens like a bot's channel: the same transcript, composer and thread-beside
-  layout, with the poster's name over each bot's post, a bots button (who is in), a
-  scheduled-posts button and one Pause or Resume button in its header, a banner while
-  paused, and a one-line note above the composer of what the draft's mentions do.
-  Typing "@" in the composer lists the bots in the same inline list slash commands
-  use, narrowing as the name is typed; there is no separate mention button.
-  Wording: only the Forum is ever "paused". A bot whose models are all at a usage limit is
-  "out of usage" everywhere (its sidebar row, the banner in its channel, the profile
+  opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
+  created. Thread dropdowns start closed. A channel's row and its thread rows show the working
+  sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
+  theirs too. A group's channels are not indented. New channel asks for a name and which
+  online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
+  the list's only row, and the channel it makes greets the person.
+  The list shows New channel, the channels
+  outside groups, then the groups, which sit together with no space between them, 8 points
+  below the channel rows above them. The groups and the order sync, the same on every
+  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
+  (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
+  list is disabled. Moving to another machine is only in that menu: the list has no machine
+  headings to drag onto. While a channel moves its row says "Moving" with how far.
+  Wording: a channel whose models are all at a usage limit is
+  "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
-  "reinstated", for one bot or for every bot on a machine (the older hold,
-  "Woven MCP revoked"), never paused. Text says "bots" or "your bots", not "bots on this
+  "reinstated", for one channel or for every channel on a machine (the older hold,
+  "Woven MCP revoked"), never paused. Text says "channels" or "your channels", not "channels on this
   Mac": a machine is named only where the user picks it, goes to it, or it is the thing
-  that is unavailable. A bot in the Forum "sees" posts; one switched out sees none.
-  Everything about bots is native and uses the
+  that is unavailable. Everything about channels is native and uses the
   components regular chats and Settings use: the shared transcript text, user bubble and
-  composer, and Settings sections and rows. A thread sits beside its bot's main channel
-  at 760 points and wider. Message actions appear on hover. Bots run on one machine.
-  **Settings → Bots** holds one "Run bots on" choice (Off, This Mac, or another Mac or
-  Linux machine), the chosen machine's row, Install on another machine, a
-  "Bots' engine on …" row with **Remove** for each machine the bots left their
-  container engine on, and a
-  "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns bots off
-  everywhere else; bots and their files stay where they were made. Below it, for the
-  chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
-  "Bots in the Forum" summary row that opens one switch per bot, then the Woven MCP
-  access link, then summary links to Profiles, Bots and teams, Resources, and the
-  chosen machine's Subscriptions & API Keys. Profiles and bots are summary rows that
-  open for editing, and Back from them returns to Bots. The machine's row opens its
-  own page for status and maintenance only: a status row (with **Install**, the
-  page's one primary button, or a quiet **Update** when its container engine needs
-  it, and one note under the row saying what that does). The bots themselves
-  update from Settings → Updates.
-  Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
-  shows it as one summary link. Bots use Subscriptions & API Keys on the
-  machine they run on; there is no separate bot sign-in.
+  composer, and Settings sections and rows. A thread sits beside its channel's main chat
+  at 760 points and wider. Message actions appear on hover. Each channel runs on one machine.
+  **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
+  link, then summary links to Profiles and Channels. Profiles ends with Available models,
+  whose last row links to Subscriptions & API Keys. Channels start only from New channel.
+  Profiles and channels are summary rows that open for editing, and Back from them returns
+  to Channels. Profiles and settings are the same on every machine. The channels update
+  with the app.
+  Channels' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Channels
+  shows it as one summary link. Channels use Subscriptions & API Keys on the
+  machine they run on; there is no separate channel sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
   both harness installation and Pi Durable setup, with the same typography,
   padding, inset dividers, and quiet actions. Keep provider setup limited to
@@ -234,7 +214,7 @@ when an intentional design change is accepted.
   the Exa key form. Both are optional and also accessible from Settings →
   Subscriptions & API Keys.
 - **Subscriptions & API Keys:** provider sign-ins, API keys, web search keys, and
-  local model servers have one home, used by Pi Durable, Usage, and bots. Each
+  local model servers have one home, used by Pi Durable, Usage, and channels. Each
   provider is one summary row showing what is connected. Choose the web search
   provider on its row, beside its key. A new account offers Choose chat models, and
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
@@ -248,7 +228,7 @@ when an intentional design change is accepted.
   Your override, or Missing). Say which missing limits must be entered or
   reported before use. Each override clears independently. One editor opens
   at a time on the theme-whisper surface and explains when the limit applies.
-- **GitHub:** one SSH key, access token, and git identity for agents and bots
+- **GitHub:** one SSH key, access token, and git identity for agents and channels
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
   key on GitHub, and Remove key. Generate a key (Replace with a new key, after
@@ -259,9 +239,9 @@ when an intentional design change is accepted.
   Name and Email form with Save identity. Blank fields keep each machine's
   own git settings. With either credential, Where credentials go lists New
   places get credentials, then each machine (This Mac first, other Macs,
-  Linux machines) with its bots
+  Linux machines) with its channels
   indented beneath it, each with a switch on the right. Turning off a machine
-  also turns off its bots. One note explains that access stops for new
+  also turns off its channels. One note explains that access stops for new
   credential requests after the change syncs. The landing row shows which
   credentials are present. New chats, last, has one Start in dropdown (Local
   or New worktree, New worktree by default), then one dropdown per project in
@@ -294,20 +274,20 @@ when an intentional design change is accepted.
   share one line. Unavailable data is never shown as zero usage or a full allowance.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
-  **Settings → MCP → Woven MCP** holds tool defaults, connected apps, bots, and outside
+  **Settings → MCP → Woven MCP** holds tool defaults, connected apps, channels, and outside
   agents; agent pages show one Woven MCP summary row for their own defaults.
   **Settings → MCP → MCP Gateway** holds one "Give agents these servers" switch,
   the servers (each row its name, address, and one status or action: Sign in,
   Signed in, Add key, Not reachable, Ready or Off, with Edit, Turn off, Sign out
   and Remove in its menu), Add server, which opens the form in place, and "Found
   in your agents" with an Add on each.
-  Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
+  Its Channels section has **Give channels Woven MCP**, a **Tools for every channel** summary
   row with the same group switches as the tools for new chats, and one summary
-  link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
-  bot's page is the one home for its access (**Revoke**, **Reinstate**) and its
-  own tools, behind one "Use the tools for every bot" switch. While the master
+  link per channel ("Same as every channel", "Own tools · n of 8 on" or "Revoked"). A
+  channel's page is the one home for its access (**Revoke**, **Reinstate**) and its
+  own tools, behind one "Use the tools for every channel" switch. While the master
   switch is off everything stays editable, with one note that it applies when
-  bots get Woven MCP again.
+  channels get Woven MCP again.
 - **Permissions & Access:** Keychain and every macOS permission Woven Matter uses
   live on this one Settings page, directly after General. It opens with one sentence:
   agents on this Mac or the user's other machines stop at a prompt here without
@@ -385,13 +365,13 @@ when an intentional design change is accepted.
 - **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in light themes, cream in dark themes) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in dark themes. Shared controls use the sidebar foreground environment only inside the rails.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
-  button help and status words (New chat, Set up bots, Scheduled tasks, All
-  projects, New project, Add device…, Pinned chats, Bot
-  settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
+  button help and status words (New chat, New channel, Scheduled tasks, All
+  projects, New project, Add device…, Pinned chats, Channel
+  settings…, Out of usage). Names keep their capitals: Trash, and anything the user names (a channel's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent
-  or a bot reads.
+  or a channel reads.
   - **Machine:** a Mac or Linux computer on your tailnet, with or without Woven
     Matter. Say machine when the text is about the thing itself: adding or
     removing it, updating, restarting, storage, the tailnet, sync, usage per
@@ -404,10 +384,11 @@ when an intentional design change is accepted.
     and one device its default.
   - **Folder:** a directory on one device, in one project. Change folder… picks
     another directory for a device.
-  - **Host:** only the machine the bots run on, "the bots' host". Never a machine
-    in general, and never a verb: a machine runs agents.
+  - **Host:** not a word for a machine: no machine is the channels' host, and never a
+    verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
-  - **A bot's files:** what a bot keeps in its container. Never its workspace.
+  - **A channel's folder:** the directory a channel works in on its machine. Never its
+    workspace.
   - Keep "This Mac" where the text is about the Mac itself, and All projects as
     the choice of no project.
 - **Devices:** Settings → Devices lists This Mac as a status row and the other devices
@@ -450,8 +431,8 @@ when an intentional design change is accepted.
   each device with its root directory and additional reference directories.
 - **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
   dragged there, and the drop makes that menu's move: projects, pinned chats, notes
-  and apps, Inbox pins, bot groups and bots reorder; chats, notes and apps drop onto a
-  project or All projects; bots drop onto a group heading or an existing team's manager. The
+  and apps, Inbox pins, channel groups and channels reorder; chats, notes and apps drop onto a
+  project or All projects; channels drop onto a group heading. The
   row lifts and follows the pointer; the rows part where it would land and it settles into
   that place. Over a row to drop into, that row is shaded, with no outline, and the lifted
   row shrinks under the pointer. Let go anywhere else, or press Escape, and it goes back; let
@@ -468,7 +449,7 @@ when an intentional design change is accepted.
   rests on them. The header and the top actions, Projects and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
   center of the next heading. Inbox's hover starts as far below the logo as the
-  Projects heading starts below Bots' hover (13 points). Both rails' headers share one
+  Projects heading starts below Channels' hover (13 points). Both rails' headers share one
   layout: 32-point buttons 16 points from the top and 12 from the side, 4 points apart,
   8 points between a button or the logo and the title, and the titles' first lines level.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
@@ -477,12 +458,12 @@ when an intentional design change is accepted.
   has 8 points above and below. Chat rows in projects and the Inbox show the project or
   channel and linked pull request beside it, with the time at the far right. In the Inbox
   the settle action takes the time's place on hover. The title has the middle line to itself.
-  The bottom line shows the device at the left and harness logo at the right. Bot list,
+  The bottom line shows the device at the left and harness logo at the right. Channel list,
   note and app rows are 54 points tall with 12 points inside. Empty and status rows are
   at least a row tall. A row's time, like every time
   something happened, is the time of day today and the weekday for the six days before; older
   ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
-  the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
+  the time beside the weekday and date. The top actions are Inbox and Channels, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
@@ -504,7 +485,7 @@ when an intentional design change is accepted.
   the list under a Pinned heading with a line below, as in a project, and stay there
   while they work. Pin in a row's menu in the Inbox pins it there alone, and a pin in a
   project does not show in the Inbox. Next, with no heading, are the threads to settle: every
-  chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
+  chat and channel chat (a channel's main chat or own thread) from
   every project that is not pinned, settled or working, newest first,
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
@@ -516,8 +497,8 @@ when an intentional design change is accepted.
   Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
-  bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group
-  and Team for bots, Group and Team hidden when there are none. Its rail row shows the
+  channels, chats or channels; Device and Project for chats; Channel and Group for channels,
+  Group hidden when there are none. Its rail row shows the
   unread count only when there is one.
 - **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and
   Adaptive keep the one sidebar on the left; the back arrow points left.
@@ -578,7 +559,7 @@ when an intentional design change is accepted.
   Files) and Time span; the order menu sits at the title's right. Each menu
   starts with its All choice ("All projects", "All types", "All time"), then
   a separator, then the choices. Project lists the projects with items by
-  name, then No project, then Bots. Each menu's label is
+  name, then No project, then Channels. Each menu's label is
   plain 12-point medium text saying what it shows ("All types", "Images",
   "Research", "2 places"), in the primary color while it narrows the list,
   and each choice in effect has a native checkmark. Choose to add a choice; a
@@ -617,7 +598,7 @@ when an intentional design change is accepted.
   A chat opens at its end, with the end of its last reply clear of the composer. Between a tool and the next visible output,
   use a static Thinking label, also while a delegated task still runs above
   the last finished row. Thinking is marked with a static brain, in chats
-  and bot chats. While a turn runs, one row of three small dots sits under the
+  and channel chats. While a turn runs, one row of three small dots sits under the
   last thing it shows, starting where that thing's text starts, its strong dot
   stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
@@ -657,7 +638,7 @@ when an intentional design change is accepted.
   message"), the same summary as its footer, and "No subagents yet" once
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
   input" in warning's ink while a subagent of the chat, however deep, waits
-  (approval first). The bot glyph and count show how many are working.
+  (approval first). The channel glyph and count show how many are working.
   In projects, the count and chevron fold the branch. They sit just left of the
   harness logo, which stays at the far right, or of a subagent's status. The branch is
   open while the chat or any subagent below it works and folds once all are done.
@@ -678,7 +659,7 @@ when an intentional design change is accepted.
   merged, else the same ink as on the row, "#n" in medium weight, its title, then how
   it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
   News from GitHub is one quiet row with the glyph, what changed and Open.
-- **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
+- **Conversation layout:** agent chats and channel chats share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the
   composer share one column and so one right edge. A long user message
@@ -758,15 +739,15 @@ when an intentional design change is accepted.
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
-  chat or bot chat, Copy and the saved timestamp appear on hover or when an
-  action has keyboard focus. Bot chats also show Start Thread between them
+  chat or channel chat, Copy and the saved timestamp appear on hover or when an
+  action has keyboard focus. Channel chats also show Start Thread between them
   when the message can start a thread. Both chats use the same icon button
   and reserve the action row's height even when it is hidden. In agent chats,
   the reply's file chips stay visible beside the actions in the wrapping row,
   an entry gap below the reply. A link in the text to one of those files opens
   it as its chip does, and one to a file without a chip stays plain text.
-  In bot chats and the Forum, the pictures and chips of handed-back files
-  follow the bot's words. In an agent chat, selecting text in a reply shows a
+  In channel chats, the pictures and chips of handed-back files
+  follow the channel's words. In an agent chat, selecting text in a reply shows a
   small Cite button under the end of the selection, one reply at a time; it
   opens a popover under it with an optional comment, Cancel and Save. Each
   saved citation waits as a chip before the composer's attachments (the cited
@@ -806,13 +787,13 @@ when an intentional design change is accepted.
   cells keep less padding. Each block's spacing depends only on the block before it, so streamed
   text never moves. Nothing moves when a turn settles: the dots hold the row
   Copy then takes, and parts with nothing to show draw nothing. In agent chats,
-  bot chats and the Forum alike, the transcript uses the panel's whole height:
+  channel chats alike, the transcript uses the panel's whole height:
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply or post is a small round one
+  composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
-  as wide as the messages' column in every chat, bot chat and the Forum; the
+  as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and
   the rightmost floating header button sits directly above the right one.
 - **Scrolling:** hide scrollbars throughout the app while preserving scrolling. Set

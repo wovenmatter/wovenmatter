@@ -80,11 +80,11 @@ or an agent reads. A **machine** is the computer itself. A **device** is a
 machine as the person works with it: what a project has a folder on and what a
 chat runs on. A **project** is one name in the sidebar, with a folder on each
 of its devices, and **All projects** is the choice of none. A **folder** is a
-directory on one device, in one project. The **host** is only the machine the
-bots run on. The **library** is the synced database. iPhones and iPads are
-**Apple devices**, never called machines; in the code each is a row of
-`machines` whose platform is a device's (`platform.isDevice`). What a bot keeps
-in its container is its **files**.
+directory on one device, in one project. The **library** is the synced
+database. iPhones and iPads are **Apple devices**, never called machines; in
+the code each is a row of `machines` whose platform is a device's
+(`platform.isDevice`). A channel's own directory, on the machine it runs on, is
+its **folder** too.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
@@ -121,22 +121,8 @@ downloads the official Node for Linux from nodejs.org and checks it against
 the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
-out. The bots' container engine is a system unit, `woven-bots-engine`,
-which the server installs, updates and removes itself by running the
-installer it carries, `bots/engine/bots-engine.py`, with sudo. It runs the
-command with `sudo -n`; only when sudo answers that it needs a password does
-it run it once more, with the password the person typed in the app, given to
-sudo on standard input for that one request and never kept. The host's status
-says when its engine is missing, unfinished (the installer records its own
-completion last) or differs from the installer the server carries; moving the
-bots to a Linux machine installs its engine first. An engine belongs to one
-account, and no other account's server changes it. After the bots move away,
-the old host removes its engine (a Mac deletes the bots' VM); when sudo there
-asks for a password, it keeps a record and offers the removal in the app. The
-host's own engine is removed only with the machine: removing a machine asks
-its server to remove its engine first, and the SSH uninstall removes one it
-can without a password. A development instance appends its instance name to
-both unit names. It stays off the tailnet unless it is given a port of its own
+out. A development instance appends its instance name to
+the unit name. It stays off the tailnet unless it is given a port of its own
 (for example 47338); it then listens on that port, finds only servers on that
 port, and installs servers that use it.
 
@@ -145,7 +131,7 @@ port, and installs servers that use it.
 A device is a row of `machines`, so what it owns hangs off that row like a
 machine's. It has no server and no public key, and it listens on
 nothing. To everything that needs a server behind a machine (the machine list,
-sealed secrets, the bots host, updates, installs) a device is not there;
+sealed secrets, a channel's machine, updates, installs) a device is not there;
 `devices.list` lists the devices and Remove removes one as it removes a
 machine.
 
@@ -680,7 +666,7 @@ it.
 All sessions are ordinary persistent chats the person can inspect, answer,
 change and stop. A session is unmanaged, a subagent, or managed independently.
 The synced `parent_id` names its only manager, the launching session or bot
-chat (main chat from the Forum). A missing manager id means unmanaged.
+chat. A missing manager id means unmanaged.
 An existing link is a subagent unless `independent` is set. Only subagent
 links form the tree. Both kinds keep their manager after a turn ends and use
 the limits, reports and questions below. Bot starts retain their own rules
@@ -709,7 +695,7 @@ for permissions and waits.
   never reattaches them. These are ordinary synced session writes, subject
   to whole-row newest-wins for concurrent edits. Explicit deletion markers
   carry `tree_deleted` so a subagent arriving later is also deleted and a
-  late independent is detached. Retiring bot mirrors on host transfer and
+  late independent is detached. Retiring a moved channel's bot mirrors and
   removing a machine do not authorize deletion of work on other machines.
 - **Delivery.** `wake` defaults to true for either kind. Turning it off
   suppresses completion reports only. Questions, forms and eligible approvals
@@ -762,16 +748,16 @@ for permissions and waits.
   four tries the chat says, once, that it did not go, and something new to
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
   A bot chat's report is the same message for one session, sent by the
-  bots host's server through the bots runtime to the bot in that chat, and
+  channel's machine's server through its runtime to the bot in that chat, and
   counting requests from its launching chat as asks. A session
   whose bot chat is gone (a legacy deleted thread, or a new session
-  as the bots moved host) reports to the chat that holds its conversation
+  as the channel moved) reports to the chat that holds its conversation
   now, else the bot's main chat, found from its first message's author; a
   turn that ended before its chat went counts as reported, as that chat's
-  record went with it. A bot's start in a thread the host has not saved
+  record went with it. A bot's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
-  session and its turn's end, which the bots keep as they move, and the
+  session and its turn's end, which a channel keeps as it moves, and the
   `subagentReport` notice is saved in the bot chat after it, so neither a
   restart nor a move sends anything twice. One that did not go is tried
   again until it goes, at most four minutes apart. A bot's message to a
@@ -787,8 +773,8 @@ for permissions and waits.
   A bot chat is told as it is told reports, by a delivery id made from the
   session, the prompt and the conversation. Its bot answers with
   `answer_session` too; a
-  question of a session whose bot chat is gone is told to the bots host,
-  and said again there when the bots move. A question answered, by the
+  question of a session whose bot chat is gone is told to the channel's
+  machine, and said again there when the channel moves. A question answered, by the
   parent or the person, is no longer open, so the other's answer is refused
   and nothing more is told. An approval wakes only a parent that may give
   it, as a harness may ask one for each tool call: a chat whose own
@@ -980,21 +966,22 @@ page on any machine reads its own library and so shows every machine.
   marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
-  and, on the bots' host, `bots/bots.sqlite`, both in the server's data
+  and, on a machine with channels, `bots/bots.sqlite`, both in the server's data
   folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
   store as it returns, counted at its own time, and what the sums hold beyond
-  those too. The bots keep each call they make outside a conversation (thread
-  titles, memory extraction, compaction) in their store too, as the provider
-  answers. A bot's chat is filed under its chat on the machine that reads it,
-  a seat's work under its Forum room, and the Forum's own titles under the
-  room. A store is read a page at a time, each from the place last saved.
-  Bots that move to another machine take their store with them and the place
-  their old host had counted it to; neither host reads the store while they
-  move, and the new host counts what lies after that place once the move is
-  done. A purge reads the store first, and is refused when it cannot. A turn
+  those too. The bots keep each call they make outside a conversation (memory
+  extraction, compaction) in their store too, as the provider
+  answers. A bot's chat is filed under its chat on the machine that reads it.
+  A store is read a page at a time, each from the place last saved.
+  A channel that moves to another machine takes its part of the place its old
+  machine had counted the store to, after one last read; the new machine
+  counts only what lies after it, and the old one nothing more of it. The
+  calls a channel made outside its conversations stay counted where they were
+  made. A
+  purge reads the store first, and is refused when it cannot. A turn
   writes no usage of its own.
 - Only counts leave a history: the harness, model, time, tokens by kind, the
   model calls, the cost when the harness records one, and the harness's own
@@ -1070,7 +1057,7 @@ release run stay in a local table. Only a release server sends. See
 ## The Library
 
 The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat, bot chat and the Forum. Notes,
+their agents sent each other, in every chat and bot chat. Notes,
 apps and visual replies are not in it.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
@@ -1153,7 +1140,7 @@ of the UI and in what agents read. Only SSH uses the machine's own name.
 Notes and apps are filed under a project: they are in the library, not on a
 device.
 
-The Inbox lists every chat, bot chat and Forum room the person has not
+The Inbox lists every chat and bot chat the person has not
 settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling saves the newest shown item's time
 in `settled_at`, like `read_at`, and the settle action's clock stamp in
@@ -1210,12 +1197,10 @@ window holds, and returns a screenshot; it saves nothing.
   authorized local background browser. With no window, only an authorized
   background browser can start a page. Window selection follows these rules.
   - **The Mac the person sent from.** The app names its own machine with each
-    message and post the person sends: to a session, a bot's chat or the
-    Forum. The owner of a session keeps it, as live state, for the turn that
+    message the person sends: to a session or a bot's chat. The owner of a session keeps it, as live state, for the turn that
     answers; a message from anyone else that starts a turn clears it, and a
     goal's next turn keeps it. The bots runtime keeps it, in memory, per
-    conversation: a chat's latest message sets or clears it, and a Forum
-    seat's latest input takes the machine of the person's newest post in it.
+    conversation: a chat's latest message sets or clears it.
     Each of the caller's tool calls carries it (`fromMachine`). While the app
     is open on that Mac, its window takes the call.
   - **Otherwise, the Mac used most recently.** Without a sending machine (a
@@ -1236,18 +1221,17 @@ window holds, and returns a screenshot; it saves nothing.
 
   A tab a session opens with `browser` belongs to the session's machine, so
   its localhost is that machine's own: see the in-app browser's loopback,
-  above. A bot's localhost is its container's, so its tabs belong to the Mac
-  whose window opens them.
+  above. A bot's tabs belong to its channel's machine the same way.
 
   Explicit `open-background` and `background-tabs` use the caller's own
   server on Mac or Linux. Background tab IDs stay there. Each session or
-  bot gets its own disposable Chromium process with that host's localhost.
-  A machine grant in Browser settings is required. Bots also need their
-  own grant there. Both default off. Only a signed Mac window can issue
-  grants. The host checks them again for each action. A signed Mac window
-  can watch the live page and take exclusive control using the existing
-  server link. Frame and input traffic is transient. Background tabs never
-  enter the synced tab strip.
+  channel gets its own disposable Chromium process with its machine's
+  localhost. A machine grant in Browser settings is required. Channels also
+  need their own grant there, which moves with the channel. Both default off. Only a signed Mac window can
+  issue grants. The server checks them again for each action. A signed Mac
+  window can watch the live page and take exclusive control using the
+  existing server link. Frame and input traffic is transient. Background tabs
+  never enter the synced tab strip.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 - `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
   own Xcode (`xcrun simctl`). The server carries it out as the person, so a
@@ -1285,12 +1269,12 @@ window holds, and returns a screenshot; it saves nothing.
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's
   own groups in their place. Unset, a bot may use what a session may (all but
-  the computer); a setting that cannot be read gives no bot any tools. The host's server offers a bot only its groups, refuses a call to
+  the computer); a setting that cannot be read gives no bot any tools. The server of a channel's machine offers a bot only its groups, refuses a call to
   any other when it is made, and tells the runtime when the setting changes,
   so every bot asks for its tools again. A session a bot starts takes the
   defaults for new chats on its machine, as any new session does, for each
   choice the bot does not make. Nothing on
-  the host's disk is read for a bot's visual reply, so it is previewed and
+  the channel machine's disk is read for a bot's visual reply, so it is previewed and
   stored as written.
 - Agents outside Woven Matter on that machine can use the same bridge without a
   key, only while the person turns that on, and only with the groups chosen
@@ -1321,9 +1305,9 @@ window holds, and returns a screenshot; it saves nothing.
   conversation history. Messages from sessions and bots are saved under their
   names. When a bot starts or messages a session, the item author also carries
   its chat id and thread title, when present. The receiving agent sees the bot
-  and any thread it wrote from. A bot writing from the Forum has no chat id.
+  and any thread it wrote from.
   Each session host keeps the latest destination per bot in memory, loaded
-  from its saved messages when the host opens.
+  from its saved messages when it opens.
 - A session started by a chat reports its requested turns by default (see
   Subagents). The chat may use `wait_session` (30 seconds unless set, at most
   45, which stops nothing when it runs out). Both chat sessions and bots
@@ -1335,14 +1319,13 @@ window holds, and returns a screenshot; it saves nothing.
   it; the instructions for chat sessions teach the rest.
 - A session a bot started with its reports on reports each turn the bot
   asked for by itself (see Subagents). Any other session reports back with
-  `message_bot`. It uses that bot's most recent
-  sending chat and falls back to the main chat when the thread was deleted,
-  the last message came from the Forum or the bot never wrote to the session.
+  `message_channel`. It uses that bot's most recent
+  sending chat and falls back to the main chat when the thread was deleted
+  or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main
   chat (`mainChat`). These choices are mutually exclusive and an invalid
   explicit thread is refused. The result names the chat as `conversationID`.
-  The bot's chat saves the message as from that session. Only bots post to
-  the Forum, with their own tools.
+  The bot's chat saves the message as from that session.
 
 ## The MCP gateway
 
@@ -1416,97 +1399,123 @@ delete them.
 
 ## Bots
 
-There is one set of bots and one Forum. They live on one machine that the
-person chooses from their Woven machines; that choice is a synced setting, and
-only that machine's server runs the bots runtime. The setting is never written
-as an ordinary setting. The first host is chosen through a request that a
-server accepts only while its library names no host and holds no bots, and
-after every machine it reaches has said the same. Every later change is a
-transfer.
+The person and the models see bots as **channels**: the app, the guide, the
+prompts and the tool names (`message_channel`, `list_channels`) say channel.
+The code, the wire and everything stored keep "bot" (the `bots/` runtime, the
+`bots` and `bot_chats` tables, the `bots` runtime kind, the `bot:` session
+identifiers), so no stored data changes name.
 
-- Any UI talks to the bots and the Forum by connecting directly to the host's
-  server. A server forwards a bots call to the host only when
-  an agent on its own machine makes one through the Woven MCP.
-- Bot chats and Forum posts are saved to the library like every other
-  transcript, so they can be read when the host is away. A visual reply a
-  bot shows in its own chat is saved there as a `visualReply` item in place of
-  its call. A visual reply it publishes during a Forum turn is a post of its own in
-  the room or thread it is answering in, in order with its words: the bots'
-  database keeps a small reference with the post, and the library one
-  `visualReply` item. Its HTML is stored once, in the content store, and a new
-  host fetches by digest what it does not hold as the posts arrive.
-- A chat message or Forum post can carry images the person attached, made as
-  a session's are and stored in the host's content store. The bots runtime
+Each channel runs on one machine, the one its library row names
+(`bots.machine_id`). The person picks it when they make the channel, and can
+move each channel to another machine on its own. A machine's server runs one
+channels runtime for its own channels, on Pi Durable, once it has had any: it
+starts the runtime for its first new channel or one moving in, and keeps it.
+No machine is the channels' host. There is no setup step: New channel makes
+the person's first channel on the machine they pick, as it makes any other.
+
+- A UI follows each machine's server for that machine's channels, and talks
+  to a channel through the server of the machine it runs on. A call about a
+  channel that reaches another server is sent on to the channel's machine,
+  once: a server never sends on a call another server sent it. A call that
+  names no channel runs on the machine it was sent to.
+- What every channel shares is the library's, not a machine's: the runtime's
+  settings (model profiles, models, memory extraction), the person's name and
+  account notes are the synced setting `bots.settings`, which the runtimes
+  write. Profiles and the name apply at once; the rest at a runtime's next
+  start or a channel's next open; the sidebar's groups and order are
+  `bots.layout`, which the app writes. A runtime that kept them on its own
+  machine in an earlier release saves them there once.
+- Earlier releases ran channel tools in a container engine. When its socket is
+  still there, the runtime copies each channel's `woven-bot-<id>-workspace`
+  volume into the channel's folder and removes that volume and its containers.
+  Once no channel's volume is left, it removes the engine's other containers,
+  volumes and images and marks the engine emptied. The server then removes the
+  engine itself: on a Mac its VM job, disks and sockets; on Linux the root
+  `woven-bots-engine` service, by its own uninstaller, where sudo needs no
+  password. A copy that fails, or an engine that does not answer, keeps the
+  rest for the next start. A machine that never had channels removes it at once.
+- Earlier releases had a Forum. The servers delete its chats from the library.
+- Bot chats are saved to the library like every other transcript, so they can
+  be read when their machine is away. A visual reply a bot shows in its own chat is
+  saved there as a `visualReply` item in place of its call. Its HTML is stored
+  once, in the content store, and a channel's new machine fetches by digest
+  what it does not hold as the items arrive.
+- A chat message can carry images the person attached, made as a session's
+  are and stored in the content store of the channel's machine. The runtime
   keeps only their references and reads an image by digest through the server
-  (`content.file`) whenever a model is to see it: with the message, and for a
-  post, in each seat's input that shows it. The library saves them as the
-  message's attachments.
-- A bot hands the person a file from its files with `send_file` too. The bots
-  runtime reads it through the bot's own environment, as the bot's tools read
-  its files, and sends its bytes with the call; the host's server makes the
-  same `Attachment` from them and returns it with the call's result. In a
-  bot's chat or thread it is the bot's message with that attachment; from a
-  Forum seat it is a post of its own in the room, stored with the post's
-  attachments. Other bots see a file's name in a post, and an image as an
-  image.
+  (`content.file`) whenever a model is to see it. The library saves them as
+  the message's attachments.
+- A bot hands the person a file from its folder with `send_file` too. The
+  runtime reads it as the bot's tools do, and sends its bytes with the call;
+  the server makes the same `Attachment` from them and returns it with the
+  call's result. In a bot's chat or thread it is the bot's message with that
+  attachment.
 - A bot's items are a session's kinds, saved through the same writer: messages
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and
-  stops as notices. Their usage is read from the bots' store.
-- A bot chat or Forum room is read or unread like any chat: the session's read
-  state, which syncs. Which bot chats and Forum rooms have a turn running is
-  live state. A bot chat runs while that bot has a turn there (not its
-  subagents, background work or Forum seats); a Forum room (the Forum or one of
-  its threads) runs while any bot has a turn in its seat for that room. The
-  runtime announces each change (`runs.changed` per bot, `runs.forumChanged`
-  for the rooms) to every subscriber of the host's server and answers
-  `runs.list` with both. A UI reads the list each time it reaches the runtime,
-  keeps pushes that arrive meanwhile, and drops it all whenever the runtime is
-  not live, so a stopped runtime shows nothing running.
-- A bot's `message_bot` tool names its sending chat in the message and saves
+  stops as notices. Their usage is read from the store of its machine.
+- A bot chat is read or unread like any chat: the session's read state, which
+  syncs. Which bot chats have a turn running is live state. A bot chat runs
+  while that bot has a turn there (not its subagents or background work). The
+  runtime announces each change (`runs.changed` per bot) to every subscriber
+  of its server and answers `runs.list` with all of its own. A UI reads the
+  list each time it reaches a runtime, keeps pushes that arrive meanwhile, and
+  drops a machine's whenever its runtime is not live, so a stopped runtime
+  shows nothing running.
+- A bot's `message_channel` tool names its sending chat in the message and saves
   its identity with the input in the runtime's native transcript. A bot can
   explicitly choose an existing thread (`threadID`) or the target's main
   chat (`mainChat`). These choices are mutually exclusive. By default, the
   runtime looks in the current chat's own entries for the most recent message
   from the target bot and replies to its sending chat. If there is no such
-  chat or the thread was deleted, it uses the target bot's main chat. Bot-to-bot
-  round and rate limits apply to every destination. The person creates bot
-  threads by forking a message in the chat.
-- A bot hears the Forum and each thread it is in through a seat: a
-  conversation of its own. Its posts, and its tool calls and thinking there,
-  are saved in the room under its name, in time order; what it says in its
-  seat without posting stays private. Each of a seat's model turns counts as
-  usage under the room, also after the seat is gone (its thread deleted,
-  the bot switched out). A Forum post carries the person's open notes to the
-  bots as a chat message does, and Stop in a room stops the bots working there
-  only; Pause stops every room.
-- The bots folder on the host holds the bots' own database (bots,
-  chats, memories, the Forum, schedules) and the model profiles. Nothing in it
-  is tied to that machine. Each bot's files are a volume in that machine's
-  container engine and can be written out and read back as an archive.
-- What runs the bots (the engine, the Mac's virtual machine, sockets, logs) is
-  kept outside the bots folder and is never moved.
-- **Transfer** moves the bots to another machine, in this order: the old host
-  stops the bots (running turns are interrupted); writes each bot's files out
-  as archives and sends them with the bots folder in pieces, each checked by
-  digest; the target reads them in, starts the bots and confirms its library
-  holds every bot and chat; the target sets the host to itself; the old host
-  removes its copy, then the engine the bots ran in. Any failure before the
-  switch leaves the bots on the old
-  host: the target removes what it received and the old host starts them
-  again. Each side records its step, so a restart ends in one of those two
-  states. Sign-ins that are per machine are made again on the new one.
-- Until the switch, the old host asks the target how it stands every few
-  seconds. A target that hears nothing of the transfer for a minute gives it
-  back. An old host that cannot reach the target starts the bots again only
-  once the target has said it gave the transfer back, or 90 seconds after it
+  chat or the thread was deleted, it uses the target bot's main chat. A
+  channel on another machine is messaged through the servers, and the reply
+  goes back the same way. Bot-to-bot round and rate limits apply to every
+  destination. The person creates bot threads by forking a message in the
+  chat.
+- A channel's thread is titled from its first message the way every chat is:
+  the runtime asks its server (`titles.generate`), which uses the title
+  setup of Settings → General. With titles off, a thread keeps no title until
+  the person names it. Profiles hold no title model.
+- A bot's tools (shell, read, write, edit) run on its machine as the person,
+  the way a session's do, starting in the bot's own folder. Nothing isolates a
+  bot from the rest of the machine. The runtime gets the same environment as a
+  session, GitHub access included.
+- Making a channel makes its folder, named after it, in the server's folders
+  root, where new projects' folders are made (`~/Woven Matter` unless
+  `--folders` names another). The runtime records it with the channel. A
+  channel that has none (an earlier release's) gets one when it next opens.
+  Purging a channel removes its folder, and moving it away removes it from the
+  old machine; only a folder directly in the folders root is ever removed.
+  The runtime's database (its channels, chats, memories) is in the server's
+  data folder (`bots/`); what runs the runtime (sockets, logs, which channel a
+  move holds) is kept outside it.
+- **Moving a channel** takes one channel to another machine, in this order:
+  its machine stops the channel (running turns are interrupted; Pi Durable
+  picks them up wherever it starts next); writes out its rows and its folder
+  and sends them in pieces, each checked by digest; the target starts its own
+  runtime if it has none, reads the channel in, makes it a folder of its own
+  in its folders root with the files it had, starts it and confirms its
+  library holds every chat of it; the target writes itself as the channel's
+  machine; the old machine removes its copy. Any failure before the switch
+  leaves the channel where it was: the target removes what it received and
+  the old machine starts it again. Each side records its step, and a channel
+  a step holds is not opened when the runtime starts, so a restart ends in one
+  of those two states and never runs it on both. One move runs at a time on a
+  machine. Sign-ins that are per machine are made again on the new one.
+- Until the switch, the old machine asks the target how it stands every few
+  seconds. A target that hears nothing of the move for a minute gives it
+  back. An old machine that cannot reach the target starts the channel again
+  only once the target has said it gave the move back, or 90 seconds after it
   last asked it anything else. Once the target has begun to switch, nothing
-  gives the transfer back, and an old host that lost the reply waits for the
-  target's answer.
-- Each new host saves the chats under sessions of its own and carries over
-  what the person set on the old ones: title, Trash, project, pin and read
-  state. Deleting a bot chat deletes it in the bots runtime, so it never comes
-  back.
+  gives the move back, and an old machine that lost the reply waits for the
+  target's answer. Before the switch the target saves the channel's chats but
+  not its row, and a server saves nothing more of a channel whose row names
+  another machine.
+- A channel's new machine saves its chats under sessions of its own, under a
+  stint new each time the channel arrives, and carries over what the person
+  set on the old ones: title, Trash, project, pin and read state. Deleting a
+  bot chat deletes it in the runtime, so it never comes back.
 
 ## Sign-ins and secrets
 
@@ -1550,17 +1559,12 @@ transfer.
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.
 - Each server offers a private socket that signs with the GitHub SSH key.
-  Agents never receive the key file. A relay in each bot container forwards
-  requests to the server under that bot's identity.
+  Agents never receive the key file.
 - Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`
   launchers first on its children's `PATH`. Plain `ssh` reads Woven's
   configuration, which sends github.com to the socket and leaves every other
-  host to the person's own settings, as git does. A bot container's noexec
-  `/dev/shm` folder links its `bin` to the helper's launchers. The bot's
-  `SSH_AUTH_SOCK` is the relay, which lists and uses the key only on
-  connections that ssh binds to GitHub's host keys. The files name the relay
-  only after the container has connected to it, and access turned off removes
-  them and stops the relay.
+  host to the person's own settings, as git does. The channels runtime and its
+  bots' tools get the same.
 - The in-app browser's sign-ins sync while the synced setting
   `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
   for each Mac and each Linux machine granted background access, as an API
@@ -1574,8 +1578,7 @@ transfer.
   the browser profile they were set in. See
   [the embedded browser](design/embedded-browser.md).
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
-  GitHub token when they run. The server checks access on the machine and
-  checks the bot's access for relayed requests. The launcher supplies
+  GitHub token when they run. The server checks access on the machine. The launcher supplies
   `GH_TOKEN` to the GitHub CLI process, and Git receives the token over its
   credential helper pipe for HTTPS requests to github.com. A process with
   permission to use the socket can read the token. Woven writes no token

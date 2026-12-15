@@ -11,7 +11,7 @@
 | A Linux install fails | Check that this Mac can reach the machine with SSH over Tailscale, that it runs systemd, and that it is x86_64 or arm64. The error says which step failed. |
 | A machine says "Can't sync right now" | It runs another release, with a different library. Open Settings → Updates and update the machine that is behind. See [Updates](updates.md). |
 | An agent can't use the microphone or other apps on a Mac | Open **Settings → Permissions & Access** on the Mac that runs the chat and choose **Allow**, or **Allow all**. If a row offers **Reopen**, reopen the app after switching the permission on in System Settings. |
-| Bots won't start | Check the status in Settings → Bots. On a Mac, the first start sets up the bots' virtual machine, which takes a while. On Linux, run the install command Settings → Bots shows, once, on that machine. See [Bots](bots.md). |
+| Channels won't start | The Channels list in the sidebar says what keeps them from running, such as their machine being unavailable. See [Channels](channels.md). |
 | Linked data is stale | The database's owning machine is offline; linked content shows the last copy until it is back. |
 | A database query fails | Ask your agent to fix the query or link. |
 | Usage is missing | Check the provider's account in Settings → Subscriptions & API Keys. Missing data does not mean no usage. |

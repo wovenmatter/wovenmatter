@@ -480,7 +480,7 @@ struct SidebarNavigationPage: View {
             }
             RailRow(
                 icon: .bot,
-                title: "Bots",
+                title: "Channels",
                 hoverID: "page:bots",
                 selected: shownPage == .bots
             ) {

@@ -65,7 +65,7 @@ enum ConversationScrollAction: Equatable {
     case followBottom
 }
 
-/// A transcript's scroll geometry as bot chats and the Forum follow it.
+/// A transcript's scroll geometry as bot chats follow it.
 struct ConversationGeometry: Equatable {
     let contentHeight: CGFloat
     let viewportHeight: CGFloat

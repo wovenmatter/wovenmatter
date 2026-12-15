@@ -240,7 +240,7 @@ extension Library {
   }
 
   /// Sessions a bot this machine hosts started from a chat that is gone (its
-  /// thread deleted, or saved under another session as the bots moved here),
+  /// thread deleted, or saved under another session as its channel moved here),
   /// which wake it: each with that bot and conversation, when its chat went
   /// (the deletion's stamp, in milliseconds), and a mark that changes
   /// whenever an item is saved in it. A parent not synced yet is not gone.

@@ -31,7 +31,7 @@ describe("the installed Claude Code", () => {
   });
 });
 
-describe("bots' Claude subscription", () => {
+describe("channels' Claude subscription", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
   beforeEach(async () => {
     dir = await tempDir();
@@ -110,7 +110,7 @@ describe("bots' Claude subscription", () => {
     expect(NATIVE_KEY).toBe("woven-native");
   });
 
-  it("shows Claude each tool under the bot's own name, and takes calls back under it", async () => {
+  it("shows Claude each tool under the channel's own name, and takes calls back under it", async () => {
     let seen: { options: Record<string, unknown>; frames: unknown[] } | undefined;
     const query: ClaudeSdkQuery = ({ prompt, options }) => {
       const events = (async function* () {
@@ -276,7 +276,7 @@ describe("Claude's context windows", () => {
   });
 });
 
-describe("bots' model lists", () => {
+describe("channels' model lists", () => {
   it("are newest first, Default on top, by an alias's name when its id has no version", () => {
     const listed = [
       ["default", "Default (recommended)"],

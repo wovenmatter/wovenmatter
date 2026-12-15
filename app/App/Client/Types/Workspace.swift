@@ -193,7 +193,7 @@ struct WorkspaceOverview: Equatable, Sendable {
     var projects: [ProjectRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
-    /// Bot chats and Forum rooms on every machine, which show only in the
+    /// Bot chats on every machine, which show only in the
     /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 

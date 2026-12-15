@@ -98,7 +98,7 @@ final class ApplicationModel {
         usage.attach(server, machines: machines, devices: devices)
         workspace.attach(server, machines: machines)
         machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
-        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
+        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
@@ -170,7 +170,6 @@ final class ApplicationModel {
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
-        // After the settings, which name the bots' host.
         if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }

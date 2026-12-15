@@ -155,7 +155,7 @@ package actor Subagents {
   }
 
   package init(library: Library, sessions: SessionManager, peers: (any Peers)?,
-       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No bots here.") }) {
+       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No channels here.") }) {
     self.library = library
     self.sessions = sessions
     self.peers = peers
@@ -734,7 +734,7 @@ package actor Subagents {
   }
 
   /// Says again the open prompts whose parent's owner changed since they
-  /// were said: a bot chat deleted, or the bots moved to another host.
+  /// were said: a bot chat deleted, or its channel moved to another machine.
   private func tellMoved() async {
     for (sessionID, prompts) in told {
       for (promptID, open) in prompts {

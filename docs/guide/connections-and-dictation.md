@@ -16,18 +16,18 @@ paste the code it returns and choose **Continue**. Saved rows show the account
 or key label and the date added, never the secret. **Remove** disconnects a
 connection.
 
-Pi Durable, the bots and Usage use these connections. Codex, Claude Code, Grok
+Pi Durable, the channels and Usage use these connections. Codex, Claude Code, Grok
 Build and OpenCode keep their own sign-ins.
 
 ## GitHub
 
 **Settings → GitHub** holds a shared SSH key, access token, and Git identity
-for your agents and bots. **Generate a key** makes one, or **Paste an existing
+for your agents and channels. **Generate a key** makes one, or **Paste an existing
 private key**, then **Add key on GitHub** with the public key. The server uses
-the SSH key on behalf of agents and bots.
+the SSH key on behalf of agents and channels.
 
 Under **Access token**, choose **Create token on GitHub** to open the
-fine-grained token page. Select the repositories the agents and bots need,
+fine-grained token page. Select the repositories the agents and channels need,
 grant **Pull requests** read and write access to open and update pull
 requests, and grant **Contents** read and write access if they need to push
 over HTTPS. Back in Woven, choose **Add token** and paste the token.
@@ -37,14 +37,13 @@ invalidate any copies.
 
 GitHub CLI (`gh`) uses the token for commands such as `gh pr create`. Run
 `gh api user` to check the account it reaches. Install GitHub CLI on each Mac
-or Linux machine where agents need it. Bots get it with
-their container image. Update existing bot containers to pick up the new
-image. Git uses the token for GitHub HTTPS remotes and the SSH key for SSH
-remotes. Without a token, the SSH key also handles GitHub HTTPS remotes.
+or Linux machine where agents or channels need it. Git uses the token for
+GitHub HTTPS remotes and the SSH key for SSH remotes. Without a token, the SSH
+key also handles GitHub HTTPS remotes.
 
-**Where credentials go** controls access for each machine and bot. An enabled
-agent or bot can read the token, so use a token limited to the repositories
-and permissions it needs.
+**Where credentials go** controls access for each machine. Agents and channels
+on an enabled machine can read the token, so use a token limited to the
+repositories and permissions they need.
 
 ## Mac permissions
 

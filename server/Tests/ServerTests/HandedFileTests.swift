@@ -127,7 +127,7 @@ func onlyAFileTheAgentCanReadAndOfAtMost25MiBIsHandedBack() throws {
 }
 
 /// A bot's file reaches its runtime with the call's result, to be shown in
-/// its own chat or posted from its seat; a caller in no chat is refused.
+/// its own chat; a caller in no chat is refused.
 @Test(.timeLimit(.minutes(1)))
 func aBotsHandedFileComesBackWithTheResultAndACallerInNoChatIsRefused() async throws {
   let machine = try await server(tailnet: StandInTailnet())
@@ -137,11 +137,11 @@ func aBotsHandedFileComesBackWithTheResultAndACallerInNoChatIsRefused() async th
   #expect(offered.contains("send_file"))
 
   let csv = Data("month,total\nOct,12\n".utf8)
-  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", inForum: true)
+  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1")
   let result = await tools.call("send_file", arguments: .object(["path": .string("/workspace/sales.csv"), "caption": .string("Sales")]),
                                 caller: bot, botFile: BotFile(path: "/workspace/sales.csv", data: csv))
   #expect(!result.isError)
-  #expect(result.structuredContent?["sentIn"]?.string == "forum")
+  #expect(result.structuredContent?["sentIn"]?.string == "chat")
   let attachment = try #require(try result.meta?["wovenAttachment"]?.decode(Attachment.self))
   #expect(attachment == Attachment(name: "sales.csv", mimeType: "text/csv", digest: Library.digest(of: csv), size: Int64(csv.count)))
   #expect(result.meta?["wovenCaption"]?.string == "Sales")

@@ -225,7 +225,7 @@ final class WorkspaceStore {
         chat.isQuiet && chat.inboxPinOrder == 0
     }
 
-    /// A bot chat or Forum room by its session id.
+    /// A bot chat by its session id.
     func botChat(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.botChats.first { $0.id == id }
@@ -252,7 +252,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
+            // Bot chats show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
@@ -390,7 +390,7 @@ final class WorkspaceStore {
     /// name a machine's server gives it (the dev instance's stand-in, say).
     private func runtimeName(_ runtime: RuntimeKind) -> String {
         if let kind = AgentRuntimeKind(runtime: runtime) { return kind.displayName }
-        if runtime == .bots { return "Bots" }
+        if runtime == .bots { return "Channels" }
         return machines?.machineRuntimes.values.joined().first { $0.runtime == runtime }?.name ?? runtime.rawValue
     }
 
@@ -602,7 +602,7 @@ final class WorkspaceStore {
                     show(&record, update)
                     workspaceOverview?.botChats[index] = record
                 }
-                // The bots' host also writes the thread as its runtime changes it, so it records
+                // The channel's machine also writes the thread as its runtime changes it, so it records
                 // this too, and a later change there keeps it.
                 saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
             }

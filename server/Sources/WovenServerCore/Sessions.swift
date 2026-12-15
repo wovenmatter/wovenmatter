@@ -885,7 +885,7 @@ package actor SessionManager {
     guard session.machineID == library.machineID else {
       throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
-    guard session.runtime != .bots, kind != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
+    guard session.runtime != .bots, kind != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     guard let runtime = runtimes[kind] else { throw ProtocolError(.badRequest, missing(kind.rawValue)) }
     let status = await runtime.status()
     let device = await library.deviceName(library.machineID)
@@ -950,7 +950,7 @@ package actor SessionManager {
     guard session.machineID == library.machineID else {
       throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
-    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
+    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     if let folderID {
       guard let folder = try await library.folder(folderID) else { throw ProtocolError(.notFound, "No folder \(folderID).") }
       guard folder.machineID == machineID else { throw ProtocolError(.badRequest, "That folder is on another machine.") }
@@ -1102,7 +1102,7 @@ package actor SessionManager {
     guard session.machineID != library.machineID else {
       return try await move(sessionID, to: library.machineID, folderID: folderID)
     }
-    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
+    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
     // A phone never listens. Its absence from the peer list says nothing
     // about whether its Quick Chat is running.
@@ -1641,14 +1641,14 @@ package actor SessionHost {
       let from = if let sessionID = author.sessionID {
         "the agent session “\(author.name)” (\(sessionID))"
       } else if let botID = author.botID {
-        "the bot \(author.name) (id \(botID))\(thread ?? "")"
+        "the channel \(author.name) (id \(botID))\(thread ?? "")"
       } else {
         "an agent outside Woven Matter"
       }
       let reply = if reportsToAuthor {
         " It started this session: your last reply reaches it as your report when your turn ends, so do not message it the result."
       } else if author.botID != nil {
-        thread == nil ? " Use `message_bot` to reply." : " `message_bot` replies to that thread by default."
+        thread == nil ? " Use `message_channel` to reply." : " `message_channel` replies to that thread by default."
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
