@@ -100,7 +100,7 @@ struct SettingsView: View {
                     onOpenUpdates: { open(.updates, .updates, from: .general) }
                 )
             case .browser:
-                SettingsBrowserView(settings: model.settings, reservesRailControlSpace: reservesRailControlSpace,
+                SettingsBrowserView(model: model, reservesRailControlSpace: reservesRailControlSpace,
                                     onBack: { route = .landing })
             case .updates:
                 SettingsUpdatesView(
@@ -307,7 +307,7 @@ struct SettingsView: View {
         case "github": route = .github
         case "dictation": route = .dictation
         case "analytics": route = .analytics
-        case "devices": route = .devices(nil)
+        case "devices", "apple-devices": route = .devices(nil)
         case "background-server": route = .backgroundServer
         #endif
         case "permissions": if route != .permissions { open(.permissions, .permissions, from: .landing) }
@@ -450,7 +450,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "Devices",
-                    detail: "This Mac and your other machines, where chats run.",
+                    detail: "Your Macs, Linux machines and the iOS beta.",
                     icon: { LucideIcon(glyph: .container, size: 15) },
                     action: { route = .devices(nil) }
                 )
@@ -478,8 +478,10 @@ struct SettingsView: View {
             macAccess.refresh()
             updates.loadIfNeeded()
             await model.settings.loadGitHub()
+            await model.devices.reload()
         }
     }
+
 }
 
 private struct SettingsAgentsView: View {

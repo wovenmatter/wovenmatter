@@ -331,3 +331,14 @@ actor PeerSync {
     return (try? await client.call(ClaimScheduledRun(scheduleID: scheduleID, dueAt: due), timeout: .seconds(10))) ?? true
   }
 }
+
+extension PeerSync: Peers {
+  func reached() -> [String: PeerStatus] {
+    statuses.mapValues {
+      PeerStatus(online: $0.online, syncs: $0.syncs, appVersion: $0.appVersion, address: $0.machine.host,
+                 port: $0.machine.port, machine: $0.described)
+    }
+  }
+
+  func changes() -> AsyncStream<Void> { statusChanges() }
+}
