@@ -553,7 +553,7 @@ export type BotManagerOptions = {
    * After a purge: forget the bot elsewhere and remove its files. Returns undefined without an
    * environment; a throw is reported as not removed.
    */
-  readonly onBotPurged?: (botId: string) => Promise<EnvironmentPurge | undefined>;
+  readonly onBotPurged?: (botId: string, folder: string | undefined) => Promise<EnvironmentPurge | undefined>;
   /** After a restore: bring the bot's runtime environment back up. */
   readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
   /** Thread title generation (`[models.titles]`); threads stay untitled without it. */
@@ -566,7 +566,9 @@ export type BotManagerOptions = {
   /** A bot was created, deleted, restored or moved (pushes a refresh to clients). */
   readonly onBotsChanged?: () => void;
   /** A channel moved away: forget it everywhere and remove its files. */
-  readonly onBotRemoved?: (botId: string) => Promise<void>;
+  readonly onBotRemoved?: (botId: string, folder: string | undefined) => Promise<void>;
+  /** Makes a channel's own folder, named after it; without it channels have none. */
+  readonly makeFolder?: (name: string) => Promise<string>;
   /** A thread of this bot was titled (pushes a thread-list refresh to clients). */
   readonly onThreadsChanged?: (botId: string) => void;
   /**
@@ -898,7 +900,9 @@ export class BotManager {
 
   /** Create a bot. `first`: the person's first channel, which onboarding greets them with. */
   async create(name: string, options: { readonly first?: boolean } = {}): Promise<BotRecord> {
-    const record = newRecord(checkName(name));
+    const made = newRecord(checkName(name));
+    const folder = await this.#options.makeFolder?.(made.name);
+    const record = folder ? { ...made, folder } : made;
     if (options.first) await this.registry.insertFirstBot(record);
     else await this.registry.insert(record);
     await this.#start(record.id);
@@ -932,7 +936,12 @@ export class BotManager {
   }
 
   async #open(id: string): Promise<Bot> {
-    const record = await this.registry.get(id);
+    let record = await this.registry.get(id);
+    if (record && !record.folder && this.#options.makeFolder) {
+      const folder = await this.#options.makeFolder(record.name);
+      await this.registry.setFolder(id, folder);
+      record = { ...record, folder };
+    }
     if (!record) {
       // Soft-deleted bots are never opened, so never recovered or messaged.
       if (await this.registry.deletedAt(id)) throw new NotFoundError(`channel ${id} was deleted`);
@@ -1042,6 +1051,7 @@ export class BotManager {
     if (await this.registry.get(id)) {
       throw new BotRuleError("only deleted channels can be deleted permanently; delete it first");
     }
+    const folder = await this.registry.folder(id);
     const tables = await this.registry.purge(id);
     if (!tables) throw new NotFoundError(`no deleted channel ${id}`);
     this.#bots.delete(id);
@@ -1049,7 +1059,7 @@ export class BotManager {
     this.#status.delete(id);
     let environment: EnvironmentPurge | undefined;
     try {
-      environment = await this.#options.onBotPurged?.(id);
+      environment = await this.#options.onBotPurged?.(id, folder);
     } catch (error) {
       environment = {
         removed: false,
@@ -1124,11 +1134,12 @@ export class BotManager {
   async remove(id: string, drop: () => Promise<void> | void): Promise<void> {
     this.#suspended.add(id);
     await this.#closeOpen(id);
+    const folder = await this.registry.folder(id);
     await drop();
     this.#suspended.delete(id);
     this.#assigned.delete(id);
     this.#status.delete(id);
-    await this.#options.onBotRemoved?.(id);
+    await this.#options.onBotRemoved?.(id, folder);
     this.#options.onBotsChanged?.();
   }
 

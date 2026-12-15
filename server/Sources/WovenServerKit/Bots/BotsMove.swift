@@ -359,7 +359,6 @@ extension BotsHost {
     moving = nil
     guard removed else { return }
     remove(outgoingMarker)
-    await stopIfEmpty()
   }
 
   // MARK: The target
@@ -588,7 +587,6 @@ extension BotsHost {
     try? await library.removeBotChats(botID)
     tenure.end(botID)
     if isRunning { _ = try? await runtimeCall(.object(["type": .string("bots.remove"), "botId": .string(botID)])) }
-    await stopIfEmpty()
   }
 
   /// Gives the move back once the machine it comes from has asked nothing of it for `targetSilence`.

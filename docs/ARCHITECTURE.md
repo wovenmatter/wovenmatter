@@ -904,7 +904,7 @@ page on any machine reads its own library and so shows every machine.
   machine had counted the store to, after one last read; the new machine
   counts only what lies after it, and the old one nothing more of it. The
   calls a channel made outside its conversations stay counted where they were
-  made. A machine whose last channel left reads a new store from its start. A
+  made. A
   purge reads the store first, and is refused when it cannot. A turn
   writes no usage of its own.
 - Only counts leave a history: the harness, model, time, tokens by kind, the
@@ -1319,10 +1319,10 @@ identifiers), so no stored data changes name.
 Each channel runs on one machine, the one its library row names
 (`bots.machine_id`). The person picks it when they make the channel, and can
 move each channel to another machine on its own. A machine's server runs one
-channels runtime for its own channels, on Pi Durable, while it has any: it
-starts the runtime for a new channel or one moving in, and once its last
-channel (live or deleted) has moved away or been purged, it stops the runtime
-and removes its folder. No machine is the channels' host.
+channels runtime for its own channels, on Pi Durable, once it has had any: it
+starts the runtime for its first new channel or one moving in, and keeps it.
+No machine is the channels' host. There is no setup step: New channel makes
+the person's first channel on the machine they pick, as it makes any other.
 
 - A UI follows each machine's server for that machine's channels, and talks
   to a channel through the server of the machine it runs on. A call about a
@@ -1377,14 +1377,21 @@ and removes its folder. No machine is the channels' host.
   the way a session's do, starting in the bot's own folder. Nothing isolates a
   bot from the rest of the machine. The runtime gets the same environment as a
   session, GitHub access included.
-- A machine's channels folder holds its runtime's database (its channels,
-  chats, memories) and each channel's folder under `files/`. What runs the
-  runtime (sockets, logs, which channel a move holds) is kept outside it.
+- Making a channel makes its folder, named after it, in the server's folders
+  root, where new projects' folders are made (`~/Woven Matter` unless
+  `--folders` names another). The runtime records it with the channel. A
+  channel that has none (an earlier release's) gets one when it next opens.
+  Purging a channel removes its folder, and moving it away removes it from the
+  old machine; only a folder directly in the folders root is ever removed.
+  The runtime's database (its channels, chats, memories) is in the server's
+  data folder (`bots/`); what runs the runtime (sockets, logs, which channel a
+  move holds) is kept outside it.
 - **Moving a channel** takes one channel to another machine, in this order:
   its machine stops the channel (running turns are interrupted; Pi Durable
   picks them up wherever it starts next); writes out its rows and its folder
   and sends them in pieces, each checked by digest; the target starts its own
-  runtime if it has none, reads the channel in, starts it and confirms its
+  runtime if it has none, reads the channel in, makes it a folder of its own
+  in its folders root with the files it had, starts it and confirms its
   library holds every chat of it; the target writes itself as the channel's
   machine; the old machine removes its copy. Any failure before the switch
   leaves the channel where it was: the target removes what it received and

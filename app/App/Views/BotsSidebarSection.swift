@@ -51,24 +51,19 @@ struct SidebarBotsPage: View {
         }
     }
 
-    @ViewBuilder private var list: some View {
-        if bots.hasChannels || !bots.hasLoadedBots {
-            BotsSidebarSection(
-                bots: bots,
-                selectedTarget: selectedTarget,
-                isWorkspaceDestination: isWorkspaceDestination,
-                disclosureRaw: $disclosureRaw,
-                onSelect: actions.onSelectBot,
-                onOpenSettings: actions.onOpenBotSettings)
-        } else {
-            RailRow(icon: .plus, title: "Set up channels", hoverID: "bots:setup", action: actions.onOpenBotSettings)
-        }
+    private var list: some View {
+        BotsSidebarSection(
+            bots: bots,
+            selectedTarget: selectedTarget,
+            isWorkspaceDestination: isWorkspaceDestination,
+            disclosureRaw: $disclosureRaw,
+            onSelect: actions.onSelectBot,
+            onOpenSettings: actions.onOpenBotSettings)
     }
 
     private var subtitle: String {
         // Until the channels load, a count of none would be wrong.
         guard bots.hasLoadedBots else { return " " }
-        guard bots.hasChannels else { return "Not set up" }
         let count = bots.bots.count
         return "\(count) \(count == 1 ? "channel" : "channels")"
     }
@@ -198,25 +193,25 @@ struct BotsSidebarSection: View {
                            onCancel: { creatingBot = false }) {
                 let name = trimmed(newBotName)
                 let machineID = newBotMachineID
+                // The person's first channel greets them and helps choose a model.
+                let first = !bots.hasChannels
                 creatingBot = false
                 Task {
-                    if let bot = await bots.createBot(name: name, on: machineID) {
+                    if let bot = await bots.createBot(name: name, on: machineID, first: first) {
                         onSelect(BotTarget(machineID: machineID, botID: bot.id))
                     }
                 }
             } accessory: {
-                if newBotMachines.count > 1 {
-                    HStack {
-                        Text("Runs on").font(.system(size: 12.5))
-                        Spacer()
-                        Picker("Runs on", selection: $newBotMachineID) {
-                            ForEach(newBotMachines) { machine in
-                                Text(bots.displayName(of: machine.id)).tag(machine.id)
-                            }
+                HStack {
+                    Text("Runs on").font(.system(size: 12.5))
+                    Spacer()
+                    Picker("Runs on", selection: $newBotMachineID) {
+                        ForEach(newBotMachines) { machine in
+                            Text(bots.displayName(of: machine.id)).tag(machine.id)
                         }
-                        .labelsHidden()
-                        .fixedSize()
                     }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
         }

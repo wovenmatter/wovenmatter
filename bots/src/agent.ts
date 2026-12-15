@@ -232,7 +232,7 @@ async function preamble(options: BotAgentOptions): Promise<string> {
 }
 
 async function roles(options: BotAgentOptions): Promise<string> {
-  const tools = options.env ? local(options.env.folder(options.bot.id)) : "";
+  const tools = options.env && options.bot.folder ? local(options.bot.folder) : "";
   const platform = options.platform;
   const bots = platform ? await platform.manager().list() : [];
   const self = bots.find((bot) => bot.id === options.bot.id);
@@ -367,7 +367,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       }
       return configure(tx, conversation.id, defaultAgent(parseModelRef(main), reasoning));
     },
-    ...(options.env ? { env: options.env.harnessEnv(options.bot.id) } : {}),
+    ...(options.env && options.bot.folder ? { env: options.env.harnessEnv(options.bot.folder) } : {}),
     ...(options.onReport
       ? {
           onReport: (report: import("@earendil-works/pi-durable").Report) =>

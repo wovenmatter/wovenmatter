@@ -35,6 +35,8 @@ struct BotsRuntimeConfig: Encodable, Equatable {
   }
 
   var dataDir: String
+  /// Where each channel's own folder is made: the folders root.
+  var folders: String
   var socket: String
   var piDurable: PiDurable
   /// The shared settings (`bots.settings`), when the library has them.

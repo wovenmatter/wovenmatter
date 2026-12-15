@@ -38,6 +38,11 @@ const absolute = z.string().min(1).max(4096).refine(isAbsolute, "must be absolut
 export const runtimeConfigSchema = z.strictObject({
   /** The bots folder: everything a bot is, with nothing tied to this machine. */
   dataDir: absolute,
+  /**
+   * Where each channel gets a folder of its own, named after it: the place Woven Matter makes new
+   * projects' folders. Without it, `<dataDir>/files`.
+   */
+  folders: absolute.optional(),
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
   /**
@@ -59,8 +64,8 @@ export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
     readonly dataDir: string;
     readonly database: string;
     readonly settings: string;
-    /** Each bot's own folder is `<files>/<botId>`: its tools' working directory. */
-    readonly files: string;
+    /** Where each channel's own folder, its tools' working directory, is made. */
+    readonly folders: string;
     /** Claude Code's private directory for API-key requests: this machine's, beside the socket. */
     readonly claude: string;
   };
@@ -79,7 +84,7 @@ export function validateRuntimeConfig(input: unknown, source = "config"): Runtim
       dataDir,
       database: resolve(dataDir, "bots.sqlite"),
       settings: resolve(dataDir, "settings.json"),
-      files: resolve(dataDir, "files"),
+      folders: resolve(raw.folders ?? resolve(dataDir, "files")),
       claude: resolve(dirname(raw.socket), "claude-agent"),
     },
   };

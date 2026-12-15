@@ -5,28 +5,20 @@ memory and its own folder between conversations, so you can hand it ongoing
 work: watching a project or keeping notes on something. Channels run on Pi
 Durable and use the models you connect in Woven Matter.
 
-Your channels start with one channel, named **Channel**. It greets you,
-asks what to call it and what to call you, and helps you set up. After that it
-is a channel like any other: rename it, give it other work, or delete it. Any
-channel can create, rename or organize other channels and choose which models
-they use, or you can do it yourself.
+## Create a channel
 
-## Choose where channels run
+1. Choose **Channels** in the sidebar, then **New channel**.
+2. Name it and choose the machine it **Runs on**: this Mac, another Mac, or a
+   Linux machine on your tailnet. Select **Create**.
+3. For your first channel, sign in to a provider in **Subscriptions & API
+   Keys** if you haven't yet, then choose a model and select **Use this
+   model**. Channels use that model by default, and your first channel greets
+   you in its chat and asks what to call you.
 
-Each channel runs on one of your machines: this Mac, another Mac, or a Linux
-machine on your tailnet. Different channels can run on different machines.
-
-1. Open **Settings → Channels**.
-2. Under **Where channels run**, choose a machine in **Run the first channel
-   on**, then select **Start channels**. Channel starts there.
-3. Sign in to a provider in **Subscriptions & API Keys** if you haven't yet,
-   then choose a model and select **Use this model**. Channels use that model by
-   default, and Channel greets you in its chat.
-
-When you create a channel with more than one machine online, choose where it
-**Runs on**. To move a channel later, right-click it and choose **Move to**,
-then a machine. It stops, then starts there with its folder and conversations;
-if the move fails, it stays where it was. Your other channels keep running.
+Different channels can run on different machines; each stays on its own. To
+move a channel, right-click it and choose **Move to**, then a machine. It
+stops, then starts there with its folder and conversations; if the move fails,
+it stays where it was. Your other channels keep running.
 
 Channels run on their machine the way a session does, as you. Each channel works
 in its own folder there; its tools (shell, read, write and edit) can reach
@@ -36,15 +28,16 @@ are the same for every channel, on every machine.
 
 ## Work with channels
 
-Choose **Channels** in the sidebar to list your channels, then **New channel**
-to create one. Each channel has a main chat; start a thread from any message to
-work on something separately. Right-click a channel to **Rename** it, **Move
-up** or **Move down**, **Move to group**, **Move to** another machine, or
-**Delete…** it. A deleted channel can be restored from Settings → Channels.
+Each channel has a main chat; start a thread from any message to work on
+something separately. Any channel can create, rename or organize other channels
+and choose which models they use, or you can do it yourself. Right-click a
+channel to **Rename** it, **Move up** or **Move down**, **Move to group**,
+**Move to** another machine, or **Delete…** it. A deleted channel can be
+restored from Settings → Channels.
 
-**Move up** and **Move down** move a channel within its own list: a group or the
-channels outside groups. New channels go at the end. Groups and the order are
-the same on every Mac, and Settings → Channels shows the same order.
+Drag channels in the list to reorder them or put them in a group, as you do with
+projects. New channels go at the end. Groups and the order are the same on
+every Mac, and Settings → Channels shows the same order.
 
 Channel chats are saved in your library, so every machine can read them, even
 while a channel's machine is away. They stay out of your regular chat lists.
@@ -57,10 +50,11 @@ first greets you.
 
 ## A channel's folder
 
-Each channel works in its own folder on the machine it runs on. Its shell
-commands start there, and what it keeps there moves with it when you move the
-channel to another machine. Deleting a channel permanently removes its
-folder.
+Creating a channel makes a folder named after it on the machine it runs on, in
+the same place as new projects' folders: `~/Woven Matter` unless you chose
+another place. Its shell commands start there, and what it keeps there moves
+with it when you move the channel to another machine. Deleting a channel
+permanently removes its folder.
 
 When a channel fetches a page with its own fetch tool, it tells the site it is
 `WovenMatter-Bot`, with a link to this project. It sends nothing about you.
@@ -76,11 +70,8 @@ Settings → Channels lists these below **Woven MCP access**:
   model picks each subagent's model and reasoning level.
 - **Channels**: each channel's name and profile, in the sidebar's order. This
   page also has each channel's memory, and deleted channels you can **Restore**.
-- **Subscriptions & API Keys**: for each machine that runs channels, the
-  sign-ins its channels use.
-
-**Where channels run** lists each machine that runs channels. Choose one to open
-its page, which shows its status.
+- **Subscriptions & API Keys**: the sign-ins your channels use. A channel uses
+  those of the machine it runs on.
 
 **Woven MCP access** on the main Channels page opens **Settings → Woven MCP**.
 There **Give channels Woven MCP** turns the Woven tools on or off for every

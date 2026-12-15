@@ -63,7 +63,6 @@ private enum SettingsRoute: Equatable {
     case dictation
     case analytics
     case bots
-    case botsMachine(String)
     case botsSection(machineID: String, PiBotSettingsSection)
 }
 
@@ -212,18 +211,10 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(.bots),
                     onBack: { back(from: .bots) },
-                    onOpenMachine: { route = .botsMachine($0) },
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
                     onOpenSection: { route = .botsSection(machineID: $0, $1) },
                     onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
-                )
-            case .botsMachine(let machineID):
-                SettingsBotsMachineView(
-                    bots: model.bots,
-                    machineID: machineID,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    onBack: { route = .bots }
                 )
             case .botsSection(_, let botSection):
                 SettingsBotsSectionPage(
@@ -343,13 +334,8 @@ struct SettingsView: View {
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
         case .bots: "Channels"
-        case .botsMachine(let id): machineTitle(id)
         case .botsSection(_, let section): section.title
         }
-    }
-
-    private func machineTitle(_ machineID: String) -> String {
-        model.machines.machine(id: machineID)?.name ?? "Channels"
     }
 
     private func backTitle(_ origin: HarnessSettingsOrigin) -> String {

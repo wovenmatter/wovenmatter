@@ -15,7 +15,7 @@ private let appVersion = "test"
 /// the host interface, written in Swift so no Node runs. Its database is
 /// `bots.json` in its data folder: the `mirror.bot` pushes of its channels,
 /// made again on each connection; each channel's folder is
-/// `files/<botId>/notes.txt`.
+/// `<folders>/<botId>/notes.txt`.
 private final class StandInBotsRuntime: Sendable {
   private struct State {
     var transport: (any MessageTransport)?
@@ -127,7 +127,7 @@ private final class StandInBotsRuntime: Sendable {
   private func answer(_ message: JSONValue, folder: URL) async throws -> JSONValue {
     let manager = FileManager.default
     let botID = message["botId"]?.string ?? ""
-    let files = folder.appendingPathComponent("files", isDirectory: true)
+    let files = URL(fileURLWithPath: config["folders"]?.string ?? "", isDirectory: true)
     switch message["type"]?.string {
     case "conversation.open":
       return .object(["botId": message["botId"] ?? .null, "conversationId": .integer(1), "mainConversationId": .integer(1),
@@ -245,7 +245,7 @@ private final class Gate: Sendable {
 
 /// What each channel's folder holds on `server`.
 private func botFiles(_ server: TestServer) -> [String: Data] {
-  let folders = server.folder.appendingPathComponent("bots/files", isDirectory: true)
+  let folders = server.folder.appendingPathComponent("folders", isDirectory: true)
   var files: [String: Data] = [:]
   for bot in (try? FileManager.default.contentsOfDirectory(atPath: folders.path)) ?? [] {
     files[bot] = try? Data(contentsOf: folders.appendingPathComponent(bot).appendingPathComponent("notes.txt"))
@@ -304,7 +304,7 @@ private struct TestServer {
       try StandInBotsRuntime.save(channels, bots)
       FileManager.default.createFile(atPath: bots.appendingPathComponent("bots.sqlite").path, contents: nil)
       for (bot, notes) in files {
-        let own = bots.appendingPathComponent("files/\(bot)", isDirectory: true)
+        let own = folder.appendingPathComponent("folders/\(bot)", isDirectory: true)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         try notes.write(to: own.appendingPathComponent("notes.txt"))
       }
@@ -313,6 +313,7 @@ private struct TestServer {
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+    options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
     options.botsHosting = runtime.hosting(committing: committing)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
@@ -431,7 +432,7 @@ func aPurgeReadsTheBotsUsageFirst() async throws {
   host.server.bots.usage.set(BotsUsageHook.Actions(read: {
     reads.withLock { $0.append(runtime.received.contains { $0["type"]?.string == "bots.purge" }) }
     return true
-  }, channelPlace: { _ in nil }, installChannel: { _, _ in }, reset: {}))
+  }, channelPlace: { _ in nil }, installChannel: { _, _ in }))
   _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
   #expect(reads.withLock { $0 } == [false])
   #expect(runtime.received.contains { $0["type"]?.string == "bots.purge" })
@@ -445,7 +446,7 @@ func aPurgeWhoseUsageCannotBeReadIsRefused() async throws {
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
-  host.server.bots.usage.set(BotsUsageHook.Actions(read: { false }, channelPlace: { _ in nil }, installChannel: { _, _ in }, reset: {}))
+  host.server.bots.usage.set(BotsUsageHook.Actions(read: { false }, channelPlace: { _ in nil }, installChannel: { _, _ in }))
   await #expect(throws: (any Error).self) {
     _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
   }
@@ -647,15 +648,14 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   // Where its machine had counted the channel's tables to goes with it, and
   // is taken over before the target's runtime reads them.
   let installed = Mutex<[String]>([])
-  let resets = Mutex<[String]>([])
   a.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, channelPlace: { "\($0) counted to here" },
-                                                installChannel: { _, _ in }, reset: { resets.withLock { $0.append("a") } }))
+                                                installChannel: { _, _ in }))
   let store = b.folder.appendingPathComponent("bots/bots.json").path
   b.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, channelPlace: { _ in nil }, installChannel: { prefix, place in
     // The first channel here: no store yet.
     if installed.withLock({ $0.isEmpty }) { #expect(!FileManager.default.fileExists(atPath: store)) }
     installed.withLock { $0.append(prefix + ": " + place) }
-  }, reset: { resets.withLock { $0.append("b") } }))
+  }))
   try await move(onA, "b1", to: b)
   #expect(installed.withLock { $0 } == ["bot_b1_: bot_b1_ counted to here"])
   installed.withLock { $0.append("") }
@@ -667,7 +667,6 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   #expect(try await channelHost(onA, "b2") == a.server.machineID)
   #expect(machines.runtimeA.connected && machines.runtimeB.connected)
   #expect(StandInBotsRuntime.pushes(a.folder.appendingPathComponent("bots")).count == 1)
-  #expect(resets.withLock { $0 }.isEmpty)
 
   // Once both libraries have synced, Ada's chat and turns are there once, saved by her new machine.
   try await chatsSettle([onA, onB], "b1", count: 1, on: b.server.machineID)
@@ -692,13 +691,7 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   _ = try await onA.call(BotsCall(request: json(#"{"type": "memory.list", "botId": "b1"}"#)))
   #expect(machines.runtimeB.received.contains { $0["type"]?.string == "memory.list" })
 
-  // The last channel leaves: the old machine's runtime stops and its folder goes.
-  try await move(onA, "b2", to: b)
-  while machines.runtimeA.connected { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(!FileManager.default.fileExists(atPath: a.folder.appendingPathComponent("bots").path))
-  #expect(resets.withLock { $0 } == ["a"])
-
-  // And back: the first machine starts again and saves Ada under new sessions, though it deleted its old ones.
+  // And back: the first machine saves Ada under new sessions, though it deleted its old ones.
   try await move(onB, "b1", to: a)
   #expect(botFiles(a) == ["b1": Data("Ada's files".utf8)])
   try await chatsSettle([onA, onB], "b1", count: 1, on: a.server.machineID)
@@ -720,10 +713,9 @@ func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
   #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
   #expect(machines.runtimeA.received.contains { $0["type"]?.string == "bots.resume" && $0["botId"]?.string == "b1" })
   #expect(botFiles(a) == ["b1": Data("Ada's files".utf8)])
-  // The target removed what it received, and runs no channels.
+  // The target removed what it received.
   #expect(botFiles(b).isEmpty)
-  while machines.runtimeB.connected { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots").path))
+  #expect(StandInBotsRuntime.pushes(b.folder.appendingPathComponent("bots")).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
 }
 
@@ -750,7 +742,7 @@ func aMoveGivenBackDuringTheInstallLeavesNothingOnTheTarget() async throws {
     try await abort.value
   }
   #expect(botFiles(b).isEmpty)
-  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots").path))
+  #expect(StandInBotsRuntime.pushes(b.folder.appendingPathComponent("bots")).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
 
   await #expect(throws: ProtocolError.self) { try await moving.value }
@@ -782,8 +774,7 @@ func onceTheTargetBeginsToCommitNothingGivesTheMoveBack() async throws {
   #expect(botFiles(b) == ["b1": Data("Ada's files".utf8)])
   #expect(machines.runtimeB.connected)
   #expect(botFiles(a).isEmpty)
-  while machines.runtimeA.connected { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(!FileManager.default.fileExists(atPath: a.folder.appendingPathComponent("bots").path))
+  #expect(StandInBotsRuntime.pushes(a.folder.appendingPathComponent("bots")).isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))

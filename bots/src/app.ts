@@ -132,7 +132,7 @@ export async function startRuntime(
     elsewhere: (request) => host.call("channels.call", { request }),
   };
   const env: BotEnvironmentAdapter | undefined =
-    options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.files));
+    options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.folders));
   try {
     const live = options.models
       ? undefined
@@ -271,22 +271,22 @@ export async function startRuntime(
       onBotDeleted: async (bot) => {
         runs.forget(bot.id);
         mirror?.schedule(bot.id);
-        await env?.dispose(bot.id);
       },
-      onBotPurged: async (botId) => {
+      onBotPurged: async (botId, folder) => {
         runs.forget(botId);
         forgetBotMessages(platform, botId);
         await mirror?.purged(botId);
-        if (!env) return undefined;
-        await env.purge(botId);
+        if (!env || !folder) return undefined;
+        await env.remove(folder);
         return { removed: true };
       },
-      onBotRemoved: async (botId) => {
+      onBotRemoved: async (botId, folder) => {
         runs.forget(botId);
         forgetBotMessages(platform, botId);
         mirror?.forget(botId);
-        await env?.purge(botId);
+        if (env && folder) await env.remove(folder);
       },
+      ...(env ? { makeFolder: (name: string) => env.make(name) } : {}),
       titles,
       onReport: (error) => log(`thread title: ${String(error)}`),
       onRecovered: (bot, report) => {
@@ -318,13 +318,21 @@ export async function startRuntime(
     const moves: ChannelMoves = {
       export: async (botId, dir) => {
         await exportChannel(config.paths.database, botId, join(dir, "channel.sqlite"));
-        await env?.exportFiles(botId, join(dir, "files.tar"));
+        const folder = await registry.folder(botId);
+        if (env && folder) await env.exportFiles(folder, join(dir, "files.tar"));
       },
       import: async (dir) => {
         const botId = await importChannel(config.paths.database, join(dir, "channel.sqlite"));
-        const files = join(dir, "files.tar");
-        if (env && existsSync(files)) await env.importFiles(botId, files);
-        else await env?.purge(botId);
+        // The channel gets a folder of its own here, with the files it had there.
+        if (env) {
+          const record = (await opened.listDeleted()).find((entry) => entry.id === botId) ?? (await registry.get(botId));
+          if (record) {
+            const folder = await env.make(record.name);
+            await registry.setFolder(botId, folder);
+            const files = join(dir, "files.tar");
+            if (existsSync(files)) await env.importFiles(folder, files);
+          }
+        }
         await opened.adopt(botId);
         return botId;
       },

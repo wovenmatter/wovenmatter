@@ -31,8 +31,6 @@ final class BotsUsageHook: Sendable {
     var channelPlace: @Sendable (String) async -> String?
     /// Takes over a channel's place that came with it, by its table prefix.
     var installChannel: @Sendable (String, String) async throws -> Void
-    /// The store was removed: a new one is read from its start.
-    var reset: @Sendable () async throws -> Void
   }
 
   private let actions = Mutex<Actions?>(nil)
@@ -42,7 +40,6 @@ final class BotsUsageHook: Sendable {
   func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
   func channelPlace(prefix: String) async -> String? { await actions.withLock { $0 }?.channelPlace(prefix) }
   func installChannel(prefix: String, _ place: String) async throws { try await actions.withLock { $0 }?.installChannel(prefix, place) }
-  func reset() async throws { try await actions.withLock { $0 }?.reset() }
 }
 
 /// Names a new chat from the person's first message, the same way for every

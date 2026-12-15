@@ -9,8 +9,9 @@ import Glibc
 
 /// This machine's channels, one per server. Each channel runs on the machine
 /// its library row names; this server runs a runtime for the channels here
-/// while it has any (`D/bots/bots.sqlite`), and starts one for a new channel
-/// or one moving here:
+/// once it has had any (`D/bots/bots.sqlite`), and starts one for a new
+/// channel or one moving here. Each channel works in a folder of its own in
+/// the folders root, where new projects' folders are made:
 ///
 /// - It writes `D/bots-runtime/config.json`, starts the runtime and keeps it
 ///   running (restarting with backoff up to 30 s), and is the runtime's only
@@ -19,8 +20,6 @@ import Glibc
 /// - A call about a channel on another machine goes to that machine's server.
 ///   Subscriptions are answered for this machine's runtime only: the app
 ///   follows each machine's server itself.
-/// - Once the last channel has gone (moved or purged), the runtime stops and
-///   its folder goes.
 ///
 /// A move (`BotsMove.swift`) holds one channel apart from the library row
 /// while it runs: stopped here while it leaves, running on the target before
@@ -60,6 +59,8 @@ actor BotsHost {
   let receiving = BotsReceiving()
   let hosting: BotsHosting
   let dataFolder: URL
+  /// Where each channel's own folder is made.
+  let foldersRoot: URL
   var thisMachine: String { library.machineID }
 
   /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
@@ -71,8 +72,6 @@ actor BotsHost {
   private(set) var status: BotsStatus
   private var watcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
-  /// `bots.create` calls under way: the runtime they started stays.
-  private var creating = 0
   /// This machine is being removed from Woven: no channels start again.
   var machineGone = false
   // A move this server sends or receives (`BotsMove.swift`).
@@ -102,7 +101,8 @@ actor BotsHost {
   private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
   private var opened: [String: Opened] = [:]
 
-  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, hosting: BotsHosting = .standard) {
+  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, foldersRoot: URL,
+       hosting: BotsHosting = .standard) {
     self.library = library
     self.peers = peers
     let tenure = BotsTenure(folder: dataFolder.appendingPathComponent("bots-runtime", isDirectory: true),
@@ -111,6 +111,7 @@ actor BotsHost {
     self.interface = BotsHostInterface(library: library, secrets: secrets, tenure: tenure, receiving: receiving, peers: peers)
     self.hosting = hosting
     self.dataFolder = dataFolder
+    self.foldersRoot = foldersRoot
     self.status = BotsStatus(machineID: library.machineID, state: .off)
   }
 
@@ -230,21 +231,6 @@ actor BotsHost {
     }
   }
 
-  /// After a channel left or was purged: with none left here, live or
-  /// deleted, the runtime stops and its folder goes, and its store's usage
-  /// is read from the start the next time.
-  func stopIfEmpty() async {
-    guard creating == 0, incoming == nil, connection != nil,
-          let live = try? await runtimeCall(.object(["type": .string("bots.list")]))["bots"]?.array, live.isEmpty,
-          let deleted = try? await runtimeCall(.object(["type": .string("bots.listDeleted")]))["bots"]?.array, deleted.isEmpty,
-          creating == 0, incoming == nil
-    else { return }
-    await stopRuntime()
-    try? FileManager.default.removeItem(at: botsFolder)
-    try? FileManager.default.removeItem(at: configURL)
-    try? await usage.reset()
-  }
-
   /// This machine was removed from Woven: nothing new starts, and once any
   /// move has ended (or after two minutes) the channels stop.
   func machineRemoved() async {
@@ -301,7 +287,7 @@ actor BotsHost {
     let settings = try await library.setting(botsSettingsSetting)?.value
     sharedSettings = settings
     let config = BotsRuntimeConfig(
-      dataDir: botsFolder.path, socket: socketPath,
+      dataDir: botsFolder.path, folders: foldersRoot.path, socket: socketPath,
       piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path),
       settings: settings, suspended: heldChannels)
     try config.write(to: configURL)
@@ -562,8 +548,6 @@ actor BotsHost {
       }
     }
     if type == "bots.create" {
-      creating += 1
-      defer { creating -= 1 }
       try await ensureRunning()
       return try await runtimeCall(request)
     }
@@ -572,9 +556,7 @@ actor BotsHost {
     if type == "bots.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
-    let reply = try await runtimeCall(request)
-    if type == "bots.purge" { await stopIfEmpty() }
-    return reply
+    return try await runtimeCall(request)
   }
 
   /// `SubscribeBots`: the status and the messages for everyone, or with

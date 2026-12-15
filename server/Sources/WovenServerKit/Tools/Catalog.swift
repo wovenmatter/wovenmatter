@@ -1502,7 +1502,7 @@ private let botTools: [WovenTool] = [
       If that chat is gone or the channel never messaged this session, it goes to the main chat.
       Set `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. \
       These choices are mutually exclusive. Returns the `conversationID` that received the message. \
-      The channel answers in its own time. Fails while the machine that runs the channels is offline.
+      The channel answers in its own time. Fails while the channel's machine is offline.
       """,
     input: schema(["channelID": text("The channel."), "text": text("The message."),
                    "threadID": integer("An existing thread of this channel."),

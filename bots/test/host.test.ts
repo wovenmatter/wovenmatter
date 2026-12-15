@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocalBotEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
 import type {
   AccountsSummary,
@@ -190,8 +192,12 @@ describe("the host interface", () => {
       "mirror.bot": () => ({}),
       "mirror.purge": () => ({}),
     };
-    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models });
-    const there = await startTestRuntime(join(dir.path, "b"), { models: echoModels().models });
+    const folders = { a: join(dir.path, "a-folders"), b: join(dir.path, "b-folders") };
+    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalBotEnvironment(folders.a) });
+    const there = await startTestRuntime(join(dir.path, "b"), {
+      models: echoModels().models,
+      env: new LocalBotEnvironment(folders.b),
+    });
     const here = await FakeServer.open(app.socket, handlers);
     const away = await FakeServer.open(there.socket, handlers);
     type Bot = { bot: BotSummary };
@@ -200,6 +206,10 @@ describe("the host interface", () => {
     try {
       const ada = (await here.request<Bot>("bots.create", { name: "Ada" })).bot;
       await here.request<Bot>("bots.create", { name: "Bo" });
+      // Each channel has a folder of its own, named after it.
+      const folder = join(folders.a, "Ada");
+      expect((await app.manager.record(ada.id)).folder).toBe(folder);
+      await writeFile(join(folder, "notes.md"), "kept");
       const sent = await (await app.manager.get(ada.id)).send("remember me");
       await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
 
@@ -217,6 +227,11 @@ describe("the host interface", () => {
 
       expect(await names(here)).toEqual(["Bo"]);
       expect(await names(away)).toEqual(["Ada"]);
+      // Its folder went with it.
+      expect(existsSync(folder)).toBe(false);
+      const arrived = join(folders.b, "Ada");
+      expect((await there.manager.record(ada.id)).folder).toBe(arrived);
+      expect(await readFile(join(arrived, "notes.md"), "utf8")).toBe("kept");
       const moved = await there.manager.get(ada.id);
       const shown: string[] = [];
       for await (const entry of moved.ownEntries((await moved.main()).id)) {

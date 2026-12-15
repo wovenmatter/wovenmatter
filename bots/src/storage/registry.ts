@@ -59,6 +59,8 @@ export type BotRecord = {
   readonly createdAt: string;
   /** The model profile the bot runs (`[profiles.<id>]`); unset: the default profile. */
   readonly profile?: string;
+  /** The channel's own folder, its tools' working directory; unset until it is made. */
+  readonly folder?: string;
 };
 
 /** A soft-deleted bot, as listed in Settings → Bots → Deleted bots. */
@@ -85,9 +87,10 @@ type BotRow = {
   schema_prefix: string;
   created_at: string;
   profile: string | null;
+  folder: string | null;
 };
 /** The columns of `BOTS_TABLE` as `b`. */
-const BOT_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile";
+const BOT_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile, b.folder";
 /** Oldest first; the sidebar's order is the library's (`bots.layout`). */
 const BY_AGE = "b.created_at, b.id";
 type ThreadRow = {
@@ -117,6 +120,7 @@ function toBot(row: BotRow): BotRecord {
     prefix: row.schema_prefix,
     createdAt: row.created_at,
     ...(row.profile ? { profile: row.profile } : {}),
+    ...(row.folder ? { folder: row.folder } : {}),
   };
 }
 
@@ -165,12 +169,13 @@ async function writeMemory(
 
 async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
   await db.run(
-    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, profile) VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, profile, folder) VALUES (?, ?, ?, ?, ?, ?)`,
     record.id,
     record.name,
     record.prefix,
     record.createdAt,
     record.profile ?? null,
+    record.folder ?? null,
   );
 }
 
@@ -196,7 +201,8 @@ export class BotRegistry {
         schema_prefix TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
         deleted_at TEXT,
-        profile TEXT
+        profile TEXT,
+        folder TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
         bot_id TEXT NOT NULL REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
@@ -246,6 +252,21 @@ export class BotRegistry {
       ) STRICT;
     `);
     await this.#convertAdminBot();
+    // Earlier releases' channels had no folder of their own; each gets one when it next opens.
+    if (!(await this.#db.get(`SELECT 1 FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'folder'`))) {
+      await this.#db.exec(`ALTER TABLE ${BOTS_TABLE} ADD COLUMN folder TEXT`);
+    }
+  }
+
+  /** Records the folder made for a channel. */
+  async setFolder(id: string, folder: string): Promise<void> {
+    await this.#db.run(`UPDATE ${BOTS_TABLE} SET folder = ? WHERE id = ?`, folder, id);
+  }
+
+  /** The folder of a channel, live or deleted. */
+  async folder(id: string): Promise<string | undefined> {
+    const row = await this.#db.get<{ folder: string | null }>(`SELECT folder FROM ${BOTS_TABLE} WHERE id = ?`, id);
+    return row?.folder ?? undefined;
   }
 
   /**
@@ -394,12 +415,15 @@ export class BotRegistry {
     return (await this.note(FIRST_BOT_NOTE))?.text;
   }
 
-  /** Add the first bot and note it as the first, in one transaction. */
+  /**
+   * Add the person's first channel and note it as the first, in one transaction. One made after
+   * every channel was deleted is the first again.
+   */
   async insertFirstBot(record: BotRecord): Promise<void> {
     await this.#db.transaction(async (tx) => {
       await insertBot(tx, record);
       await tx.run(
-        `INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+        `INSERT OR REPLACE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
         FIRST_BOT_NOTE,
         record.id,
         record.createdAt,

@@ -196,7 +196,7 @@ public final class WovenServer: Sendable {
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
-                        hosting: options.botsHosting)
+                        foldersRoot: options.foldersRoot, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsMove(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
@@ -236,8 +236,7 @@ public final class WovenServer: Sendable {
       sessions.historyTurns.set { Task { await usage.nudge() } }
       bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) },
                                            channelPlace: { await usage.channelPlace(prefix: $0) },
-                                           installChannel: { try await usage.installChannelPlace(prefix: $0, $1) },
-                                           reset: { try await usage.resetBotsPlace() }))
+                                           installChannel: { try await usage.installChannelPlace(prefix: $0, $1) }))
     }
     let analytics = Analytics(library: library,
                               delivery: options.analyticsDelivery ?? (options.sendsAnalytics ? PostHogDelivery() : nil),

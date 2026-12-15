@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -10,60 +10,65 @@ const run = promisify(execFile);
 export type HarnessEnvFactory = NonNullable<HarnessOptions["env"]>;
 
 /**
- * Where a bot's tools run. With an adapter the bot gets Pi Durable's coding tools (bash, read,
- * write, edit), all executing in that environment.
+ * Where a channel's tools run. With one the channel gets Pi Durable's coding tools (bash, read,
+ * write, edit), all executing in its folder.
  */
 export interface BotEnvironmentAdapter {
-  /** The `HarnessOptions.env` callback for one bot. */
-  harnessEnv(botId: string): HarnessEnvFactory;
-  /** The bot's own folder, its tools' working directory. */
-  folder(botId: string): string;
-  /** A soft delete: release what the bot holds while it runs. Never removes its files. */
-  dispose(botId: string): Promise<void>;
-  /** The user purged a deleted bot: remove its files. A missing folder is fine. */
-  purge(botId: string): Promise<void>;
-  /** Write the bot's files as a tar archive at `path`. False when it has none. */
-  exportFiles(botId: string, path: string): Promise<boolean>;
-  /** Replace the bot's files with those of an archive written by `exportFiles`. */
-  importFiles(botId: string, path: string): Promise<void>;
+  /** Makes a new, empty folder for a channel named `name` and returns its path. */
+  make(name: string): Promise<string>;
+  /** The `HarnessOptions.env` callback for a channel whose folder is `folder`. */
+  harnessEnv(folder: string): HarnessEnvFactory;
+  /** Removes a channel's folder. A missing folder is fine. */
+  remove(folder: string): Promise<void>;
+  /** Writes the folder's files as a tar archive at `path`. False when it has none. */
+  exportFiles(folder: string, path: string): Promise<boolean>;
+  /** Puts the files of an archive written by `exportFiles` in the folder. */
+  importFiles(folder: string, path: string): Promise<void>;
 }
 
 /**
- * Bots' tools run directly on this machine as the user, like a Pi Durable session's, each bot in
- * its own folder `<files>/<botId>`. Nothing is isolated: tools see the user's files and programs
- * and inherit this process's environment.
+ * Channels' tools run directly on this machine as the user, like a Pi Durable session's, each
+ * channel in a folder of its own in `root`, where Woven Matter makes new projects' folders too.
+ * Nothing is isolated: tools see the user's files and programs and inherit this process's
+ * environment.
  */
 export class LocalBotEnvironment implements BotEnvironmentAdapter {
-  readonly #files: string;
+  readonly #root: string;
 
-  constructor(files: string) {
-    this.#files = files;
+  constructor(root: string) {
+    this.#root = resolve(root);
   }
 
-  folder(botId: string): string {
-    if (!/^[A-Za-z0-9_-]+$/.test(botId)) throw new Error(`invalid channel id: ${botId}`);
-    return join(this.#files, botId);
+  /** `<root>/<name>`, with a number added when that name is taken, like a new project's folder. */
+  async make(name: string): Promise<string> {
+    const base = name.replaceAll("/", "-").replaceAll(":", "-");
+    await mkdir(this.#root, { recursive: true });
+    for (let attempt = 1; attempt <= 1000; attempt++) {
+      const folder = join(this.#root, attempt === 1 ? base : `${base} ${attempt}`);
+      try {
+        await mkdir(folder);
+        return folder;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+    throw new Error(`could not make a folder for ${name} in ${this.#root}`);
   }
 
-  async #ensure(botId: string): Promise<string> {
-    const folder = this.folder(botId);
-    await mkdir(this.#files, { recursive: true, mode: 0o700 });
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    return folder;
+  harnessEnv(folder: string): HarnessEnvFactory {
+    return async (target) => {
+      await mkdir(folder, { recursive: true });
+      return new NodeExecutionEnv({ cwd: target.cwd ?? folder });
+    };
   }
 
-  harnessEnv(botId: string): HarnessEnvFactory {
-    return async (target) => new NodeExecutionEnv({ cwd: target.cwd ?? (await this.#ensure(botId)) });
+  /** Only a folder directly in the root, where `make` puts them, is ever removed. */
+  async remove(folder: string): Promise<void> {
+    if (dirname(resolve(folder)) !== this.#root) return;
+    await rm(folder, { recursive: true, force: true });
   }
 
-  async dispose(): Promise<void> {}
-
-  async purge(botId: string): Promise<void> {
-    await rm(this.folder(botId), { recursive: true, force: true });
-  }
-
-  async exportFiles(botId: string, path: string): Promise<boolean> {
-    const folder = this.folder(botId);
+  async exportFiles(folder: string, path: string): Promise<boolean> {
     const entries = await readdir(folder).catch(() => []);
     if (!entries.length) return false;
     // A Mac's tar would add its own metadata, which a Linux host reads as extra files.
@@ -72,9 +77,8 @@ export class LocalBotEnvironment implements BotEnvironmentAdapter {
     return true;
   }
 
-  async importFiles(botId: string, path: string): Promise<void> {
-    await this.purge(botId);
-    const folder = await this.#ensure(botId);
+  async importFiles(folder: string, path: string): Promise<void> {
+    await mkdir(folder, { recursive: true });
     await run("tar", ["-xpf", path, "-C", folder]);
   }
 }

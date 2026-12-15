@@ -951,13 +951,6 @@ actor UsageScanner {
     }
   }
 
-  /// This machine's bots store was removed: a new one is read from its start.
-  func resetBotsPlace() async throws {
-    try await holdingBots {
-      try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: "", state: ""))
-    }
-  }
-
   // MARK: OpenCode
 
   private static let openCodeSource = "opencode"

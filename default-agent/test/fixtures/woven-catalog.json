@@ -1682,7 +1682,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. If that chat is gone or the channel never messaged this session, it goes to the main chat.\nSet `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. These choices are mutually exclusive. Returns the `conversationID` that received the message. The channel answers in its own time. Fails while the machine that runs the channels is offline.",
+    "description" : "Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. If that chat is gone or the channel never messaged this session, it goes to the main chat.\nSet `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. These choices are mutually exclusive. Returns the `conversationID` that received the message. The channel answers in its own time. Fails while the channel's machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

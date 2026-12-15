@@ -71,7 +71,6 @@ function dropChannel(db: DatabaseSync, botId: string, prefix: string): void {
   for (const { table, key } of [...SHARED].reverse()) {
     if (hasTable(db, "main", table)) db.prepare(`DELETE FROM ${table} WHERE ${key} = ?`).run(botId);
   }
-  if (hasTable(db, "main", "bot_order")) db.prepare("DELETE FROM bot_order WHERE bot_id = ?").run(botId);
 }
 
 function open(path: string): DatabaseSync {

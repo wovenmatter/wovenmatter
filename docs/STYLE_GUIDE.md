@@ -166,16 +166,16 @@ when an intentional design change is accepted.
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
   open. The list's header reads "Channels" with the channel count; right-click
-  it or the Channels row for New group… and Channel settings…. With no channel anywhere the
-  list is one Set up channels row. A channel's row shows its icon and name with the last
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
   message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
-  theirs too. A group's channels are not indented. New channel asks for a name and, when
-  more than one machine is online, which machine it "Runs on" (This Mac first and chosen).
+  theirs too. A group's channels are not indented. New channel asks for a name and which
+  online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
+  the list's only row, and the channel it makes greets the person.
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
@@ -193,12 +193,9 @@ when an intentional design change is accepted.
   components regular chats and Settings use: the shared transcript text, user bubble and
   composer, and Settings sections and rows. A thread sits beside its channel's main chat
   at 760 points and wider. Message actions appear on hover. Each channel runs on one machine.
-  **Settings → Channels**, before any channel exists, holds "Where channels run" with a
-  "Run the first channel on" choice (This Mac first) and Start channels, which makes the
-  first channel there. After that, "Where channels run" lists each machine that runs
-  channels with its status and channel count; a machine's row opens its own page for
-  status only. Below it: a "Your name" row, then the Woven MCP access link, then summary
-  links to Profiles, Channels, and each of those machines' Subscriptions & API Keys.
+  **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
+  link, then summary links to Profiles, Channels, and Subscriptions & API Keys. Channels
+  start only from New channel.
   Profiles and channels are summary rows that open for editing, and Back from them returns
   to Channels. Profiles and settings are the same on every machine. The channels update
   with the app.
@@ -364,7 +361,7 @@ when an intentional design change is accepted.
 - **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in light themes, cream in dark themes) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in dark themes. Shared controls use the sidebar foreground environment only inside the rails.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
-  button help and status words (New chat, Set up channels, Scheduled tasks, All
+  button help and status words (New chat, New channel, Scheduled tasks, All
   projects, New project, Add device…, Pinned chats, Channel
   settings…, Out of usage). Names keep their capitals: Trash, and anything the user names (a channel's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
