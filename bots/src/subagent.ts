@@ -151,7 +151,7 @@ async function describeAllowed(
 
 /**
  * What a subagent has and lacks. It never gets the bot tools (messaging and managing other bots,
- * teams, settings and config, account notes, history search and reading), the bot's identity,
+ * settings and config, account notes, history search and reading), the bot's identity,
  * memory or conversation.
  */
 export function childToolsText(tools: readonly string[] | undefined): string {
@@ -161,7 +161,7 @@ export function childToolsText(tools: readonly string[] | undefined): string {
       : tools.length
         ? `It keeps these tools of yours: ${tools.join(", ")}.`
         : "It has no tools.";
-  return `${has} It gets none of your channel tools (messaging or managing channels, teams, settings and config, account notes, searching or reading your history), your identity, your memory or this conversation, so put everything it needs in the task.`;
+  return `${has} It gets none of your channel tools (messaging or managing channels, settings and config, account notes, searching or reading your history), your identity, your memory or this conversation, so put everything it needs in the task.`;
 }
 
 function modelLine(model: Described): string {

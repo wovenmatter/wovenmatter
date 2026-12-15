@@ -30,8 +30,7 @@ function turns(graph: TaskGraph): string {
 }
 
 /**
- * Which of each bot's own chats have a turn running: its main chat and its threads. Forum
- * seats are not its own chats, so their turns never count. Follows each bot's task graph and
+ * Which of each bot's own chats have a turn running: its main chat and its threads. Follows each bot's task graph and
  * tells `notify` only when a bot's chats change, to none as well.
  */
 export class BotRuns {

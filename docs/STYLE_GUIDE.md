@@ -174,29 +174,17 @@ when an intentional design change is accepted.
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
-  theirs too. The Forum and its thread rows do the same: a row sweeps while any channel is working on a turn in
-  that room. Only team members are indented, one step in
-  under their manager; a group's channels are not. The list shows New channel, the Forum, the channels outside groups, then the groups,
-  which sit together with no space between them, 8 points below the channel rows
-  above them. A
-  channel's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
-  orchestrator, which join no team), Move to group (not on team members, who move with
-  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
-  the channels, with the same row, chevron and thread rows and "Paused" as its trailing word.
-  It opens like a channel's main chat: the same transcript, composer and thread-beside
-  layout, with the poster's name over each channel's post, a channels button (who is in), a
-  scheduled-posts button and one Pause or Resume button in its header, a banner while
-  paused, and a one-line note above the composer of what the draft's mentions do.
-  Typing "@" in the composer lists the channels in the same inline list slash commands
-  use, narrowing as the name is typed; there is no separate mention button.
-  Wording: only the Forum is ever "paused". A channel whose models are all at a usage limit is
+  theirs too. A group's channels are not indented. The list shows New channel, the channels
+  outside groups, then the groups, which sit together with no space between them, 8 points
+  below the channel rows above them. A channel's context menu is Rename, Move up, Move down,
+  Move to group and Delete…; Move up or down at the end of a list is disabled.
+  Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
   "reinstated", for one channel or for every channel on a machine (the older hold,
   "Woven MCP revoked"), never paused. Text says "channels" or "your channels", not "channels on this
   Mac": a machine is named only where the user picks it, goes to it, or it is the thing
-  that is unavailable. A channel in the Forum "sees" posts; one switched out sees none.
-  Everything about channels is native and uses the
+  that is unavailable. Everything about channels is native and uses the
   components regular chats and Settings use: the shared transcript text, user bubble and
   composer, and Settings sections and rows. A thread sits beside its channel's main chat
   at 760 points and wider. Message actions appear on hover. Channels run on one machine.
@@ -204,9 +192,8 @@ when an intentional design change is accepted.
   Linux machine), the chosen machine's row, and a
   "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns channels off
   everywhere else; channels and their folders move with them. Below it, for the
-  chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
-  "Channels in the Forum" summary row that opens one switch per channel, then the Woven MCP
-  access link, then summary links to Profiles, Channels and teams, and the
+  chosen machine: a "Your name" row, then the Woven MCP access link, then summary links to
+  Profiles, Channels, and the
   chosen machine's Subscriptions & API Keys. Profiles and channels are summary rows that
   open for editing, and Back from them returns to Channels. The machine's row opens its
   own page for status only. The channels update with the app.
@@ -374,7 +361,7 @@ when an intentional design change is accepted.
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up channels, Scheduled tasks, All
   projects, New project, Add device…, Pinned chats, Channel
-  settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a channel's name). Empty-list rows (No pinned chats,
+  settings…, Out of usage). Names keep their capitals: Trash, and anything the user names (a channel's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent
@@ -429,7 +416,7 @@ when an intentional design change is accepted.
 - **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
   dragged there, and the drop makes that menu's move: projects, pinned chats, notes
   and apps, Inbox pins, channel groups and channels reorder; chats, notes and apps drop onto a
-  project or All projects; channels drop onto a group heading or an existing team's manager. The
+  project or All projects; channels drop onto a group heading. The
   row lifts and follows the pointer; the rows part where it would land and it settles into
   that place. Over a row to drop into, that row is shaded, with no outline, and the lifted
   row shrinks under the pointer. Let go anywhere else, or press Escape, and it goes back; let
@@ -482,7 +469,7 @@ when an intentional design change is accepted.
   the list under a Pinned heading with a line below, as in a project, and stay there
   while they work. Pin in a row's menu in the Inbox pins it there alone, and a pin in a
   project does not show in the Inbox. Next, with no heading, are the threads to settle: every
-  chat and channel chat (a channel's main chat or own thread, the Forum or a Forum thread) from
+  chat and channel chat (a channel's main chat or own thread) from
   every project that is not pinned, settled or working, newest first,
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
@@ -494,8 +481,8 @@ when an intentional design change is accepted.
   Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
-  channels, chats or channels; Device and Project for chats; Channel (the Forum among them), Group
-  and Team for channels, Group and Team hidden when there are none. Its rail row shows the
+  channels, chats or channels; Device and Project for chats; Channel and Group for channels,
+  Group hidden when there are none. Its rail row shows the
   unread count only when there is one.
 - **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and
   Adaptive keep the one sidebar on the left; the back arrow points left.
@@ -656,7 +643,7 @@ when an intentional design change is accepted.
   merged, else the same ink as on the row, "#n" in medium weight, its title, then how
   it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
   News from GitHub is one quiet row with the glyph, what changed and Open.
-- **Conversation layout:** agent chats, channel chats and the Forum share one rhythm
+- **Conversation layout:** agent chats and channel chats share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the
   composer share one column and so one right edge. A long user message
@@ -743,7 +730,7 @@ when an intentional design change is accepted.
   the reply's file chips stay visible beside the actions in the wrapping row,
   an entry gap below the reply. A link in the text to one of those files opens
   it as its chip does, and one to a file without a chip stays plain text.
-  In channel chats and the Forum, the pictures and chips of handed-back files
+  In channel chats, the pictures and chips of handed-back files
   follow the channel's words. In an agent chat, selecting text in a reply shows a
   small Cite button under the end of the selection, one reply at a time; it
   opens a popover under it with an optional comment, Cancel and Save. Each
@@ -784,13 +771,13 @@ when an intentional design change is accepted.
   cells keep less padding. Each block's spacing depends only on the block before it, so streamed
   text never moves. Nothing moves when a turn settles: the dots hold the row
   Copy then takes, and parts with nothing to show draw nothing. In agent chats,
-  channel chats and the Forum alike, the transcript uses the panel's whole height:
+  channel chats alike, the transcript uses the panel's whole height:
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply or post is a small round one
+  composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
-  as wide as the messages' column in every chat, channel chat and the Forum; the
+  as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and
   the rightmost floating header button sits directly above the right one.
 - **Scrolling:** hide scrollbars throughout the app while preserving scrolling. Set

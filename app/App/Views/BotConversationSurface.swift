@@ -84,8 +84,6 @@ struct BotConversationSurface: View {
                     BotOnboardingView(bots: bots, onOpenConnections: onOpenConnections)
                     controls
                 }
-            } else if target.isForum {
-                forum
             } else if let bot {
                 BotConversationWorkspace(
                     bots: bots,
@@ -112,25 +110,6 @@ struct BotConversationSurface: View {
             } else {
                 unavailable
             }
-    }
-
-    /// The Forum takes a bot's place in the panel.
-    private var forum: some View {
-            ForumWorkspace(
-                bots: bots,
-                target: target,
-                isActive: isActive,
-                context: context,
-                headerInsets: headerInsets,
-                focusGeneration: focusGeneration,
-                startsComposerCollapsed: startsComposerCollapsed,
-                showsClosePanel: showsClosePanel,
-                showsAddPanel: showsAddPanel,
-                onActivate: onActivate,
-                onClosePanel: onClosePanel,
-                onAddPanel: onAddPanel,
-                onRoute: onRoute
-            )
     }
 
     private var unavailable: some View {
@@ -205,7 +184,7 @@ struct BotThreadResizer: View {
     }
 }
 
-/// Marks a main chat or the Forum read while it shows beside a thread in the active panel.
+/// Marks a main chat read while it shows beside a thread in the active panel.
 /// The panel's own target, the thread, is marked by `WorkspaceView` as a chat is.
 struct MarksBotChatRead: ViewModifier {
     let bots: BotsStore

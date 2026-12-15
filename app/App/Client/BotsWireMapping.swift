@@ -25,16 +25,14 @@ extension BotReplyIssue {
 
 extension PiBotSummary {
     init(_ bot: BotsWire.BotSummary) {
-        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerId,
-                  orchestrator: bot.orchestrator, groupId: bot.groupId, profileId: bot.profileId,
+        self.init(id: bot.id, name: bot.name, groupId: bot.groupId, profileId: bot.profileId,
                   profileName: bot.profileName, defaultProfile: bot.defaultProfile,
                   modelStatus: bot.modelStatus.map(ModelStatus.init))
     }
 
     /// A bot as the library holds it: no group, profile or model status.
     init(saved bot: SavedBot) {
-        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerID,
-                  orchestrator: bot.orchestrator, groupId: nil, profileId: nil, profileName: nil, defaultProfile: false,
+        self.init(id: bot.id, name: bot.name, groupId: nil, profileId: nil, profileName: nil, defaultProfile: false,
                   modelStatus: nil)
     }
 }
@@ -173,121 +171,6 @@ extension PiBotConversationState {
         case .error:
             break
         }
-    }
-}
-
-// MARK: - The Forum
-
-extension PiBotForumPost {
-    init(_ post: BotsWire.ForumPost) {
-        self.init(id: post.id, roomId: post.roomId, isUser: post.author == "user", name: post.name, text: post.text,
-                  isScheduled: post.scheduled == true,
-                  thread: post.thread.map { ThreadLink(roomId: $0.roomId, replies: $0.replies) },
-                  unanswered: (post.unanswered ?? []).map {
-                      Unanswered(botId: $0.botId, name: $0.name, reason: $0.reason, issue: BotReplyIssue(wire: $0.issue))
-                  },
-                  visualReply: post.visualReply.map {
-                      ConversationHTMLRenderReference(id: "forum:\(post.id)", title: $0.title, height: $0.height, width: $0.width, digest: $0.digest)
-                  },
-                  attachments: post.attachments ?? [])
-    }
-
-    /// A room's saved posts: the person's, and each bot's or agent session's under the name it posted with.
-    static func saved(_ items: [SessionItem], roomID: Int) -> [PiBotForumPost] {
-        items.sorted { $0.sequence < $1.sequence }.compactMap { item in
-            switch item.content {
-            case .userMessage(let text, let attachments):
-                PiBotForumPost(id: item.sequence, roomId: roomID, isUser: item.author == nil, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
-            case .assistantMessage(let text, let attachments):
-                PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
-            case .visualReply(let reply):
-                PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: "",
-                               isScheduled: false, thread: nil, unanswered: [],
-                               visualReply: ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
-                                                                            digest: reply.digest))
-            case .toolCall, .notice: nil
-            }
-        }
-    }
-}
-
-extension PiBotForumThread {
-    init(_ thread: BotsWire.ForumThreadSummary) {
-        self.init(roomId: thread.roomId, title: thread.title, preview: thread.preview, createdAt: BotsDate.parse(thread.createdAt),
-                  isPinned: thread.pinned == true, botIds: thread.botIds)
-    }
-
-    init(saved chat: SavedBotChat) {
-        self.init(roomId: chat.conversationID, title: chat.session.title, preview: nil, createdAt: chat.session.createdAt,
-                  isPinned: chat.session.pinned, botIds: [])
-    }
-}
-
-extension PiBotForumState {
-    init(_ state: BotsWire.ForumState) {
-        self.init(mainRoomId: state.mainRoomId, paused: state.paused, bots: state.bots.map { Member(botId: $0.botId, active: $0.active) },
-                  threads: state.threads.map(PiBotForumThread.init))
-    }
-}
-
-extension PiBotForumRoomState {
-    static func merge(_ current: [PiBotForumPost], _ incoming: [PiBotForumPost]) -> [PiBotForumPost] {
-        guard !incoming.isEmpty else { return current }
-        var byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for post in incoming { byID[post.id] = post }
-        return byID.values.sorted { $0.id < $1.id }
-    }
-
-    init(snapshot: BotsWire.ForumRoomSnapshot) {
-        self.init(posts: Self.merge([], snapshot.posts.map(PiBotForumPost.init)), parent: snapshot.parent.map(PiBotForumPost.init),
-                  thinking: snapshot.thinking, hasEarlier: snapshot.hasEarlier)
-    }
-
-    /// A new or changed post of room `roomID`. A thread also follows its starting post, which
-    /// lives in the Forum.
-    mutating func apply(_ post: PiBotForumPost, roomID: Int) {
-        if post.roomId == roomID {
-            posts = Self.merge(posts, [post])
-        } else if post.id == parent?.id {
-            parent = post
-        }
-    }
-}
-
-extension PiBotForumSchedule {
-    init(_ schedule: BotsWire.ForumScheduleSummary) {
-        let time = schedule.time.flatMap { text -> (hour: Int, minute: Int)? in
-            let parts = text.split(separator: ":").compactMap { Int($0) }
-            return parts.count == 2 ? (parts[0], parts[1]) : nil
-        }
-        self.init(id: schedule.id, text: schedule.text, repeat: Repeat(rawValue: schedule.repeat) ?? .once, time: time,
-                  weekday: schedule.weekday, at: schedule.at.map { Date(timeIntervalSince1970: $0 / 1000) },
-                  timeZone: TimeZone(identifier: schedule.timeZone) ?? .current)
-    }
-}
-
-extension PiBotForumScheduleDraft {
-    /// The `schedule` of `forum.schedules.save`.
-    var wire: JSONValue {
-        var fields: [String: JSONValue] = [
-            "text": .string(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "repeat": .string(`repeat`.rawValue),
-            "timeZone": .string(timeZone.identifier),
-        ]
-        if everyone { fields["everyone"] = .bool(true) }
-        else if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
-        if `repeat` == .once {
-            fields["at"] = .integer(Int64((date.timeIntervalSince1970 * 1000).rounded()))
-        } else {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = timeZone
-            let parts = calendar.dateComponents([.hour, .minute], from: date)
-            fields["time"] = .string(String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0))
-            if `repeat` == .weekly { fields["weekday"] = .integer(Int64(weekday)) }
-        }
-        return .object(fields)
     }
 }
 

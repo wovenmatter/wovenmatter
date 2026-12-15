@@ -56,11 +56,9 @@ struct BotsHostInterface: Sendable {
       guard access.allows(botID), let tools = tools.current else {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this channel in Settings."))
       }
-      // `forum`: the bot is answering in the Forum, not in one of its own chats.
-      let inForum = params["forum"]?.bool == true
-      let conversation = inForum ? nil : try params["conversation"]?.decode(BotConversation.self)
+      let conversation = try params["conversation"]?.decode(BotConversation.self)
       // `fromMachine`: the machine whose app the person sent the message the bot's turn answers from.
-      let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation,
+      let caller = ToolCaller(machineID: host, botID: botID, botConversation: conversation,
                               fromMachine: params["fromMachine"]?.string)
       // A file the bot hands back (`send_file`), read by the runtime from the bot's files.
       let file = params["file"].flatMap { file in
@@ -78,7 +76,7 @@ struct BotsHostInterface: Sendable {
       guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
       return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
     case "content.file":
-      // An image attached to a message or post, for the model that is to see it. The runtime
+      // An image attached to a message, for the model that is to see it. The runtime
       // never names a path: only a digest, which the content store checks.
       guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
       if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
@@ -87,23 +85,15 @@ struct BotsHostInterface: Sendable {
       }
       return .object(["path": .string(file.path)])
     case "mirror.checkpoints":
-      var bots: [String: JSONValue] = [:], seats: [String: JSONValue] = [:]
-      var forum: Int64 = 0
-      for (key, entry) in try await library.botCheckpoints() {
-        if key == "forum" { forum = entry }
-        else if key.hasPrefix("bot:") { bots[String(key.dropFirst(4))] = .integer(entry) }
-        else if key.hasPrefix("seat:") { seats[String(key.dropFirst(5))] = .integer(entry) }
+      var bots: [String: JSONValue] = [:]
+      for (key, entry) in try await library.botCheckpoints() where key.hasPrefix("bot:") {
+        bots[String(key.dropFirst(4))] = .integer(entry)
       }
-      return .object(["bots": .object(bots), "forum": .integer(forum), "seats": .object(seats)])
+      return .object(["bots": .object(bots)])
     case "mirror.bot":
       let push = try params.decode(MirrorBot.self)
       try await library.saveBotMirror(BotsMirrorMapping.bot(push, host: sessions))
       fetchMissing(push.items.compactMap(\.visualReply?.digest) + push.items.flatMap { $0.attachments ?? [] }.map(\.digest))
-      return .object([:])
-    case "mirror.forum":
-      let push = try params.decode(MirrorForum.self)
-      try await library.saveBotMirror(BotsMirrorMapping.forum(push, host: sessions))
-      fetchMissing(push.posts.compactMap(\.visualReply?.digest) + push.posts.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.purge":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("mirror.purge needs a botId.") }
@@ -114,9 +104,8 @@ struct BotsHostInterface: Sendable {
     }
   }
 
-  /// After a transfer the visual replies and attached images of the chats and
-  /// the Forum are still on the old host: fetched now, so this host holds them before the old one
-  /// goes away.
+  /// After a transfer the visual replies and attached images of the chats are
+  /// still on the old host: fetched now, so this host holds them before the old one goes away.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
     Task { [library, peers] in
@@ -160,9 +149,6 @@ struct MirrorBot: Decodable, Sendable {
   struct Bot: Decodable, Sendable {
     var id: String
     var name: String
-    var manager: Bool
-    var managerId: String?
-    var orchestrator: Bool
     var deleted: Bool
     var createdAt: String
   }
@@ -209,44 +195,6 @@ struct MirrorBot: Decodable, Sendable {
   var upTo: Int64
 }
 
-struct MirrorForum: Decodable, Sendable {
-  struct Room: Decodable, Sendable {
-    var roomId: Int
-    var parentPostId: Int?
-    var title: String?
-    var pinned: Bool?
-    var createdAt: String
-  }
-
-  struct Post: Decodable, Sendable {
-    var id: Int
-    var roomId: Int
-    var author: String
-    var botId: String?
-    var name: String
-    var text: String
-    /// The images the person attached to the post, or the file a bot handed back from its seat.
-    var attachments: [Attachment]?
-    /// A visual reply the bot published in the room with `render_html`.
-    var visualReply: VisualReply?
-    var createdAt: Double
-  }
-
-  /// What a bot did in its seat for a room: a tool call or its thinking.
-  struct SeatItem: Decodable, Sendable {
-    var botId: String
-    var name: String
-    var item: MirrorBot.Item
-  }
-
-  var rooms: [Room]
-  var posts: [Post]
-  var seatItems: [SeatItem]?
-  /// Each bot's seat entries through this one are covered.
-  var seats: [String: Int64]?
-  var upTo: Int64
-}
-
 /// This machine's stint as the bots' host, in `D/bots-runtime/tenure`: part
 /// of the session ids it saves their chats under. It is new each time the
 /// bots come here, so a machine they come back to never meets the sessions it
@@ -289,10 +237,6 @@ enum BotsMirrorMapping {
     "bot:\(host):\(botID):\(conversationID)"
   }
 
-  static func forumSession(host: String, roomID: Int) -> String {
-    "forum:\(host):\(roomID)"
-  }
-
   static func bot(_ push: MirrorBot, host: String) -> BotMirror {
     let bot = push.bot
     let chats = push.conversations.map { conversation in
@@ -311,53 +255,8 @@ enum BotsMirrorMapping {
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return BotMirror(
-      bot: BotMirror.Bot(id: bot.id, name: bot.name, manager: bot.manager,
-                         managerID: bot.managerId, orchestrator: bot.orchestrator, trashed: bot.deleted,
-                         createdAt: date(bot.createdAt)),
+      bot: BotMirror.Bot(id: bot.id, name: bot.name, trashed: bot.deleted, createdAt: date(bot.createdAt)),
       chats: chats, items: items, checkpoint: "bot:" + bot.id, upTo: push.upTo)
-  }
-
-  /// The rooms, their posts, and what bots did in their seats for them, in
-  /// time order (a post before seat work of the same moment), each bot's
-  /// work under its name.
-  static func forum(_ push: MirrorForum, host: String) -> BotMirror {
-    let main = push.rooms.first { $0.parentPostId == nil }?.roomId
-    let chats = push.rooms.map { room in
-      let session = forumSession(host: host, roomID: room.roomId)
-      guard let parentPost = room.parentPostId else {
-        return BotMirror.Chat(sessionID: session, botID: nil, conversationID: room.roomId, kind: .forum,
-                              parentConversationID: nil, title: "Forum", pinned: room.pinned ?? false,
-                              createdAt: date(room.createdAt))
-      }
-      let title = room.title.flatMap { $0.isEmpty ? nil : $0 }
-        ?? push.posts.first { $0.id == parentPost }.flatMap { Library.threadTitle(fromPost: $0.visualReply?.title ?? $0.text) }
-      return BotMirror.Chat(sessionID: session, botID: nil, conversationID: room.roomId, kind: .forumThread,
-                            parentConversationID: main, title: title, parentPostID: parentPost,
-                            pinned: room.pinned ?? false, createdAt: date(room.createdAt))
-    }
-    let posts = push.posts.map { post in
-      let session = forumSession(host: host, roomID: post.roomId)
-      // A bot speaks as itself.
-      let bot = post.author == "bot"
-      return BotMirror.Item(
-        id: "\(session):\(post.id)", sessionID: session,
-        content: post.visualReply.map(ItemContent.visualReply)
-          ?? (bot ? .assistantMessage(text: post.text, attachments: post.attachments ?? [])
-                 : .userMessage(text: post.text, attachments: post.attachments ?? [])),
-        author: bot ? ItemAuthor(botID: post.botId, name: post.name) : nil,
-        createdAt: Date(timeIntervalSince1970: post.createdAt / 1000))
-    }
-    let work = (push.seatItems ?? []).map { seat in
-      let session = forumSession(host: host, roomID: seat.item.conversationId)
-      return BotMirror.Item(id: "\(session):\(seat.botId).\(seat.item.key)", sessionID: session, content: content(seat.item),
-                            author: ItemAuthor(botID: seat.botId, name: seat.name),
-                            createdAt: Date(timeIntervalSince1970: seat.item.createdAt / 1000))
-    }
-    let items = (posts.map { ($0, 0) } + work.map { ($0, 1) })
-      .enumerated().sorted { ($0.element.0.createdAt, $0.element.1, $0.offset) < ($1.element.0.createdAt, $1.element.1, $1.offset) }
-      .map(\.element.0)
-    return BotMirror(bot: nil, chats: chats, items: items, checkpoint: "forum", upTo: push.upTo,
-                     checkpoints: Dictionary(uniqueKeysWithValues: (push.seats ?? [:]).map { ("seat:" + $0.key, $0.value) }))
   }
 
   private static func content(_ item: MirrorBot.Item) -> ItemContent {

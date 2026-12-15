@@ -13,8 +13,6 @@ import {
   type RuntimeConfig,
 } from "./config.ts";
 import { type BotEnvironmentAdapter, LocalBotEnvironment } from "./env.ts";
-import { hostImages } from "./attachments.ts";
-import { type Forum, openForum, USER_NAME } from "./forum.ts";
 import { gatewayTools } from "./gateway-tools.ts";
 import { HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
@@ -31,8 +29,7 @@ import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
 import { SettingsStore } from "./settings/store.ts";
 import { openSharedDatabase } from "./storage/database.ts";
-import { ForumStore } from "./storage/forum.ts";
-import { BotRegistry } from "./storage/registry.ts";
+import { BotRegistry, USER_NAME } from "./storage/registry.ts";
 import { TitleGenerator } from "./titles.ts";
 import { type BotPlatform, checkUserName, forgetBotMessages } from "./tools.ts";
 
@@ -45,7 +42,6 @@ export type BotsRuntime = {
   readonly server: BotServer;
   readonly env?: BotEnvironmentAdapter;
   readonly mirror: LibraryMirror;
-  readonly forum: Forum;
   readonly settings: SettingsStore;
   idleForUpdate(): Promise<boolean>;
   close(): Promise<void>;
@@ -78,7 +74,6 @@ export async function startRuntime(
   let manager: BotManager | undefined;
   let memory: MemoryExtractor | undefined;
   let mirror: LibraryMirror | undefined;
-  let forum: Forum | undefined;
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
   const settings = options.settings ?? (await SettingsStore.open(config.paths.settings));
   const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
@@ -103,7 +98,6 @@ export async function startRuntime(
     get maxRoundsPerRequest() {
       return settings.current.bot_to_bot.max_rounds_per_request;
     },
-    forum: () => forum,
     userName: async () => (await registry.note(USER_NAME))?.text.trim() || undefined,
     setUserName: async (name) => {
       const saved = checkUserName(name);
@@ -115,7 +109,6 @@ export async function startRuntime(
   const db = await openSharedDatabase(config.paths.database);
   const registry = new BotRegistry(db);
   await registry.createTables();
-  const forumStore = new ForumStore(db);
   const env: BotEnvironmentAdapter | undefined =
     options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.files));
   try {
@@ -193,27 +186,6 @@ export async function startRuntime(
       },
       reasoning: () => settings.current.titles.reasoning,
     });
-    forum = await openForum({
-      store: forumStore,
-      registry,
-      manager: platform.manager,
-      titles,
-      images: hostImages(host.call),
-      events: {
-        post: (post) => {
-          server?.forumPost(post);
-          mirror?.scheduleForum();
-        },
-        thinking: (roomId, botIds) => server?.forumThinking(roomId, botIds),
-        running: (roomIds) => server?.broadcast({ type: "runs.forumChanged", roomIds }),
-        changed: () => {
-          server?.broadcast({ type: "forum.changed" });
-          mirror?.scheduleForum();
-        },
-      },
-      log,
-    });
-    const room = forum;
     const images = await createNodePiImages();
     const opened = await BotManager.open({
       db,
@@ -238,19 +210,9 @@ export async function startRuntime(
           bot,
           wovenTools: (install) =>
             wovenTools(bot.id, host, install, {
-              seated: async (conversationId) =>
-                Boolean(await forumStore.seatOfConversation(bot.id, conversationId)),
               chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
-              sendingMachine: async (conversationId, inForum) =>
-                inForum
-                  ? room.sendingMachine(bot.id, conversationId)
-                  : (await self.get(bot.id)).sendingMachine(conversationId),
-              check: async (conversationId) =>
-                void (await room.visualReplyRoom(bot.id, conversationId)),
-              publish: async (conversationId, visualReply) =>
-                void (await room.postVisualReply(bot.id, conversationId, visualReply)),
-              publishFile: async (conversationId, attachment, caption) =>
-                void (await room.postFile(bot.id, conversationId, attachment, caption)),
+              sendingMachine: async (conversationId) =>
+                (await self.get(bot.id)).sendingMachine(conversationId),
             }),
           gatewayTools: (install) => gatewayTools(host, install),
           models,
@@ -280,23 +242,19 @@ export async function startRuntime(
       onBotOpened: (bot) => {
         mirror?.attach(bot);
         void runs.attach(bot);
-        void room.botOpened(bot).catch((error: unknown) => log(`forum: ${String(error)}`));
       },
-      forumConversations: (botId) => room.conversationsOf(botId),
       onBotClosed: (bot, reason) => {
         runs.forget(bot.id);
         if (reason !== "closed") log(`channel ${bot.id} harness ${reason}`);
       },
       onBotDeleted: async (bot) => {
         runs.forget(bot.id);
-        await room.botDeleted(bot.id).catch((error: unknown) => log(`forum: ${String(error)}`));
         mirror?.schedule(bot.id);
         await env?.dispose(bot.id);
       },
       onBotPurged: async (botId) => {
         runs.forget(botId);
         forgetBotMessages(platform, botId);
-        await room.botPurged(botId).catch((error: unknown) => log(`forum: ${String(error)}`));
         await mirror?.purged(botId);
         if (!env) return undefined;
         await env.purge(botId);
@@ -317,7 +275,7 @@ export async function startRuntime(
       },
     });
     manager = opened;
-    mirror = new LibraryMirror({ manager: opened, forum: forumStore, host, log, ...options.mirror });
+    mirror = new LibraryMirror({ manager: opened, host, log, ...options.mirror });
     for (const record of await opened.list()) mirror.attach(await opened.get(record.id));
     const extraction = settings.current.extraction;
     memory = extraction.enabled
@@ -346,7 +304,6 @@ export async function startRuntime(
       settings: settingsService,
       socket: config.socket,
       host,
-      forum: room,
       runs,
       user: {
         name: async () => (await platform.userName?.()) ?? "",
@@ -354,7 +311,6 @@ export async function startRuntime(
       },
       log,
     });
-    await room.start();
     memory?.start();
     return {
       db,
@@ -365,22 +321,19 @@ export async function startRuntime(
       server,
       ...(env ? { env } : {}),
       mirror,
-      forum: room,
       settings,
       async idleForUpdate() {
         const stillIdle = server!.idleCheckpoint();
-        await room.idle();
         const active = await opened.activeWork();
-        return !active && stillIdle() && !host.pending && !room.busy && !memory?.busy && !opened.titles?.busy;
+        return !active && stillIdle() && !host.pending && !memory?.busy && !opened.titles?.busy;
       },
       async close() {
         await server?.close();
         runs.close();
-        await room.close();
         await mirror?.close();
         await memory?.close();
         await opened.close();
-        // Every model call's usage is saved before the store closes, the Forum's titles' too.
+        // Every model call's usage is saved before the store closes.
         await opened.registry.usageSaved();
         await registry.usageSaved();
         availability.close();
@@ -390,7 +343,6 @@ export async function startRuntime(
     };
   } catch (error) {
     await server?.close().catch(() => {});
-    await forum?.close().catch(() => {});
     await mirror?.close().catch(() => {});
     runs.close();
     await memory?.close().catch(() => {});

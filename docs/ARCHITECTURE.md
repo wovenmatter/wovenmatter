@@ -590,7 +590,7 @@ it.
 All sessions are ordinary persistent chats the person can inspect, answer,
 change and stop. A session is unmanaged, a subagent, or managed independently.
 The synced `parent_id` names its only manager, the launching session or bot
-chat (main chat from the Forum). A missing manager id means unmanaged.
+chat. A missing manager id means unmanaged.
 An existing link is a subagent unless `independent` is set. Only subagent
 links form the tree. Both kinds keep their manager after a turn ends and use
 the limits, reports and questions below. Bot starts retain their own rules
@@ -898,9 +898,8 @@ page on any machine reads its own library and so shows every machine.
   store as it returns, counted at its own time, and what the sums hold beyond
   those too. The bots keep each call they make outside a conversation (thread
   titles, memory extraction, compaction) in their store too, as the provider
-  answers. A bot's chat is filed under its chat on the machine that reads it,
-  a seat's work under its Forum room, and the Forum's own titles under the
-  room. A store is read a page at a time, each from the place last saved.
+  answers. A bot's chat is filed under its chat on the machine that reads it.
+  A store is read a page at a time, each from the place last saved.
   Bots that move to another machine take their store with them and the place
   their old host had counted it to; neither host reads the store while they
   move, and the new host counts what lies after that place once the move is
@@ -980,7 +979,7 @@ release run stay in a local table. Only a release server sends. See
 ## The Library
 
 The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat, bot chat and the Forum. Notes,
+their agents sent each other, in every chat and bot chat. Notes,
 apps and visual replies are not in it.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
@@ -1063,7 +1062,7 @@ of the UI and in what agents read. Only SSH uses the machine's own name.
 Notes and apps are filed under a project: they are in the library, not on a
 device.
 
-The Inbox lists every chat, bot chat and Forum room the person has not
+The Inbox lists every chat and bot chat the person has not
 settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling saves the newest shown item's time
 in `settled_at`, like `read_at`, and the settle action's clock stamp in
@@ -1120,12 +1119,10 @@ window holds, and returns a screenshot; it saves nothing.
   may use changes. The caller's server checks the caller may use it, then
   picks the window:
   - **The Mac the person sent from.** The app names its own machine with each
-    message and post the person sends: to a session, a bot's chat or the
-    Forum. The owner of a session keeps it, as live state, for the turn that
+    message the person sends: to a session or a bot's chat. The owner of a session keeps it, as live state, for the turn that
     answers; a message from anyone else that starts a turn clears it, and a
     goal's next turn keeps it. The bots runtime keeps it, in memory, per
-    conversation: a chat's latest message sets or clears it, and a Forum
-    seat's latest input takes the machine of the person's newest post in it.
+    conversation: a chat's latest message sets or clears it.
     Each of the caller's tool calls carries it (`fromMachine`). While the app
     is open on that Mac, its window takes the call.
   - **Otherwise, the Mac used most recently.** Without a sending machine (a
@@ -1217,7 +1214,7 @@ window holds, and returns a screenshot; it saves nothing.
   conversation history. Messages from sessions and bots are saved under their
   names. When a bot starts or messages a session, the item author also carries
   its chat id and thread title, when present. The receiving agent sees the bot
-  and any thread it wrote from. A bot writing from the Forum has no chat id.
+  and any thread it wrote from.
   Each session host keeps the latest destination per bot in memory, loaded
   from its saved messages when the host opens.
 - A session started by a chat reports its requested turns by default (see
@@ -1232,13 +1229,12 @@ window holds, and returns a screenshot; it saves nothing.
 - A session a bot started with its reports on reports each turn the bot
   asked for by itself (see Subagents). Any other session reports back with
   `message_channel`. It uses that bot's most recent
-  sending chat and falls back to the main chat when the thread was deleted,
-  the last message came from the Forum or the bot never wrote to the session.
+  sending chat and falls back to the main chat when the thread was deleted
+  or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main
   chat (`mainChat`). These choices are mutually exclusive and an invalid
   explicit thread is refused. The result names the chat as `conversationID`.
-  The bot's chat saves the message as from that session. Only bots post to
-  the Forum, with their own tools.
+  The bot's chat saves the message as from that session.
 
 ## The MCP gateway
 
@@ -1318,7 +1314,7 @@ The code, the wire and everything stored keep "bot" (the `bots/` runtime, the
 `bots` and `bot_chats` tables, the `bots` runtime kind, the `bots.host`
 setting, the `bot:` session identifiers), so no stored data changes name.
 
-There is one set of bots and one Forum. They live on one machine that the
+There is one set of bots. They live on one machine that the
 person chooses from their Woven machines; that choice is a synced setting, and
 only that machine's server runs the bots runtime. The setting is never written
 as an ordinary setting. The first host is chosen through a request that a
@@ -1326,42 +1322,32 @@ server accepts only while its library names no host and holds no bots, and
 after every machine it reaches has said the same. Every later change is a
 transfer.
 
-- Any UI talks to the bots and the Forum by connecting directly to the host's
+- Any UI talks to the bots by connecting directly to the host's
   server. A server forwards a bots call to the host only when
   an agent on its own machine makes one through the Woven MCP.
-- Bot chats and Forum posts are saved to the library like every other
-  transcript, so they can be read when the host is away. A visual reply a
-  bot shows in its own chat is saved there as a `visualReply` item in place of
-  its call. A visual reply it publishes during a Forum turn is a post of its own in
-  the room or thread it is answering in, in order with its words: the bots'
-  database keeps a small reference with the post, and the library one
-  `visualReply` item. Its HTML is stored once, in the content store, and a new
-  host fetches by digest what it does not hold as the posts arrive.
-- A chat message or Forum post can carry images the person attached, made as
-  a session's are and stored in the host's content store. The bots runtime
-  keeps only their references and reads an image by digest through the server
-  (`content.file`) whenever a model is to see it: with the message, and for a
-  post, in each seat's input that shows it. The library saves them as the
-  message's attachments.
+- Bot chats are saved to the library like every other transcript, so they can
+  be read when the host is away. A visual reply a bot shows in its own chat is
+  saved there as a `visualReply` item in place of its call. Its HTML is stored
+  once, in the content store, and a new host fetches by digest what it does
+  not hold as the items arrive.
+- A chat message can carry images the person attached, made as a session's
+  are and stored in the host's content store. The bots runtime keeps only
+  their references and reads an image by digest through the server
+  (`content.file`) whenever a model is to see it. The library saves them as
+  the message's attachments.
 - A bot hands the person a file from its folder with `send_file` too. The bots
   runtime reads it as the bot's tools do, and sends its bytes with the call; the host's server makes the
   same `Attachment` from them and returns it with the call's result. In a
-  bot's chat or thread it is the bot's message with that attachment; from a
-  Forum seat it is a post of its own in the room, stored with the post's
-  attachments. Other bots see a file's name in a post, and an image as an
-  image.
+  bot's chat or thread it is the bot's message with that attachment.
 - A bot's items are a session's kinds, saved through the same writer: messages
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and
   stops as notices. Their usage is read from the bots' store.
-- A bot chat or Forum room is read or unread like any chat: the session's read
-  state, which syncs. Which bot chats and Forum rooms have a turn running is
-  live state. A bot chat runs while that bot has a turn there (not its
-  subagents, background work or Forum seats); a Forum room (the Forum or one of
-  its threads) runs while any bot has a turn in its seat for that room. The
-  runtime announces each change (`runs.changed` per bot, `runs.forumChanged`
-  for the rooms) to every subscriber of the host's server and answers
-  `runs.list` with both. A UI reads the list each time it reaches the runtime,
+- A bot chat is read or unread like any chat: the session's read state, which
+  syncs. Which bot chats have a turn running is live state. A bot chat runs
+  while that bot has a turn there (not its subagents or background work). The
+  runtime announces each change (`runs.changed` per bot) to every subscriber
+  of the host's server and answers `runs.list` with all of them. A UI reads the list each time it reaches the runtime,
   keeps pushes that arrive meanwhile, and drops it all whenever the runtime is
   not live, so a stopped runtime shows nothing running.
 - A bot's `message_channel` tool names its sending chat in the message and saves
@@ -1373,20 +1359,12 @@ transfer.
   chat or the thread was deleted, it uses the target bot's main chat. Bot-to-bot
   round and rate limits apply to every destination. The person creates bot
   threads by forking a message in the chat.
-- A bot hears the Forum and each thread it is in through a seat: a
-  conversation of its own. Its posts, and its tool calls and thinking there,
-  are saved in the room under its name, in time order; what it says in its
-  seat without posting stays private. Each of a seat's model turns counts as
-  usage under the room, also after the seat is gone (its thread deleted,
-  the bot switched out). A Forum post carries the person's open notes to the
-  bots as a chat message does, and Stop in a room stops the bots working there
-  only; Pause stops every room.
 - A bot's tools (shell, read, write, edit) run on the host as the person, the
   way a session's do, starting in the bot's own folder. Nothing isolates a bot
   from the rest of the machine. The runtime gets the same environment as a
   session, GitHub access included.
 - The bots folder on the host holds the bots' own database (bots,
-  chats, memories, the Forum, schedules), the model profiles, and each bot's
+  chats, memories), the model profiles, and each bot's
   folder under `files/`. Nothing in it is tied to that machine. A bot's folder
   is written out and read back as an archive when the bots move.
 - What runs the bots (sockets, logs) is kept outside the bots folder and is

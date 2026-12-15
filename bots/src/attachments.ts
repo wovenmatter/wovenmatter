@@ -12,8 +12,8 @@ export const MAX_ATTACHMENTS = 8;
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
 /**
- * An image the person attached to a chat message or a Forum post. Its bytes are in the host
- * server's content store under `digest`; the runtime keeps only this reference and reads the bytes
+ * An image the person attached to a chat message. Its bytes are in the host server's content
+ * store under `digest`; the runtime keeps only this reference and reads the bytes
  * through the server (`content.file`) whenever a model is to see the image.
  */
 export const messageAttachment = z.strictObject({

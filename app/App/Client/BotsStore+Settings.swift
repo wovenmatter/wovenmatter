@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// Settings → Bots: profiles, models, bots and teams, and memory.
+/// Settings → Bots: profiles, models, bots and memory.
 /// Each read and change is one `BotsCall` to the host's server.
 extension BotsStore {
     // MARK: Profiles and models
@@ -40,16 +40,12 @@ extension BotsStore {
         return PiBotRoles(try await call("models.setRoles", fields, as: BotsWire.RolesResult.self).roles)
     }
 
-    // MARK: Bots and teams
+    // MARK: Bots
 
     func deletedBots() async throws -> [PiBotDeletedBot] {
         try await call("bots.listDeleted", as: BotsWire.DeletedBotsList.self).bots.map {
             PiBotDeletedBot(id: $0.id, name: $0.name, deletedAt: BotsDate.parse($0.deletedAt))
         }
-    }
-
-    func setOrchestrator(botID: String?) async throws {
-        _ = try await call("bots.setOrchestrator", ["botId": botID.map(JSONValue.string) ?? .null])
     }
 
     func renameBot(id: String, name: String) async throws {
@@ -58,16 +54,6 @@ extension BotsStore {
 
     func setProfile(botID: String, profileID: String?) async throws {
         _ = try await call("bots.setProfile", ["botId": .string(botID), "profileId": profileID.map(JSONValue.string) ?? .null])
-    }
-
-    /// Puts a bot on `managerID`'s team, or off any team with nil. The server keeps teams one
-    /// level deep and makes a bot a manager exactly while someone is on its team.
-    func setTeam(botID: String, managerID: String?) async throws {
-        _ = try await call("bots.setTeam", ["botId": .string(botID), "managerId": managerID.map(JSONValue.string) ?? .null])
-    }
-
-    func replaceManager(managerID: String, newManagerID: String) async throws {
-        _ = try await call("bots.replaceManager", ["managerId": .string(managerID), "newManagerId": .string(newManagerID)])
     }
 
     func restoreBot(id: String) async throws {

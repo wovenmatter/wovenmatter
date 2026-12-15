@@ -39,8 +39,8 @@ newer edit becomes current and the other is kept in its version history.
 ## Library
 
 **Library** is one stream of everything you and your agents sent each other: the
-links in messages, the images and the files, from every machine's chats, your
-channels' chats and the Forum. Notes and apps are not in it; notes are in the
+links in messages, the images and the files, from every machine's chats and your
+channels' chats. Notes and apps are not in it; notes are in the
 sidebar and apps are on the **Apps** page.
 
 - A link is a web address written in a message, including the sources an agent
@@ -50,14 +50,14 @@ sidebar and apps are on the **Apps** page.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
 Sent to me), **Project** (one or more projects, No project, or Channels), **Agent type** (Channels for your channels'
-chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
+chats), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 The stream shows 25 items at a time; move between pages with the arrows under
 it.
 
 Click a link to open it in your browser. Click an image or file to preview it,
 or choose **Download** to save a copy; one from another machine is fetched for
-you. **Show in conversation** opens the chat, channel chat or Forum room it came
+you. **Show in conversation** opens the chat or channel chat it came
 from at its message.
 
 ## Preview documents

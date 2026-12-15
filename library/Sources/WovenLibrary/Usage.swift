@@ -308,9 +308,8 @@ extension Library {
   }
 
   /// The Woven Matter session a harness session's usage is filed under. A
-  /// bot's chat is `<bot>/<conversation>` and a Forum room `forum/<room>`,
-  /// as the bots' store names them, among this machine's chats; any other
-  /// harness session is the one
+  /// bot's chat is `<bot>/<conversation>`, as the bots' store names it, among
+  /// this machine's chats; any other harness session is the one
   /// `native_sessions` names, or names among a session's earlier ones
   /// (`earlier_native_sessions`). Several sessions can name one harness
   /// session; the first by identifier is it.
@@ -326,11 +325,10 @@ extension Library {
     }
     let parts = nativeSession.split(separator: "/", maxSplits: 1).map(String.init)
     guard parts.count == 2, let conversation = Int64(parts[1]) else { return nil }
-    let bot = parts[0] == "forum" ? "" : parts[0]
     return try db.query("""
       SELECT MIN(c.session_id) AS id FROM bot_chats c JOIN sessions s ON s.id = c.session_id
       WHERE c.bot_id = ? AND c.conversation_id = ? AND c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ?
-      """, [.text(bot), .integer(conversation), .text(machine)]).first?.text("id")
+      """, [.text(parts[0]), .integer(conversation), .text(machine)]).first?.text("id")
   }
 
   /// Writes the synced row of one group from the ledger, unless it already

@@ -57,31 +57,11 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
-    let manager: Bool
-    let managerId: String?
-    let orchestrator: Bool
     var groupId: String?
     let profileId: String?
     let profileName: String?
     let defaultProfile: Bool
     let modelStatus: ModelStatus?
-
-    /// What a bot does, separate from its name.
-    var role: String {
-        if orchestrator { return "Orchestrator" }
-        return manager ? "Manager" : "Channel"
-    }
-
-    /// Whether it can go on a team: teams are one level deep, so not while it manages one,
-    /// and never the orchestrator, which is above every team.
-    var canJoinTeam: Bool { !orchestrator && !manager }
-
-    /// The bots whose team it can join, in list order: any other bot that is not on a team
-    /// itself. Joining one that has no team yet makes it a manager.
-    func teamLeads(in bots: [PiBotSummary]) -> [PiBotSummary] {
-        guard canJoinTeam else { return [] }
-        return bots.filter { $0.id != id && $0.managerId == nil }
-    }
 }
 
 struct PiBotThread: Equatable, Identifiable, Sendable {
@@ -108,7 +88,7 @@ struct PiBotThread: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A bot's main chat or own thread, the Forum or a Forum thread, as the Inbox lists it.
+/// A bot's main chat or own thread, as the Inbox lists it.
 struct BotChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String
     let target: BotTarget
@@ -132,13 +112,11 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
     var position: Int
 }
 
-/// Sidebar placement: the orchestrator, then every bot outside a group, then the groups
-/// in their stored order. Within each list bots keep their stored order, and team members
-/// nest under their manager when both are in the same list.
+/// Sidebar placement: every bot outside a group, then the groups in their stored
+/// order. Within each list bots keep their stored order.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
         let bot: PiBotSummary
-        let isTeamMember: Bool
         var id: String { bot.id }
     }
 
@@ -148,108 +126,58 @@ struct PiBotSidebarLayout: Equatable, Sendable {
         var id: String { group.id }
     }
 
-    let pinned: [Row]
     let groups: [Group]
     let ungrouped: [Row]
 
     /// Every row from top to bottom: the order Settings → Bots lists bots in too.
-    var rows: [Row] { pinned + ungrouped + groups.flatMap(\.rows) }
+    var rows: [Row] { ungrouped + groups.flatMap(\.rows) }
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
-        let orchestrator = bots.filter { $0.orchestrator && ($0.groupId.map(known.contains) != true) }
-        let top = Set(orchestrator.map(\.id))
-        let orchestratorIDs = Set(orchestrator.map(\.id))
-        let remaining = bots.filter { !top.contains($0.id) }
-        func isInGroup(_ bot: PiBotSummary) -> Bool { bot.groupId.map(known.contains) == true }
-        // A member of the orchestrator's own team stays with it unless grouped elsewhere.
-        let orchestratorMembers = remaining.filter {
-            !isInGroup($0) && $0.managerId.map(orchestratorIDs.contains) == true && !$0.manager
-        }
-        let memberIDs = Set(orchestratorMembers.map(\.id))
-        pinned = orchestrator.map { Row(bot: $0, isTeamMember: false) }
-            + orchestratorMembers.map { Row(bot: $0, isTeamMember: true) }
         self.groups = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map { group in
-            Group(group: group, rows: Self.rows(remaining.filter { $0.groupId == group.id }))
+            Group(group: group, rows: bots.filter { $0.groupId == group.id }.map { Row(bot: $0) })
         }
-        ungrouped = Self.rows(remaining.filter { !isInGroup($0) && !memberIDs.contains($0.id) })
-    }
-
-    private static func rows(_ bots: [PiBotSummary]) -> [Row] {
-        let here = Set(bots.map(\.id))
-        var result: [Row] = []
-        for bot in bots where !(bot.managerId.map(here.contains) ?? false) {
-            result.append(Row(bot: bot, isTeamMember: false))
-            for member in bots where member.managerId == bot.id {
-                result.append(Row(bot: member, isTeamMember: true))
-            }
-        }
-        return result
+        ungrouped = bots.filter { $0.groupId.map(known.contains) != true }.map { Row(bot: $0) }
     }
 
     /// Every bot's id in the order shown after moving `botID` one place up (-1) or down (1)
-    /// in its own list: among its team's members for a member, else among the bots and teams
-    /// beside it, where a manager moves with its team. Nil when it is already at that end.
+    /// in its own list. Nil when it is already at that end.
     func order(moving botID: String, by offset: Int) -> [String]? {
-        var lists = blockLists
-        guard let (l, b, m) = Self.locate(botID, in: lists) else { return nil }
-        if m == 0 {
-            guard lists[l].indices.contains(b + offset) else { return nil }
-            lists[l].swapAt(b, b + offset)
-        } else {
-            // A member moves among the members; its manager stays first.
-            guard m + offset >= 1, m + offset < lists[l][b].count else { return nil }
-            lists[l][b].swapAt(m, m + offset)
-        }
-        return lists.flatMap { $0.flatMap { $0 } }
+        var lists = idLists
+        guard let (l, i) = Self.locate(botID, in: lists), lists[l].indices.contains(i + offset) else { return nil }
+        lists[l].swapAt(i, i + offset)
+        return lists.flatMap { $0 }
     }
 
     /// Every bot's id in the order shown after dropping `botID` before or after `targetID` in
-    /// the same list: a bot or team beside another, or a member beside a member of its team.
-    /// Nil when they are not in the same list, or nothing would change.
+    /// the same list. Nil when they are not in the same list, or nothing would change.
     func order(moving botID: String, to targetID: String, _ placement: DropPlacement) -> [String]? {
-        var lists = blockLists
-        guard let (l, b, m) = Self.locate(botID, in: lists), let (tl, tb, tm) = Self.locate(targetID, in: lists),
-              l == tl else { return nil }
-        if m == 0, tm == 0 {
-            guard let blocks = lists[l].moving(lists[l][b], to: lists[l][tb], placement) else { return nil }
-            lists[l] = blocks
-        } else if m > 0, tm > 0, b == tb {
-            guard let members = Array(lists[l][b].dropFirst()).moving(botID, to: targetID, placement) else { return nil }
-            lists[l][b] = [lists[l][b][0]] + members
-        } else {
-            return nil
-        }
-        return lists.flatMap { $0.flatMap { $0 } }
+        var lists = idLists
+        guard let (l, _) = Self.locate(botID, in: lists), let (tl, _) = Self.locate(targetID, in: lists), l == tl,
+              let moved = lists[l].moving(botID, to: targetID, placement) else { return nil }
+        lists[l] = moved
+        return lists.flatMap { $0 }
     }
 
     /// The group to move `botID` into, or `.some(nil)` for no group, when it is dropped beside
-    /// `targetID` in another list. Nil within one list, for the orchestrator's list at the top,
-    /// and for a team member, which moves only with its manager.
+    /// `targetID` in another list. Nil within one list.
     func dropGroup(moving botID: String, beside targetID: String) -> PiBotGroup?? {
-        let lists = blockLists
-        guard let (l, _, m) = Self.locate(botID, in: lists), let (tl, _, tm) = Self.locate(targetID, in: lists),
-              l != tl, m == 0, tm == 0, l > 0, tl > 0,
-              rows.first(where: { $0.bot.id == botID })?.bot.managerId == nil else { return nil }
-        // Lists are the pinned top, the ungrouped bots, then each group.
-        return .some(tl == 1 ? nil : groups[tl - 2].group)
+        let lists = idLists
+        guard let (l, _) = Self.locate(botID, in: lists), let (tl, _) = Self.locate(targetID, in: lists),
+              l != tl else { return nil }
+        // Lists are the ungrouped bots, then each group.
+        return .some(tl == 0 ? nil : groups[tl - 1].group)
     }
 
-    /// Each list as blocks: a bot and the members shown under it.
-    private var blockLists: [[[String]]] {
-        ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
-            rows.reduce(into: [[String]]()) { blocks, row in
-                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
-            }
-        }
+    /// Each list's bot ids: the ungrouped bots, then each group's.
+    private var idLists: [[String]] {
+        ([ungrouped] + groups.map(\.rows)).map { $0.map(\.bot.id) }
     }
 
-    /// The list, block and place in the block of `botID`.
-    private static func locate(_ botID: String, in lists: [[[String]]]) -> (Int, Int, Int)? {
-        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
-              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
-              let m = lists[l][b].firstIndex(of: botID) else { return nil }
-        return (l, b, m)
+    /// The list and place in the list of `botID`.
+    private static func locate(_ botID: String, in lists: [[String]]) -> (Int, Int)? {
+        guard let l = lists.firstIndex(where: { $0.contains(botID) }), let i = lists[l].firstIndex(of: botID) else { return nil }
+        return (l, i)
     }
 }
 
@@ -333,7 +261,7 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
     /// What the file chooser offers: images and the text files bots read.
     static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
 
-    /// Files dropped, pasted or chosen in a bot's or the Forum's composer:
+    /// Files dropped, pasted or chosen in a bot's composer:
     /// images go into the host's content store, to reach the model as images;
     /// text files become message text.
     @MainActor

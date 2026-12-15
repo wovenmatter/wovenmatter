@@ -182,7 +182,7 @@ extension Library {
   private static func libraryItem(_ row: Row, _ map: ProjectMap) -> LibraryItem {
     let sessionItemID = row.text("session_item_id") ?? ""
     let bot = row.text("chat_kind").flatMap(SavedBotChat.Kind.init(rawValue:)).map { kind in
-      LibraryBotChat(botID: kind == .forum || kind == .forumThread ? nil : row.text("bot_id"),
+      LibraryBotChat(botID: row.text("bot_id") ?? "",
                      conversationID: Int(row.integer("conversation_id") ?? 0), kind: kind,
                      entry: botEntry(sessionItemID))
     }
@@ -197,7 +197,7 @@ extension Library {
       sentAt: row.date("sent_at"))
   }
 
-  /// The bots runtime's entry or Forum post a bot chat's item was saved from:
+  /// The bots runtime's entry a bot chat's item was saved from:
   /// the item's id ends with it (`…:12`, or `…:12.1` for the second item of entry 12).
   static func botEntry(_ sessionItemID: String) -> Int? {
     guard let last = sessionItemID.split(separator: ":").last else { return nil }

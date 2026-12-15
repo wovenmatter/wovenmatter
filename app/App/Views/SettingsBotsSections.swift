@@ -1,7 +1,7 @@
 import SwiftUI
 import Observation
 
-/// Bot settings: profiles, bots and teams.
+/// Bot settings: profiles and bots.
 /// Provider accounts, search and sign-ins are Woven's own, in Settings → Subscriptions & API Keys.
 enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case profiles, bots
@@ -9,13 +9,13 @@ enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .profiles: "Profiles"
-        case .bots: "Channels and teams"
+        case .bots: "Channels"
         }
     }
     var detail: String {
         switch self {
         case .profiles: "Main models, fallbacks, model pools, and thread titles."
-        case .bots: "Roles, teams, memory, and deleted channels."
+        case .bots: "Names, profiles, memory, and deleted channels."
         }
     }
     var glyph: LucideGlyph {

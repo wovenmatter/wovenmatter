@@ -124,9 +124,9 @@ enum PiStoreReader {
           guard let id = row.integer("id") else { continue }
           place.usage = max(place.usage, id)
           guard let at = HistoryReader.date(row.integer("created_at").map(Double.init)) else { continue }
-          let bot = row.text("bot_id") ?? "", conversation = row.integer("conversation_id") ?? 0
-          // A Forum room's own calls have no bot.
-          let session = bot.isEmpty ? "forum/\(conversation)" : resolvers[bot]?(conversation) ?? "\(bot)/\(conversation)"
+          guard let bot = row.text("bot_id"), !bot.isEmpty else { continue }
+          let conversation = row.integer("conversation_id") ?? 0
+          let session = resolvers[bot]?(conversation) ?? "\(bot)/\(conversation)"
           let call = row.text("call_id").flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)"
           if let entry = entry(id: "bots:call:\(call)", kind: kind, session: session, model: modelName(row.text("provider"), row.text("model")),
                                at: at, amounts: amounts(row)) {
@@ -172,19 +172,9 @@ enum PiStoreReader {
         }
     case .bots:
       guard try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_bots'").isEmpty else { return [] }
-      let seats = try database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_forum_seat_conversations'").isEmpty
-        ? [] : database.query("SELECT bot_id, conversation_id, room_id FROM bot_forum_seat_conversations")
-      var rooms: [String: [Int64: Int64]] = [:]
-      for seat in seats {
-        rooms[seat.text("bot_id") ?? "", default: [:]][seat.integer("conversation_id") ?? 0] = seat.integer("room_id") ?? 0
-      }
       return try database.query("SELECT id, schema_prefix FROM bot_bots ORDER BY id").compactMap { row in
         guard let bot = row.text("id"), let prefix = row.text("schema_prefix") else { return nil }
-        let seatsOf = rooms[bot] ?? [:]
-        // A bot's seat in a Forum room is filed under the room; its chats under the bot's own.
-        return TableSet(prefix: prefix, name: String(prefix.dropLast()), bot: bot, session: { root in
-          seatsOf[root].map { "forum/\($0)" } ?? "\(bot)/\(root)"
-        })
+        return TableSet(prefix: prefix, name: String(prefix.dropLast()), bot: bot, session: { root in "\(bot)/\(root)" })
       }
     }
   }

@@ -18,7 +18,7 @@ struct WovenTool: Sendable {
   var images = false
   /// It changes nothing.
   var readOnly = false
-  /// Offered to bots too; bots have their own tools for bots and the Forum.
+  /// Offered to bots too; bots have their own tools for bots.
   var forBots = true
   /// A session or a bot may use it when it may use one of these; none means always.
   var groups: Set<ToolGroup> = []

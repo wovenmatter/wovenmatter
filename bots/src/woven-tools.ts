@@ -2,9 +2,9 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool, section, type Extension } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
-import { type FileAttachment, MAX_FILE_BYTES } from "./attachments.ts";
+import { MAX_FILE_BYTES } from "./attachments.ts";
 import type { HostLink } from "./host/link.ts";
-import type { BotConversation, VisualReply } from "./protocol.ts";
+import type { BotConversation } from "./protocol.ts";
 
 /** One Woven tool as the server's catalog describes it (MCP's `tools/list` shape). */
 type CatalogTool = {
@@ -28,20 +28,12 @@ const CALL_TIMEOUT_MS = 100_000;
  */
 export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 
-/** The bot's Forum seats, as its Woven tools need them. */
-export type WovenForumSeats = {
-  /** Whether a conversation of the bot is one of its Forum seats. */
-  seated(conversationId: number): Promise<boolean>;
-  /** The originating chat of a call outside the Forum. */
+/** What a bot's Woven tools need to know of its conversations. */
+export type WovenChats = {
+  /** The originating chat of a call. */
   chat(conversationId: number): Promise<BotConversation | undefined>;
   /** The machine whose app the person sent the message the conversation's turn answers from. */
-  sendingMachine(conversationId: number, forum: boolean): Promise<string | undefined>;
-  /** Throws why a visual reply cannot be posted from this seat now (paused, not in the Forum). */
-  check(conversationId: number): Promise<void>;
-  /** A visual reply published from a seat becomes a post in that seat's room. */
-  publish(conversationId: number, visualReply: VisualReply): Promise<void>;
-  /** A file handed back from a seat (`send_file`) becomes a post in that seat's room. */
-  publishFile(conversationId: number, attachment: FileAttachment, caption: string): Promise<void>;
+  sendingMachine(conversationId: number): Promise<string | undefined>;
 };
 
 /**
@@ -89,7 +81,7 @@ export function wovenTools(
   botId: string,
   host: HostLink,
   install: (extension: Extension) => void,
-  seats: WovenForumSeats,
+  chats: WovenChats,
 ): () => void {
   // What is installed, as the server listed it ("" for nothing); the latest ask wins.
   let offered = "";
@@ -105,7 +97,7 @@ export function wovenTools(
       if (closed || asked !== asks) return;
       const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
       if (listing === offered) return;
-      install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
+      install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, chats) : wovenToolsSlot);
       offered = listing;
     } catch {
       if (closed || asked !== asks) return;
@@ -132,11 +124,10 @@ export function wovenTools(
 }
 
 /**
- * A call says when it comes from the bot's Forum seat (`forum`), and its result's `_meta` becomes the
- * result's details: a visual reply `render_html` published (`wovenVisualReply`), which the chat and the
- * library copy show in its place, and a file `send_file` handed back (`wovenAttachment`, with
- * `wovenCaption`), which they show as the bot's message with it. One published from a seat is
- * posted to the seat's room. A success's
+ * A call's result's `_meta` becomes the result's details: a visual reply `render_html` published
+ * (`wovenVisualReply`), which the chat and the library copy show in its place, and a file
+ * `send_file` handed back (`wovenAttachment`, with `wovenCaption`), which they show as the bot's
+ * message with it. A success's
  * value (`structuredContent`) comes as its first text block too, which is what the bot reads: bots
  * have no code mode to hand the value to.
  */
@@ -145,7 +136,7 @@ function extension(
   host: HostLink,
   tools: CatalogTool[],
   instructions: string,
-  seats: WovenForumSeats,
+  chats: WovenChats,
 ): Extension {
   return defineExtension({
     name: WOVEN,
@@ -159,26 +150,19 @@ function extension(
         execute: async (args, api, ctx) => {
           try {
             const conversationId = Number(api.conversationId);
-            const forum = await seats.seated(conversationId);
             const sends = tool.name === "send_file";
-            // Refused before the server stores anything, so no visual reply or file is left unposted.
-            if (forum && (tool.name === "render_html" || sends)) await seats.check(conversationId);
-            const conversation = forum ? undefined : await seats.chat(conversationId);
+            const conversation = await chats.chat(conversationId);
             // The file is read from the bot's environment and goes with the call.
             const file = sends ? await botFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
-            const fromMachine = await seats.sendingMachine(conversationId, forum);
+            const fromMachine = await chats.sendingMachine(conversationId);
             const result = await host.call("tools.call", {
               botId,
               name: tool.name,
               arguments: args ?? {},
-              ...(forum ? { forum } : { conversation }),
+              conversation,
               ...(file ? { file } : {}),
               ...(fromMachine ? { fromMachine } : {}),
             }, { timeoutMs: CALL_TIMEOUT_MS });
-            const visualReply = result.isError ? undefined : result._meta?.wovenVisualReply;
-            if (forum && visualReply) await seats.publish(conversationId, visualReply);
-            const attachment = result.isError ? undefined : result._meta?.wovenAttachment;
-            if (forum && attachment) await seats.publishFile(conversationId, attachment, result._meta?.wovenCaption ?? "");
             return {
               output: result.content.map((block) =>
                 block.type === "image"

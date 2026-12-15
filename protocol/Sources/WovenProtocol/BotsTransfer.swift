@@ -67,13 +67,12 @@ public struct BotsTransferFile: Codable, Sendable, Hashable {
 /// library had it when the bots stopped.
 public struct BotsTransferExpected: Codable, Sendable, Hashable {
   public struct Chat: Codable, Sendable, Hashable {
-    /// Nil for a Forum room.
-    public var botID: String?
+    public var botID: String
     public var conversationID: Int
     /// The old host's session for it, whose state the new host's session takes on.
     public var session: CarriedSession
 
-    public init(botID: String?, conversationID: Int, session: CarriedSession) {
+    public init(botID: String, conversationID: Int, session: CarriedSession) {
       self.botID = botID
       self.conversationID = conversationID
       self.session = session
@@ -114,7 +113,7 @@ public struct BotsTransferExpected: Codable, Sendable, Hashable {
 
   public var bots: [String]
   public var chats: [Chat]
-  /// How far the old host's library held each bot's entries (`bot:<id>`) and the Forum's (`forum`).
+  /// How far the old host's library held each bot's entries (`bot:<id>`).
   public var checkpoints: [String: Int64]
 
   public init(bots: [String], chats: [Chat], checkpoints: [String: Int64]) {

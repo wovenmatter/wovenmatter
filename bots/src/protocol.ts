@@ -10,15 +10,13 @@ const conversationId = z.number().int().nonnegative();
 /** A Woven machine's identifier. */
 const machineId = z.string().min(1).max(200);
 
-/** A bot's main chat or one of its threads. A Forum seat is neither. */
+/** A bot's main chat or one of its threads. */
 export type BotConversation = { readonly id: number; readonly threadTitle?: string };
 
 const messageRouting = z.enum(["thread", "reply"]);
 export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
 const requestId = z.union([z.string().max(64), z.number().int()]);
-const roomId = z.number().int().positive();
-const postId = z.number().int().positive();
 const factText = z.string().min(1).max(MAX_EDITED_FACT_CHARS);
 
 /** Client → server requests. Every request carries an `id` echoed in its result or error. */
@@ -52,7 +50,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     id: requestId,
     type: z.literal("bots.create"),
     name: z.string().min(1).max(80),
-    managerId: botId.optional(),
   }),
   z.object({ id: requestId, type: z.literal("bots.delete"), botId }),
   // User-only, from Settings → Bots → Deleted bots. Never exposed to agent tools.
@@ -72,26 +69,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     id: requestId,
     type: z.literal("bots.reorder"),
     botIds: z.array(botId).max(1000),
-  }),
-  // Teams (sidebar and Settings → Bots). One level: a manager has no manager, and a bot manages
-  // a team exactly while someone is on it.
-  z.strictObject({
-    id: requestId,
-    type: z.literal("bots.setTeam"),
-    botId,
-    managerId: botId.nullable(),
-  }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("bots.replaceManager"),
-    managerId: botId,
-    newManagerId: botId,
-  }),
-  // The optional orchestrator (at most one, above every team). null clears it.
-  z.strictObject({
-    id: requestId,
-    type: z.literal("bots.setOrchestrator"),
-    botId: botId.nullable(),
   }),
   // First-run onboarding: sign in to a provider, then (if the default profile's main model is
   // not available) pick that main model; the first bot then greets the user and helps with setup.
@@ -251,90 +228,7 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({ id: requestId, type: z.literal("runtime.status") }),
   // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
   z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
-  // The Forum: one group chat of the user and every bot, with threads (`forum.ts`).
-  z.strictObject({ id: requestId, type: z.literal("forum.get") }),
-  z.strictObject({ id: requestId, type: z.literal("forum.open"), roomId: roomId.optional() }),
-  // Stop the turns bots are running in one room, as a chat's Stop does (not Pause).
-  z.strictObject({ id: requestId, type: z.literal("forum.abort"), roomId }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.close"),
-    roomId,
-    subscriptionId: requestId.optional(),
-  }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.posts"),
-    roomId,
-    before: postId,
-    limit: z.number().int().min(1).max(200).optional(),
-  }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.post"),
-    /** The Forum itself when omitted, otherwise a thread. */
-    roomId: roomId.optional(),
-    /** May be empty when the post is images alone. */
-    text: z.string().max(100_000),
-    /** Images the person attached, in the host server's content store. */
-    attachments: messageAttachments.optional(),
-    /** Bots the user asks for a reply. */
-    mentions: z.array(botId).max(1000).optional(),
-    /** Ask every bot in the room. */
-    everyone: z.boolean().optional(),
-    /** The person's open notes when they posted, for the bots in the room, as a chat message's. */
-    context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
-    /** The machine whose app the person posted from: the replies' Woven browser calls use its window. */
-    fromMachine: machineId.optional(),
-    deliveryId: z.string().min(1).max(128).optional(),
-  }),
-  z.strictObject({ id: requestId, type: z.literal("forum.thread.create"), postId }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.thread.setTitle"),
-    roomId,
-    title: z.string().trim().min(1).max(200),
-  }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.thread.setPinned"),
-    roomId,
-    pinned: z.boolean(),
-  }),
-  // Delete a Forum thread with its posts, stopping its turns first; the Forum itself is refused.
-  z.strictObject({ id: requestId, type: z.literal("forum.thread.delete"), roomId }),
-  z.strictObject({ id: requestId, type: z.literal("forum.setPaused"), paused: z.boolean() }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.setBotActive"),
-    botId,
-    active: z.boolean(),
-  }),
-  z.strictObject({ id: requestId, type: z.literal("forum.schedules.list") }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.schedules.save"),
-    schedule: z.strictObject({
-      id: z.string().min(1).max(64).optional(),
-      text: z.string().min(1).max(100_000),
-      mentions: z.array(botId).max(1000).optional(),
-      everyone: z.boolean().optional(),
-      repeat: z.enum(["once", "daily", "weekdays", "weekly"]),
-      /** `HH:MM` in `timeZone`, for a repeating post. */
-      time: z.string().max(5).optional(),
-      weekday: z.number().int().min(0).max(6).optional(),
-      /** Epoch ms, for `once`. */
-      at: z.number().int().positive().optional(),
-      timeZone: z.string().min(1).max(64),
-    }),
-  }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("forum.schedules.delete"),
-    scheduleId: z.string().min(1).max(64),
-  }),
-  // Every bot's chats and Forum room with a turn running now; `runs.changed` and
-  // `runs.forumChanged` pushes follow.
+  // Every bot's chats with a turn running now; `runs.changed` pushes follow.
   z.strictObject({ id: requestId, type: z.literal("runs.list") }),
   // What bots call the user ("" clears it).
   z.strictObject({ id: requestId, type: z.literal("user.get") }),
@@ -348,11 +242,7 @@ export type BotSummary = {
   id: string;
   name: string;
   createdAt: string;
-  manager: boolean;
-  managerId?: string;
   groupId?: string;
-  /** The one optional orchestrator, above every team. */
-  orchestrator: boolean;
   /** The profile this bot runs (its own or the default). */
   profileId: string;
   profileName: string;
@@ -424,86 +314,9 @@ export type ThreadSummary = {
   createdAt: string;
 };
 
-/** One Forum post, in the Forum itself or in a thread. */
-export type ForumPost = {
-  /** Grows across every room; a post never changes its id or text. */
-  id: number;
-  roomId: number;
-  author: "user" | "bot";
-  botId?: string;
-  /** The author's name when it posted ("" for a user without one). */
-  name: string;
-  text: string;
-  /** Images the person attached to the post, or the file a bot handed back with `send_file`. */
-  attachments?: FileAttachment[];
-  /** A visual reply the bot published with `render_html` in this room; the post has no text then. */
-  visualReply?: VisualReply;
-  /** Bots the user asked for a reply. */
-  mentions?: string[];
-  /** Posted by the runtime at a time the user set. */
-  scheduled?: true;
-  /** A bot's final message, posted for it because it owed the user a reply. */
-  auto?: true;
-  createdAt: string;
-  /** A Forum post's thread and how many posts it holds. */
-  thread?: { roomId: number; replies: number };
-  /** Mentioned bots that could not answer, and why. */
-  unanswered?: { botId: string; name: string; reason: string; issue?: "signIn" | "limit" }[];
-};
-
-export type ForumThreadSummary = {
-  roomId: number;
-  parentPostId: number;
-  /** Generated from the thread's first post (absent until then). */
-  title?: string;
-  /** The start of the thread's first post, or of the post it came from while it is empty. */
-  preview: string;
-  createdAt: string;
-  pinned?: true;
-  replies: number;
-  /** Bots that hear the thread. */
-  botIds: string[];
-};
-
-export type ForumState = {
-  mainRoomId: number;
-  paused: boolean;
-  latestPostId: number;
-  /** Every live bot and whether it is in the Forum. */
-  bots: { botId: string; active: boolean }[];
-  threads: ForumThreadSummary[];
-};
-
-export type ForumRoomSnapshot = {
-  subscriptionId?: string | number;
-  roomId: number;
-  mainRoomId: number;
-  /** A thread's starting post. */
-  parent?: ForumPost;
-  /** The newest posts, oldest first. */
-  posts: ForumPost[];
-  hasEarlier: boolean;
-  /** Bots with a turn running in this room. */
-  thinking: string[];
-};
-
-export type ForumScheduleSummary = {
-  id: string;
-  text: string;
-  mentions?: string[];
-  everyone?: true;
-  repeat: "once" | "daily" | "weekdays" | "weekly";
-  time?: string;
-  weekday?: number;
-  at?: number;
-  timeZone: string;
-  /** Epoch ms of the next post, when there is one. */
-  nextAt?: number;
-};
-
 /**
  * A bot's chats with a turn running: its main chat, and its own threads by conversation id,
- * ascending. Never its Forum seats, subagents or background work.
+ * ascending. Never its subagents or background work.
  */
 export type BotRun = { botId: string; main: boolean; threads: number[] };
 
@@ -534,28 +347,17 @@ export type ServerMessage =
   | { type: "result"; id: string | number; data: unknown }
   | { type: "error"; id?: string | number; message: string }
   | { type: "event"; botId: string; conversationId: number; event: StreamEvent }
-  /** The bot list changed (a bot created one, a team changed): clients refetch `bots.list`. */
+  /** The bot list changed (a bot created one): clients refetch `bots.list`. */
   | { type: "bots.changed" }
   | { type: "groups.changed" }
   /** A bot's thread list changed (a title was generated): clients refetch `threads.list`. */
   | { type: "threads.changed"; botId: string }
   /** A bot's memory changed (a user edit or an extraction): clients refetch `memory.list`. */
   | { type: "memory.changed"; botId: string }
-  /** A Forum post is new, or changed (a thread's reply count, an `unanswered` note). */
-  | { type: "forum.post"; post: ForumPost }
-  /** The bots with a turn running in a Forum room changed. */
-  | { type: "forum.thinking"; roomId: number; botIds: string[] }
-  /** What `forum.get` returns changed: clients refetch it. */
-  | { type: "forum.changed" }
   /** The user's name changed: clients refetch `user.get`. */
   | { type: "user.changed" }
   /** A bot's chats with a turn running changed; `main: false, threads: []` when none is. */
   | ({ type: "runs.changed" } & BotRun)
-  /**
-   * The Forum rooms where some bot has a turn running changed: the Forum's and its threads', by
-   * room id, ascending. Sent to every client, unlike `forum.thinking`.
-   */
-  | { type: "runs.forumChanged"; roomIds: number[] }
   | HostRequest;
 
 // --- Replies -------------------------------------------------------------------------------------
@@ -640,9 +442,6 @@ export type Replies = {
     environment?: { removed: boolean; error?: string };
   };
   "bots.rename": { bot: BotSummary };
-  "bots.setTeam": { bot: BotSummary };
-  "bots.replaceManager": { bot: BotSummary };
-  "bots.setOrchestrator": { bot: BotSummary | null };
   "onboarding.status": OnboardingStatus;
   "onboarding.setMainModel": { profile: ProfileSummary };
   "profiles.list": ProfilesList;
@@ -672,23 +471,8 @@ export type Replies = {
   "models.setContextWindow": { saved: true };
   "runtime.status": RuntimeStatus;
   "tools.refresh": { refreshing: true };
-  "forum.get": ForumState;
-  "forum.open": ForumRoomSnapshot;
-  "forum.close": { closed: boolean };
-  "forum.abort": { roomId: number; stopped: string[] };
-  "forum.posts": { posts: ForumPost[]; hasEarlier: boolean };
-  "forum.post": { post: ForumPost } | { duplicate: true };
-  "forum.thread.create": { thread: ForumThreadSummary };
-  "forum.thread.setTitle": { thread: ForumThreadSummary };
-  "forum.thread.setPinned": { thread: ForumThreadSummary };
-  "forum.thread.delete": { deleted: true };
-  "forum.setPaused": ForumState;
-  "forum.setBotActive": ForumState;
-  "forum.schedules.list": { schedules: ForumScheduleSummary[] };
-  "forum.schedules.save": { schedules: ForumScheduleSummary[] };
-  "forum.schedules.delete": { schedules: ForumScheduleSummary[] };
-  /** Only the bots with something running, and the Forum rooms where a bot has a turn running. */
-  "runs.list": { runs: BotRun[]; forumRoomIds: number[] };
+  /** Only the bots with something running. */
+  "runs.list": { runs: BotRun[] };
   "user.get": { name: string };
   "user.setName": { name: string };
 };
@@ -746,14 +530,11 @@ export type MirrorBot = {
   bot: {
     id: string;
     name: string;
-    manager: boolean;
-    managerId?: string;
-    orchestrator: boolean;
     deleted: boolean;
     /** ISO 8601. */
     createdAt: string;
   };
-  /** The main chat and every thread (Forum seats go with the Forum; subagents are never mirrored). */
+  /** The main chat and every thread (subagents are never mirrored). */
   conversations: MirrorConversation[];
   /** Sorted by entry, then n. At most 200. */
   items: MirrorItem[];
@@ -761,37 +542,8 @@ export type MirrorBot = {
   upTo: number;
 };
 
-export type MirrorForum = {
-  rooms: { roomId: number; parentPostId?: number; title?: string; pinned?: boolean; createdAt: string }[];
-  /** Sorted by id. At most 200. */
-  posts: {
-    id: number;
-    roomId: number;
-    author: "user" | "bot";
-    botId?: string;
-    name: string;
-    text: string;
-    /** Images the person attached, or the file a bot handed back; in the server's content store. */
-    attachments?: FileAttachment[];
-    /** A visual reply the bot published here, saved as a reference to the server's content. */
-    visualReply?: VisualReply;
-    /** Epoch ms. */
-    createdAt: number;
-  }[];
-  /**
-   * What bots did in their seats for these rooms: their tool calls and thinking (not their private
-   * words, nor the posts and visual replies they made, which are posts), saved in the room in time
-   * order with the posts, under the bot's name. `conversationId` is the seat's room.
-   */
-  seatItems?: { botId: string; name: string; item: MirrorItem }[];
-  /** Each bot's seat entries through this id are covered. */
-  seats?: Record<string, number>;
-  /** Posts through this id are covered. */
-  upTo: number;
-};
-
-/** The server's checkpoints: what it already holds of each bot, of the Forum and of each bot's seats. */
-export type MirrorCheckpoints = { bots: Record<string, number>; forum: number; seats?: Record<string, number> };
+/** The server's checkpoints: what it already holds of each bot. */
+export type MirrorCheckpoints = { bots: Record<string, number> };
 
 type Empty = Record<string, never>;
 
@@ -834,7 +586,6 @@ export type HostMethods = {
       botId: string;
       name: string;
       arguments: Record<string, unknown>;
-      forum?: true;
       conversation?: BotConversation;
       /** `send_file`: the file at `path` in the bot's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
@@ -875,13 +626,12 @@ export type HostMethods = {
     };
   };
   /**
-   * The file the server keeps content in, by its digest (an image attached to a message or post),
+   * The file the server keeps content in, by its digest (an image attached to a message),
    * fetched from another machine first when this one lacks it.
    */
   "content.file": { params: { digest: string }; data: { path: string } };
   "mirror.checkpoints": { params: Empty; data: MirrorCheckpoints };
   "mirror.bot": { params: MirrorBot; data: Empty };
-  "mirror.forum": { params: MirrorForum; data: Empty };
   "mirror.purge": { params: { botId: string }; data: Empty };
 };
 export type HostMethod = keyof HostMethods;

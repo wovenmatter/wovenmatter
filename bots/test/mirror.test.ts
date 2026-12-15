@@ -9,7 +9,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
 import { botFile } from "../src/woven-tools.ts";
-import type { BotSummary, ForumPost, MirrorBot, MirrorForum, ServerMessage } from "../src/protocol.ts";
+import type { BotSummary, MirrorBot } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -17,9 +17,8 @@ import { FakeServer, type HostHandlers } from "./ws-client.ts";
 /** The server's side of the library copy: what it stored, and its checkpoints. */
 class Library {
   readonly bots = new Map<string, MirrorBot[]>();
-  readonly forum: MirrorForum[] = [];
   readonly purged: string[] = [];
-  checkpoints: { bots: Record<string, number>; forum: number } = { bots: {}, forum: 0 };
+  checkpoints: { bots: Record<string, number> } = { bots: {} };
   failPurge = false;
 
   handlers(): HostHandlers {
@@ -30,11 +29,6 @@ class Library {
       "mirror.bot": (push) => {
         this.bots.set(push.bot.id, [...(this.bots.get(push.bot.id) ?? []), push]);
         this.checkpoints.bots[push.bot.id] = push.upTo;
-        return {};
-      },
-      "mirror.forum": (push) => {
-        this.forum.push(push);
-        this.checkpoints.forum = push.upTo;
         return {};
       },
       "mirror.purge": ({ botId }) => {
@@ -110,19 +104,6 @@ describe("the library copy", () => {
     expect(library.items(bot.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
   });
 
-  it("pushes Forum posts above the Forum checkpoint, with the rooms", async () => {
-    await server.request("forum.post", { text: "Good morning" });
-    await server.until(() => library.forum.some((push) => push.posts.length > 0));
-    await server.request("forum.post", { text: "Still there?" });
-    await server.until(() => library.forum.flatMap((push) => push.posts).length === 2);
-    const posts = library.forum.flatMap((push) => push.posts);
-    expect(posts.map((post) => [post.id, post.author, post.text])).toEqual([
-      [1, "user", "Good morning"],
-      [2, "user", "Still there?"],
-    ]);
-    expect(library.forum.at(-1)).toMatchObject({ rooms: [{ roomId: 1 }], upTo: 2 });
-  });
-
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Gone" });
     await say(bot.id, "hello", "echo: hello (n1)");
@@ -145,11 +126,9 @@ describe("a channel's turns in the library", () => {
   let app: TestRuntime;
   let server: FakeServer;
   let library: Library;
-  const visualReply = { title: "Sales", height: 320, width: 360, digest: "b".repeat(64), size: 14 };
   // Woven's tools answer with a value, given also as its JSON text.
   const places = { machines: [{ id: "studio", name: "Studio", runtimes: ["piDurable"] }] };
   const placesText = JSON.stringify(places);
-  const shown = { shownIn: "forum", title: "Sales" };
   afterEach(async () => {
     await server.close();
     await app.close();
@@ -157,8 +136,8 @@ describe("a channel's turns in the library", () => {
   });
 
   /**
-   * A bot that looks something up with a Woven tool (thinking first), then answers: in the Forum
-   * it publishes a visual reply before its words. The server's Woven tools answer from here.
+   * A bot that looks something up with a Woven tool (thinking first), then answers. The server's
+   * Woven tools answer from here.
    */
   const start = async (debounceMs = 10) => {
     dir = await tempDir();
@@ -167,12 +146,8 @@ describe("a channel's turns in the library", () => {
     const step = (context: unknown) => {
       const messages = (context as Context).messages ?? [];
       const last = messages.at(-1);
-      const forum = messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes("[Forum"));
-      if (last?.role === "toolResult" && last.toolName === "woven_list_places" && forum) {
-        return fauxAssistantMessage([fauxToolCall("woven_render_html", { html: "<h1>Sales</h1>" })], { stopReason: "toolUse" });
-      }
       if (last?.role === "toolResult") return fauxAssistantMessage([fauxText("Here it is.")]);
-      if (last?.role === "user" && (forum || JSON.stringify(last.content).includes("look it up"))) {
+      if (last?.role === "user" && JSON.stringify(last.content).includes("look it up")) {
         return fauxAssistantMessage([fauxThinking("Ask Woven first."), fauxToolCall("woven_list_places", {})], { stopReason: "toolUse" });
       }
       return fauxAssistantMessage([fauxText("ok")]);
@@ -187,34 +162,19 @@ describe("a channel's turns in the library", () => {
       "tools.list": () => ({
         allowed: true,
         instructions: "",
-        tools: ["list_places", "render_html"].map((name) => ({
+        tools: ["list_places"].map((name) => ({
           name,
           description: name,
           inputSchema: { type: "object", properties: {} },
           outputSchema: { type: "object", properties: {} },
         })),
       }),
-      "tools.call": ({ name }) =>
-        name === "render_html"
-          ? {
-              content: [{ type: "text", text: JSON.stringify(shown) }],
-              isError: false,
-              structuredContent: shown,
-              _meta: { wovenVisualReply: visualReply },
-            }
-          : { content: [{ type: "text", text: placesText }], isError: false, structuredContent: places },
+      "tools.call": () => ({ content: [{ type: "text", text: placesText }], isError: false, structuredContent: places }),
     });
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
-    // Ada alone hears the Forum: the first bot steps out.
-    const { bots } = await server.request<{ bots: BotSummary[] }>("bots.list", {});
-    for (const other of bots.filter((other) => other.id !== bot.id)) {
-      await server.request("forum.setBotActive", { botId: other.id, active: false });
-    }
     await server.until(() => server.calls("tools.list").some((call) => call.botId === bot.id));
     return bot;
   };
-  const posts = () => library.forum.flatMap((push) => push.posts);
-  const seatItems = () => library.forum.flatMap((push) => push.seatItems ?? []);
 
   it("saves a chat turn's message, thinking, tool call with its input and output, and answer, once and in order", async () => {
     const bot = await start();
@@ -233,55 +193,19 @@ describe("a channel's turns in the library", () => {
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
   });
 
-  it("names the machine the person sent from with each Woven tool call, in a chat and in the Forum, and none for an agent's message", async () => {
+  it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {
     const bot = await start();
     const answers = () => library.items(bot.id).filter((item) => item.text === "Here it is.").length;
     await server.request("message.send", { botId: bot.id, text: "look it up", fromMachine: "mac-a" });
     await server.until(() => answers() === 1);
     await server.request("message.send", { botId: bot.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
     await server.until(() => answers() === 2);
-    await server.request("forum.open", {});
-    await server.request("forum.post", { text: "A chart, please", mentions: [bot.id], fromMachine: "mac-b" });
-    await server.until(() => server.calls("tools.call").length === 4);
     expect(server.calls("tools.call").map((call) => [call.name, call.fromMachine])).toEqual([
       ["list_places", "mac-a"],
       ["list_places", undefined],
-      ["list_places", "mac-b"],
-      ["render_html", "mac-b"],
     ]);
   });
 
-  it("saves a Forum turn's posts and its tool calls in the room, in time order", async () => {
-    const bot = await start();
-    await server.request("forum.open", {});
-    await server.request("forum.post", { text: "A chart, please", mentions: [bot.id], context: "Open note: Q3 plan" });
-    await server.until(() => posts().length === 3 && seatItems().length === 2);
-    await app.mirror.sweep();
-    expect(posts().map((post) => [post.author, post.text, post.visualReply])).toEqual([
-      ["user", "A chart, please", undefined],
-      ["bot", "", visualReply],
-      ["bot", "Here it is.", undefined],
-    ]);
-    // The seat's work, but not its posts, its visual reply or its private words.
-    expect(seatItems().map(({ name, item }) => [name, item.kind, item.conversationId, item.text ?? item.tool])).toEqual([
-      ["Ada", "thinking", 1, "Ask Woven first."],
-      ["Ada", "tool", 1, { name: "woven_list_places", input: "{}", output: placesText, failed: false }],
-    ]);
-    const [asked, shown] = posts();
-    const call = seatItems()[1]?.item;
-    expect((asked?.createdAt ?? 0) <= (call?.createdAt ?? 0) && (call?.createdAt ?? 0) <= (shown?.createdAt ?? 0)).toBe(true);
-    expect(server.calls("tools.call").map((call) => [call.name, call.forum])).toEqual([
-      ["list_places", true],
-      ["render_html", true],
-    ]);
-    // Clients get the visual reply live; the HTML is in neither.
-    const live = server.messages.flatMap((message: ServerMessage) => (message.type === "forum.post" ? [message.post as ForumPost] : []));
-    expect(live.find((post) => post.id === 2)?.visualReply).toEqual(visualReply);
-    expect(JSON.stringify([library.forum, live])).not.toContain("<h1>");
-    // The bot heard the person's open notes with the post, as a chat message carries them.
-    expect(JSON.stringify(library.items(bot.id))).not.toContain("Q3 plan");
-    expect(library.bots.get(bot.id)?.every((push) => push.items.length === 0)).toBe(true);
-  });
 });
 
 describe("library items", () => {

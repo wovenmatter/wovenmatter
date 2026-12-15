@@ -30,13 +30,13 @@ actor BotsHost {
 
   private enum Pending {
     case call(CheckedContinuation<JSONValue, any Error>)
-    /// A `conversation.open` or `forum.open` for the subscriber `id`.
+    /// A `conversation.open` for the subscriber `id`.
     case open(UUID, request: JSONValue, CheckedContinuation<JSONValue, any Error>)
     /// A close whose reply nobody waits for.
     case ignored
   }
 
-  /// One conversation or Forum room open in the runtime, shared by every
+  /// One conversation open in the runtime, shared by every
   /// subscriber to it: the runtime keeps one subscription per conversation
   /// for its one client, under the latest open's id.
   private struct Opened {
@@ -442,14 +442,11 @@ actor BotsHost {
     }
   }
 
-  /// A push goes to those who opened its conversation or room; the rest to everyone.
+  /// A push goes to those who opened its conversation; the rest to everyone.
   private func route(_ message: JSONValue) {
-    let key: String? = switch message["type"]?.string {
-    case "event": message["botId"]?.string.flatMap { bot in message["conversationId"]?.int.map { "c:\(bot):\($0)" } }
-    case "forum.post": message["post"]?["roomId"]?.int.map { "f:\($0)" }
-    case "forum.thinking": message["roomId"]?.int.map { "f:\($0)" }
-    default: nil
-    }
+    let key: String? = message["type"]?.string == "event"
+      ? message["botId"]?.string.flatMap { bot in message["conversationId"]?.int.map { "c:\(bot):\($0)" } }
+      : nil
     let event = BotsEvent.message(message)
     guard let key else {
       for continuation in everyone.values { deliver(event, to: continuation) }
@@ -467,17 +464,11 @@ actor BotsHost {
 
   /// An open's reply arrived: its subscriber now hears that conversation.
   private func opened(_ subscriber: UUID, request: JSONValue, id: String, data: JSONValue) {
-    let key: String, close: [String: JSONValue]
-    if request["type"]?.string == "forum.open" {
-      guard let room = data["roomId"]?.int ?? request["roomId"]?.int else { return }
-      key = "f:\(room)"
-      close = ["type": .string("forum.close"), "roomId": .integer(Int64(room))]
-    } else {
-      guard let bot = data["botId"]?.string ?? request["botId"]?.string,
-            let conversation = data["conversationId"]?.int else { return }
-      key = "c:\(bot):\(conversation)"
-      close = ["type": .string("conversation.close"), "botId": .string(bot), "conversationId": .integer(Int64(conversation))]
-    }
+    guard let bot = data["botId"]?.string ?? request["botId"]?.string,
+          let conversation = data["conversationId"]?.int else { return }
+    let key = "c:\(bot):\(conversation)"
+    let close: [String: JSONValue] = ["type": .string("conversation.close"), "botId": .string(bot),
+                                      "conversationId": .integer(Int64(conversation))]
     var entry = opened[key] ?? Opened(subscribers: [], subscriptionID: id, close: close)
     entry.subscriptionID = id
     if let continuation = waitingOpens.removeValue(forKey: subscriber) {
@@ -547,7 +538,7 @@ actor BotsHost {
   func call(_ request: JSONValue, caller: Caller) async throws -> JSONValue {
     guard let hostID else { throw ProtocolError(.failed, "No machine runs the channels.") }
     let type = request["type"]?.string
-    if ["conversation.open", "conversation.close", "forum.open", "forum.close"].contains(type) {
+    if ["conversation.open", "conversation.close"].contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
     }
     if hostID == thisMachine {
@@ -570,7 +561,7 @@ actor BotsHost {
   }
 
   /// `SubscribeBots`: the status and the messages for everyone, or with
-  /// `open` that conversation or Forum room. Only the host's server
+  /// `open` that conversation. Only the host's server
   /// answers: a UI connects to it directly, and no server relays its stream.
   func subscribe(open: JSONValue?, caller: Caller) async throws -> (BotsOpened, Events) {
     if let hostID, hostID != thisMachine {
@@ -582,8 +573,8 @@ actor BotsHost {
       return (BotsOpened(status: status), events)
     }
     guard hostID != nil else { return (BotsOpened(status: status), Self.ended) }
-    guard connection != nil, ["conversation.open", "forum.open"].contains(open["type"]?.string) else {
-      if connection != nil { throw ProtocolError(.badRequest, "open is a conversation.open or forum.open request.") }
+    guard connection != nil, open["type"]?.string == "conversation.open" else {
+      if connection != nil { throw ProtocolError(.badRequest, "open is a conversation.open request.") }
       return (BotsOpened(status: status), Self.ended)
     }
     let (events, continuation) = makeStream()
@@ -669,12 +660,9 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     if let title = request.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
        let chat = try await library.savedBots().chats.first(where: { $0.session.id == request.sessionID }) {
       let rename: JSONValue = switch chat.kind {
-      case .main: .object(["type": .string("bots.rename"), "botId": .string(chat.botID ?? ""), "name": .string(title)])
-      case .thread: .object(["type": .string("thread.setTitle"), "botId": .string(chat.botID ?? ""),
+      case .main: .object(["type": .string("bots.rename"), "botId": .string(chat.botID), "name": .string(title)])
+      case .thread: .object(["type": .string("thread.setTitle"), "botId": .string(chat.botID),
                              "conversationId": .integer(Int64(chat.conversationID)), "title": .string(title)])
-      case .forumThread: .object(["type": .string("forum.thread.setTitle"), "roomId": .integer(Int64(chat.conversationID)),
-                                  "title": .string(title)])
-      case .forum: throw ProtocolError(.badRequest, "The Forum keeps its name.")
       }
       _ = try await bots.call(rename, caller: caller)
     }
@@ -691,11 +679,9 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
   router.on(DeleteSession.self) { request, caller in
     if let chat = try await library.savedBots().chats.first(where: { $0.session.id == request.sessionID }) {
       let delete: JSONValue = switch chat.kind {
-      case .thread: .object(["type": .string("thread.delete"), "botId": .string(chat.botID ?? ""),
+      case .thread: .object(["type": .string("thread.delete"), "botId": .string(chat.botID),
                              "conversationId": .integer(Int64(chat.conversationID))])
-      case .forumThread: .object(["type": .string("forum.thread.delete"), "roomId": .integer(Int64(chat.conversationID))])
       case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
-      case .forum: throw ProtocolError(.badRequest, "The Forum cannot be deleted.")
       }
       _ = try await bots.call(delete, caller: caller)
     } else {

@@ -76,7 +76,7 @@ import WovenProtocol
   #expect(try await order() == [first.id, second.id])
 
   // A bot chat saves no turn ends, so its newest item counts.
-  let bots = try await library.createSession(runtime: .bots, title: "Forum")
+  let bots = try await library.createSession(runtime: .bots, title: "Ada")
   _ = try await library.appendItem(sessionID: bots.id, content: .userMessage(text: "Hi"), createdAt: start.addingTimeInterval(11))
   _ = try await library.appendItem(sessionID: bots.id, content: .assistantMessage(text: "Hello"),
                                    createdAt: start.addingTimeInterval(12))

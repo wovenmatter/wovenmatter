@@ -49,53 +49,20 @@ struct BotSettingsBots: View {
 
     private func botsSection(_ live: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
         let layout = PiBotSidebarLayout(bots: live, groups: bots.groups)
-        return SettingsSection(title: "Channels", detail: "Each channel's name, profile, and team. Teams are optional.") {
-            SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every channel and team.") {
-                BotSettingsReferencePicker(selection: live.first(where: \.orchestrator)?.id ?? "",
-                    options: [.init("", "None")] + live.map { .init($0.id, $0.name) },
-                    label: "Orchestrator") { id in act { try await bots.setOrchestrator(botID: id.isEmpty ? nil : id) } }
-            }
-            ForEach(layout.rows) { row in
-                botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isTeamMember ? 16 : 0)
-            }
+        return SettingsSection(title: "Channels", detail: "Each channel's name and profile.") {
+            ForEach(layout.rows) { row in botRow(row.bot, profiles: profiles) }
         }
     }
 
-    private func botRow(_ bot: PiBotSummary, all: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
-        SettingsSummaryRow(bot.name, value: botSummary(bot, all: all, profiles: profiles)) {
-            name(bot, all: all)
+    private func botRow(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> some View {
+        SettingsSummaryRow(bot.name, value: profileName(bot, profiles: profiles)) {
+            BotSettingsBotName(bot: bot) { name in act { try await bots.renameBot(id: bot.id, name: name) } }
             SettingsRow(title: "Profile") { profilePicker(bot, profiles: profiles) }
-            if bot.canJoinTeam { SettingsRow(title: "Team") { teamPicker(bot, all: all) } }
-            handoffPicker(bot, all: all)
         }
     }
 
-    private func botSummary(_ bot: PiBotSummary, all: [PiBotSummary], profiles: [PiBotProfile]) -> String {
-        let profile = bot.defaultProfile ? "Default profile"
-            : profiles.first { $0.id == bot.profileId }?.name ?? "Default profile"
-        var parts = [bot.role, profile]
-        if bot.orchestrator { parts.append("Orchestrator") }
-        else if bot.manager { parts.append("Manager") }
-        else if let manager = all.first(where: { $0.id == bot.managerId }) { parts.append("On \(manager.name)'s team") }
-        return parts.joined(separator: " · ")
-    }
-
-    private func name(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
-        BotSettingsBotName(bot: bot, members: all.filter { $0.managerId == bot.id }) { name in
-            act { try await bots.renameBot(id: bot.id, name: name) }
-        }
-    }
-
-    @ViewBuilder private func handoffPicker(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
-        let members = all.filter { $0.managerId == bot.id }
-        if bot.manager, !members.isEmpty {
-            SettingsRow(title: "Hand team to") {
-                BotSettingsReferencePicker(selection: "", options: [.init("", "Choose a member…")] + members.map { .init($0.id, $0.name) },
-                    label: "Hand \(bot.name)'s team to") { id in
-                    if !id.isEmpty { act { try await bots.replaceManager(managerID: bot.id, newManagerID: id) } }
-                }
-            }
-        }
+    private func profileName(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> String {
+        bot.defaultProfile ? "Default profile" : profiles.first { $0.id == bot.profileId }?.name ?? "Default profile"
     }
 
     private func profilePicker(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> some View {
@@ -103,15 +70,6 @@ struct BotSettingsBots: View {
             options: [.init("", "Default (\(profiles.first(where: \.isDefault)?.name ?? "none"))")]
                 + profiles.map { .init($0.id, $0.name) }, label: "Profile for \(bot.name)") { id in
             act { try await bots.setProfile(botID: bot.id, profileID: id.isEmpty ? nil : id) }
-        }
-    }
-
-    /// Only for a bot that can go on a team: a manager or the orchestrator has no picker.
-    private func teamPicker(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
-        BotSettingsReferencePicker(selection: bot.managerId ?? "",
-            options: [.init("", "No team")] + bot.teamLeads(in: all).map { .init($0.id, "On \($0.name)'s team") },
-            label: "Team for \(bot.name)") { id in
-            act { try await bots.setTeam(botID: bot.id, managerID: id.isEmpty ? nil : id) }
         }
     }
 
@@ -165,16 +123,9 @@ struct BotSettingsBots: View {
 
 private struct BotSettingsBotName: View {
     let bot: PiBotSummary
-    let members: [PiBotSummary]
     let onRename: (String) -> Void
     @State private var draft: String?
     @FocusState private var focused: Bool
-
-    private var note: String? {
-        if bot.orchestrator && !(bot.manager && !members.isEmpty) { return "Oversees every channel and team" }
-        if bot.manager { return "Team: " + members.map(\.name).joined(separator: ", ") }
-        return nil
-    }
 
     var body: some View {
         if let draft {
@@ -191,7 +142,7 @@ private struct BotSettingsBotName: View {
                 focused = true
             }
         } else {
-            SettingsRow(title: "Name", detail: note) {
+            SettingsRow(title: "Name") {
                 Button("Rename") { draft = bot.name }
                     .accessibilityLabel("Rename \(bot.name)")
             }

@@ -91,7 +91,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Read a session's saved transcript: whether a turn is running, then messages and tool calls in order, each with its sequence number.\nReturns the last `limit` items, or those after `afterSequence`, as `text`, and `lastSequence`. Works for any machine's session, and for channel chats and the Forum.",
+    "description" : "Read a session's saved transcript: whether a turn is running, then messages and tool calls in order, each with its sequence number.\nReturns the last `limit` items, or those after `afterSequence`, as `text`, and `lastSequence`. Works for any machine's session, and for channel chats.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -932,8 +932,7 @@
         },
         "shownIn" : {
           "enum" : [
-            "chat",
-            "forum"
+            "chat"
           ],
           "type" : "string"
         },
@@ -983,8 +982,7 @@
         },
         "sentIn" : {
           "enum" : [
-            "chat",
-            "forum"
+            "chat"
           ],
           "type" : "string"
         },
@@ -1570,7 +1568,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Search the Library: the links, images and files the person and their agents sent each other in every chat, channel chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
+    "description" : "Search the Library: the links, images and files the person and their agents sent each other in every chat and channel chat, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1640,7 +1638,7 @@
     "readOnly" : true
   },
   {
-    "description" : "The person's channels: id, name, role.\nTheir chats and the Forum are sessions you can read with `read_session` (see `list_sessions`).",
+    "description" : "The person's channels: id and name.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1661,14 +1659,8 @@
               "id" : {
                 "type" : "string"
               },
-              "manager" : {
-                "type" : "boolean"
-              },
               "name" : {
                 "type" : "string"
-              },
-              "orchestrator" : {
-                "type" : "boolean"
               }
             },
             "required" : [
@@ -1687,7 +1679,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. If that chat is gone, the last message came from the Forum, or the channel never messaged this session, it goes to the main chat.\nSet `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. These choices are mutually exclusive. Returns the `conversationID` that received the message. The channel answers in its own time. Fails while the machine that runs the channels is offline.",
+    "description" : "Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. If that chat is gone or the channel never messaged this session, it goes to the main chat.\nSet `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. These choices are mutually exclusive. Returns the `conversationID` that received the message. The channel answers in its own time. Fails while the machine that runs the channels is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

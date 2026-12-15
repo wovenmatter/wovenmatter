@@ -266,7 +266,7 @@ struct WorkspaceView: View {
         .debugCommand("new:", startDebugChat)
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
-        // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots;
+        // `bot:ID` opens a bot's chat; `bots-settings` Settings > Bots;
         // `bots` the bot list in the sidebar; `project:ID` a project (`project:` All projects).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
@@ -825,7 +825,7 @@ struct WorkspaceView: View {
         // A panel without a chat shows its new chat.
     }
 
-    /// Opens the chat, bot chat or Forum room a Library item was sent in, at
+    /// Opens the chat or bot chat a Library item was sent in, at
     /// its message; a chat no longer in the sidebar shows the message alone.
     private func showInConversation(_ item: WorkspaceLibraryItem) {
         if let chat = item.item.bot {
@@ -843,15 +843,13 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Where a bot chat or Forum room opens, on the machine that runs the bots.
-    private func botTarget(_ kind: SavedBotChat.Kind, botID: String?, conversationID: Int,
+    /// Where a bot chat opens, on the machine that runs the bots.
+    private func botTarget(_ kind: SavedBotChat.Kind, botID: String, conversationID: Int,
                            host: String? = nil) -> BotTarget {
         let host = host ?? model.bots.hostMachineID ?? ""
         switch kind {
-        case .main: return BotTarget(machineID: host, botID: botID ?? "")
-        case .thread: return BotTarget(machineID: host, botID: botID ?? "", conversationID: conversationID)
-        case .forum: return .forum(machineID: host)
-        case .forumThread: return .forum(machineID: host, roomID: conversationID)
+        case .main: return BotTarget(machineID: host, botID: botID)
+        case .thread: return BotTarget(machineID: host, botID: botID, conversationID: conversationID)
         }
     }
 

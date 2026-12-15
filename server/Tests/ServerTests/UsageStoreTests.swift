@@ -103,12 +103,10 @@ private func botsStore(_ url: URL) throws -> DatabaseFile {
   let database = try DatabaseFile(url: url, isCopy: false)
   _ = try database.execute("""
     CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT, schema_prefix TEXT, created_at TEXT, deleted_at TEXT);
-    CREATE TABLE bot_forum_seat_conversations (conversation_id INTEGER, bot_id TEXT, room_id INTEGER);
     CREATE TABLE bot_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT UNIQUE, bot_id TEXT, conversation_id INTEGER, purpose TEXT,
       created_at INTEGER, provider TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
       cost REAL, response_id TEXT);
     INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_', '', NULL);
-    INSERT INTO bot_forum_seat_conversations VALUES (5, 'b1', 1);
     """)
   try tableSet(database, prefix: "bot_b1_")
   return database
@@ -122,9 +120,8 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
 }
 
 /// The bots' store counts every response in it once: a reply with nothing
-/// to show, one in a thread since deleted, a seat's under its Forum room
-/// (its compaction too), and each title, memory extraction and compaction
-/// call. A chat saved
+/// to show, one in a thread since deleted, and each title, memory extraction
+/// and compaction call. A chat saved
 /// after its usage was read takes it under its session.
 @Test func theBotsStoreCountsEveryModelCallOnce() async throws {
   let data = try temporary("bots-data")
@@ -133,29 +130,25 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let at = Int64(1_767_610_800_000)
   _ = try database.execute("""
-    INSERT INTO bot_b1_conversations VALUES (3, NULL, NULL, '{}'), (5, NULL, NULL, '{}');
+    INSERT INTO bot_b1_conversations VALUES (3, NULL, NULL, '{}');
     INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1, response: "resp_1")),
       \(assistant(11, at: at, input: 20, output: 1, content: "[]")),
-      \(assistant(12, conversation: 3, at: at, input: 30, output: 1)), \(assistant(13, conversation: 5, at: at, input: 40, output: 1));
+      \(assistant(12, conversation: 3, at: at, input: 30, output: 1));
     """)
   try botUsage(database, bot: "b1", conversation: 3, purpose: "title", at: at, input: 5)
   try botUsage(database, bot: "b1", conversation: 1, purpose: "memory", at: at, input: 6)
   try botUsage(database, bot: "b1", conversation: 1, purpose: "compaction", at: at, input: 7)
-  try botUsage(database, bot: "", conversation: 1, purpose: "title", at: at, input: 8)
-  // A seat's compaction goes under its room, as its replies do.
-  try botUsage(database, bot: "b1", conversation: 5, purpose: "compaction", at: at, input: 9)
 
   let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url)])
-  #expect(await scanner.scan().added == 9)
+  #expect(await scanner.scan().added == 6)
   #expect(await scanner.scan().added == 0)
   var report = try await totals(library)
-  #expect(report.totals.requests == 9 && report.totals.input == 135)
+  #expect(report.totals.requests == 6 && report.totals.input == 78)
   let sessions = Dictionary(grouping: report.groups, by: { $0.nativeSessionID ?? "" }).mapValues { $0.reduce(0) { $0 + $1.amounts.requests } }
-  #expect(sessions == ["b1/1": 4, "b1/3": 2, "forum/1": 3])
+  #expect(sessions == ["b1/1": 4, "b1/3": 2])
 
   try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Ada", manager: false, managerID: nil, orchestrator: false, trashed: false,
-                       createdAt: Date()),
+    bot: BotMirror.Bot(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: "chat-1", botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                            title: "Ada", pinned: false, createdAt: Date())],
     items: [], checkpoint: "bot:b1", upTo: 0))

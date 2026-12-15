@@ -2,7 +2,6 @@ import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-
 import { Type } from "typebox";
 import type { BotManager } from "./bots.ts";
 import { REASONING } from "./config.ts";
-import type { Forum } from "./forum.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { BotRecord } from "./storage/registry.ts";
@@ -19,8 +18,6 @@ export type BotPlatform = {
   readonly maxMessagesPerHourPerPair?: number;
   /** `[bot_to_bot] max_rounds_per_request`: bot-to-bot hops after one user message. */
   readonly maxRoundsPerRequest?: number;
-  /** The Forum, once it is open (it opens after the bots do). */
-  readonly forum?: () => Forum | undefined;
   /** What bots call the user; undefined: no name yet. */
   readonly userName?: () => Promise<string | undefined>;
   /** Save what bots call the user ("" clears it). Returns the saved name. */
@@ -53,13 +50,7 @@ export async function run(body: () => Promise<unknown>): Promise<Result> {
 
 /** How a bot appears to other bots. */
 export function describeBot(record: BotRecord) {
-  return {
-    id: record.id,
-    name: record.name,
-    ...(record.manager ? { manager: true } : {}),
-    ...(record.managerId ? { managerID: record.managerId } : {}),
-    ...(record.orchestrator ? { orchestrator: true } : {}),
-  };
+  return { id: record.id, name: record.name };
 }
 
 /** Sliding one-hour window of bot-to-bot messages per (sender, target) pair. */
@@ -121,7 +112,7 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "list_channels",
       description:
-        "List every channel on this machine: id, name, whether it is the orchestrator or a team manager, and its manager.",
+        "List every channel on this machine: id and name.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () => run(async () => (await platform.manager().list()).map(describeBot)),
@@ -129,19 +120,19 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "create_channel",
       description:
-        "Create a new channel when the user asks for one. A channel created by a team manager or a team member joins that team automatically.",
+        "Create a new channel when the user asks for one.",
       parameters: Type.Object({
         name: Type.String({ description: "Name of the new channel (1-80 characters)" }),
       }),
       execute: (args) =>
         run(async () =>
-          describeBot(await platform.manager().create(args.name, { createdBy: botId })),
+          describeBot(await platform.manager().create(args.name)),
         ),
     }),
     defineTool({
       name: "message_channel",
       description:
-        "Send a message to another channel without waiting for a reply. By default it goes to the chat the target channel most recently messaged this chat from. If that chat is gone, the message came from the Forum, or the channel has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
+        "Send a message to another channel without waiting for a reply. By default it goes to the chat the target channel most recently messaged this chat from. If that chat is gone or the channel has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
       parameters: Type.Object({
         channelID: Type.String({ description: "Target channel id (from list_channels)" }),
         text: Type.String({ description: "The message" }),
@@ -297,7 +288,7 @@ function historyTools(botId: string, platform: BotPlatform) {
   ];
 }
 
-/** Every bot: bots and teams on the user's behalf, model profiles, and account/config management. */
+/** Every bot: bots on the user's behalf, model profiles, and account/config management. */
 function setupTools(botId: string, platform: BotPlatform) {
   const settings = () => {
     const found = platform.settings?.();
@@ -308,7 +299,7 @@ function setupTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "rename_channel",
       description:
-        "Rename a channel (id from list_channels), or yourself, when the user asks. Roles stay as they are.",
+        "Rename a channel (id from list_channels), or yourself, when the user asks.",
       parameters: Type.Object({
         channelID: Type.Optional(Type.String({ description: "The channel to rename; omit for yourself" })),
         name: Type.String({ description: "The new name (1-80 characters)" }),
@@ -317,45 +308,6 @@ function setupTools(botId: string, platform: BotPlatform) {
         run(async () =>
           describeBot(await platform.manager().rename(args.channelID ?? botId, args.name)),
         ),
-    }),
-    defineTool({
-      name: "set_team",
-      description:
-        "Organize teams when the user asks. channelID and managerID default to yourself. Teams are one level deep, and a channel manages a team exactly while someone is on it. join: put channelID on managerID's team (managerID becomes its manager; it must not be on a team itself, and channelID must not manage one). leave: take channelID off its team (a manager whose last member leaves no longer manages). replace_manager: make channelID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make channelID the one optional orchestrator, which oversees every channel and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (channelID is ignored).",
-      parameters: Type.Object({
-        action: Type.Union([
-          Type.Literal("join"),
-          Type.Literal("leave"),
-          Type.Literal("replace_manager"),
-          Type.Literal("make_orchestrator"),
-          Type.Literal("clear_orchestrator"),
-        ]),
-        channelID: Type.Optional(Type.String({ description: "The channel; omit for yourself" })),
-        managerID: Type.Optional(
-          Type.String({ description: "The team's manager; omit for yourself" }),
-        ),
-      }),
-      execute: (args) =>
-        run(async () => {
-          const manager = platform.manager();
-          if (args.action === "clear_orchestrator") {
-            await manager.setOrchestrator(undefined);
-            return "There is no orchestrator now.";
-          }
-          const target = args.channelID ?? botId;
-          const lead = args.managerID ?? botId;
-          switch (args.action) {
-            case "make_orchestrator":
-              await manager.setOrchestrator(target);
-              return describeBot(await manager.record(target));
-            case "leave":
-              return describeBot(await manager.setTeam(target, undefined));
-            case "join":
-              return describeBot(await manager.setTeam(target, lead));
-            case "replace_manager":
-              return describeBot(await manager.replaceManager(lead, target));
-          }
-        }),
     }),
     defineTool({
       name: "settings_status",

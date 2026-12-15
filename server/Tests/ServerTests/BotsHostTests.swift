@@ -336,7 +336,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   // A session's message, the model's thinking, and a call whose output is over the cap sessions keep.
   let long = String(repeating: "x", count: ToolOutput.limit + 10)
   let push = json("""
-    {"bot": {"id": "b1", "name": "Ada", "kind": "bot", "manager": false, "orchestrator": false, "deleted": false,
+    {"bot": {"id": "b1", "name": "Ada", "deleted": false,
              "createdAt": "2026-11-01T10:00:00.000Z"},
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
@@ -351,14 +351,9 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
     """)
   _ = try await runtime.host("mirror.bot", push)
   _ = try await runtime.host("mirror.bot", push)
-  _ = try await runtime.host("mirror.forum", json("""
-    {"rooms": [{"roomId": 1, "createdAt": "2026-11-01T10:00:00.000Z"}],
-     "posts": [{"id": 7, "roomId": 1, "author": "bot", "botId": "b1", "name": "Ada", "text": "Morning", "createdAt": 3000}],
-     "upTo": 7}
-    """))
 
   let checkpoints = try await runtime.host("mirror.checkpoints", .object([:]))
-  #expect(checkpoints == json(#"{"bots": {"b1": 4}, "forum": 7, "seats": {}}"#))
+  #expect(checkpoints == json(#"{"bots": {"b1": 4}}"#))
 
   let saved = try await client.call(ListSavedBots())
   #expect(saved.bots.map(\.name) == ["Ada"])
@@ -378,11 +373,6 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(items.first?.author == ItemAuthor(botID: nil, name: "Build", sessionID: "s-1"))
   guard case .toolCall(let call) = items.last?.content else { return }
   #expect(call.output?.contains("characters left out") == true)
-
-  let forum = try #require(saved.chats.first { $0.kind == .forum })
-  #expect(forum.session.title == "Forum")
-  let posts = try await client.call(SessionItems(sessionID: forum.session.id))
-  #expect(posts.map(\.author) == [ItemAuthor(botID: "b1", name: "Ada")])
 }
 
 /// A purge on the bots' host reads their store first, so what the bot's
@@ -492,8 +482,8 @@ func anotherServerSendsUIsToTheHostAndForwardsCalls() async throws {
 // MARK: Transfer
 
 /// Two linked servers; the first is the bots' host, its stand-in runtime
-/// holding one bot with a chat, a Forum post, a visual reply it published in
-/// the Forum (its HTML in the first server's content store), and files.
+/// holding one bot with a chat, a visual reply it published there (its HTML
+/// in the first server's content store), and files.
 private struct TransferSetup {
   static let visualReplyHTML = Data("<h1>Build times</h1>".utf8)
   let a: TestServer, b: TestServer
@@ -517,22 +507,14 @@ private struct TransferSetup {
     let digest = try await a.server.library.storeContent(visualReplyHTML)
     try Data("""
       [{"method": "mirror.bot", "params": {
-         "bot": {"id": "b1", "name": "Ada", "kind": "bot", "manager": false, "orchestrator": false, "deleted": false,
-                 "createdAt": "2026-11-01T10:00:00.000Z"},
+         "bot": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
          "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
          "items": [
            {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello"},
-           {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"}],
-         "upTo": 4}},
-       {"method": "mirror.forum", "params": {
-         "rooms": [{"roomId": 1, "createdAt": "2026-11-01T10:00:00.000Z"}],
-         "posts": [{"id": 7, "roomId": 1, "author": "bot", "botId": "b1", "name": "Ada", "text": "Morning", "createdAt": 3000},
-                   {"id": 8, "roomId": 1, "author": "bot", "botId": "b1", "name": "Ada", "text": "",
-                    "visualReply": {"title": "Build times", "height": 320, "digest": "\(digest)", "size": 20}, "createdAt": 3100}],
-         "seatItems": [{"botId": "b1", "name": "Ada", "item": {"key": "6", "conversationId": 1, "createdAt": 3050, "kind": "tool",
-                        "tool": {"name": "bash", "input": "ls", "output": "a", "failed": false}}}],
-         "seats": {"b1": 6},
-         "upTo": 8}}]
+           {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
+           {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "visualReply",
+            "visualReply": {"title": "Build times", "height": 320, "digest": "\(digest)", "size": 20}}],
+         "upTo": 5}}]
       """.utf8).write(to: bots.appendingPathComponent("bots.json"))
     try Data("{}".utf8).write(to: bots.appendingPathComponent("settings.json"))
     let ada = bots.appendingPathComponent("files/b1", isDirectory: true)
@@ -540,7 +522,7 @@ private struct TransferSetup {
     try Data("Ada's files".utf8).write(to: ada.appendingPathComponent("notes.txt"))
     let onA = try await a.connect(), onB = try await b.connect()
     try await a.makeHost(onA, runtimeA)
-    while try await onA.call(ListSavedBots()).chats.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    while try await onA.call(ListSavedBots()).chats.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
     // The other server knows the host and can reach it.
     while try await onB.call(ListSettings()).first(where: { $0.key == botsHostSetting })?.value.string != a.server.machineID {
       try await Task.sleep(for: .milliseconds(20))
@@ -602,29 +584,26 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   for client in [setup.onA, setup.onB] {
     while true {
       let saved = try await client.call(ListSavedBots())
-      if try await hostSetting(client) == b.server.machineID, saved.chats.count == 2,
+      if try await hostSetting(client) == b.server.machineID, saved.chats.count == 1,
          saved.chats.allSatisfy({ $0.session.machineID == b.server.machineID }) { break }
       try await Task.sleep(for: .milliseconds(20))
     }
     let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .main })
-    #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 2)
     #expect(main.session.archived && main.session.inboxPinOrder > 0 && main.session.folderID == "f1")
   }
-  // The Forum's visual reply is one small item on both, and its HTML came to the new host.
+  // The visual reply is one small item on both, and its HTML came to the new host.
   let digest = Library.digest(of: TransferSetup.visualReplyHTML)
-  let expected: [ItemContent] = [.assistantMessage(text: "Morning"),
-                                 .toolCall(ToolCall(name: "bash", input: "ls", output: "a", kind: .execute)),
+  let expected: [ItemContent] = [.userMessage(text: "Hello", attachments: []), .assistantMessage(text: "Hi"),
                                  .visualReply(VisualReply(title: "Build times", height: 320, digest: digest, size: 20))]
   for client in [setup.onA, setup.onB] {
-    let forum = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .forum })
-    var posts: [SessionItem] = []
+    let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .main })
+    var items: [SessionItem] = []
     for _ in 0..<200 {
-      posts = try await client.call(SessionItems(sessionID: forum.session.id))
-      if posts.map(\.content) == expected { break }
+      items = try await client.call(SessionItems(sessionID: main.session.id))
+      if items.map(\.content) == expected { break }
       try await Task.sleep(for: .milliseconds(25))
     }
-    #expect(posts.map(\.content) == expected)
-    #expect(posts.last?.author == ItemAuthor(botID: "b1", name: "Ada"))
+    #expect(items.map(\.content) == expected)
   }
   for _ in 0..<200 {
     if try await b.server.library.hasContent(digest) { break }
@@ -638,12 +617,12 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   for client in [setup.onA, setup.onB] {
     while true {
       let saved = try await client.call(ListSavedBots())
-      if try await hostSetting(client) == a.server.machineID, saved.chats.count == 2,
+      if try await hostSetting(client) == a.server.machineID, saved.chats.count == 1,
          saved.chats.allSatisfy({ $0.session.machineID == a.server.machineID }) { break }
       try await Task.sleep(for: .milliseconds(20))
     }
     let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .main })
-    #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 2)
+    #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 3)
   }
 }
 

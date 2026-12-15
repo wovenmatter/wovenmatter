@@ -225,7 +225,7 @@ final class WorkspaceStore {
         chat.isQuiet && chat.inboxPinOrder == 0
     }
 
-    /// A bot chat or Forum room by its session id.
+    /// A bot chat by its session id.
     func botChat(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.botChats.first { $0.id == id }
@@ -252,7 +252,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
+            // Bot chats show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes

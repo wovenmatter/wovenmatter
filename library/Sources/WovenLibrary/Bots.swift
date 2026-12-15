@@ -8,50 +8,37 @@ public struct BotMirror: Sendable {
   public struct Bot: Sendable {
     public var id: String
     public var name: String
-    public var manager: Bool
-    public var managerID: String?
-    public var orchestrator: Bool
     public var trashed: Bool
     public var createdAt: Date
 
-    public init(id: String, name: String, manager: Bool, managerID: String?, orchestrator: Bool,
-                trashed: Bool, createdAt: Date) {
+    public init(id: String, name: String, trashed: Bool, createdAt: Date) {
       self.id = id
       self.name = name
-      self.manager = manager
-      self.managerID = managerID
-      self.orchestrator = orchestrator
       self.trashed = trashed
       self.createdAt = createdAt
     }
   }
 
-  /// A bot conversation or Forum room, held by the session `sessionID`.
+  /// A bot conversation, held by the session `sessionID`.
   public struct Chat: Sendable {
     public var sessionID: String
-    /// Nil for a Forum room.
-    public var botID: String?
+    public var botID: String
     public var conversationID: Int
     public var kind: SavedBotChat.Kind
-    /// A thread's parent conversation; for a Forum thread, the Forum's room
-    /// (looked up when nil).
+    /// A thread's parent conversation.
     public var parentConversationID: Int?
-    /// Nil for a Forum thread whose title is the start of its parent post.
-    public var title: String?
-    /// The post a Forum thread starts from, for its title.
-    public var parentPostID: Int?
+    public var title: String
     public var pinned: Bool
     public var createdAt: Date
 
-    public init(sessionID: String, botID: String?, conversationID: Int, kind: SavedBotChat.Kind,
-                parentConversationID: Int?, title: String?, parentPostID: Int? = nil, pinned: Bool, createdAt: Date) {
+    public init(sessionID: String, botID: String, conversationID: Int, kind: SavedBotChat.Kind,
+                parentConversationID: Int?, title: String, pinned: Bool, createdAt: Date) {
       self.sessionID = sessionID
       self.botID = botID
       self.conversationID = conversationID
       self.kind = kind
       self.parentConversationID = parentConversationID
       self.title = title
-      self.parentPostID = parentPostID
       self.pinned = pinned
       self.createdAt = createdAt
     }
@@ -78,16 +65,12 @@ public struct BotMirror: Sendable {
   public var chats: [Chat]
   /// In order; each session's items continue its sequence.
   public var items: [Item]
-  /// `bot:<botId>` or `forum`.
+  /// `bot:<botId>`.
   public var checkpoint: String
   /// The runtime's entries through this one are covered.
   public var upTo: Int64
-  /// Further checkpoints the push covers (`seat:<botId>`: a bot's Forum seats).
-  public var checkpoints: [String: Int64]
 
-  public init(bot: Bot?, chats: [Chat], items: [Item], checkpoint: String, upTo: Int64,
-              checkpoints: [String: Int64] = [:]) {
-    self.checkpoints = checkpoints
+  public init(bot: Bot?, chats: [Chat], items: [Item], checkpoint: String, upTo: Int64) {
     self.bot = bot
     self.chats = chats
     self.items = items
@@ -116,20 +99,16 @@ extension Library {
         _ = try Self.putItem(id: item.id, sessionID: item.sessionID, content: item.content, author: item.author,
                              createdAt: item.createdAt, writer)
       }
-      for (key, entry) in [(mirror.checkpoint, mirror.upTo)] + mirror.checkpoints.map({ ($0.key, $0.value) }) {
-        try writer.db.run("""
-          INSERT INTO bot_checkpoints (key, entry) VALUES (?, ?)
-          ON CONFLICT(key) DO UPDATE SET entry = MAX(entry, excluded.entry)
-          """, [.text(key), .integer(entry)])
-      }
+      try writer.db.run("""
+        INSERT INTO bot_checkpoints (key, entry) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET entry = MAX(entry, excluded.entry)
+        """, [.text(mirror.checkpoint), .integer(mirror.upTo)])
     }
   }
 
   private static func saveBot(_ bot: BotMirror.Bot, machineID: String, _ writer: Writer) throws {
     let values: [String: SQLValue] = [
-      "machine_id": .text(machineID), "name": .text(bot.name),
-      "manager": .integer(bot.manager ? 1 : 0), "manager_id": bot.managerID.map(SQLValue.text) ?? .null,
-      "orchestrator": .integer(bot.orchestrator ? 1 : 0), "trashed": .integer(bot.trashed ? 1 : 0),
+      "machine_id": .text(machineID), "name": .text(bot.name), "trashed": .integer(bot.trashed ? 1 : 0),
       "created_at": .integer(millis(bot.createdAt)),
     ]
     try putChanged("bots", id: bot.id, values, writer)
@@ -137,14 +116,8 @@ extension Library {
 
   private static func saveChat(_ chat: BotMirror.Chat, machineID: String, _ writer: Writer) throws {
     if let row = try writer.row("sessions", chat.sessionID), row.bool("deleted") { return }
-    let title = try chat.title ?? parentPostTitle(chat.parentPostID, machineID: machineID, writer) ?? "Untitled thread"
-    var parent = chat.parentConversationID
-    if parent == nil, chat.kind == .forumThread {
-      parent = try writer.db.query("""
-        SELECT c.conversation_id FROM bot_chats c JOIN sessions s ON s.id = c.session_id
-        WHERE c.kind = 'forum' AND c.deleted = 0 AND s.machine_id = ? LIMIT 1
-        """, [.text(machineID)]).first?.integer("conversation_id").map { Int($0) }
-    }
+    let title = chat.title
+    let parent = chat.parentConversationID
     if try writer.row("sessions", chat.sessionID) == nil {
       try writer.put("sessions", id: chat.sessionID, [
         "machine_id": .text(machineID), "runtime": .text(RuntimeKind.bots.rawValue), "title": .text(title),
@@ -154,33 +127,12 @@ extension Library {
       try putChanged("sessions", id: chat.sessionID, ["title": .text(title), "pinned": .integer(chat.pinned ? 1 : 0)], writer)
     }
     try putChanged("bot_chats", id: chat.sessionID, [
-      "session_id": .text(chat.sessionID), "bot_id": .text(chat.botID ?? ""),
+      "session_id": .text(chat.sessionID), "bot_id": .text(chat.botID),
       "conversation_id": .integer(Int64(chat.conversationID)), "kind": .text(chat.kind.rawValue),
       "parent_conversation_id": parent.map { .integer(Int64($0)) } ?? .null,
     ], writer)
     // Usage read from the bots' store before this chat was saved is filed under it now.
-    try publishSession(runtime: .bots, nativeSession: chat.botID.map { "\($0)/\(chat.conversationID)" } ?? "forum/\(chat.conversationID)",
-                       writer)
-  }
-
-  /// The start of the Forum post a thread starts from, as stored here.
-  private static func parentPostTitle(_ postID: Int?, machineID: String, _ writer: Writer) throws -> String? {
-    guard let postID else { return nil }
-    let body = try writer.db.query("""
-      SELECT body FROM session_items WHERE session_id LIKE ? AND id = session_id || ':' || ? AND deleted = 0 LIMIT 1
-      """, [.text("forum:\(machineID):%"), .text(String(postID))]).first?.text("body")
-    guard let body, let content = try? Wire.decoder.decode(ItemContent.self, from: Data(body.utf8)) else { return nil }
-    switch content {
-    case .userMessage(let text, _), .assistantMessage(let text, _): return threadTitle(fromPost: text)
-    default: return nil
-    }
-  }
-
-  /// A Forum thread's title from its parent post: the first line, shortened.
-  public static func threadTitle(fromPost text: String) -> String? {
-    let line = text.split(whereSeparator: \.isNewline).first.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-    guard let line, !line.isEmpty else { return nil }
-    return line.count > 60 ? String(line.prefix(59)) + "…" : line
+    try publishSession(runtime: .bots, nativeSession: "\(chat.botID)/\(chat.conversationID)", writer)
   }
 
   /// Writes only the columns that differ, so an unchanged resend writes nothing.
@@ -211,7 +163,7 @@ extension Library {
         .compactMap { $0.text("session_id") }
       for session in sessions { try writer.deleteSessionTree(session) }
       if try writer.row("bots", botID) != nil { try writer.delete("bots", id: botID) }
-      try writer.db.run("DELETE FROM bot_checkpoints WHERE key IN (?, ?)", [.text("bot:" + botID), .text("seat:" + botID)])
+      try writer.db.run("DELETE FROM bot_checkpoints WHERE key = ?", [.text("bot:" + botID)])
     }
   }
 
@@ -228,16 +180,15 @@ extension Library {
         SELECT c.bot_id, c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
           s.settled_order, s.inbox_pinned, s.created_at
         FROM bot_chats c JOIN sessions s ON s.id = c.session_id
-        WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0
+        WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0 AND c.kind IN ('main', 'thread')
         """, [.text(machineID)]).map { row in
-        let bot = row.text("bot_id") ?? ""
         let session = BotsTransferExpected.CarriedSession(
           title: row.text("title") ?? "", archived: row.bool("archived"), archivedAt: row.integer("archived_at") ?? 0,
           folderID: row.text("folder_id"), pinned: row.bool("pinned"), readAt: row.integer("read_at") ?? 0,
           settledAt: row.integer("settled_at") ?? 0, settledOrder: row.text("settled_order") ?? "",
           inboxPinOrder: row.integer("inbox_pinned") ?? 0,
           createdAt: row.integer("created_at") ?? 0)
-        return BotsTransferExpected.Chat(botID: bot.isEmpty ? nil : bot, conversationID: Int(row.integer("conversation_id") ?? 0),
+        return BotsTransferExpected.Chat(botID: row.text("bot_id") ?? "", conversationID: Int(row.integer("conversation_id") ?? 0),
                                          session: session)
       }
       var checkpoints: [String: Int64] = [:]
@@ -256,7 +207,7 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       for chat in chats {
-        let id = chat.botID.map { "bot:\(sessions):\($0):\(chat.conversationID)" } ?? "forum:\(sessions):\(chat.conversationID)"
+        let id = "bot:\(sessions):\(chat.botID):\(chat.conversationID)"
         guard try writer.row("sessions", id) == nil else { continue }
         let carried = chat.session
         try writer.put("sessions", id: id, [
@@ -272,7 +223,7 @@ extension Library {
 
   /// What of `expected` this machine's library does not hold yet as the bots'
   /// host: a bot, a chat (under session ids starting `sessions`), or a live
-  /// bot's or the Forum's entries up to the old host's checkpoint. Nil when it
+  /// bot's entries up to the old host's checkpoint. Nil when it
   /// holds everything.
   public func botsTransferMissing(_ expected: BotsTransferExpected, sessions: String) async throws -> String? {
     let machineID = machineID
@@ -284,7 +235,7 @@ extension Library {
         if !row.bool("trashed") { live.insert(id) }
       }
       for chat in expected.chats {
-        let session = chat.botID.map { "bot:\(sessions):\($0):\(chat.conversationID)" } ?? "forum:\(sessions):\(chat.conversationID)"
+        let session = "bot:\(sessions):\(chat.botID):\(chat.conversationID)"
         if try db.query("SELECT id FROM bot_chats WHERE id = ? AND deleted = 0", [.text(session)]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]
@@ -292,14 +243,14 @@ extension Library {
         if let key = row.text("key") { held[key] = row.integer("entry") ?? 0 }
       }
       for (key, entry) in expected.checkpoints
-      where key == "forum" || live.contains(String(key.drop { $0 != ":" }.dropFirst())) {
+      where key.hasPrefix("bot:") && live.contains(String(key.dropFirst(4))) {
         if (held[key] ?? 0) < entry { return "the entries of \(key)" }
       }
       return nil
     }
   }
 
-  /// After a transfer away: the bot chats and Forum rooms this machine owned
+  /// After a transfer away: the bot chats this machine owned
   /// are deleted in every library (the new host saved them under its own),
   /// and its checkpoints go. The bots' rows stay: the new host writes them.
   public func removeBotChats() async throws {
@@ -313,8 +264,7 @@ extension Library {
   }
 
   /// The session of a bot's chat that this machine holds: its thread
-  /// `conversationID`, else its main chat, which is also where it speaks
-  /// from the Forum (`conversationID` nil). `unsaved`: a conversation the
+  /// `conversationID`, else its main chat (`conversationID` nil). `unsaved`: a conversation the
   /// bot speaks in now that is not saved yet, a thread just begun, is named
   /// by the session it will be saved under, beside its main chat's.
   public func botChatSession(botID: String, conversationID: Int?, unsaved: Bool = false) async throws -> String? {
@@ -354,16 +304,14 @@ extension Library {
     }
     let bots = rows.0.map { row in
       SavedBot(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-               manager: row.bool("manager"), managerID: row.text("manager_id"),
-               orchestrator: row.bool("orchestrator"), trashed: row.bool("trashed"), createdAt: row.date("created_at"))
+               trashed: row.bool("trashed"), createdAt: row.date("created_at"))
     }
     let sessions = Dictionary(try await self.sessions(includeArchived: true).filter { $0.runtime == .bots }.map { ($0.id, $0) },
                               uniquingKeysWith: { first, _ in first })
     let chats = rows.1.compactMap { row -> SavedBotChat? in
       guard let session = sessions[row.text("session_id") ?? ""],
             let kind = SavedBotChat.Kind(rawValue: row.text("kind") ?? "") else { return nil }
-      let botID = row.text("bot_id") ?? ""
-      return SavedBotChat(session: session, botID: botID.isEmpty ? nil : botID,
+      return SavedBotChat(session: session, botID: row.text("bot_id") ?? "",
                           conversationID: Int(row.integer("conversation_id") ?? 0), kind: kind,
                           parentConversationID: row.integer("parent_conversation_id").map { Int($0) })
     }.sorted { $0.session.createdAt == $1.session.createdAt ? $0.session.id < $1.session.id : $0.session.createdAt < $1.session.createdAt }

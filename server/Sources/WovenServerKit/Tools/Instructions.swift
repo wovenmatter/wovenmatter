@@ -8,8 +8,7 @@ enum WovenInstructions {
     `preview_html` can check it first.
     """, reports: """
     Reply to a channel with `message_channel`. It reaches the chat the channel last messaged this session from. \
-    If the thread was deleted, the message came from the Forum, or the channel has never messaged the session, \
-    it reaches the channel's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
+    If the thread was deleted or the channel has never messaged the session, it reaches the channel's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
     When your reply goes to a channel automatically, do not message it the result.
     """, subagents: """
     - Within a project always start subagents unless the person explicitly requests an independent session. \
@@ -33,7 +32,7 @@ enum WovenInstructions {
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a channel.
     """, reports: """
     Within a project start a subagent unless the person explicitly requests an independent session. Across projects \
-    sessions are always independent. By default a session you start reports to the chat you started it from (your main chat from the Forum) each time a turn \
+    sessions are always independent. By default a session you start reports to the chat you started it from each time a turn \
     you asked for ends, with its result: don't poll it or ask it to report back. `read_session` shows how it is doing. \
     A question it stops on comes to you too: answer it yourself with `answer_session`; only if you truly need the \
     person, ask them in this conversation, then answer it.
@@ -136,7 +135,7 @@ enum WovenInstructions {
   private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
-    channels with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
+    channels, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
     - Read before you write. `read_artifact` returns a `basedOn` stamp; pass it to `edit_artifact`. If someone \

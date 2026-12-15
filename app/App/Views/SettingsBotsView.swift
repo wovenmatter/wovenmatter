@@ -3,7 +3,7 @@ import WovenProtocol
 
 /// Settings → Bots: the one machine bots run on, moving them to another, and a link to
 /// Settings → Updates when versions differ. Below them, the host's profiles, bots and
-/// teams, and sign-ins. The chosen machine opens its own page for status and
+/// sign-ins. The chosen machine opens its own page for status and
 /// maintenance; what bots may do through Woven MCP lives in Settings → Woven MCP.
 struct SettingsBotsView: View {
     @Bindable var model: ApplicationModel
@@ -32,7 +32,7 @@ struct SettingsBotsView: View {
             UpdatesStatusLink(updates: model.updates, onOpen: onOpenUpdates)
             whereSection
             if host != nil {
-                SettingsBotsYouAndForum(bots: bots)
+                if bots.isConnected { SettingsBotsUserName(bots: bots) }
                 SettingsSection {
                     SettingsSummaryLink(title: "Woven MCP access", value: bots.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
                 }
@@ -97,7 +97,7 @@ struct SettingsBotsView: View {
         }
     }
 
-    /// The host's profiles, bots and teams, and the sign-ins its bots use.
+    /// The host's profiles, bots, and the sign-ins its bots use.
     @ViewBuilder private func contentSection(_ machine: Machine) -> some View {
         SettingsSection {
             if bots.isConnected {
@@ -130,7 +130,7 @@ struct SettingsBotsView: View {
 
 // MARK: - One machine
 
-/// The bots' host: its status. Its profiles, bots and teams, and sign-ins are on the main
+/// The bots' host: its status. Its profiles, bots and sign-ins are on the main
 /// Bots page; the bots update with Woven Matter.
 struct SettingsBotsMachineView: View {
     @Bindable var bots: BotsStore

@@ -16,7 +16,7 @@ enum BotThreadDisclosure {
     }
 }
 
-/// The bots and Forum on the bots' host, which the Bots row opens where a folder's
+/// The bots on the bots' host, which the Bots row opens where a folder's
 /// contents open.
 struct SidebarBotsPage: View {
     let side: SidebarSide
@@ -146,9 +146,7 @@ struct BotsSidebarSection: View {
     @ViewBuilder private var content: some View {
         newBotRow
         statusRow
-        forumRow
-        ForEach(BotBlock.blocks(layout.pinned)) { block in botBlock(block) }
-        ForEach(BotBlock.blocks(layout.ungrouped)) { block in botBlock(block) }
+        ForEach(layout.ungrouped) { row in botItem(row) }
         // Groups come last: no space between groups, and 8 points between them and the rows above.
         if !layout.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
@@ -173,75 +171,6 @@ struct BotsSidebarSection: View {
             }
             .buttonStyle(.plain)
         }
-    }
-
-    // MARK: Forum
-
-    private var forumThreadsExpanded: Bool { expandedThreads.contains(BotTarget.forumBotID) }
-
-    /// The Forum sits with the bots: its row opens the Forum and a chevron reveals its threads.
-    private var forumRow: some View {
-        let expanded = forumThreadsExpanded
-        let paused = bots.forum?.paused == true
-        let onForum = isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == nil
-        // While its threads are hidden, the Forum's row also shows theirs.
-        let running = bots.isRunning(.forum(machineID: machineID))
-            || (!expanded && bots.isAnyThreadRunning(botID: BotTarget.forumBotID))
-        let unread = bots.isUnread(.forum(machineID: machineID))
-            || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
-        return VStack(alignment: .leading, spacing: 0) {
-            BotListRow(
-                icon: .messageSquareReply,
-                name: "Forum",
-                hoverID: "bots:forum",
-                lastMessage: bots.lastMessage(botID: BotTarget.forumBotID, includingThreads: !expanded),
-                status: paused ? "Paused" : nil,
-                selected: onForum,
-                isRunning: running,
-                isUnread: unread,
-                threadsExpanded: expanded,
-                onToggleThreads: { setExpanded(BotTarget.forumBotID, !expanded) }
-            ) {
-                onSelect(.forum(machineID: machineID))
-            }
-            .contextMenu {
-                Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
-                    .disabled(!bots.isConnected || bots.forum == nil)
-                Button("Channel settings…", action: onOpenSettings)
-            }
-            if expanded { forumThreadRows }
-        }
-    }
-
-    @ViewBuilder private var forumThreadRows: some View {
-        let threads = PiBotForumThread.sorted(bots.forum?.threads ?? [])
-        VStack(alignment: .leading, spacing: 0) {
-            if threads.isEmpty {
-                Text(bots.forum == nil ? "Loading threads…" : "No threads yet")
-                    .font(.system(size: 11))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-            }
-            ForEach(threads) { thread in
-                let target = BotTarget.forum(machineID: machineID, roomID: thread.roomId)
-                RailRow(
-                    icon: .messageSquare,
-                    title: thread.label,
-                    hoverID: "forum-thread:\(thread.roomId)",
-                    showsPin: thread.isPinned,
-                    selected: isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == thread.roomId,
-                    isRunningConversation: bots.isRunning(target),
-                    isUnread: bots.isUnread(target),
-                    pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
-                    onTogglePin: {
-                        Task { await bots.setForumThreadPinned(roomID: thread.roomId, pinned: !thread.isPinned) }
-                    }
-                ) {
-                    onSelect(target)
-                }
-            }
-        }
-        .padding(.leading, 8)
     }
 
     private var statusText: String? {
@@ -281,7 +210,7 @@ struct BotsSidebarSection: View {
             groupHeading(item, key: key, expanded: expanded)
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(BotBlock.blocks(item.rows)) { block in botBlock(block) }
+                    ForEach(item.rows) { row in botItem(row) }
                     if item.rows.isEmpty {
                         Text("No channels in this group")
                             .font(.system(size: 11))
@@ -337,7 +266,7 @@ struct BotsSidebarSection: View {
     private func groupHeadingTarget(_ group: PiBotGroup) -> DropTarget {
         func movable(_ dropped: MovableItem) -> String? {
             guard case .bot(let id) = dropped, let bot = bots.bots.first(where: { $0.id == id }),
-                  bot.managerId == nil, bot.groupId != group.id else { return nil }
+                  bot.groupId != group.id else { return nil }
             return id
         }
         return DropTarget { dropped in movable(dropped) == nil ? nil : .into } resolve: { dropped, _ in
@@ -346,46 +275,22 @@ struct BotsSidebarSection: View {
         }
     }
 
-    /// Another bot reorders around it, moving to its list first when it can; dropped onto a
-    /// team's manager, a bot that can join that team joins it, as Move to team does.
+    /// Another bot reorders around it, moving to its list first when it can.
     private func botTarget(_ target: PiBotSummary) -> DropTarget {
-        func joins(_ id: String) -> Bool {
-            guard let bot = bots.bots.first(where: { $0.id == id }) else { return false }
-            return (target.manager || target.orchestrator) && bot.managerId != target.id
-                && bot.teamLeads(in: bots.bots).contains { $0.id == target.id }
-        }
         func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
             layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
         }
         return DropTarget { dropped in
-            guard case .bot(let id) = dropped, id != target.id else { return nil }
-            switch (reorders(id, .before) || reorders(id, .after), joins(id)) {
-            case (true, true): return .reorderOrInto
-            case (true, false): return .reorder
-            case (false, true): return .into
-            case (false, false): return nil
-            }
+            guard case .bot(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
+            return .reorder
         } resolve: { dropped, placement in
-            guard case .bot(let id) = dropped else { return nil }
-            if placement == .into {
-                guard joins(id) else { return nil }
-                return { Task { await bots.moveToTeam(botID: id, managerID: target.id) } }
-            }
-            guard reorders(id, placement) else { return nil }
+            guard case .bot(let id) = dropped, reorders(id, placement) else { return nil }
             return { bots.moveBot(id: id, to: target.id, placement); return nil }
         }
     }
 
-    /// A bot and its team under it, which move together.
-    private func botBlock(_ block: BotBlock) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            botRow(block.head)
-            ForEach(block.members) { member in
-                botRow(member)
-                    .dragContainer(.bot(member.id), target: botTarget(member.bot))
-            }
-        }
-        .dragContainer(.bot(block.head.id), target: botTarget(block.head.bot))
+    private func botItem(_ row: PiBotSidebarLayout.Row) -> some View {
+        botRow(row).dragContainer(.bot(row.id), target: botTarget(row.bot))
     }
 
     @ViewBuilder private func groupMenu(_ group: PiBotGroup) -> some View {
@@ -409,7 +314,7 @@ struct BotsSidebarSection: View {
         let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             BotListRow(
-                icon: bot.manager ? .circleUser : .bot,
+                icon: .bot,
                 name: bot.name,
                 hoverID: "bot:" + bot.id,
                 lastMessage: bots.lastMessage(botID: bot.id, includingThreads: !expanded),
@@ -454,8 +359,7 @@ struct BotsSidebarSection: View {
                 Text("You can restore it from Settings → Channels.")
             }
             if expanded { threadRows(bot) }
-        }
-        .padding(.leading, row.isTeamMember ? 8 : 0))
+        })
     }
 
     @ViewBuilder private func threadRows(_ bot: PiBotSummary) -> some View {
@@ -499,29 +403,9 @@ struct BotsSidebarSection: View {
         Button("Move down") { bots.moveBot(id: bot.id, by: 1) }
             .disabled(layout.order(moving: bot.id, by: 1) == nil)
         Divider()
-        teamMenu(bot)
-        // A team member is in its manager's group and moves only with it.
-        if bot.managerId == nil { moveToGroupMenu(bot) }
+        moveToGroupMenu(bot)
         Divider()
         Button("Delete…", role: .destructive) { deletingBot = bot }
-    }
-
-    /// Teams are one level deep: a manager or the orchestrator joins no team, so they have no
-    /// Move to team; only a bot that is not on a team can have one.
-    @ViewBuilder private func teamMenu(_ bot: PiBotSummary) -> some View {
-        let leads = bot.teamLeads(in: bots.bots)
-        if !leads.isEmpty {
-            Menu("Move to team") {
-                ForEach(leads) { lead in
-                    Button(lead.name) { Task { await bots.moveToTeam(botID: bot.id, managerID: lead.id) } }
-                        .disabled(bot.managerId == lead.id)
-                }
-                if bot.managerId != nil {
-                    Divider()
-                    Button("Remove from team") { Task { await bots.moveToTeam(botID: bot.id, managerID: nil) } }
-                }
-            }
-        }
     }
 
     @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {
@@ -544,7 +428,6 @@ struct BotsSidebarSection: View {
 
     private func statusLabel(_ bot: PiBotSummary) -> String? {
         switch bot.modelStatus?.kind {
-        // Not "Paused": that word is the Forum's, for when the user pauses it.
         case .paused: "Out of usage"
         case .fallback: "Fallback"
         case .returned, nil: nil
@@ -574,7 +457,7 @@ struct BotsSidebarSection: View {
     private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-/// A bot's or the Forum's row, the size of a chat's: its icon and name, then the last
+/// A bot's row, the size of a chat's: its icon and name, then the last
 /// message under them, with a chevron on the right for its threads.
 private struct BotListRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -656,22 +539,6 @@ private struct BotListRow: View {
         .padding(.trailing, 4)
         .help(threadsExpanded ? "Hide threads" : "Show threads")
         .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")
-    }
-}
-
-/// A bot with its team members under it, as the sidebar lists them together.
-struct BotBlock: Identifiable {
-    let head: PiBotSidebarLayout.Row
-    var members: [PiBotSidebarLayout.Row] = []
-    var id: String { head.id }
-
-    static func blocks(_ rows: [PiBotSidebarLayout.Row]) -> [BotBlock] {
-        var blocks: [BotBlock] = []
-        for row in rows {
-            if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].members.append(row) }
-            else { blocks.append(BotBlock(head: row)) }
-        }
-        return blocks
     }
 }
 

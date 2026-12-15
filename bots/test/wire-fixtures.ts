@@ -10,11 +10,6 @@ import type {
   BotSummary,
   ConversationSnapshot,
   DeletedBotSummary,
-  ForumPost,
-  ForumRoomSnapshot,
-  ForumScheduleSummary,
-  ForumState,
-  ForumThreadSummary,
   HostMethod,
   HostMethods,
   HostReply,
@@ -47,10 +42,7 @@ const bot = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
-  manager: false,
-  managerId: MAX,
   groupId: GROUP,
-  orchestrator: false,
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
@@ -75,8 +67,6 @@ const first = {
   id: FIRST,
   name: "Channel",
   createdAt: AT,
-  manager: false,
-  orchestrator: false,
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
@@ -116,67 +106,6 @@ const snapshot = {
   running: true,
   streaming: "Looking at the log",
 } satisfies ConversationSnapshot;
-
-const post = {
-  id: 7,
-  roomId: 1,
-  author: "bot",
-  botId: ADA,
-  name: "Ada",
-  text: "The build is fixed.",
-  visualReply: { title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 },
-  mentions: [MAX],
-  scheduled: true,
-  auto: true,
-  createdAt: AT,
-  thread: { roomId: 3, replies: 2 },
-  unanswered: [{ botId: MAX, name: "Max", reason: "No model selected yet.", issue: "signIn" }],
-} satisfies ForumPost;
-
-const forumThread = {
-  roomId: 3,
-  parentPostId: 7,
-  title: "The build",
-  preview: "The build is fixed.",
-  createdAt: AT,
-  pinned: true,
-  replies: 2,
-  botIds: [ADA, MAX],
-} satisfies ForumThreadSummary;
-
-const forumState = {
-  mainRoomId: 1,
-  paused: false,
-  latestPostId: 7,
-  bots: [
-    { botId: ADA, active: true },
-    { botId: FIRST, active: false },
-  ],
-  threads: [forumThread],
-} satisfies ForumState;
-
-const room = {
-  subscriptionId: 2,
-  roomId: 3,
-  mainRoomId: 1,
-  parent: post,
-  posts: [{ id: 8, roomId: 3, author: "user", name: "", text: "Thanks", createdAt: AT }],
-  hasEarlier: false,
-  thinking: [ADA],
-} satisfies ForumRoomSnapshot;
-
-const schedule = {
-  id: "standup",
-  text: "Standup: what are you working on?",
-  mentions: [ADA],
-  everyone: true,
-  repeat: "weekly",
-  time: "09:00",
-  weekday: 1,
-  at: MS,
-  timeZone: "Europe/Berlin",
-  nextAt: MS + 86_400_000,
-} satisfies ForumScheduleSummary;
 
 const profile = {
   id: "default",
@@ -259,12 +188,8 @@ const pushes = {
   "message.groups.changed": { type: "groups.changed" },
   "message.threads.changed": { type: "threads.changed", botId: ADA },
   "message.memory.changed": { type: "memory.changed", botId: ADA },
-  "message.forum.post": { type: "forum.post", post },
-  "message.forum.thinking": { type: "forum.thinking", roomId: 1, botIds: [ADA] },
-  "message.forum.changed": { type: "forum.changed" },
   "message.user.changed": { type: "user.changed" },
   "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
-  "message.runs.forumChanged": { type: "runs.forumChanged", roomIds: [1, 7] },
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
@@ -282,9 +207,6 @@ const replies = {
   "bots.restore": { restored: true, bot },
   "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
   "bots.rename": { bot },
-  "bots.setTeam": { bot },
-  "bots.replaceManager": { bot },
-  "bots.setOrchestrator": { bot: null },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },
   "profiles.list": profiles,
@@ -313,22 +235,7 @@ const replies = {
   "models.setContextWindow": { saved: true },
   "runtime.status": runtimeStatus,
   "tools.refresh": { refreshing: true },
-  "forum.get": forumState,
-  "forum.open": room,
-  "forum.close": { closed: true },
-  "forum.abort": { roomId: 3, stopped: [ADA] },
-  "forum.posts": { posts: [post], hasEarlier: true },
-  "forum.post": { post },
-  "forum.thread.create": { thread: forumThread },
-  "forum.thread.setTitle": { thread: forumThread },
-  "forum.thread.setPinned": { thread: forumThread },
-  "forum.thread.delete": { deleted: true },
-  "forum.setPaused": forumState,
-  "forum.setBotActive": forumState,
-  "forum.schedules.list": { schedules: [schedule] },
-  "forum.schedules.save": { schedules: [schedule] },
-  "forum.schedules.delete": { schedules: [] },
-  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }], forumRoomIds: [7] },
+  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
 } satisfies Replies;
@@ -336,8 +243,7 @@ const replies = {
 /** The other variants of replies that have two. */
 const replyVariants = {
   "reply.message.send.duplicate": { duplicate: true },
-  "reply.forum.post.duplicate": { duplicate: true },
-} satisfies Record<string, Replies["message.send"] | Replies["forum.post"]>;
+} satisfies Record<string, Replies["message.send"]>;
 
 const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"], data: HostMethods[M]["data"]) => ({
   [`host.${method}`]: { type: "host", id: `h-${method}`, method, params } as HostRequest,
@@ -352,11 +258,11 @@ const hostCalls = {
     {},
   ),
   ...host("tools.access", { botId: ADA }, { allowed: false }),
-  ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 }, forum: 7, seats: { [ADA]: 20 } }),
+  ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 } }),
   ...host(
     "mirror.bot",
     {
-      bot: { id: ADA, name: "Ada", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
+      bot: { id: ADA, name: "Ada", deleted: false, createdAt: AT },
       conversations: [
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },
@@ -393,45 +299,6 @@ const hostCalls = {
     },
     {},
   ),
-  ...host(
-    "mirror.forum",
-    {
-      rooms: [
-        { roomId: 1, createdAt: AT },
-        { roomId: 3, parentPostId: 7, title: "The build", pinned: false, createdAt: AT },
-      ],
-      posts: [
-        { id: 7, roomId: 1, author: "bot", botId: ADA, name: "Ada", text: "The build is fixed.", createdAt: MS },
-        { id: 8, roomId: 3, author: "user", name: "", text: "Thanks", createdAt: MS },
-        {
-          id: 9,
-          roomId: 1,
-          author: "bot",
-          botId: ADA,
-          name: "Ada",
-          text: "",
-          visualReply: { title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 },
-          createdAt: MS,
-        },
-      ],
-      seatItems: [
-        {
-          botId: ADA,
-          name: "Ada",
-          item: {
-            key: "21",
-            conversationId: 1,
-            createdAt: MS,
-            kind: "tool",
-            tool: { name: "bash", input: '{"command":"npm test"}', output: "ok", failed: false },
-          },
-        },
-      ],
-      seats: { [ADA]: 21 },
-      upTo: 9,
-    },
-    {},
-  ),
   ...host("mirror.purge", { botId: MAX }, {}),
   "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the channels." } satisfies HostReply,
 };
@@ -444,11 +311,6 @@ export function wireFixtures(): Record<string, unknown> {
     ThreadSummary: thread,
     DisplayEntry: failedEntry,
     ConversationSnapshot: snapshot,
-    ForumState: forumState,
-    ForumRoomSnapshot: room,
-    ForumPost: post,
-    ForumThreadSummary: forumThread,
-    ForumScheduleSummary: schedule,
     ProfilesList: profiles,
     OnboardingStatus: onboarding,
     ModelCatalog: catalog,

@@ -1,7 +1,7 @@
 import Foundation
 
 // The Library page: the links, images and files the person and their agents
-// exchanged in chats, bot chats and the Forum. Each machine's library keeps
+// exchanged in chats and bot chats. Each machine's library keeps
 // an index of them, written with each message it saves or receives.
 
 /// What the Library sorts items into. An image is any attachment of an
@@ -14,28 +14,27 @@ public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
 /// Where a chat is, as the Library's Project filter names it.
 public struct LibraryPlace: Codable, Sendable, Hashable {
   /// The project that holds the chat; empty for chats in no project. Nil: the
-  /// bots' chats and the Forum, wherever the bots run.
+  /// bots' chats, wherever the bots run.
   public var projectID: String?
 
   public init(projectID: String?) {
     self.projectID = projectID
   }
 
-  /// The bots' chats and the Forum.
+  /// The bots' chats.
   public static let bots = LibraryPlace(projectID: nil)
 }
 
-/// The bot chat or Forum room an item was sent in, for going to it.
+/// The bot chat an item was sent in, for going to it.
 public struct LibraryBotChat: Codable, Sendable, Hashable {
-  /// Nil for a Forum room.
-  public var botID: String?
-  /// The bots runtime's conversation, or the Forum room.
+  public var botID: String
+  /// The bots runtime's conversation.
   public var conversationID: Int
   public var kind: SavedBotChat.Kind
-  /// The bots runtime's entry, or the Forum post, the item was in.
+  /// The bots runtime's entry the item was in.
   public var entry: Int?
 
-  public init(botID: String?, conversationID: Int, kind: SavedBotChat.Kind, entry: Int?) {
+  public init(botID: String, conversationID: Int, kind: SavedBotChat.Kind, entry: Int?) {
     self.botID = botID
     self.conversationID = conversationID
     self.kind = kind
@@ -57,7 +56,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   public var runtime: RuntimeKind
   /// The project its chat is in.
   public var projectID: String?
-  /// Set when the session is a bot chat or a Forum room.
+  /// Set when the session is a bot chat.
   public var bot: LibraryBotChat?
   /// Sent by the person; otherwise sent to them by an agent or a bot.
   public var fromPerson: Bool

@@ -12,7 +12,6 @@ import type {
   HostMethods,
   HostRequest,
   MirrorBot,
-  MirrorForum,
   Replies,
 } from "../src/protocol.ts";
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
@@ -38,9 +37,8 @@ describe("the host interface", () => {
       credentials: ({ provider }) => ({
         credential: provider === "openai" ? { type: "apiKey", key: "sk-test" } : null,
       }),
-      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": () => ({}),
-      "mirror.forum": () => ({}),
     });
     try {
       const { accounts } = await server.request<AccountsSummary>("settings.accounts");
@@ -128,7 +126,7 @@ describe("the host interface", () => {
     }
   });
 
-  it("shows a channel the images attached to a chat message and a Forum post, read from the server's content", async () => {
+  it("shows a channel the images attached to a chat message, read from the server's content", async () => {
     // A 1×1 PNG, kept where the server would keep content.
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -154,16 +152,14 @@ describe("the host interface", () => {
     models.setProvider(faux.provider);
     app = await startTestRuntime(dir.path, { models });
     const bots: MirrorBot[] = [];
-    const forum: MirrorForum[] = [];
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
       "content.file": ({ digest: asked }) => {
         if (asked !== digest) throw new Error("That attachment is not on this machine.");
         return { path: file };
       },
-      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": (push) => (bots.push(push), {}),
-      "mirror.forum": (push) => (forum.push(push), {}),
     });
     try {
       const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
@@ -182,26 +178,17 @@ describe("the host interface", () => {
         expect(bots.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
       { timeout: 5000 });
 
-      // A Forum post's image reaches the bots that hear it, named in the words before it.
-      await server.request("forum.post", { text: "@Ada what is this?", mentions: [bot.id], attachments: [attachment] });
-      const delivered = () => seen.find((input) => input.text.includes("what is this? [image: Pasted Image.png]"));
-      await vi.waitFor(() => expect(delivered()).toBeDefined(), { timeout: 5000 });
-      expect(delivered()?.images).toEqual([png.toString("base64")]);
-      await vi.waitFor(() =>
-        expect(forum.flatMap((push) => push.posts).find((post) => post.author === "user")?.attachments).toEqual([attachment]),
-      { timeout: 5000 });
       await expect(server.request("message.send", { botId: bot.id, text: " " })).rejects.toThrow(/text or an image/);
     } finally {
       await server.close();
     }
   });
 
-  it("orders channels and keeps teams one level deep and together in groups, over the wire", async () => {
+  it("orders channels and groups them, over the wire", async () => {
     app = await startTestRuntime(dir.path, { models: echoModels().models });
     const server = await FakeServer.open(app.socket, {
-      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": () => ({}),
-      "mirror.forum": () => ({}),
     });
     type Bot = { bot: BotSummary };
     try {
@@ -212,19 +199,8 @@ describe("the host interface", () => {
       const list = async () => (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
       const names = async () => (await list()).map((bot) => bot.name);
 
-      // Joining makes the other bot a manager; the last member leaving ends that.
-      await server.request("bots.setTeam", { botId: member.id, managerId: lead.id });
-      expect((await list()).find((bot) => bot.id === lead.id)?.manager).toBe(true);
-      await expect(
-        server.request("bots.setTeam", { botId: solo.id, managerId: member.id }),
-      ).rejects.toThrow(/one level deep/);
-
-      // A team moves to a group with its manager, never on its own.
       const { group } = await server.request<{ group: { id: string } }>("groups.create", { name: "Work" });
-      await expect(
-        server.request("bots.setGroup", { botId: member.id, groupId: group.id }),
-      ).rejects.toThrow(/move Lead to move it/);
-      await server.request("bots.setGroup", { botId: lead.id, groupId: group.id });
+      await server.request("bots.setGroup", { botId: member.id, groupId: group.id });
       expect((await list()).find((bot) => bot.id === member.id)?.groupId).toBe(group.id);
 
       // One stored order; a reorder must name every bot once and pushes a refresh.
@@ -239,12 +215,6 @@ describe("the host interface", () => {
       );
       await expect(server.request("bots.reorder", { botIds: [solo.id] })).rejects.toThrow(/every channel/);
       expect((await names()).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
-
-      await server.request("bots.setTeam", { botId: member.id, managerId: null });
-      const after = await list();
-      expect(after.find((bot) => bot.id === lead.id)?.manager).toBe(false);
-      expect(after.find((bot) => bot.id === member.id)).toMatchObject({ groupId: group.id });
-      expect(after.find((bot) => bot.id === member.id)?.managerId).toBeUndefined();
     } finally {
       await server.close();
     }
@@ -278,9 +248,8 @@ describe("the host interface", () => {
     app = await startTestRuntime(dir.path, { models });
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.checkpoints": () => ({ bots: {} }),
       "mirror.bot": () => ({}),
-      "mirror.forum": () => ({}),
       "mirror.purge": () => ({}),
       "tools.list": () => list(),
       ...extra,

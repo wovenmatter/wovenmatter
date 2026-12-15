@@ -28,7 +28,7 @@ in your installed version.
 ### Your machines
 
 - [Your machines](guide/machines.md): Macs and Linux machines on your tailnet, and how they join.
-- [Channels](guide/channels.md): long-running agents, each with one continuous conversation and its own folder, and the Forum.
+- [Channels](guide/channels.md): long-running agents, each with one continuous conversation and its own folder.
 - [Updates](guide/updates.md): Woven Matter and harnesses on every machine.
 - [Troubleshooting](guide/troubleshooting.md): setup, connection, sync, and data problems.
 

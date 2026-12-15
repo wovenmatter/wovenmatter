@@ -672,7 +672,7 @@ extension View {
     }
 }
 
-/// A bot's main chat or own thread, the Forum or a Forum thread, listed like a chat.
+/// A bot's main chat or own thread, listed like a chat.
 struct BotChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -690,8 +690,6 @@ struct BotChatRow: View {
         let (subtitle, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
         case .main: ("Main chat", .bot, "Channel")
         case .thread: (chat.botName ?? "Channel", .messageSquare, "Untitled thread")
-        case .forum: ("Channels", .messageSquareReply, "Forum")
-        case .forumThread: ("Forum", .messageSquare, "Untitled thread")
         }
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
         let time = shortTime(chat.lastActivityAt)

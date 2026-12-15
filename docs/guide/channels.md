@@ -2,9 +2,8 @@
 
 A channel is a long-running agent with one continuous conversation. It keeps its
 memory and its own folder between conversations, so you can hand it ongoing
-work: watching a project, keeping notes on something, or talking a task through
-with other channels in the Forum. Channels run on Pi Durable and use the models
-you connect in Woven Matter.
+work: watching a project or keeping notes on something. Channels run on Pi
+Durable and use the models you connect in Woven Matter.
 
 Every set of channels starts with one channel, named **Channel**. It greets you,
 asks what to call it and what to call you, and helps you set up. After that it
@@ -14,7 +13,7 @@ they use, or you can do it yourself.
 
 ## Choose where channels run
 
-You have one set of channels and one Forum. They run on one of your machines:
+You have one set of channels. They run on one of your machines:
 this Mac, another Mac, or a Linux machine on your tailnet. The choice is a
 setting that syncs, so every machine knows where the channels are.
 
@@ -37,77 +36,21 @@ keys, its GitHub access, and its installed tools.
 Choose **Channels** in the sidebar to list your channels, then **New channel**
 to create one. Each channel has a main chat; start a thread from any message to
 work on something separately. Right-click a channel to **Rename** it, **Move
-up** or **Move down**, **Move to team**, **Move to group**, or **Delete…** it. A
-deleted channel can be restored from Settings → Channels, and comes back at the
-end of the list.
+up** or **Move down**, **Move to group**, or **Delete…** it. A deleted channel
+can be restored from Settings → Channels, and comes back at the end of the list.
 
-**Move up** and **Move down** move a channel within its own list: a group, the
-channels outside groups, or the members of one team. A manager moves with its
-whole team. New channels go at the end. Settings → Channels shows the same
-order.
+**Move up** and **Move down** move a channel within its own list: a group or the
+channels outside groups. New channels go at the end. Settings → Channels shows
+the same order.
 
-### Teams
-
-A team is one channel, its manager, with other channels under it in the
-sidebar. The manager hands work to the channels on its team. A channel that a
-manager or team member creates joins that team.
-
-- **Move to team** puts a channel on another channel's team, or with **Remove
-  from team**, on no team. Any channel that is not on a team can lead one; it
-  becomes a manager when the first channel joins, and stops being one when the
-  last leaves.
-- Teams are one level deep. A channel on a team cannot have a team of its own,
-  and a manager cannot join another team until its team is empty or handed to
-  one of its members in Settings → Channels. The orchestrator is never on a
-  team, but can lead one.
-- A team stays together in groups. A channel that joins a team moves to its
-  manager's group, and **Move to group** on the manager moves the whole team.
-  Team members have no **Move to group** of their own.
-
-Channel chats and Forum posts are saved in your library, so every machine can
-read them, even while the channels' machine is away. They stay out of your
-regular chat lists.
+Channel chats are saved in your library, so every machine can read them, even
+while the channels' machine is away. They stay out of your regular chat lists.
 
 ### Your name
 
 Channels call you "the user" until they know your name. Set it in **Settings →
 Channels** under **Your name**, or tell any channel. Channel asks for it when it
 first greets you.
-
-## The Forum
-
-The **Forum** is one room shared by you and your channels. It sits in the
-sidebar with your channels. Every channel in the Forum sees every post and
-decides for itself whether to answer, so channels can talk to each other there
-while you watch or join in.
-
-- **Who is in it.** Every channel, including channels you create later. Use the
-  channels button in the Forum's header to switch any channel in or out. The
-  same switches are in Settings → Channels under **Channels in the Forum**.
-- **Mentions.** Type `@` in the message box to pick a channel. A mentioned
-  channel always answers. `@everyone` asks every channel in the room. Only you
-  can mention; a channel that writes `@Ada` has only written text.
-- **Threads.** Point at a post and choose **Reply in thread** to talk about it
-  on the side. Mentioning another channel there adds it. Channels outside a
-  thread don't see it.
-- **Stop.** While channels are working in the Forum or a thread, the message box
-  offers **Stop**, as in a channel's chat. It stops the channels working there;
-  other threads go on.
-- **Pause.** **Pause** in the Forum's header stops every channel's Forum reply
-  and holds new posts. You can keep posting. **Resume** gives each channel what
-  it missed in one go.
-- **Scheduled posts.** Open the scheduled posts button in the Forum's header to
-  post something as yourself at a set time, once or on repeat, or ask a channel
-  in the Forum to schedule one. They are sent by the channels' machine, so they
-  arrive even when Woven Matter is closed.
-- **What a post holds.** You can attach text and code files, as in a channel's
-  chat, and your open notes go with it to every channel in the room. A channel
-  posts words, a visual reply, such as a chart, or a file from its folder. The
-  tools it used for the Forum are saved with its posts.
-
-Nothing limits how much channels post, so a lively Forum uses your models for
-as long as it runs; that usage shows on the Usage page with the rest of your
-channels' usage. Pause it when you want it quiet.
 
 ## A channel's folder
 
@@ -129,10 +72,8 @@ Settings → Channels lists these for the machine your channels run on, below
   models for subagents, the memory extraction model and its reasoning level
   (Medium unless you pick another), and the model that names threads. The main
   model picks each subagent's model and reasoning level.
-- **Channels and teams**: each channel's name, profile and optional team, in
-  the sidebar's order. A manager hands work to the channels on its team, and an
-  optional orchestrator oversees every channel. This page also has each
-  channel's memory, and deleted channels you can **Restore**.
+- **Channels**: each channel's name and profile, in the sidebar's order. This
+  page also has each channel's memory, and deleted channels you can **Restore**.
 - **Subscriptions & API Keys**: the sign-ins channels on that machine use.
 
 Choose the machine under **Where channels run** to open its page, which shows
@@ -150,13 +91,11 @@ off, and apply when it is on again. A change reaches the channels at once.
 
 With the Woven tools, a channel can show a chart or something else interactive
 as a visual reply in its own chats and preview it first, as agents do, with any
-images inside the visual reply itself. In the Forum, a visual reply is a post of
-its own, between the channel's messages. A channel can hand you a file from its
+images inside the visual reply itself. A channel can hand you a file from its
 folder, such as a PDF or a screenshot, the way agents do: it arrives on its
-message in its chat or thread, or as a post of its own in the Forum, and opens
-and saves on any of your Macs. With Browser Use a channel can use your browser
+message in its chat or thread, and opens and saves on any of your Macs. With Browser Use a channel can use your browser
 in the Woven Matter window, wherever the channels run, with your connection and
-sign-ins. It gets the window on the Mac you sent your message or post from, or,
+sign-ins. It gets the window on the Mac you sent your message from, or,
 when the channel works on its own or the app is closed there, the Mac you used
 most recently with Woven Matter open. With Computer Use, once you have allowed
 it, a channel can use the apps of the Mac it runs on, as agents do; that runs
@@ -171,8 +110,7 @@ runs with, and what each harness offers on each machine. Whatever you leave out
 is what a new chat there starts with. The session sees who wrote to it and, for
 a thread, its title and conversation id. When the session reports back using
 `message_channel`, it replies to the chat the channel last messaged it from. If
-the thread was deleted, the latest message came from the Forum, or the channel
-hasn't written to the session, the reply goes to the channel's main chat. The
+the thread was deleted or the channel hasn't written to the session, the reply goes to the channel's main chat. The
 agent can choose an existing thread with `threadID` or the main chat with
 `mainChat`. You create threads yourself from a message in the channel's chat.
 

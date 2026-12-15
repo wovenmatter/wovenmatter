@@ -26,7 +26,6 @@ import {
   type RawSettings,
   type Reasoning,
 } from "./config.ts";
-import { forumTools } from "./forum-tools.ts";
 import type { BotEnvironmentAdapter } from "./env.ts";
 import {
   classifyLimit,
@@ -104,7 +103,7 @@ export type BotAgentOptions = {
   readonly onSubagent?: SubagentLog;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the subagent model list. */
   readonly modelLimit?: (ref: string) => LimitEntry | undefined;
-  /** Bot tools (list/create/message bots, teams, setup); omitted: none. */
+  /** Bot tools (list/create/message bots, setup); omitted: none. */
   readonly platform?: BotPlatform;
   /** `web_search` and `fetch_url` (the app always passes it); omitted: no web tools. */
   readonly web?: WebToolsOptions;
@@ -206,14 +205,14 @@ const local = (folder: string) =>
 
 /** Every bot's setup instructions: accounts, model profiles and organizing bots for the user. */
 export const SETUP_PROMPT = `
-You also take care of setup when the user asks: creating, renaming and organizing channels and teams, and model profiles (which models channels use).
+You also take care of setup when the user asks: creating, renaming and organizing channels, and model profiles (which models channels use).
 Before you change model profiles, say exactly what you will change and ask the user to confirm, unless the user already asked for that change: their request is the go-ahead. Do not ask twice.
 Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring channels is done by the user in the Channels settings.
 Links: when you point the user to a page, say where it is in words (for example "Settings → Channels → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter.
 Models work through profiles. A profile has a main model, which runs a channel's main chat and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory; unset, the channel's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the channel switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every channel runs one profile; new channels get the default profile, and editing a profile changes every channel on it from its next reply.
 Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a channel without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which channel runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
 
-/** Who the user is and, for a bot in the Forum, that the Forum exists. */
+/** Who the user is. */
 async function shared(options: BotAgentOptions): Promise<string> {
   const platform = options.platform;
   if (!platform) return "";
@@ -224,15 +223,10 @@ async function shared(options: BotAgentOptions): Promise<string> {
     text +=
       "\nYou do not know the user's name yet. When they tell you what they would like to be called, save it with set_user_name.";
   }
-  const forum = platform.forum?.();
-  const self = forum ? await platform.manager().registry.get(options.bot.id) : undefined;
-  if (forum && self && (await forum.isActive(self))) {
-    text += `\nYou are in the Forum, a group chat ${name ?? "the user"} and every channel here share. You hear it in a conversation of its own; from any conversation, forum_post posts to it and forum_read reads it back. While you are in it you manage the user's scheduled Forum posts with forum_schedule when they ask.`;
-  }
   return text;
 }
 
-/** The preamble, read live so team changes apply from the next request. */
+/** The preamble, read live so a rename applies from the next request. */
 async function preamble(options: BotAgentOptions): Promise<string> {
   return (await roles(options)) + (await shared(options));
 }
@@ -248,28 +242,6 @@ async function roles(options: BotAgentOptions): Promise<string> {
   text +=
     "\nYou can create channels when the user asks (create_channel) and message any channel (message_channel)." + SETUP_PROMPT;
   text += "\nIn message_channel, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the channel wrote from.";
-  const orchestrator = bots.find((bot) => bot.orchestrator);
-  if (self?.orchestrator) {
-    const teams = bots
-      .filter((bot) => bot.manager && bot.id !== self.id)
-      .map((lead) => {
-        const members = bots.filter((bot) => bot.managerId === lead.id).map((bot) => bot.name);
-        return `${lead.name} (${members.length ? members.join(", ") : "no members yet"})`;
-      });
-    const others = bots
-      .filter((bot) => !bot.orchestrator && !bot.manager && !bot.managerId)
-      .map((bot) => bot.name);
-    text += `\nYou are the orchestrator: you lead and oversee every channel and team here. Orchestrate the work across them (message_channel): hand team work to each team's manager, and other work to channels directly. Teams: ${teams.length ? teams.join("; ") : "none"}. Channels on no team: ${others.length ? others.join(", ") : "none"}.`;
-  } else if (orchestrator) {
-    text += `\n${orchestrator.name} is the orchestrator: it oversees every channel and team and may hand you work.`;
-  }
-  if (self?.manager) {
-    const members = bots.filter((bot) => bot.managerId === self.id).map((bot) => bot.name);
-    text += `\nYou manage a team: ${members.length ? members.join(", ") : "no members yet"}. Your main job is to assign work to your team and orchestrate it (message_channel); channels you create join your team.`;
-  } else if (self?.managerId) {
-    const lead = bots.find((bot) => bot.id === self.managerId);
-    text += `\nYou are on ${lead?.name ?? "a"}'s team; ${lead?.name ?? "your manager"} assigns your work. Channels you create join this team.`;
-  }
   return text;
 }
 
@@ -327,10 +299,6 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     ],
   });
   const tools = options.platform ? botTools(options.bot, options.platform) : undefined;
-  const platform = options.platform;
-  const forum = platform?.forum
-    ? forumTools(options.bot, platform.forum, () => platform.manager().registry)
-    : undefined;
   const woven = options.wovenTools ? wovenToolsSlot : undefined;
   const gateway = options.gatewayTools ? gatewayToolsSlot : undefined;
   const web = options.web ? webTools(options.web) : undefined;
@@ -349,7 +317,6 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     removeFromChild: [
       identity,
       ...(tools ? [tools] : []),
-      ...(forum ? [forum] : []),
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
     ],
@@ -360,7 +327,6 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     extension,
     ...(options.env ? [coding] : []),
     ...(tools ? [tools] : []),
-    ...(forum ? [forum] : []),
     ...(woven ? [woven] : []),
     ...(gateway ? [gateway] : []),
     // Subagents keep the web tools: research is typical delegated work.
@@ -376,11 +342,11 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     registry,
     settings: {
       extensions,
-      // Forum posts reach a working bot as steers: everything that queued arrives at one step.
+      // Messages reach a working bot as steers: everything that queued arrives at one step.
       steeringMode: "all",
       documentRetentionMs: 0,
       // Woven's durable-session settings: SSE transport, no hidden retries, no background compaction.
-      // Bots wake whenever a message or Forum post comes, often minutes apart: the longer cache
+      // Bots wake whenever a message comes, often minutes apart: the longer cache
       // lifetime keeps their conversation cached between wakes, as Claude Code's own steps do.
       stream: { transport: "sse", maxRetries: 0, cacheRetention: "long" },
       compaction: compactionSettings(options.compaction, options.contextWindows),

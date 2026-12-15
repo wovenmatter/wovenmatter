@@ -1339,7 +1339,7 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let prefix = "bot:\(UUID().uuidString):b1"
   let threadID = "\(prefix):7", mainID = "\(prefix):1"
   try await machine.server.library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
+    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
                            pinned: false, createdAt: Date()),
             BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,

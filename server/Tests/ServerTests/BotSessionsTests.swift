@@ -53,7 +53,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
 
   // The bot lives on the Studio; the Laptop has a folder of its own.
   try await a.server.library.saveBotMirror(BotMirror(
-    bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: .init(id: "b1", name: "Scout", trashed: false,
                createdAt: Date()),
     chats: [.init(sessionID: "bot:studio:b1:1", botID: "b1", conversationID: 1, kind: .main,
                   parentConversationID: nil, title: "Scout", pinned: false, createdAt: Date())],
@@ -158,7 +158,7 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   // thread it speaks from is not saved yet.
   let prefix = "bot:\(UUID().uuidString):b1"
   let chatID = "\(prefix):7", mainID = "\(prefix):1"
-  let bot1 = BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
+  let bot1 = BotMirror.Bot(id: "b1", name: "Scout", trashed: false,
                            createdAt: Date())
   let main = BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                             title: "Scout", pinned: false, createdAt: Date())

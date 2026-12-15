@@ -20,12 +20,10 @@ Woven Matter account and no hosted service in between.
   across harnesses, and choose the model for each one.
 - **Run channels.** Channels are long-running agents, each with one continuous
   conversation you can start threads from, its own memory, and its own folder.
-  Hand them ongoing work: watching a project, keeping track of something, or
-  talking a task through with other channels in the Forum. Your channels run
-  together on one machine you choose (this Mac, another Mac, or a Linux
-  machine), like any other session there. Any channel can create and organize
-  the rest, and channels can work in teams with a manager that hands out the
-  work.
+  Hand them ongoing work: watching a project or keeping track of something.
+  Your channels run together on one machine you choose (this Mac, another Mac,
+  or a Linux machine), like any other session there. Any channel can create,
+  organize and message the rest.
 - **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
   machines on your tailnet as you want. Each one can run agents, your channels,
   or both. They all work at the same time, and you manage all of them from
@@ -107,13 +105,13 @@ the rest keep working.
 
 ### Channels
 
-- All of your channels and their Forum live on one machine, chosen in
+- All of your channels live on one machine, chosen in
   **Settings → Channels**. A Node runtime there runs every channel's agent loop
   on Pi Durable.
 - A channel's tools run directly on that machine, as you, in the channel's own
   folder, the way a session's do. Nothing isolates a channel from the rest of
   the machine.
-- Channel chats and Forum posts are saved to the library, so you can read them
+- Channel chats are saved to the library, so you can read them
   when the channels' machine is away.
 
 ## Documentation

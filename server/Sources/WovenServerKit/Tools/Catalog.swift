@@ -301,7 +301,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "read_session",
-    description: "Read a session's saved transcript: whether a turn is running, then messages and tool calls in order, each with its sequence number.\nReturns the last `limit` items, or those after `afterSequence`, as `text`, and `lastSequence`. Works for any machine's session, and for channel chats and the Forum.",
+    description: "Read a session's saved transcript: whether a turn is running, then messages and tool calls in order, each with its sequence number.\nReturns the last `limit` items, or those after `afterSequence`, as `text`, and `lastSequence`. Works for any machine's session, and for channel chats.",
     input: schema(["sessionID": text("The session."), "afterSequence": integer("Only items after this sequence number."),
                    "limit": integer("At most this many items (default 40).")], required: ["sessionID"]),
     output: transcriptShape.schema,
@@ -1047,11 +1047,10 @@ private let visualReplyTools: [WovenTool] = [
       let data = Data(prepared.html.utf8)
       var published = VisualReply(title: title, height: height, width: width, digest: try await tools.library.storeContent(data),
                                size: Int64(data.count))
-      // A bot's chat and Forum seat are its runtime's own; the visual reply reaches it with the
-      // call's result, and from a seat the runtime posts it to the Forum.
+      // A bot's chat is its runtime's own; the visual reply reaches it with the call's result.
       guard let sessionID = call.caller.sessionID else {
         return shownShape.result([
-          "shownIn": .string(call.caller.inForum == true ? "forum" : "chat"), "title": .text(title),
+          "shownIn": .string("chat"), "title": .text(title),
           "missingImages": prepared.missingImages.isEmpty ? nil : .array(prepared.missingImages.map(JSONValue.string)),
           "note": prepared.missingImages.isEmpty ? nil : .string("Local files are not embedded from a channel, so these stay as "
             + "written and will not show. Put images in the HTML as data URIs."),
@@ -1066,7 +1065,7 @@ private let visualReplyTools: [WovenTool] = [
 
 /// What `render_html` returns: where the visual reply is shown, with its
 /// title, and from a bot the local images it could not embed.
-private let shownShape = Shape(["shownIn": Field.choice(["chat", "forum"]), "title": Field.string,
+private let shownShape = Shape(["shownIn": Field.choice(["chat"]), "title": Field.string,
                                 "missingImages": Field.strings, "note": Field.string], required: ["shownIn"])
 
 // MARK: Files handed to the person
@@ -1101,11 +1100,10 @@ private let handedFileTools: [WovenTool] = [
                                   digest: try await call.tools.library.storeContent(file.data), size: Int64(file.data.count))
       let fields: [String: JSONValue?] = ["name": .string(attachment.name), "mimeType": .string(attachment.mimeType),
                                           "size": .count(Int(attachment.size))]
-      // A bot's chat and Forum seat are its runtime's own; the file reaches it with the call's
-      // result, and from a seat the runtime posts it to the Forum.
+      // A bot's chat is its runtime's own; the file reaches it with the call's result.
       guard let sessionID = call.caller.sessionID else {
         var sent = fields
-        sent["sentIn"] = .string(call.caller.inForum == true ? "forum" : "chat")
+        sent["sentIn"] = .string("chat")
         var meta: [String: JSONValue] = ["wovenAttachment": try JSONValue(encoding: attachment)]
         if !caption.isEmpty { meta["wovenCaption"] = .string(caption) }
         return handedShape.result(sent, meta: .object(meta))
@@ -1118,7 +1116,7 @@ private let handedFileTools: [WovenTool] = [
 ]
 
 /// What `send_file` returns: where the file was sent, and the attachment as the person sees it.
-private let handedShape = Shape(["sentIn": Field.choice(["chat", "forum"]), "name": Field.string, "mimeType": Field.string,
+private let handedShape = Shape(["sentIn": Field.choice(["chat"]), "name": Field.string, "mimeType": Field.string,
                                "size": Field.integer], required: ["sentIn", "name"])
 
 // MARK: Notes and apps
@@ -1456,7 +1454,7 @@ private let placeTools: [WovenTool] = [
     }),
   WovenTool(
     name: "search_library",
-    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat, channel chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
+    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat and channel chat, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
     input: schema(["query": text("Words to look for."),
                    "kind": choice(LibraryItemKind.allCases.map(\.rawValue), "Only this kind.")]),
     output: libraryListing.shape.schema,
@@ -1474,10 +1472,10 @@ private let placeTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Bots and the Forum
+// MARK: Bots
 
 private let botListing = Listing(name: "channels", item: Shape([
-  "id": Field.string, "name": Field.string, "manager": Field.boolean, "orchestrator": Field.boolean,
+  "id": Field.string, "name": Field.string,
 ], required: ["id"]))
 
 private let botMessageShape = Shape([
@@ -1487,23 +1485,21 @@ private let botMessageShape = Shape([
 private let botTools: [WovenTool] = [
   WovenTool(
     name: "list_channels",
-    description: "The person's channels: id, name, role.\nTheir chats and the Forum are sessions you can read with `read_session` (see `list_sessions`).",
+    description: "The person's channels: id and name.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     input: schema([:]),
     output: botListing.shape.schema,
     readOnly: true,
     forBots: false,
     run: { call in
       botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name),
-                         "manager": .bool($0.manager), "orchestrator": .bool($0.orchestrator)])
+        botListing.item(["id": .string($0.id), "name": .string($0.name)])
       })
     }),
   WovenTool(
     name: "message_channel",
     description: """
       Send a message to a channel. By default it goes to the chat the channel most recently messaged this session from. \
-      If that chat is gone, the last message came from the Forum, or the channel never messaged this session, \
-      it goes to the main chat.
+      If that chat is gone or the channel never messaged this session, it goes to the main chat.
       Set `threadID` for an existing thread of this channel or `mainChat` to go straight to the main chat. \
       These choices are mutually exclusive. Returns the `conversationID` that received the message. \
       The channel answers in its own time. Fails while the machine that runs the channels is offline.

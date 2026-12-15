@@ -1,6 +1,6 @@
 import Foundation
 
-// The bots and the Forum. There is one set of bots, on one host (the
+// The bots. There is one set of bots, on one host (the
 // synced setting `bots.host`, a machine identifier); only that machine's
 // server runs the bots runtime. Any server answers these: the host's server
 // itself, every other one by asking the host's server.
@@ -127,7 +127,7 @@ public struct BotsStatus: Codable, Sendable, Hashable {
 
 /// Passes one request through to the bots runtime: `request` is a request of
 /// `bots/src/protocol.ts` without its `id`. Replies with the runtime's result.
-/// `conversation.open` and `forum.open` go through `SubscribeBots` instead.
+/// `conversation.open` goes through `SubscribeBots` instead.
 public struct BotsCall: Request {
   public static let method = "bots.call"
   public typealias Reply = JSONValue
@@ -136,11 +136,10 @@ public struct BotsCall: Request {
 }
 
 /// The bots runtime's messages. Without `open`, the messages for everyone
-/// (`bots.changed`, `forum.changed`, `runtime.update`…). With `open` (a
-/// `conversation.open` or `forum.open` request), that conversation or room:
-/// the reply carries its snapshot and the events are its `event`,
-/// `forum.post` and `forum.thinking` messages; ending the subscription closes
-/// it in the runtime. Every subscription also hears status changes.
+/// (`bots.changed`, `runtime.update`…). With `open` (a `conversation.open`
+/// request), that conversation: the reply carries its snapshot and the
+/// events are its `event` messages; ending the subscription closes it in the
+/// runtime. Every subscription also hears status changes.
 public struct SubscribeBots: Subscription {
   public static let method = "bots.subscribe"
   public typealias Reply = BotsOpened
@@ -196,44 +195,33 @@ public struct SavedBot: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var hostMachineID: String
   public var name: String
-  public var manager: Bool
-  public var managerID: String?
-  public var orchestrator: Bool
   public var trashed: Bool
   public var createdAt: Date
 
-  public init(id: String, hostMachineID: String, name: String, manager: Bool, managerID: String?,
-              orchestrator: Bool, trashed: Bool, createdAt: Date) {
+  public init(id: String, hostMachineID: String, name: String, trashed: Bool, createdAt: Date) {
     self.id = id
     self.hostMachineID = hostMachineID
     self.name = name
-    self.manager = manager
-    self.managerID = managerID
-    self.orchestrator = orchestrator
     self.trashed = trashed
     self.createdAt = createdAt
   }
 }
 
-/// A session that holds a bot conversation or a Forum room.
+/// A session that holds a bot conversation.
 public struct SavedBotChat: Codable, Sendable, Hashable {
   public enum Kind: String, Codable, Sendable, Hashable {
     case main
     case thread
-    /// The Forum itself.
-    case forum
-    case forumThread
   }
 
   public var session: Session
-  /// Nil for a Forum room.
-  public var botID: String?
-  /// The runtime's conversation, or the Forum room.
+  public var botID: String
+  /// The runtime's conversation.
   public var conversationID: Int
   public var kind: Kind
   public var parentConversationID: Int?
 
-  public init(session: Session, botID: String?, conversationID: Int, kind: Kind, parentConversationID: Int?) {
+  public init(session: Session, botID: String, conversationID: Int, kind: Kind, parentConversationID: Int?) {
     self.session = session
     self.botID = botID
     self.conversationID = conversationID
