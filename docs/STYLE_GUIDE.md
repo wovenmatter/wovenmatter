@@ -220,8 +220,7 @@ when an intentional design change is accepted.
   it, and one note under the row saying what that does). The bots themselves
   update from Settings → Updates.
   Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
-  shows it as one summary link. Apple Devices
-  shows only a version status link to Updates. Bots use Subscriptions & API Keys on the
+  shows it as one summary link. Bots use Subscriptions & API Keys on the
   machine they run on; there is no separate bot sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
   both harness installation and Pi Durable setup, with the same typography,
@@ -395,7 +394,7 @@ when an intentional design change is accepted.
   - **Device:** a machine as the person works with it: what a project has a
     folder on, what a chat runs on, and Settings → Devices. Add device picks and inspects
     a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
-    devices** (Settings → Apple Devices).
+    devices** (Settings → Devices → iOS).
   - **Project:** one name in the sidebar, with a folder on each of its devices
     and one device its default.
   - **Folder:** a directory on one device, in one project. Change folder… picks
@@ -412,15 +411,14 @@ when an intentional design change is accepted.
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
-- **Apple Devices:** Connect an iPhone or iPad has one sentence (scan or type the code;
-  both on the same tailnet), then this Mac's QR code on a plain white tile beside the
-  typed code in large monospace with Copy code. A development build's code opens the
-  development iPhone and iPad app. Without a tailnet address the section shows only
-  "This Mac is not on your tailnet." Your devices has one row per device: its name, then
-  iPhone or iPad and when it last synced with this Mac, and Remove…, which asks first
-  and says its Quick Chats and folders are deleted from every machine and the device
-  starts again empty. It is "Connect" and a "code", never pairing. The landing row
-  shows how many devices there are. On a Mac a device's Quick Chat appears in All
+- **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
+  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  Copy connection link, and the selectable short code and tailnet address.
+  The QR code and button use the same link, with the development app scheme
+  for development builds. Without a tailnet address, explain how to get one.
+  List each connected device by name with its kind, last sync and Remove…,
+  which asks before deleting its Quick Chats and folders from every machine.
+  On a Mac a device's Quick Chat appears in All
   projects and Recents under the device's name with its saved items, and its
   composer is off under "Continue this Quick Chat on NAME."
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all

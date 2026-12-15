@@ -149,10 +149,11 @@ sealed secrets, the bots host, updates, installs) a device is not there;
 `devices.list` lists the devices and Remove removes one as it removes a
 machine.
 
-- **Connecting.** The person scans a QR code or types a short code that one of
-  their Macs shows. It carries only that Mac's tailnet address and port, so it
-  is not pairing: there is no secret to keep and nothing to approve, and
-  Tailscale still decides who may connect. The code is six characters, four
+- **Connecting.** In Settings → Devices → iOS a Mac shows a QR code and a
+  connection link for the TestFlight beta. They carry the same short code,
+  which can also be entered directly. It encodes only that Mac's tailnet
+  address and port. Tailscale still decides who may connect.
+  The code is six characters, four
   more for a port other than 47337, with check bits that catch a typo.
 - **Addresses.** From any server it reaches, a device learns every machine's
   address (`machines.list`) and remembers them on the device, so it works with
