@@ -13,10 +13,26 @@ import Security
 
 /// A capability is bound before asking. No call can turn a reference into a
 /// file or change where it goes. Nothing here is encoded by a runtime.
-enum SecretDestination: Sendable {
+enum SecretDestination: SecretDelivery {
   case files(URL, multiple: Bool)
   case gateway(GatewayStore, GatewayServer, origin: String, field: String?, bearer: Bool)
   case certificate(String, Data)
+
+  var target: SecretTarget {
+    switch self {
+    case .certificate(let path, let bytes): .certificate(path, Data(SHA256.hash(data: bytes)))
+    case .gateway(_, let server, let origin, let field, let bearer): .gateway(server, origin, field, bearer)
+    case .files(_, let multiple): .files(multiple)
+    }
+  }
+
+  func deliverFiles(_ values: [String: String]) throws -> [String: JSONValue]? {
+    guard case .files(let directory, let multiple) = self else { return nil }
+    let files = try SecretFiles.write(values, in: directory)
+    if multiple { return ["files": .object(files)] }
+    guard let file = files["value"] else { throw ToolFailure("Missing private file.") }
+    return ["file": file]
+  }
 
   var localOnly: Bool {
     if case .gateway = self { return true }
@@ -56,50 +72,6 @@ enum SecretDestination: Sendable {
     case .files: throw ToolFailure("Files have no reference.")
     }
   }
-}
-
-struct SecretTicket: Sendable {
-  let destination: SecretDestination
-  let value: String
-  let expires: ContinuousClock.Instant
-}
-
-/// Keep no certificate bytes or password in the retry cache.
-struct SecretIdentity: Equatable, Sendable {
-  let card: SecretCard
-  private enum Target: Equatable {
-    case certificate(String, Data)
-    case gateway(GatewayServer, String, String?, Bool)
-    case files(Bool)
-  }
-  private let target: Target
-
-  init(_ card: SecretCard, _ destination: SecretDestination) {
-    self.card = card
-    switch destination {
-    case .certificate(let path, let bytes): target = .certificate(path, Data(SHA256.hash(data: bytes)))
-    case .gateway(_, let server, let origin, let field, let bearer): target = .gateway(server, origin, field, bearer)
-    case .files(_, let multiple): target = .files(multiple)
-    }
-  }
-}
-
-struct SecretCall {
-  let continuation: CheckedContinuation<[String: JSONValue], Never>
-  let deadline: Task<Void, Never>
-
-  func finish(_ result: [String: JSONValue]) {
-    deadline.cancel()
-    continuation.resume(returning: result)
-  }
-}
-
-struct SecretWaiter {
-  let identity: SecretIdentity
-  let destination: SecretDestination
-  let timer: Task<Void, Never>
-  let retryKey: String
-  var calls: [UUID: SecretCall] = [:]
 }
 
 enum SecretFiles {
@@ -158,7 +130,7 @@ enum SecretFiles {
   }
 }
 
-extension SessionManager {
+extension MachineToolsHost {
   func secretDestination(_ input: Arguments, fields: inout [SecretCard.Field]) async throws -> SecretDestination {
     let path = input.optionalString("certificatePath")
     let server = input.optionalString("gatewayServer")
@@ -194,7 +166,7 @@ extension SessionManager {
         throw ToolFailure("Keychain import requires a Mac.")
         #endif
       }
-      guard let server, let store = gateway?.store, let target = await store.server(server) else {
+      guard let server, let target = await gateway.server(server) else {
         throw ToolFailure("Choose an existing MCP gateway server.")
       }
       let field = input.optionalString("gatewayField")
@@ -206,7 +178,7 @@ extension SessionManager {
       if input.bool("bearer") == true {
         guard field != nil, case .http = target.transport else { throw ToolFailure("Bearer requires an HTTP header.") }
       }
-      return .gateway(store, target, origin: GatewayStore.origin(of: target.transport), field: field,
+      return .gateway(gateway, target, origin: GatewayStore.origin(of: target.transport), field: field,
                       bearer: input.bool("bearer") == true)
     default: throw ToolFailure("Choose secretRef or file.")
     }

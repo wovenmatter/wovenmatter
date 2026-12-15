@@ -1557,7 +1557,7 @@ func privateCardsKeepSecretsOutOfAnswersAndBindReferencesToTheirSession() async 
   #expect(!applied.isError)
   #expect(!text(applied).contains(value))
   #expect(try await node.call("use_secret", as: chat.id, args).isError)
-  let store = try #require(await node.server.sessions.gateway?.store)
+  let store = GatewayStore(library: node.server.library, secrets: node.server.secretsForTests)
   #expect(await store.saved(server.name, for: server.transport).values["Authorization"] == "Bearer " + value)
   let items = try await node.items(chat.id)
   #expect(!String(decoding: try JSONEncoder().encode(items), as: UTF8.self).contains(value))
@@ -1638,7 +1638,7 @@ func privateCardRetriesRejoinOnlyTheSameDestination() async throws {
   #expect(!prompt.text.contains(card.label))
   #expect(!Subagents.question(prompt, mayApprove: true).contains(card.label))
   await #expect(throws: ToolFailure.self) {
-    try await host.requestSecret(card: card, destination: .certificate("/example.p12", Data([2])),
+    try await host.requestSecret(card: card, destination: SecretDestination.certificate("/example.p12", Data([2])),
                                  timeout: 30000, retryKey: key)
   }
   let again = try await host.requestSecret(card: card, destination: target, timeout: 30000, retryKey: key,

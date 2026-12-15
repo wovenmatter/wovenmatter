@@ -150,7 +150,7 @@ the bridge refuses to start without that policy.
 ## Agents
 
 The Woven MCP's `browser` and `computer` tools are defined once in the server
-(`server/Sources/WovenServerKit/Tools/Catalog.swift`). For native window
+(`server/Sources/WovenServerKit/Tools/MachineCatalog.swift`). For native window
 actions the selected Mac's server hands the call to its connected UI and
 waits up to 90 seconds for the answer.
 `WovenAutomationHost` carries out one call at a time, stops an action after 25

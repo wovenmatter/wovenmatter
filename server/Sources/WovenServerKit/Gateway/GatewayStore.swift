@@ -12,7 +12,7 @@ import WovenProtocol
 /// writes: a sign-out or new sign-in on one machine outlasts a refresh
 /// another machine finishes later.
 actor GatewayStore {
-  static let settingKey = "mcpGateway"
+  static let settingKey = gatewaySetting
   static let secretPrefix = "mcp-gateway."
 
   let library: Library
