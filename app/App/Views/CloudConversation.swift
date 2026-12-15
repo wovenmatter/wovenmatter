@@ -551,7 +551,9 @@ struct CloudConversation: View {
                     .frame(maxWidth: ConversationMetrics.column)
             }
             if let interaction, let session {
-                SessionInteractionCard(interaction: interaction) { response in
+                SessionInteractionCard(interaction: interaction, submit: { values in
+                    await session.submitSecret(interaction.id, values: values)
+                }) { response in
                     Task { await session.answer(interaction.id, with: response) }
                 }
                 .disabled(!session.isOwnerReachable)

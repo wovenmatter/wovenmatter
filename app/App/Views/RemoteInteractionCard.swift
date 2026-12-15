@@ -1,19 +1,160 @@
 import SwiftUI
+import WovenProtocol
 
 /// The one card for whatever a running turn asks the person, on every
 /// runtime: an approval, questions or a form.
 struct SessionInteractionCard: View {
+    @Environment(\.wovenTheme) private var theme
     let interaction: SessionInteraction
+    let submit: ([String: String]) async -> Bool
     let respond: (SessionInteractionResponse) -> Void
 
-    var body: some View {
+    private var heading: String {
         switch interaction.request {
-        case .approval(let title, let options):
-            SessionApprovalCard(title: title, options: options, respond: respond)
-        case .questions(let title, let questions):
-            SessionQuestionCard(title: title, questions: questions, respond: respond)
-        case .form(let message, let fields):
-            SessionFormCard(message: message, fields: fields, respond: respond)
+        case .secret: "Asking for a secret"
+        case .approval: "Asking for approval"
+        case .questions, .form: "Asking a question"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(heading, systemImage: "bubble.left")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(WovenPalette.mutedForeground)
+            switch interaction.request {
+            case .secret(let card, let canSubmit):
+                if canSubmit {
+                    SecretRequestCard(title: card.label, card: card, submit: submit) { respond(.cancelled) }
+                } else {
+                    HStack {
+                        Text("Open this chat on \(card.machine) to enter the credential privately. Never paste it into chat.")
+                        Spacer()
+                        Button("Decline") { respond(.cancelled) }.buttonStyle(WovenQuietButtonStyle())
+                    }
+                    .sessionInteractionCardStyle(theme)
+                }
+            case .approval(let title, let options):
+                SessionApprovalCard(title: title, options: options, respond: respond)
+            case .questions(let title, let questions):
+                SessionQuestionCard(title: title, questions: questions, respond: respond)
+            case .form(let message, let fields):
+                SessionFormCard(message: message, fields: fields, respond: respond)
+            }
+        }
+        .background(theme.palette.surface)
+    }
+}
+
+private struct SecretRequestCard: View {
+    @Environment(\.wovenTheme) private var theme
+    let title: String
+    let card: SecretCard
+    let submit: ([String: String]) async -> Bool
+    let decline: () -> Void
+    @State private var values: [String: String] = [:]
+    @State private var revealed: String?
+    @State private var sending = false
+    @State private var height: CGFloat?
+
+    private var ready: Bool {
+        values.values.contains { !$0.isEmpty } &&
+            card.fields.allSatisfy { $0.optional || values[$0.name]?.isEmpty == false }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(verbatim: title).font(.system(size: 14, weight: .medium))
+                    Text(verbatim: card.reason).foregroundStyle(WovenPalette.mutedForeground)
+                    if let link = card.url, link.scheme == "https", let host = link.host {
+                        Link("Open \(host) ↗", destination: link)
+                    }
+                    ForEach(card.fields, id: \.name) { field in
+                        if card.fields.count > 1 {
+                            Text(verbatim: field.label + (field.optional ? " (optional)" : ""))
+                        }
+                        HStack(spacing: 9) {
+                            entry(field)
+                            if card.fields.count == 1 { saveButton }
+                        }
+                    }
+                    if card.fields.count > 1 { saveButton }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(2)
+            }
+            .frame(height: min(320, height ?? 320))
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, value in
+                height = value
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield")
+                Text(verbatim: card.disclosure)
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Decline") {
+                    values.removeAll()
+                    revealed = nil
+                    decline()
+                }.buttonStyle(WovenQuietButtonStyle())
+            }
+            .foregroundStyle(WovenPalette.mutedForeground)
+        }
+        .disabled(sending)
+        .sessionInteractionCardStyle(theme)
+        .privacySensitive()
+        .onDisappear { values.removeAll(); revealed = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in revealed = nil }
+    }
+
+    private func entry(_ field: SecretCard.Field) -> some View {
+        let visible = revealed == field.name
+        return HStack {
+            if visible {
+                Text(verbatim: values[field.name] ?? "")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityHidden(true)
+            } else {
+                SecureField(field.label, text: Binding(
+                    get: { values[field.name] ?? "" },
+                    set: { values[field.name] = $0 }
+                ))
+                    .wovenInput()
+                    .onSubmit { if card.fields.count == 1 { save() } }
+            }
+            Spacer(minLength: 0)
+            Button { revealed = visible ? nil : field.name } label: {
+                Image(systemName: visible ? "eye.slash" : "eye")
+                    .foregroundStyle(WovenPalette.mutedForeground)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(visible ? "Hide secret" : "Reveal secret")
+        }
+        .padding(.trailing, 10)
+        .frame(minHeight: 36)
+        .background(theme.palette.themeWhisper, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).stroke(theme.palette.border) }
+    }
+
+    private var saveButton: some View {
+        Button("Save securely", action: save)
+            .buttonStyle(WovenPrimaryButtonStyle())
+            .fixedSize()
+            .disabled(!ready)
+    }
+
+    private func save() {
+        guard ready, !sending else { return }
+        sending = true
+        let entered = values
+        values.removeAll()
+        revealed = nil
+        Task {
+            if !(await submit(entered)) { values = entered; sending = false }
         }
     }
 }
@@ -26,11 +167,6 @@ private struct SessionApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Approval needed")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .textCase(.uppercase)
-                .tracking(0.8)
             Text(title)
                 .font(.system(size: 13, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
@@ -81,61 +217,68 @@ private struct SessionQuestionCard: View {
     let respond: (SessionInteractionResponse) -> Void
     @State private var selections: [String: Set<String>] = [:]
     @State private var customAnswers: [String: String] = [:]
+    @State private var height: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(nonemptyString(title) ?? "Agent has a question")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .textCase(.uppercase)
-                .tracking(0.8)
-
-            ForEach(questions) { question in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(question.prompt)
-                        .font(.system(size: 13, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                    if question.allowsMultiple {
-                        Text("Select one or more options.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                    }
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 132), spacing: 8)],
-                        alignment: .leading,
-                        spacing: 8
-                    ) {
-                        ForEach(question.options) { option in
-                            let selected = selections[question.id]?.contains(option.id) == true
-                            Button {
-                                toggle(option: option, for: question)
-                            } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: Self.mark(selected: selected, several: question.allowsMultiple))
-                                    Text(option.label)
-                                        .lineLimit(2)
-                                    Spacer(minLength: 0)
-                                }
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(selected ? WovenPalette.primary : WovenPalette.foreground)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 34)
-                                .background(
-                                    selected ? theme.palette.themeSoft : theme.palette.surface.opacity(0.45),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let title = nonemptyString(title) { Text(title).font(.headline) }
+                    ForEach(questions) { question in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(question.prompt)
+                                .font(.system(size: 13, weight: .medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            if question.allowsMultiple {
+                                Text("Select one or more options.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(WovenPalette.mutedForeground)
                             }
-                            .buttonStyle(.plain)
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(question.options) { option in
+                                    let selected = selections[question.id]?.contains(option.id) == true
+                                    Button {
+                                        toggle(option: option, for: question)
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            Image(systemName: Self.mark(selected: selected, several: question.allowsMultiple))
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(option.label)
+                                                if let detail = option.detail {
+                                                    Text(detail).font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground)
+                                                }
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(selected ? WovenPalette.primary : WovenPalette.foreground)
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 34)
+                                        .background(
+                                            selected ? theme.palette.themeSoft : theme.palette.surface.opacity(0.45),
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            if question.acceptsOwnAnswer {
+                                TextField("Other response", text: customAnswerBinding(for: question.id))
+                                    .quietTextInput()
+                            }
                         }
                     }
-                    if question.acceptsOwnAnswer {
-                        TextField("Other response", text: customAnswerBinding(for: question.id))
-                            .quietTextInput()
-                    }
+
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: min(360, height ?? 360))
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, value in
+                height = value
             }
 
             HStack(spacing: 8) {
+                Spacer()
                 Button("Submit") { respond(.answers(answers)) }
                     .buttonStyle(WovenPrimaryButtonStyle())
                     .disabled(!canSubmit)
@@ -244,6 +387,7 @@ private struct SessionFormCard: View {
                 }
             }
             HStack(spacing: 8) {
+                Spacer()
                 // Nothing to send until something is answered.
                 Button("Submit") { if let values { respond(.formValues(values)) } }
                     .buttonStyle(WovenPrimaryButtonStyle())
@@ -315,7 +459,11 @@ private struct SessionFormCard: View {
                             if let detail = option.detail { Text(detail).font(.system(size: 11)).foregroundStyle(WovenPalette.mutedForeground) }
                         }
                         Spacer(minLength: 0)
-                    }.font(.system(size: 12.5)).contentShape(Rectangle())
+                    }
+                    .font(.system(size: 13))
+                    .padding(9)
+                    .background(theme.palette.themeWhisper, in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             if field.acceptsOwnAnswer {
@@ -380,11 +528,10 @@ private struct SessionFormCard: View {
 
 private extension View {
     func sessionInteractionCardStyle(_ theme: WovenTheme) -> some View {
-        padding(13)
+        padding(15)
             .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
             // The tint over the window's own colour: the chat scrolls under
             // these cards, and must not show through them.
-            .background(theme.palette.themeWhisper)
             .background(theme.palette.surface)
             .clipShape(DesktopShapes.card)
             .overlay { DesktopShapes.card.stroke(theme.palette.border, lineWidth: 1) }

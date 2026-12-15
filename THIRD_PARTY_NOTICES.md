@@ -97,6 +97,9 @@ installed; their license does not allow an app to include them.
 Woven Matter takes inspiration from [T3 Code](https://github.com/pingdotgg/t3code)
 and [Codex Bar](https://github.com/steipete/codexbar), among other projects,
 for usage tracking, provider account limits, and how assistant text streams in.
+The private request cards and their one-use reference and file delivery
+modes adapt [T3 Code’s secret requests](https://github.com/pingdotgg/t3code/tree/b4f39ce8dec177a912f37fe27881faa0f3134d47/apps/server/src/secrets)
+to Woven Matter’s Swift client and server.
 
 Both projects are licensed under the MIT License. T3 Code carries copyright
 `Copyright (c) 2026 T3 Tools Inc.` Codex Bar carries copyright

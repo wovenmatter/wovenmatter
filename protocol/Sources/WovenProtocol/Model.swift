@@ -1041,6 +1041,7 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
   public var text: String
   public var options: [PromptOption]
   public var fields: [PromptField]
+  public var secret: SecretCard?
 
   public init(id: String, kind: Kind, text: String, options: [PromptOption] = [], fields: [PromptField] = []) {
     self.id = id
