@@ -520,6 +520,12 @@ extension BotsHost {
       throw error
     }
     try? id.write(to: committedFile, atomically: true, encoding: .utf8)
+    // Its background-browser grant comes with it.
+    let grant = BackgroundAccess.key(machine: move.source, bot: move.botID)
+    if let granted = try? await library.setting(grant) {
+      _ = try? await library.setSetting(BackgroundAccess.key(machine: thisMachine, bot: move.botID), to: granted.value)
+      _ = try? await library.setSetting(grant, to: .null)
+    }
     receiving.remove(move.botID)
     watchdog?.cancel()
     watchdog = nil

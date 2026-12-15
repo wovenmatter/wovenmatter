@@ -131,7 +131,7 @@ port, and installs servers that use it.
 A device is a row of `machines`, so what it owns hangs off that row like a
 machine's. It has no server and no public key, and it listens on
 nothing. To everything that needs a server behind a machine (the machine list,
-sealed secrets, the bots host, updates, installs) a device is not there;
+sealed secrets, a channel's machine, updates, installs) a device is not there;
 `devices.list` lists the devices and Remove removes one as it removes a
 machine.
 
@@ -1227,7 +1227,7 @@ window holds, and returns a screenshot; it saves nothing.
   server on Mac or Linux. Background tab IDs stay there. Each session or
   channel gets its own disposable Chromium process with its machine's
   localhost. A machine grant in Browser settings is required. Channels also
-  need their own grant there. Both default off. Only a signed Mac window can
+  need their own grant there, which moves with the channel. Both default off. Only a signed Mac window can
   issue grants. The server checks them again for each action. A signed Mac
   window can watch the live page and take exclusive control using the
   existing server link. Frame and input traffic is transient. Background tabs

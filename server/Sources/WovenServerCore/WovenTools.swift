@@ -115,7 +115,7 @@ package final class WovenTools: Sendable {
     self.sessions = sessions
     self.host = host
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
-      guard let host else { throw ProtocolError(.failed, "No bots here.") }
+      guard let host else { throw ProtocolError(.failed, "No channels here.") }
       return try await host.callBot(request)
     }
     self.catalog = catalog

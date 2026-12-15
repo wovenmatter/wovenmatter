@@ -4,7 +4,7 @@ import WovenProtocol
 
 /// The Woven tools on a machine: forwarding to the other machines' servers,
 /// their run states, and what this machine's own tools reach: its
-/// databases, the bots and the UI on this Mac.
+/// databases, its channels and the UI on this Mac.
 struct MachineToolsHost: ToolsHost {
   let peers: PeerSync
   let databaseList: Databases

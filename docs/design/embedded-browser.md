@@ -59,7 +59,7 @@ or that input was handled in between. A framework that fails to load can be
 tried again; a failed `CefInitialize` is final until Woven Matter restarts, and
 a quit that arrives during it waits for it to return. A new tab Chromium
 cannot start closes with the reason, on every Mac; a tab that was there
-before stays, for another Mac, and opens here again only once chosen again. A bot's link then opens in the default browser,
+before stays, for another Mac, and opens here again only once chosen again. A channel's link then opens in the default browser,
 unless the person stopped it or entered another address. An agent's `open`
 returns the tab at once; its actions wait for the page, and report the reason
 if it could not start.
@@ -210,7 +210,7 @@ own Keychain, profile or provider accounts.
 ## Background browsing and live control
 
 Each authorized caller runs Chromium on the machine running its session or
-bot. The same tool uses this path for explicit background actions, unattended
+channel. The same tool uses this path for explicit background actions, unattended
 starts and starts without a reachable window. Native tab IDs remain native.
 The host supports six workers with twelve tabs each. Idle workers expire
 after thirty minutes. Pages, downloads and localhost cookies are disposable.

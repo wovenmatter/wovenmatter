@@ -102,7 +102,7 @@ this off with **Sync browser sign-ins** in Settings → Browser.
 ### Background browsers
 
 In **Settings → Browser**, enable each machine where agents can browse
-without an open Mac window. Bots also need individual permission. With
+without an open Mac window. Channels also need individual permission. With
 sign-in sync on, enabled Linux machines receive encrypted copies of your
 cookies. Trust every program running as your Linux user with those sign-ins.
 An offline machine receives changes when it reconnects.
