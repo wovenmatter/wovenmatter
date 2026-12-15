@@ -51,7 +51,12 @@ final class BotsStore {
     /// Starts following each connection not followed yet, and stops those gone.
     private func followConnections() {
         guard let connections else { return }
+        #if os(iOS)
+        // A device runs no channels: only the machines' servers have any.
+        let current = connections.remotes.keys.sorted().compactMap { connections.remotes[$0] }
+        #else
         let current = connections.all
+        #endif
         let ids = Set(current.map(ObjectIdentifier.init))
         for (id, follower) in followers where !ids.contains(id) {
             follower.task.cancel()
@@ -132,7 +137,15 @@ final class BotsStore {
     }
 
     /// The server of the channel's machine.
-    func server(for botID: String) -> ServerConnection? { connections?.connection(for: machineID(of: botID)) ?? library }
+    func server(for botID: String) -> ServerConnection? {
+        #if os(iOS)
+        // A device runs no channels, so its own core never serves one.
+        guard let machine = machineID(of: botID) else { return nil }
+        return connections?.remotes[machine]
+        #else
+        connections?.connection(for: machineID(of: botID)) ?? library
+        #endif
+    }
 
     /// The channel's machine's runtime is connected.
     func isLive(_ botID: String) -> Bool { machineID(of: botID).map(isReady) ?? false }

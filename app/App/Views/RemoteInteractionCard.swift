@@ -107,7 +107,11 @@ private struct SecretRequestCard: View {
         .sessionInteractionCardStyle(theme)
         .privacySensitive()
         .onDisappear { values.removeAll(); revealed = nil }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in revealed = nil }
+        #else
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in revealed = nil }
+        #endif
     }
 
     private func entry(_ field: SecretCard.Field) -> some View {
@@ -130,6 +134,10 @@ private struct SecretRequestCard: View {
             Button { revealed = visible ? nil : field.name } label: {
                 Image(systemName: visible ? "eye.slash" : "eye")
                     .foregroundStyle(WovenPalette.mutedForeground)
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    #endif
             }
             .buttonStyle(.plain)
             .accessibilityLabel(visible ? "Hide secret" : "Reveal secret")
@@ -533,7 +541,7 @@ private extension View {
             // The tint over the window's own colour: the chat scrolls under
             // these cards, and must not show through them.
             .background(theme.palette.surface)
-            .clipShape(DesktopShapes.card)
-            .overlay { DesktopShapes.card.stroke(theme.palette.border, lineWidth: 1) }
+            .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.cardRadius, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: WovenMetrics.cardRadius, style: .continuous).stroke(theme.palette.border, lineWidth: 1) }
     }
 }

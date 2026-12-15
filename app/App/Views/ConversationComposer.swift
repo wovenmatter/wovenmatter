@@ -1597,10 +1597,6 @@ extension View {
     }
 }
 
-func sessionThinkingLabel(_ value: String) -> String {
-    value.replacingOccurrences(of: "_", with: " ").capitalized
-}
-
 /// A device the composer offers a new chat: one its project has a folder on.
 struct ComposerDevice: Identifiable, Hashable {
     let id: String

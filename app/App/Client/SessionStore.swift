@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import WovenProtocol
 
+#if os(macOS)
 /// Local presentation only. The owner's transcript is the sole saved copy.
 struct PendingSend: Equatable {
     let text: String
@@ -19,6 +20,7 @@ struct PendingSend: Equatable {
             && AgentMessageInput(text: message, attachments: attachments).goal == nil
     }
 }
+#endif
 
 /// One open chat, fed by the owning machine's server: its finished items, the
 /// item in progress, run state, questions and approvals, settings, goal and
@@ -31,6 +33,7 @@ final class SessionStore {
 
     /// Messages in order, the item in progress last while it streams.
     private(set) var messages: [WorkspaceMessageRecord] = []
+    #if os(macOS)
     var lastPersonalMessageID: String? {
         messages.last { $0.role == .user && $0.senderKind == nil }?.id
     }
@@ -38,6 +41,7 @@ final class SessionStore {
     /// Send can finish before the live subscription delivers its item.
     /// Keep showing it without holding up the next send.
     var acceptedSend: PendingSend?
+    #endif
 
     private(set) var runs: [WorkspaceRunRecord] = []
     private(set) var runActivities: [WorkspaceRunActivityRecord] = []
@@ -1256,7 +1260,9 @@ final class SessionStore {
         // Set only what changed: a live view that brings nothing new, such as
         // a kept chat's coming back, draws nothing again.
         if messages != self.messages { self.messages = messages }
+        #if os(macOS)
         if let acceptedSend, !acceptedSend.shouldShow(in: self) { self.acceptedSend = nil }
+        #endif
         if runs != self.runs {
             self.runs = runs
             runsByAssistantMessageID = runs.reduce(into: [:]) {

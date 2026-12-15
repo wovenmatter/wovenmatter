@@ -93,7 +93,11 @@ struct ConversationPullRequestStrip: View {
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .padding(.horizontal, ConversationMetrics.rowGap)
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #else
                         .frame(height: ConversationMetrics.actionRowHeight)
+                        #endif
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(WovenIconButtonStyle())
