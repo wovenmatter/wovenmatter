@@ -7,7 +7,7 @@ final class HarnessSetupPresentation {
     static let windowID = "harness-setup"
     static let preferenceKey = "wovenmatter.harness-setup.state"
     /// The harnesses setup offers to install. Pi Durable is included.
-    static let runtimes: [AgentRuntimeKind] = [.codex, .claudeCode, .grokBuild, .opencode]
+    static let runtimes: [AgentRuntimeKind] = [.codex, .claudeCode, .grokBuild, .antigravity, .opencode]
     private var requestedAutomatically = false
 
     func prepareForLaunch() {

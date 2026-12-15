@@ -33,6 +33,7 @@ extension HarnessLogo {
         case .codex: self = .codex
         case .claudeCode: self = .claude
         case .grokBuild: self = .grok
+        case .antigravity: self = .antigravity
         case .defaultAgent: self = .defaultAgent
         case .opencode: self = .openCode
         }
