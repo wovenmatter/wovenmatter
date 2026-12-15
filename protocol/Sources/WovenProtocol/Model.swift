@@ -152,6 +152,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var subagentParentID: String? { independent == true ? nil : parentID }
   /// Its parent is woken when a turn the parent asked for ends.
   public var wakesParent: Bool
+  /// The scheduled task that started it.
+  public var scheduleID: String?
   /// Where it stands, for a subagent, in a list (`ListSessions`): read from
   /// its transcript with it.
   public var subagent: SubagentStanding?
@@ -165,8 +167,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
               preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
               inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, parentID: String? = nil, independent: Bool? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil,
-              pullRequests: [PullRequestLink]? = nil) {
+              archivedAt: Date? = nil, parentID: String? = nil, independent: Bool? = nil, wakesParent: Bool = false, scheduleID: String? = nil,
+              subagent: SubagentStanding? = nil, pullRequests: [PullRequestLink]? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -191,6 +193,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.parentID = parentID
     self.independent = independent
     self.wakesParent = wakesParent
+    self.scheduleID = scheduleID
     self.subagent = subagent
     self.pullRequests = pullRequests
   }

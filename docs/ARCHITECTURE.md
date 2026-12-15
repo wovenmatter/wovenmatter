@@ -1323,7 +1323,8 @@ task's (it was switched), when the task starts a new one with its own. An entry 
 it were off fires once, late, when one is back. No occurrence fires twice,
 unless the devices that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and
-delete them.
+delete them. A session a task starts names the task, so for a task that starts
+a new session each run the page lists those sessions.
 
 ## Bots
 

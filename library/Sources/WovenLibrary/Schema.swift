@@ -184,6 +184,8 @@ public enum Schema {
       .integer("tree_deleted", 0),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
+      // The scheduled task that started it.
+      .text("schedule_id"),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [

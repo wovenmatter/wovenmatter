@@ -645,7 +645,8 @@ actor SessionManager {
   /// subagent it is, and whether it wakes that session (`Subagents`).
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
               byPerson: Bool = false, asked: SessionChoices = SessionChoices(),
-              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil, independent: Bool = false) async throws -> Session {
+              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil, independent: Bool = false,
+              scheduleID: String? = nil) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -672,7 +673,7 @@ actor SessionManager {
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission, speed: asked.speed,
                                                   tools: tools, parentID: parent?.id, independent: independent,
-                                                  wakesParent: parent?.wakes ?? false)
+                                                  wakesParent: parent?.wakes ?? false, scheduleID: scheduleID)
     if byPerson {
       createdByPerson.insert(id)
       await configurations.record(kind, asked.model == nil ? used : await newChoices(kind).used)
