@@ -52,7 +52,7 @@ final class MachineConnections {
                 guard existing.endpoint != endpoint else { continue }
                 existing.stop()
             }
-            let connection = ServerConnection(endpoint: endpoint)
+            let connection = ServerConnection(endpoint: endpoint, machineID: status.machine.id)
             remotes[status.machine.id] = connection
             connection.start()
         }

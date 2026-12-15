@@ -41,7 +41,7 @@ private final class Reachable: Sendable {
   let takesFiles = Mutex(false)
 }
 
-/// A connection on which the server refuses every `content.put`, as a full
+/// A connection on which the server refuses every file part, as a full
 /// disk or a file too large for it would.
 private final class RefusingFiles: MessageTransport {
   let incoming: AsyncThrowingStream<String, any Error>
@@ -60,7 +60,7 @@ private final class RefusingFiles: MessageTransport {
   }
 
   func send(_ text: String) throws {
-    if case .request(let id, PutContent.method, _)? = try? Message(text: text) {
+    if case .request(let id, PutContentPart.method, _)? = try? Message(text: text) {
       reply.yield(try Message.reply(id: id, result: .failure(ProtocolError(.failed, "The disk is full."))).text())
       return
     }
@@ -297,4 +297,84 @@ func learnedMachinesStayReachableAfterTheFirstMacIsGoneAndThePhoneRestarts() asy
   let second = try await again.ui.call(CreateArtifact(kind: .note, title: "After restart"))
   #expect(try await eventually { (try? await linux.artifact(second.artifact.id)) != nil })
   await again.device.stop()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func disconnectInvalidatesAnUnfinishedDial() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let mac = try await Library.open(folder: folder, machineName: "Mac", platform: .mac)
+  let core = try await ServerCore.start(library: mac, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                        dataFolder: folder, peers: TestDirectory())
+  let (started, ready) = AsyncStream<Void>.makeStream()
+  let (gate, release) = AsyncStream<Void>.makeStream()
+  let phone = try await Device.start(Model(), dial: { _, _ in
+    ready.finish()
+    for await _ in gate {}
+    let (ours, theirs) = InMemoryTransport.pair()
+    Task { await core.serve(theirs, origin: .tailnet(name: "phone")) }
+    return ours
+  })
+  let code = try #require(ConnectionCode(code: "000-0AK"))
+  let pending = Task { try await phone.device.add(code) }
+  for await _ in started {}
+  await phone.device.disconnect()
+  release.finish()
+  await #expect(throws: CancellationError.self) { try await pending.value }
+  #expect(try await phone.ui.call(ListMachines()).isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: phone.folder.appendingPathComponent("machines.json").path))
+  await phone.device.stop()
+  await core.stop()
+  await mac.close()
+  try FileManager.default.removeItem(at: phone.folder)
+  try FileManager.default.removeItem(at: folder)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func removalSurvivesTerminationBeforeTheAppCouldReset() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("phone")
+  let mac = try await Library.open(folder: root.appendingPathComponent("mac"), machineName: "Mac", platform: .mac)
+  let old = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
+  let file = folder.appendingPathComponent("machines.json")
+  var book = AddressBook(file: file)
+  book.set(mac.machineID, .init(name: "Mac", host: dotted(100, 66, 2, 1), port: wovenPort))
+  let scratch = folder.appendingPathComponent("pi-durable/old")
+  try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+  try await mac.apply(old.pull(after: 0), from: old.machineID)
+  try await mac.removeMachine(old.machineID)
+  try await old.apply(mac.pull(after: 0), from: mac.machineID)
+  #expect(old.isRemoved)
+  await old.close()
+  await mac.close()
+
+  let phone = try await Device.start(Model(), folder: folder, dial: { _, _ in
+    Issue.record("A removed device tried to rejoin")
+    throw ConnectionClosed()
+  })
+  #expect(phone.device.library.machineID != old.machineID)
+  #expect(!FileManager.default.fileExists(atPath: file.path))
+  #expect(!FileManager.default.fileExists(atPath: scratch.path))
+  await phone.device.stop()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aReusedAddressCannotReplaceTheSavedMachine() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let file = folder.appendingPathComponent("machines.json")
+  var book = AddressBook(file: file)
+  book.set("saved", .init(name: "Mac", host: dotted(100, 65, 1, 2), port: wovenPort))
+  let (phoneEnd, serverEnd) = InMemoryTransport.pair()
+  let phone = try await Device.start(Model(), folder: folder, dial: { _, _ in phoneEnd })
+  var incoming = serverEnd.incoming.makeAsyncIterator()
+  let first = try #require(try await incoming.next())
+  guard case .hello = try Message(text: first) else { throw ConnectionClosed() }
+  let other = Hello(role: .server, machine: Machine(id: "other", name: "Other"), appVersion: appVersion,
+                    libraryShape: Schema.shape)
+  try serverEnd.send(Message.hello(other).text())
+  // The phone must close without asking for a directory or syncing any rows.
+  #expect(try await incoming.next() == nil)
+  #expect(AddressBook(file: file).entries == book.entries)
+  await phone.device.stop()
 }

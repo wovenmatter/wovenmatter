@@ -7,6 +7,18 @@ import XCTest
 /// it needs, and back returns to Home with the bar.
 @MainActor
 final class MobileShellUITests: XCTestCase {
+    func testColdLinkWaitsForConfirmation() throws {
+        let app = XCUIApplication()
+        app.terminate()
+        app.open(try XCTUnwrap(URL(string: "wovenmatter-dev://connect/000-0AK")))
+        let field = app.textFields["connect-code"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "000-0AK")
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["connect-submit"].isEnabled)
+        XCTAssertFalse(any["connect-status"].exists)
+    }
+
     func testConnectOffersScanLinkAndManualAddress() {
         let app = XCUIApplication()
         app.launch()

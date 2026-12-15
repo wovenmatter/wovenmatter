@@ -26,6 +26,14 @@ for path in sys.argv[1:]:
     ast.parse(open(path).read(), filename=path)
 '
   check_app_imports
+  python3 - <<'PINS'
+import json, pathlib
+def pins(path):
+    return json.loads(pathlib.Path(path).read_text())["pins"]
+for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"):
+    if pins(path) != pins("server/Package.resolved"):
+        raise SystemExit(f"{path} must match the server's package pins.")
+PINS
   python3 -B scripts/test-release-check.py
   python3 -B scripts/test-scheduled-release.py
   echo 'Static checks passed.'

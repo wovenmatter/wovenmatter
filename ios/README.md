@@ -18,9 +18,11 @@ Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
 
 ## Connecting
 
-With Tailscale connected on both devices, open Settings → Devices → iOS
+Update all machines to a release with iOS support first. With Tailscale
+connected on both devices, open Settings → Devices → iOS
 on a Mac running Woven Matter. On the phone, open Settings → Devices and
 scan the QR code or paste the connection link. The short code also works.
+Check the displayed address and tap Connect.
 All three carry only the Mac's Tailscale address and port. Tailscale decides
 who may connect.
 
@@ -34,11 +36,12 @@ can reconnect to the others and learn about new machines from them.
 Disconnect forgets the machines and keeps the device's library.
 
 A link opened outside the app, `wovenmatter://connect/<code>`, opens Settings →
-Devices and connects.
+Devices and waits for you to tap Connect. If a different machine takes over a
+saved address, connect again with the new machine’s link.
 
-The device and the machines link on any releases and sync while their
-libraries have the same shape; until the one behind is updated, Devices says
-a machine "can't sync right now". The development version defaults to
+Releases that support devices sync while their libraries have the same
+shape. Until the one behind is updated, Devices says a machine "can't sync
+right now". The development version defaults to
 [app/Version.xcconfig](../app/Version.xcconfig).
 
 ## Source layout

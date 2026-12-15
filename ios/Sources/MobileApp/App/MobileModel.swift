@@ -1,3 +1,4 @@
+import Network
 import Observation
 import SwiftUI
 import WovenProtocol
@@ -38,8 +39,13 @@ final class MobileModel {
     let app = ApplicationModel()
     /// The in-app core: the UI's own server on this device.
     let device = DeviceCore()
-    /// The open chat and the drafts. There is one, so one chat page.
-    let chat: ChatModel
+    /// Each stack owns its selection and drafts. Live sessions are shared.
+    private let chats: [Tab: ChatModel]
+    private var chat: ChatModel { chat(in: tab) }
+    func chat(in tab: Tab) -> ChatModel { chats[tab]! }
+
+    @ObservationIgnored private var pendingLink: ConnectionCode?
+    @ObservationIgnored private let monitor = NWPathMonitor()
 
     var tab: Tab = .home
     /// Each tab's own navigation stack; reselecting a tab empties its stack.
@@ -48,7 +54,8 @@ final class MobileModel {
     let connector = MachineConnector()
 
     init() {
-        chat = ChatModel(app: app)
+        let stores = app
+        chats = Dictionary(uniqueKeysWithValues: Tab.allCases.map { ($0, ChatModel(app: stores)) })
     }
 
     /// This device's identifier: the machine the local connection's core
@@ -58,16 +65,33 @@ final class MobileModel {
     /// Starts the device's core and connects the stores to it.
     func start() async {
         do {
-            app.connect(try await device.start())
+            app.connect(try await device.start { [weak self] in
+                Task { @MainActor in
+                    self?.app.machineConnections?.removeRemotes()
+                    self?.app.fail("This device was removed. Reopen Woven Matter to finish resetting its library.")
+                }
+            })
         } catch {
             return app.fail(error.localizedDescription)
         }
         // Each finished dictation is saved to the library, as on a Mac.
         app.settings.configureDictationHistory()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in
+                self?.retryRemotes()
+                await self?.device.retryOffline()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "woven.routes"))
+        if let code = pendingLink {
+            pendingLink = nil
+            openLink(code)
+        }
         #if DEBUG
         // Development: connect to the Mac a connection code names at launch.
         if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
-            try? await device.add(code)
+            _ = try? await device.add(code)
         }
         #endif
     }
@@ -147,12 +171,25 @@ final class MobileModel {
         openSettings(app.machines.isConnected ? .connect : .devices)
     }
 
-    /// Connects to the Mac a scanned or opened link names.
-    func connect(_ code: ConnectionCode) {
-        openConnect()
-        connector.connect(code, model: self) { [self] in
-            // Connecting again from its own page returns to the devices.
-            remove(.settings(.connect))
+    /// An external URL can come from anywhere. Show its destination and
+    /// wait for Connect, including when the camera launched a closed app.
+    func openLink(_ code: ConnectionCode) {
+        guard app.server != nil else {
+            pendingLink = code
+            return
+        }
+        connector.prepare(code)
+        openSettings(.connect)
+    }
+
+    func retryRemotes() {
+        guard let connections = app.machineConnections else { return }
+        for connection in connections.remotes.values { connection.retryNow() }
+    }
+
+    func removeChat(_ id: String) {
+        for (tab, chat) in chats where chat.sessionID == id {
+            paths[tab]?.removeAll { $0 == .chat }
         }
     }
 }

@@ -29,6 +29,11 @@ actor Machines: Peers {
     didSet { tell() }
   }
   private var active = true
+  // An explicit disconnect invalidates discovery and dials already in flight.
+  private var generation = UUID()
+  private var stopped = false
+  private var firstPull: Task<Void, any Error>?
+  private var seeded = false
   private var watcher: Task<Void, Never>?
   /// Who hears that what `reached` reports may have changed (`changes`).
   private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
@@ -53,6 +58,8 @@ actor Machines: Peers {
   }
 
   func stop() {
+    generation = UUID()
+    stopped = true
     watcher?.cancel()
     for watcher in watchers.values { watcher.finish() }
     watchers.removeAll()
@@ -71,9 +78,27 @@ actor Machines: Peers {
     }
   }
 
+  /// A route changed while the app was open. Wake only offline links.
+  func retryOffline() {
+    for id in book.entries.keys where clients[id] == nil {
+      links.removeValue(forKey: id)?.cancel()
+      link(id)
+    }
+  }
+
+  func add(_ address: MachineAddress) async throws -> String {
+    let start = generation
+    let code = try await address.resolve()
+    guard start == generation else { throw CancellationError() }
+    return try await add(code)
+  }
+
   /// Dials the server a connection code names. Once it answers as a Woven
-  /// server, on any release, every machine it knows is remembered.
-  func add(_ code: ConnectionCode) async throws {
+  /// server that supports devices, every machine it knows is remembered.
+  func add(_ code: ConnectionCode) async throws -> String {
+    let start = generation
+    try Task.checkCancellation()
+    guard !stopped else { throw CancellationError() }
     let client: Client
     let remote: Hello
     do {
@@ -87,18 +112,32 @@ actor Machines: Peers {
     }
     defer { Task { await client.close() } }
     try Task.checkCancellation()
+    guard start == generation, !library.isRemoved else { throw CancellationError() }
+    // Only a new, explicit connection can replace a different machine here.
+    for (id, entry) in book.entries where entry.host == code.address && entry.port == code.port && id != remote.machine.id {
+      unlink(id)
+      book.remove(id)
+    }
+    if let old = book.entries[remote.machine.id], old.host != code.address || old.port != code.port {
+      unlink(remote.machine.id)
+    }
     book.set(remote.machine.id, .init(name: remote.machine.name, host: code.address, port: code.port,
                                       appVersion: remote.appVersion))
+    link(remote.machine.id)
     await learn(from: client)
-    for id in book.entries.keys { link(id) }
+    try Task.checkCancellation()
+    guard start == generation, !library.isRemoved else { throw CancellationError() }
+    return remote.machine.id
   }
 
   /// Forgets every machine. The library stays as it is.
   func forgetAll() async {
+    generation = UUID()
+    let ids = Array(book.entries.keys)
     unlinkAll()
-    for id in book.entries.keys { await handOff.forget(id) }
     book.removeAll()
     statuses.removeAll()
+    for id in ids { await handOff.forget(id) }
   }
 
   // MARK: Peers
@@ -173,8 +212,14 @@ actor Machines: Peers {
   // MARK: Links
 
   private func link(_ id: String) {
-    guard active, links[id] == nil, !library.isRemoved else { return }
+    guard !stopped, active, links[id] == nil, !library.isRemoved else { return }
     links[id] = Task { [weak self] in await self?.keep(id) }
+  }
+
+  private func unlink(_ id: String) {
+    links.removeValue(forKey: id)?.cancel()
+    if let client = clients.removeValue(forKey: id) { Task { await client.close() } }
+    statuses[id] = nil
   }
 
   private func unlinkAll() {
@@ -190,7 +235,7 @@ actor Machines: Peers {
   private func keep(_ id: String) async {
     var delay = Duration.seconds(1)
     while !Task.isCancelled, active, !library.isRemoved, let entry = book.entries[id] {
-      // A link that said hello starts the back-off again when it drops.
+      // A link that completed its first sync starts the back-off again when it drops.
       try? await follow(id, entry, linked: { delay = .seconds(1) })
       try? await Task.sleep(for: delay)
       delay = min(delay * 2, .seconds(60))
@@ -198,8 +243,7 @@ actor Machines: Peers {
     if links[id] != nil, !Task.isCancelled { links[id] = nil }
   }
 
-  /// One connection's life: hello, then sync until it closes. Content the
-  /// device made goes to the server before the rows that point at it.
+  /// One connection's life: hello, then sync until it closes.
   private func follow(_ id: String, _ entry: AddressBook.Entry, linked: () -> Void) async throws {
     let (client, remote) = try await open(host: entry.host, port: entry.port)
     defer {
@@ -212,48 +256,47 @@ actor Machines: Peers {
     }
     // A link given up while it said hello leaves the machine to the newer one.
     try Task.checkCancellation()
-    // Another machine answers there now: it replaces the one that was there.
-    guard remote.machine.id == id else {
-      book.set(remote.machine.id, .init(name: remote.machine.name, host: entry.host, port: entry.port,
-                                        appVersion: remote.appVersion))
-      book.remove(id)
-      statuses[id] = nil
-      link(remote.machine.id)
-      throw ConnectionClosed()
-    }
-    linked()
+    // Reuse of an address is not permission to trust a different server.
+    guard remote.machine.id == id, book.entries[id]?.host == entry.host,
+          book.entries[id]?.port == entry.port else { throw ConnectionClosed() }
     var reached = entry
     reached.name = remote.machine.name
     reached.appVersion = remote.appVersion
     book.set(id, reached)
-    // Machines on any releases link and show online; they sync only while
+    // Servers that support devices link and show online. They sync while
     // their libraries have the same shape.
     let syncs = remote.libraryShape != nil && remote.libraryShape == libraryShape
     clients[id] = client
     statuses[id] = PeerStatus(online: true, syncs: syncs, appVersion: remote.appVersion, address: entry.host,
                               port: entry.port, machine: remote.machine)
     await learn(from: client)
+    try Task.checkCancellation()
     let library = library, handOff = handOff
     let announced = try await client.subscribe(SubscribeLibrary())
     guard syncs else {
+      linked()
       // Kept linked, so it stays online and is noticed when it goes, but
-      // nothing is pulled or pushed until both run the same release.
+      // nothing is pulled or pushed until their library shapes match.
       for try await _ in announced.events {}
       return
     }
     let changes = library.changes()
-    try await library.pull(from: client, machineID: id)
-    try await handOff.handOver(to: client, machineID: id, fresh: true)
+    try await initialPull(from: client, id: id)
+    try Task.checkCancellation()
     try await library.push(to: client)
+    linked()
+    let files = library.changes()
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
         for try await _ in announced.events { try await library.pull(from: client, machineID: id) }
       }
       group.addTask {
-        for await _ in changes {
-          try await handOff.handOver(to: client, machineID: id)
-          try await library.push(to: client)
-        }
+        for await _ in changes { try await library.push(to: client) }
+      }
+      // A large or refused file must not hold up subsequent rows.
+      group.addTask {
+        try await handOff.handOver(to: client, machineID: id, fresh: true)
+        for await _ in files { try await handOff.handOver(to: client, machineID: id) }
       }
       // Machines that join later, or answer somewhere new, are learned as they appear.
       group.addTask { [weak self] in
@@ -265,6 +308,23 @@ actor Machines: Peers {
       defer { group.cancelAll() }
       try await group.next()
     }
+  }
+
+  /// Seed from one server. Others can then compare their indexes against
+  /// those rows. A failed first connection lets another server take its place.
+  private func initialPull(from client: Client, id: String) async throws {
+    while !seeded, let pending = firstPull {
+      _ = await pending.result
+      try Task.checkCancellation()
+      await Task.yield()
+    }
+    try Task.checkCancellation()
+    if seeded { return try await library.pull(from: client, machineID: id) }
+    let task = Task { [library] in try await library.pull(from: client, machineID: id) }
+    firstPull = task
+    defer { firstPull = nil }
+    try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    seeded = true
   }
 
   /// Connects and says hello as this device; fails within ten seconds when
@@ -280,7 +340,7 @@ actor Machines: Peers {
     do {
       let remote = try await client.open(Hello(role: .device, machine: device, appVersion: appVersion,
                                                libraryShape: libraryShape))
-      guard remote.role == .server else { throw DeviceConnectionError.notWoven(address: host, port: port) }
+      guard remote.role == .server, !remote.machine.platform.isDevice, !remote.machine.id.isEmpty else { throw DeviceConnectionError.notWoven(address: host, port: port) }
       return (client, remote)
     } catch let error as DeviceConnectionError {
       await client.close()
@@ -293,10 +353,18 @@ actor Machines: Peers {
 
   /// Remembers where every machine a server knows answers.
   private func learn(from client: Client) async {
-    guard let listed = try? await client.call(ListMachines(), timeout: .seconds(20)) else { return }
+    let start = generation
+    guard !Task.isCancelled, !stopped,
+          let listed = try? await client.call(ListMachines(), timeout: .seconds(20)),
+          start == generation, !Task.isCancelled, !library.isRemoved else { return }
     for status in listed {
       guard let host = status.address, let port = status.port, !status.machine.platform.isDevice else { continue }
+      // A peer's stale address cannot override a working link, or name
+      // a different machine at an address already in use.
       let known = book.entries[status.machine.id]
+      guard known == nil || (status.online && clients[status.machine.id] == nil),
+            !book.entries.contains(where: { $0.key != status.machine.id && $0.value.host == host && $0.value.port == port })
+      else { continue }
       let entry = AddressBook.Entry(name: status.machine.name, host: host, port: port,
                                     appVersion: known?.appVersion ?? status.appVersion)
       if book.set(status.machine.id, entry) { link(status.machine.id) }
@@ -307,9 +375,7 @@ actor Machines: Peers {
   private func forgetRemoved() async {
     for id in book.entries.keys {
       guard let row = try? await library.row("machines", id: id), row.deleted else { continue }
-      links.removeValue(forKey: id)?.cancel()
-      if let client = clients.removeValue(forKey: id) { await client.close() }
-      statuses[id] = nil
+      unlink(id)
       book.remove(id)
       await handOff.forget(id)
     }

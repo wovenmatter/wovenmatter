@@ -20,25 +20,31 @@ final class DeviceCore {
 
     /// Starts the core and returns the UI's connection to it. Each reconnect
     /// opens a new in-memory connection.
-    func start() async throws -> ServerConnection {
+    func start(resetFailed: @escaping @Sendable () -> Void) async throws -> ServerConnection {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        let device = try await WovenDevice.start(WovenDevice.Options(
+        var options = WovenDevice.Options(
             dataFolder: URL.applicationSupportDirectory.appending(path: "Woven Matter", directoryHint: .isDirectory),
-            deviceName: UIDevice.current.name, appVersion: version))
+            deviceName: UIDevice.current.name, appVersion: version)
+        options.resetFailed = resetFailed
+        let device = try await WovenDevice.start(options)
         self.device = device
         return ServerConnection(connector: { device.connect() })
     }
 
     /// Dials the Mac a scanned or typed code names and remembers every machine
     /// it knows. Throws the core's `DeviceConnectionError`.
-    func add(_ code: ConnectionCode) async throws {
+    func add(_ code: ConnectionCode) async throws -> String {
         guard let device else { throw Failure.notStarted }
-        try await device.add(code)
+        return try await device.add(code)
     }
 
-    func add(_ address: MachineAddress) async throws {
+    func add(_ address: MachineAddress) async throws -> String {
         guard let device else { throw Failure.notStarted }
-        try await device.add(address)
+        return try await device.add(address)
+    }
+
+    func retryOffline() async {
+        await device?.retryOffline()
     }
 
     /// Forgets every machine; the device keeps its library.

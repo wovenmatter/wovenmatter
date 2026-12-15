@@ -8,7 +8,7 @@ struct ChatPage: View {
     @Bindable var model: MobileModel
     @State private var actions = HomeItemActions()
 
-    private var chat: ChatModel { model.chat }
+    let chat: ChatModel
     private var app: ApplicationModel { model.app }
 
     var body: some View {
@@ -27,7 +27,7 @@ struct ChatPage: View {
             .homeItemPrompts(actions, model: model)
             // Trashed here or on another machine: back to where it was opened from.
             .onChange(of: chat.conversation?.id) { old, new in
-                if let old, new == nil, chat.sessionID == old { model.remove(.chat) }
+                if let old, new == nil, chat.sessionID == old { model.removeChat(old) }
             }
     }
 
@@ -96,9 +96,9 @@ struct ChatPage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: 44)
             }
-            ChatNotices(model: model)
+            ChatNotices(model: model, chat: chat)
             if chat.sessionID == nil, !chat.isQuickChat { NewChatPlace(chat: chat) }
-            ChatComposer(model: model)
+            ChatComposer(model: model, chat: chat)
         }
         .frame(maxWidth: 768)
         .frame(maxWidth: .infinity)
@@ -202,13 +202,13 @@ private struct ChatNotices: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
 
-    private var chat: ChatModel { model.chat }
+    let chat: ChatModel
     private var app: ApplicationModel { model.app }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if chat.isQuickChat, let deviceID = model.deviceID {
-                QuickChatSetupNotice(model: model, deviceID: deviceID)
+                QuickChatSetupNotice(model: model, deviceID: deviceID, isNew: chat.sessionID == nil)
             }
             if let caption = ownerCaption {
                 caption.font(.caption).foregroundStyle(WovenPalette.mutedForeground)
@@ -248,6 +248,7 @@ private struct ChatNotices: View {
 private struct QuickChatSetupNotice: View {
     @Bindable var model: MobileModel
     let deviceID: String
+    let isNew: Bool
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -262,7 +263,7 @@ private struct QuickChatSetupNotice: View {
                 notice("Sign in to a model provider to use Quick Chat", identifier: "quick-chat-setup") {
                     model.openSettings(.providers)
                 }
-            } else if quickChat != nil, model.chat.sessionID == nil, !searchKey {
+            } else if quickChat != nil, isNew, !searchKey {
                 notice("Add a web search key for answers from the web", identifier: "quick-chat-web-search-setup") {
                     model.openSettings(.provider(model.app.connections.configuration.searchProvider))
                 }

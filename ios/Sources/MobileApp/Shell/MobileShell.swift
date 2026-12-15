@@ -66,7 +66,7 @@ struct MobileShell: View {
                         .mobilePageSurface()
                         .mobileBarInset()
                         .navigationDestination(for: MobileRoute.self) { route in
-                            MobileRoutePage(model: model, route: route)
+                            MobileRoutePage(model: model, tab: tab, route: route)
                         }
                 }
                 .opacity(selected ? 1 : 0)

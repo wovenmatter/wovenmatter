@@ -19,7 +19,7 @@ enum MobileRoute: Hashable {
     case database(machineID: String, databaseID: String)
     case databaseTable(machineID: String, databaseID: String, table: String)
     // Pages that hide it.
-    /// The chat `MobileModel.chat` shows. There is one, so a stack holds it once.
+    /// The chat open on this stack.
     case chat
     /// A bot's main channel or one of its threads, or the Forum or one of its threads.
     case bot(BotTarget)
@@ -37,6 +37,7 @@ enum MobileRoute: Hashable {
 /// The page each route shows. Every tab's stack uses this one mapping.
 struct MobileRoutePage: View {
     @Bindable var model: MobileModel
+    let tab: MobileModel.Tab
     let route: MobileRoute
 
     var body: some View {
@@ -55,7 +56,7 @@ struct MobileRoutePage: View {
         case let .databaseTable(machineID, databaseID, table):
             DatabasesRowsPage(model: model, machineID: machineID, databaseID: databaseID, table: table)
                 .mobilePageSurface().mobileBarInset()
-        case .chat: ChatPage(model: model).mobilePageSurface()
+        case .chat: ChatPage(model: model, chat: model.chat(in: tab)).mobilePageSurface()
         case .bot(let target): BotPage(model: model, target: target, embedded: false).mobilePageSurface()
         case .artifact(let id): ArtifactPage(model: model, artifactID: id).mobilePageSurface()
         }

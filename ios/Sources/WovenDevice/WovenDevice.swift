@@ -26,6 +26,7 @@ public final class WovenDevice: Sendable {
     var catalogTransport: (any CatalogHTTPTransport)?
     /// How a server is reached, for a test.
     var dial: Machines.Dial?
+    public var resetFailed: (@Sendable () -> Void)?
     /// What the library says the device is; a test on a Mac says iPhone.
     var platform: MachinePlatform = .current
     /// The shape the device says its library has; a test gives another.
@@ -76,15 +77,19 @@ public final class WovenDevice: Sendable {
   }
 
   /// A name or address uses the same discovery and persistence as a code.
-  public func add(_ address: MachineAddress) async throws {
-    let code = try await address.resolve()
-    try Task.checkCancellation()
-    try await add(code)
+  @discardableResult
+  public func add(_ address: MachineAddress) async throws -> String {
+    try await running.withLock { $0.machines }.add(address)
+  }
+
+  public func retryOffline() async {
+    await running.withLock { $0.machines }.retryOffline()
   }
 
   /// Dials the Mac a scanned or typed code names, learns every machine's
   /// address from it and remembers them. Throws `DeviceConnectionError`.
-  public func add(_ code: ConnectionCode) async throws {
+  @discardableResult
+  public func add(_ code: ConnectionCode) async throws -> String {
     try await running.withLock { $0.machines }.add(code)
   }
 
@@ -115,7 +120,12 @@ public final class WovenDevice: Sendable {
   private static func run(_ options: Options) async throws -> Running {
     let folder = options.dataFolder
     try excludeFromBackup(folder)
-    let library = try await Library.open(folder: folder, machineName: options.deviceName, platform: options.platform)
+    let library = try await Library.open(folder: folder, machineName: options.deviceName, platform: options.platform) {
+      for name in ["machines.json", "content-handed.json", "pi-durable", "scratch"] {
+        let url = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+      }
+    }
     let providers = Providers(
       credentials: options.credentials ?? InferenceCredentialStore(),
       catalog: ProviderModelCatalog(directory: folder.appendingPathComponent("provider-models", isDirectory: true),
@@ -161,10 +171,11 @@ public final class WovenDevice: Sendable {
       guard library.isRemoved else { return }
       let old = running.withLock { $0 }
       await Self.end(old)
-      for name in ["machines.json", "content-handed.json", "pi-durable", "scratch"] {
-        try? FileManager.default.removeItem(at: options.dataFolder.appendingPathComponent(name))
+      guard let fresh = try? await Self.run(options) else {
+        closeConnections()
+        options.resetFailed?()
+        return
       }
-      guard let fresh = try? await Self.run(options) else { return }
       running.withLock { $0 = fresh }
       closeConnections()
       watchForRemoval()

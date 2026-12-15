@@ -53,20 +53,27 @@ final class MachineConnector {
         }
     }
 
-    func connect(_ code: ConnectionCode, model: MobileModel, done: @escaping @MainActor () -> Void = {}) {
+    func prepare(_ code: ConnectionCode) {
+        cancel()
         input = .link
         text = code.code
+        phase = .idle
+    }
+
+    private func connect(_ code: ConnectionCode, model: MobileModel, done: @escaping @MainActor () -> Void = {}) {
+        prepare(code)
         start(model: model, done: done) { try await model.device.add(code) }
     }
 
     private func start(model: MobileModel, done: @escaping @MainActor () -> Void,
-                       add: @escaping @MainActor () async throws -> Void) {
+                       add: @escaping @MainActor () async throws -> String) {
         attempt?.cancel()
         phase = .connecting
         attempt = Task {
+            let target: String
             do {
                 try Task.checkCancellation()
-                try await add()
+                target = try await add()
                 try Task.checkCancellation()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -78,10 +85,13 @@ final class MachineConnector {
             let machines = model.app.machines
             for _ in 0..<40 where !Task.isCancelled {
                 await machines.reload()
-                if machines.isConnected { break }
+                if machines.address(of: target) != nil { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
             guard !Task.isCancelled else { return }
+            guard machines.address(of: target) != nil else {
+                return fail("The computer answered, but didn’t appear in Devices. Check Tailscale and try again.")
+            }
             text = ""
             phase = .idle
             done()
@@ -106,7 +116,7 @@ final class MachineConnector {
         case .unreachable:
             "Check that the computer is awake, Woven Matter is running and both devices are on the same tailnet."
         case .notWoven:
-            "Woven Matter didn’t answer at that address. Check the connection details."
+            "Check the address and update Woven Matter on the computer to a release that supports iOS."
         case nil:
             error.localizedDescription
         }

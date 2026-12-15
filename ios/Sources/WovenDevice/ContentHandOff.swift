@@ -5,16 +5,13 @@ import WovenProtocol
 /// What the device made itself (files sent from it, the visual replies of
 /// its chats) is in its own content store, and no machine can dial the
 /// device to fetch it. So the device hands each server it follows that
-/// content once, before the rows that point at it: for each of its own
+/// content separately from the rows: for each of its own
 /// sessions, what the items after the last one handed to that server name.
 /// A file the server does not take waits for the next connection to that
 /// server and never holds up the rows. How far each server has been handed,
 /// and what waits, is kept in the data folder.
 actor ContentHandOff {
-  /// The largest file one `content.put` carries: a message is at most 64 MiB
-  /// on either side of a connection, and the file travels in it as base64.
-  /// A larger one is not sent.
-  static let largestFile: Int64 = (64 << 20) / 4 * 3 - (64 << 10)
+  static let largestFile = PutContentPart.maximumSize
 
   private struct Record: Codable {
     /// Server → session → the last item handed over.
@@ -38,7 +35,9 @@ actor ContentHandOff {
   func handOver(to client: Client, machineID: String, fresh: Bool = false) async throws {
     if fresh {
       for digest in record.waiting[machineID] ?? [] {
-        if await put(digest, to: client) { record.waiting[machineID]?.remove(digest) }
+        let sent = await put(digest, to: client)
+        try Task.checkCancellation()
+        if sent { record.waiting[machineID]?.remove(digest) }
       }
       save()
     }
@@ -49,9 +48,12 @@ actor ContentHandOff {
         guard let last = items.last else { break }
         for item in items {
           for digest in Self.digests(item.content) {
-            if await !put(digest, to: client) { record.waiting[machineID, default: []].insert(digest) }
+            let sent = await put(digest, to: client)
+            try Task.checkCancellation()
+            if !sent { record.waiting[machineID, default: []].insert(digest) }
           }
         }
+        try Task.checkCancellation()
         after = last.sequence
         record.handed[machineID, default: [:]][session.id] = after
         save()
@@ -73,8 +75,16 @@ actor ContentHandOff {
     let stored: ContentChunk?
     do { stored = try await library.content(digest, length: 0) } catch { return false }
     guard let stored, stored.size <= Self.largestFile else { return true }
-    guard let content = try? await library.content(digest) else { return false }
-    return (try? await client.call(PutContent(data: content.data))) != nil
+    var offset: Int64 = 0
+    repeat {
+      guard !Task.isCancelled,
+            let chunk = try? await library.content(digest, offset: offset, length: PutContentPart.partSize),
+            !chunk.data.isEmpty || stored.size == 0 else { return false }
+      let part = PutContentPart(digest: digest, offset: offset, size: stored.size, data: chunk.data)
+      guard (try? await client.call(part, timeout: .seconds(180))) != nil else { return false }
+      offset += Int64(chunk.data.count)
+    } while offset < stored.size
+    return true
   }
 
   private static func digests(_ content: ItemContent) -> [String] {

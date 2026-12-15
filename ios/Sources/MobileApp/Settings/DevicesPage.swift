@@ -15,7 +15,8 @@ struct DevicesPage: View {
             if machines.isConnected {
                 Section {
                     ForEach(machines.connectedMachines) { machine in
-                        MachineRow(machine: machine)
+                        MachineRow(machine: machine, identityChanged:
+                            model.app.machineConnections?.remotes[machine.id]?.identityChanged == true)
                     }
                 } header: {
                     SettingsHeader(title: "Your devices", detail: "The Mac and Linux machines your chats run on.")
@@ -68,6 +69,7 @@ struct ConnectPage: View {
 
 private struct MachineRow: View {
     let machine: Machine
+    let identityChanged: Bool
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
 
     /// Online, but its library has another shape than this device's.
@@ -77,10 +79,14 @@ private struct MachineRow: View {
         HStack(spacing: 12) {
             LucideIcon(glyph: machine.platform == .linux ? .container : .monitor, size: iconSize)
                 .frame(width: iconSize + 4)
-            SettingsRowLayout(title: machine.name, detail: cannotSync
+            SettingsRowLayout(title: machine.name, detail: identityChanged
+                ? "Another computer answered at this address. Use Connect another device with its new link."
+                : cannotSync
                 ? "It runs another release, with a different library. Update the one that's behind and they sync again."
                 : machine.platform.displayName) {
-                if cannotSync {
+                if identityChanged {
+                    SettingsStatusLabel(text: "Check address", tone: .warning)
+                } else if cannotSync {
                     SettingsStatusLabel(text: "Can't sync right now", tone: .warning)
                 } else if machine.isOnline {
                     SettingsStatusLabel(text: "Connected", tone: .good)

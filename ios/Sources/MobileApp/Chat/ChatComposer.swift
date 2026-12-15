@@ -14,7 +14,7 @@ struct ChatComposer: View {
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
 
-    private var chat: ChatModel { model.chat }
+    let chat: ChatModel
     private var session: SessionStore? { chat.session }
     private var isRunning: Bool { session?.isRunning == true }
     /// Its owner answers: the open chat's, or the machine a new chat starts on.

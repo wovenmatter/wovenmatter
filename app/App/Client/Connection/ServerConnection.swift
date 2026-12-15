@@ -26,10 +26,17 @@ final class ServerConnection {
     @ObservationIgnored private var connectionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     #if os(iOS)
+    @ObservationIgnored private var retryDelay: Task<Void, Never>?
+    private let expectedMachineID: String?
+    private(set) var identityChanged = false
+
+    func retryNow() { retryDelay?.cancel() }
+
     /// Opens a new connection to a server in this process, such as the device's own core.
     @ObservationIgnored private var connector: (@Sendable () async throws -> any MessageTransport)?
 
     init(connector: @escaping @Sendable () async throws -> any MessageTransport) {
+        self.expectedMachineID = nil
         self.endpoint = nil
         self.connector = connector
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -38,7 +45,10 @@ final class ServerConnection {
     }
     #endif
 
-    init(endpoint: ServerEndpoint) {
+    init(endpoint: ServerEndpoint, machineID: String? = nil) {
+        #if os(iOS)
+        self.expectedMachineID = machineID
+        #endif
         self.endpoint = endpoint
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         hello = Hello(role: .ui, machine: WovenProtocol.Machine(id: "ui-" + UUID().uuidString.lowercased(), name: "Woven Matter"),
@@ -51,6 +61,9 @@ final class ServerConnection {
     }
 
     func stop() {
+        #if os(iOS)
+        retryNow()
+        #endif
         runner?.cancel()
         runner = nil
         Task { [client] in await client?.close() }
@@ -65,6 +78,14 @@ final class ServerConnection {
                 let (transport, closed) = try await open()
                 let client = Client(transport: transport)
                 let remote = try await client.open(hello)
+                #if os(iOS)
+                if let expectedMachineID, remote.role != .server || remote.machine.id != expectedMachineID {
+                    identityChanged = true
+                    await client.close()
+                    throw ConnectionClosed()
+                }
+                identityChanged = false
+                #endif
                 guard !Task.isCancelled else {
                     await client.close()
                     return
@@ -80,7 +101,16 @@ final class ServerConnection {
                 if self.client === client { self.client = nil }
                 isConnected = false
             } catch {}
+            #if os(iOS)
+            guard !Task.isCancelled else { return }
+            let interval = delay
+            let pause = Task<Void, Never> { try? await Task.sleep(for: interval) }
+            retryDelay = pause
+            await pause.value
+            retryDelay = nil
+            #else
             try? await Task.sleep(for: delay)
+            #endif
             delay = min(delay * 2, .seconds(10))
         }
     }

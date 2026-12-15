@@ -673,7 +673,11 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                         )
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: compact ? WovenMetrics.rowHeight : WovenControlMetrics.segmentHeight)
+                        #if os(iOS)
+                        .contentShape(Rectangle().inset(by: -4))
+                        #else
                         .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(WovenSegmentButtonStyle(isSelected: isSelected, accentSelection: accentSelection))
                 .accessibilityLabel(accessibilityLabel?(option) ?? label(option))

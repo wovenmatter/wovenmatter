@@ -57,6 +57,9 @@ struct ConnectSection: View {
             if connector.input == .address {
                 SettingsCaption("Use the name shown in Tailscale, such as mac-mini, or the computer’s Tailscale IPv4 address.")
             }
+            if connector.input == .link, let code = ConnectionCode(connector.text) {
+                SettingsCaption("Connect to \(code.address):\(code.port) and sync your library with its devices. Only connect to a computer you trust.")
+            }
             SettingsPrimaryButton("Connect") {
                 fieldFocused = false
                 connector.submit(model: model, done: done)
@@ -78,7 +81,7 @@ struct ConnectSection: View {
         .fullScreenCover(isPresented: $scanning) {
             CodeScannerPage { code in
                 scanning = false
-                connector.connect(code, model: model, done: done)
+                connector.prepare(code)
             } failed: { message in
                 scanning = false
                 connector.fail(message)
