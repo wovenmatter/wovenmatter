@@ -503,7 +503,7 @@ private let uiTools: [WovenTool] = [
       let explicit = live || action == "open-background" || action == "background-tabs"
       let canStart = action == "tabs" || action == "open"
       let unattended = canStart && call.caller.fromMachine == nil
-      let allowed = await call.machine.background.permits(call.caller)
+      let allowed = try await call.machine.background.permits(call.caller)
       let window = explicit || (unattended && allowed) ? nil : await call.tools.browserWindow(for: call.caller)
       guard let window else {
         guard explicit || (canStart && allowed) else {
