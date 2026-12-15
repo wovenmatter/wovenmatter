@@ -28,8 +28,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    transaction, in code.
 4. One sync mechanism for every synced table. No per-feature channel.
 5. A session has one owning machine at a time. Only a move the person makes
-   or agrees to changes it, through a handover between the two servers;
-   nothing else ever moves a session.
+   or agrees to changes it, through a handover between the two servers, or,
+   while the owner is not reachable, by the server of the machine the person
+   moves it to taking it over; nothing else ever moves a session.
 6. A transcript is stored once in the library. Each runtime keeps its own
    native log; the library's copy is for reading when the owner is away.
 7. The database is not in the live path. A server streams to the UI directly
@@ -525,6 +526,22 @@ their usage stays filed under it. A bot's chat stays with the bots. Should
 the new owner's answer be lost, the old one learns of the handover from the
 row sync brings: it ends its host for the chat and hands over its timers and
 wake-ups then.
+
+While the chat's owner is not reachable, the person can still move it to
+another device, so they can go on with it there: the app sends
+`session.takeOver` to that device's server instead, which refuses it with
+`notOwner`, naming the owner, while it reaches the owner, who then moves it
+as above. Otherwise it takes the chat as its library holds it and writes
+itself as owner, with the new folder and directory and, in the same write,
+the chat's timers, wake-ups and pull request links, which the owner cannot
+hand over. Nothing of the chat's working directory comes along: its runtime
+there starts a new native session, as after a move, told that the chat moved
+from a device that was not connected and that work there that was not pushed
+stayed there, and the chat says so. The owner, back, learns of it from the
+row sync brings: it ends its host for the chat (`closeTaken`) and refuses it
+from then on, naming the new owner; what it saved of the chat meanwhile syncs
+into the transcript. Should it have written the chat's row after the takeover,
+the newest write wins as ever and the chat is back with it.
 
 A chat whose directory is not in a git repository just moves: nothing of
 its directory comes along, and nothing is said of code. In a git repository,

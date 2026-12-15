@@ -931,6 +931,64 @@ func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
   #expect(try await a.server.library.schedule(timer.id)?.draft.machineID == b.server.machineID)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aChatWhoseOwnerIsAwayIsTakenOverByTheDeviceItMovesTo() async throws {
+  let storeB = StandInRuntime.NativeStore()
+  let a = try await TestServer.start(runtime: StandInRuntime())
+  let b = try await TestServer.start(runtime: StandInRuntime(store: storeB))
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(onA, session.id, "apples")
+  let timer = try await a.server.library.saveSchedule(id: nil, ScheduleDraft(
+    machineID: a.server.machineID, kind: .timer, title: "Check", prompt: "Look again.", sessionID: session.id,
+    startsAt: Date().addingTimeInterval(3600)))
+  // B holds what synced before A went away, and does not reach A.
+  try await b.server.library.apply(a.server.library.pull(after: 0), from: a.server.machineID)
+
+  let moved = try await onB.call(TakeOverSession(sessionID: session.id, folderID: nil))
+  #expect(moved.id == session.id && moved.machineID == b.server.machineID)
+  try await turn(onB, session.id, "two")
+  let items = try await onB.call(SessionItems(sessionID: session.id))
+  let notices = items.compactMap { item -> Notice? in if case .notice(let notice) = item.content { notice } else { nil } }
+  #expect(notices.contains { $0.kind == .sessionMoved && $0.text.contains("which was not connected") })
+  let replies = assistantTexts(items)
+  #expect(replies.count == 2 && replies[0] == "Turn 1: apples")
+  #expect(replies[1].hasPrefix("Turn 1: This chat was just moved") && replies[1].contains("was not connected"))
+  #expect(replies[1].hasSuffix("two") && storeB.started == 1)
+  #expect(items.map(\.sequence) == Array(1...items.count))
+  // Its timer fires where it runs now.
+  #expect(try await b.server.library.schedule(timer.id)?.draft.machineID == b.server.machineID)
+
+  // A, back, sends callers to B once sync brings it the new owner.
+  try await a.server.library.apply(b.server.library.pull(after: 0), from: b.server.machineID)
+  try await waitUntil {
+    do { _ = try await onA.call(SendTurn(sessionID: session.id, text: "three")); return false } catch let error as ProtocolError {
+      return error.code == .notOwner && error.machineID == b.server.machineID
+    } catch { return false }
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChatWhoseOwnerIsReachableIsNotTakenOver() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestServer.start(runtime: StandInRuntime(), tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(runtime: StandInRuntime(), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+  let onA = try await a.connect(), onB = try await b.connect()
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await waitUntil { (try? await b.server.library.session(session.id)) != nil }
+  let refused = await #expect(throws: ProtocolError.self) {
+    _ = try await onB.call(TakeOverSession(sessionID: session.id, folderID: nil))
+  }
+  #expect(refused?.code == .notOwner && refused?.machineID == a.server.machineID)
+  #expect(try await b.server.library.session(session.id)?.machineID == a.server.machineID)
+}
+
 /// Runs git in `directory` as a test's person would, signing nothing.
 @discardableResult
 private func git(_ directory: URL, _ arguments: String...) throws -> String {

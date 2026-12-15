@@ -371,6 +371,8 @@ actor SessionManager {
   struct HandOff: Sendable {
     let check: @Sendable (CheckTakeSession, String) async throws -> Void
     let take: @Sendable (TakeSession, String) async throws -> Session
+    /// Whether this machine reaches that machine's server now.
+    var reaches: @Sendable (String) async -> Bool = { _ in false }
   }
 
   func handOff(_ handOff: HandOff) { self.handOff = handOff }
@@ -1070,6 +1072,42 @@ actor SessionManager {
       if let continuation = request.continuation { Task { await host.continueHere(continuation) } }
     }
     return (try? await library.session(request.sessionID)) ?? moved
+  }
+
+  /// Takes over a chat whose owner is not reachable (`TakeOverSession`), into
+  /// one of this machine's folders or none, as the person asks, so they can go
+  /// on with it here. It takes the chat as this library holds it: nothing of
+  /// its working directory comes along, and the agent and the chat say so.
+  /// The chat's timers, wake-ups and pull request links come with it. The
+  /// owner, back, ends what it ran of it once sync brings the new owner
+  /// (`closeTaken`), and what it saved meanwhile joins the transcript. While
+  /// this machine reaches the owner, it is refused with `notOwner`, so the
+  /// owner moves it as ever. A chat this machine owns just moves here.
+  func takeOver(_ sessionID: String, folderID: String?) async throws -> Session {
+    guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
+    guard session.machineID != library.machineID else {
+      return try await move(sessionID, to: library.machineID, folderID: folderID)
+    }
+    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
+    guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
+    let owner = await library.deviceName(session.machineID)
+    if await handOff?.reaches(session.machineID) == true {
+      throw ProtocolError(.notOwner, "\(owner) is connected, so the chat moves from there.", machineID: session.machineID)
+    }
+    _ = try await folderHere(folderID)
+    guard taking.insert(sessionID).inserted else { throw ProtocolError(.failed, "This chat is already moving here.") }
+    defer { taking.remove(sessionID) }
+    let said = try await library.hasItems(sessionID)
+    let directory = try await directory(for: sessionID, in: folderID)
+    let note = Self.movedNote(directory, "It was moved from \(owner), which was not connected, so nothing of its working "
+      + "directory there came along: work there that was not pushed is still on \(owner).")
+    if let stale = hosts.removeValue(forKey: sessionID) { await stale.end() }
+    let moved = try await library.takeOverSession(sessionID, folderID: folderID, directory: directory, note: note)
+    // It is this machine's chat now: what follows must not fail the move.
+    if said, let host = try? await host(for: sessionID) {
+      try? await host.arrived(" from \(owner), which was not connected, so nothing of its files there came along")
+    }
+    return (try? await library.session(sessionID)) ?? moved
   }
 
   /// The folder `folderID` of this machine; nil for none.

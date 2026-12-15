@@ -132,6 +132,8 @@ struct ConversationComposer: View {
     var selectedProjectID: String? = nil
     var projectSelectionHelp = "Choose a project"
     var projectSelectionDisabled = true
+    /// Why the project can't be changed.
+    var projectFixedHelp = "The project is fixed after the first message."
     var deviceLabel: String? = nil
     var devices: [ComposerDevice] = []
     var selectedDeviceID: String? = nil
@@ -204,7 +206,7 @@ struct ConversationComposer: View {
                     .menuIndicator(projectSelectionDisabled || onSelectProject == nil ? .hidden : .visible)
                     .fixedSize(horizontal: false, vertical: true)
                     .disabled(projectSelectionDisabled || onSelectProject == nil)
-                    .help(projectSelectionDisabled ? "The project is fixed after the first message." : projectSelectionHelp)
+                    .help(projectSelectionDisabled ? projectFixedHelp : projectSelectionHelp)
                     .accessibilityLabel("Chat project: \(projectLabel)")
                     if let deviceLabel {
                         Menu {

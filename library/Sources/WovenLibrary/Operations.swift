@@ -850,28 +850,54 @@ extension Library {
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No session \(id).")
       }
-      let changes: [String: SQLValue] = [
-        "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
-      ].filter { row[$0.key] != $0.value }
-      if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
-      let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
-                                      [.text(id)]).isEmpty ? 1 : 0
-      if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
-         let handle = native.text("handle"), !handle.isEmpty {
-        try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
-      }
-      try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
-      try writer.db.run("""
-        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
-            handoff_pending, updated_at)
-          VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
-        ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
-          moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
-        """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
-              .integer(Writer.now())])
+      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer)
     }
     guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
     return session
+  }
+
+  /// This machine takes over a session whose owner is not reachable, as
+  /// `moveSession` takes one handed over, and in the same write takes the
+  /// session's timers, wake-ups and pull request links from that owner,
+  /// which cannot hand them over itself (`sessionMoved`).
+  public func takeOverSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
+        throw LibraryError(.notFound, "No session \(id).")
+      }
+      let owner = row.text("machine_id") ?? ""
+      if owner != machineID { try Self.handOver(id, from: owner, to: machineID, writer) }
+      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer)
+    }
+    guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
+    return session
+  }
+
+  /// Writes the session `row` as owned by `machineID`, in `folderID` there,
+  /// working in `directory`, with a new native session told of the move with
+  /// `note` when something was said in it (`moveSession`).
+  private static func place(_ id: String, _ row: Row, on machineID: String, folderID: String?, directory: String,
+                            note: String, _ writer: Writer) throws {
+    let changes: [String: SQLValue] = [
+      "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
+    ].filter { row[$0.key] != $0.value }
+    if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+    let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                    [.text(id)]).isEmpty ? 1 : 0
+    if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
+       let handle = native.text("handle"), !handle.isEmpty {
+      try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
+    }
+    try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
+    try writer.db.run("""
+      INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
+          handoff_pending, updated_at)
+        VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
+      ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
+        moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
+      """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
+            .integer(Writer.now())])
   }
 
   /// The machine a session moved to has taken it: this library says so at
@@ -883,14 +909,7 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       guard let row = try writer.row("sessions", moved.id), !row.bool("deleted") else { return }
-      let schedules = try writer.db.query("""
-        SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
-        """, [.text(machineID), .text(moved.id)])
-      for schedule in schedules {
-        guard let id = schedule.text("id") else { continue }
-        _ = try writer.put("schedules", id: id, ["machine_id": .text(moved.machineID)])
-      }
-      try Self.movePullRequests(of: moved.id, from: machineID, to: moved.machineID, writer)
+      try Self.handOver(moved.id, from: machineID, to: moved.machineID, writer)
       let changes: [String: SQLValue] = [
         "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
         "directory": .text(moved.directory),
@@ -900,6 +919,19 @@ extension Library {
                         [.integer(Writer.now()), .text(moved.id)])
       try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(moved.id)])
     }
+  }
+
+  /// The session's timers, wake-ups and pull request links, which fire and
+  /// are watched where it runs, go from `from` to `to`.
+  private static func handOver(_ sessionID: String, from: String, to: String, _ writer: Writer) throws {
+    let schedules = try writer.db.query("""
+      SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
+      """, [.text(from), .text(sessionID)])
+    for schedule in schedules {
+      guard let id = schedule.text("id") else { continue }
+      _ = try writer.put("schedules", id: id, ["machine_id": .text(to)])
+    }
+    try movePullRequests(of: sessionID, from: from, to: to, writer)
   }
 
   /// Keeps a native session the session had before among its earlier ones,
