@@ -341,7 +341,8 @@ struct ProviderLimits: Sendable {
 
   /// Every OpenCode Go key on this machine: Woven Matter's synced one and
   /// OpenCode's own (its database, and `auth.json` of older releases), each
-  /// asked once. A key without a Go subscription is not an account here.
+  /// asked once. A key the provider refuses, or one without a Go
+  /// subscription, is not an account here.
   private func openCodeGo() async -> [UsageLimit] {
     var keys: [String] = []
     if let key = (try? await secrets.apiKeys())?["opencode-go"], !key.isEmpty { keys.append(key) }
@@ -385,7 +386,8 @@ struct ProviderLimits: Sendable {
     do {
       let usage = try await Self.fetchJSON(URL(string: "https://opencode.ai/zen/go/v1/usage")!, bearer: key)
       return Self.openCodeGo(usage: usage, account: account, now: Date())
-    } catch let error as ProviderRefusal where error.status == 403 {
+    } catch let error as ProviderRefusal where error.signedOut {
+      // A key the provider no longer takes, or one without a Go subscription, is no account.
       return nil
     } catch {
       return UsageLimit(provider: "opencode-go", account: account, accountLabel: "OpenCode Go", error: "\(error)")
@@ -406,7 +408,7 @@ struct ProviderLimits: Sendable {
 
   // MARK: OpenRouter
 
-  /// The synced OpenRouter key.
+  /// The synced OpenRouter key, unless OpenRouter refuses it.
   private func openRouter() async -> UsageLimit? {
     guard let key = (try? await secrets.apiKeys())?["openrouter"], !key.isEmpty else { return nil }
     let account = Self.keyAccount("openrouter", key)
@@ -420,6 +422,8 @@ struct ProviderLimits: Sendable {
       }
       return UsageLimit(provider: "openrouter", account: account, accountLabel: data?["label"]?.string ?? "OpenRouter", windows: windows,
                         spent: data?["usage"]?.double, limit: limit)
+    } catch let error as ProviderRefusal where error.signedOut {
+      return nil
     } catch {
       return UsageLimit(provider: "openrouter", account: account, accountLabel: "OpenRouter", error: "\(error)")
     }
@@ -490,8 +494,10 @@ struct ProviderLimits: Sendable {
 
   struct ProviderRefusal: Error, CustomStringConvertible {
     var status: Int
+    /// The key or token is not signed in to an account the provider will read.
+    var signedOut: Bool { status == 401 || status == 403 }
     var description: String {
-      status == 401 || status == 403 ? "The provider refused the sign-in. Sign in again." : "The provider answered HTTP \(status)."
+      signedOut ? "The provider refused the sign-in. Sign in again." : "The provider answered HTTP \(status)."
     }
   }
 

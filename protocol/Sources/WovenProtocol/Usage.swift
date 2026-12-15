@@ -159,7 +159,8 @@ public struct UsageLimit: Codable, Sendable, Hashable {
   /// Every machine's readings as one list of accounts: an account read on
   /// several machines is shown once, from its newest reading that succeeded
   /// (its newest failure when none did). A reading that does not know its
-  /// account stays its machine's own.
+  /// account stays its machine's own. A failure that does not know its
+  /// account names no one signed in, so it is no account and is left out.
   public static func merged(_ readings: [(machineID: String, limits: [UsageLimit])]) -> [Merged] {
     var order: [String] = []
     var accounts: [String: Merged] = [:]
@@ -171,7 +172,7 @@ public struct UsageLimit: Codable, Sendable, Hashable {
       return matches.count == 1 ? String(matches.first!.dropFirst(limit.provider.count + 1)) : limit.account
     }
     for (machineID, limits) in readings {
-      for limit in limits {
+      for limit in limits where !(limit.account.isEmpty && limit.error != nil) {
         let key = limit.provider + "\n" + (limit.account.isEmpty ? "machine:" + machineID + "\n" + limit.accountLabel : account(limit))
         guard var merged = accounts[key] else {
           order.append(key)
