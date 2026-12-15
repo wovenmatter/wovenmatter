@@ -213,6 +213,23 @@ extension Library {
         AND kind IN ('userMessage', 'assistantMessage') ORDER BY sequence DESC LIMIT 1)
     """
 
+  /// Manual and automatic settling use the same clock. Only the settle action
+  /// orders the shelf. The item time tells us when a newer message reopens it.
+  static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
+                           settled: Bool?) throws -> [String: SQLValue] {
+    let newest = try writer.db.query(
+      "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
+      [.text(id)]).first?.integer("newest") ?? 0
+    var changes: [String: SQLValue] = [:]
+    if let read { changes["read_at"] = .integer(read ? newest : 0) }
+    if let settled {
+      let through = max(newest, session.integer("created_at") ?? 0, 1)
+      changes["settled_at"] = .integer(settled ? through : 0)
+      changes["settled_order"] = .text(settled ? writer.nextStamp() : "")
+    }
+    return changes
+  }
+
   /// Changes a session's title, folder, archived or pinned flag, goal or tool
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
@@ -251,16 +268,8 @@ extension Library {
         changes["inbox_pinned"] = .integer(inboxPinOrder)
       }
       if read != nil || settled != nil {
-        // Up to the newest item, by the owner's clock that stamped it.
-        let newest = try writer.db.query(
-          "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
-          [.text(id)]).first?.integer("newest") ?? 0
-        if let read { changes["read_at"] = .integer(read ? newest : 0) }
-        // A session with nothing in it yet is settled as of its creation.
-        if let settled {
-          changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
-          changes["settled_order"] = .text(settled ? writer.nextStamp() : "")
-        }
+        let inbox = try Self.inboxChanges(writer, id: id, session: row, read: read, settled: settled)
+        changes.merge(inbox) { _, new in new }
       }
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] != nil, let archived {
@@ -1105,8 +1114,8 @@ extension Library {
   private static func session(_ row: Row) -> Session {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
-    let settledAt = row.integer("settled_at") ?? 0
-    let settled = settledAt > 0 && shownAt <= settledAt
+    let settledThrough = row.integer("settled_at") ?? 0
+    let settled = settledThrough > 0 && shownAt <= settledThrough
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),

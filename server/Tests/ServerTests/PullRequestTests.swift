@@ -210,6 +210,9 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
     _ = try await machine.call("watch_pull_request", as: chat, url: url)
   }
 
+  let manual = try await machine.chat()
+  let before = try #require(try await machine.server.library.updateSession(manual, settled: true).settledOrder)
+
   // News for a chat at work waits for its turn to end.
   _ = try await machine.client.call(SendTurn(sessionID: theirs, text: "Tidy up."))
   #expect(try await eventually { machine.isRunning(theirs) })
@@ -227,6 +230,9 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   #expect(try await eventually { try await machine.updates(theirs).count == 1 })
   #expect(try await machine.updates(theirs).first?.text == "#8 was merged into main by sam")
   #expect(try await eventually { try await machine.server.library.session(theirs)?.settled == true })
+  let automatic = try #require(try await machine.server.library.session(theirs)?.settledOrder)
+  let after = try #require(try await machine.server.library.updateSession(manual, settled: true).settledOrder)
+  #expect(before < automatic && automatic < after)
   #expect(try await machine.rows(theirs).first?.watching == false)
 
   // A pull request the agent merged itself ends its watch in silence.
