@@ -93,17 +93,18 @@ extension Library {
   /// write, so no reader sees it without them.
   /// `parentID`: the chat session or bot chat that manages it, woken
   /// (or, for a bot chat, its bot told) when a turn it asked for ends if
-  /// `wakesParent`.
+  /// `wakesParent`. `scheduleID`: the scheduled task that started it.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil, speed: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
-                            independent: Bool = false, wakesParent: Bool = false) async throws -> Session {
+                            independent: Bool = false, wakesParent: Bool = false,
+                            scheduleID: String? = nil) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission, speed: speed,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
                           parentID: parentID, independent: parentID != nil && independent ? true : nil,
-                          wakesParent: parentID != nil && wakesParent)
+                          wakesParent: parentID != nil && wakesParent, scheduleID: scheduleID)
     let toolsValue: SQLValue = try tools.map {
       .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
     } ?? .null
@@ -114,6 +115,7 @@ extension Library {
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
         "permission": permission.map(SQLValue.text) ?? .null, "speed": speed.map(SQLValue.text) ?? .null, "tools": toolsValue,
+        "schedule_id": scheduleID.map(SQLValue.text) ?? .null,
       ]
       if let parentID {
         if let manager = try writer.row("sessions", parentID), manager.bool("archived") || manager.bool("deleted") {
@@ -1117,7 +1119,7 @@ extension Library {
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
                    parentID: row.text("parent_id"), independent: row.bool("independent") ? true : nil,
-                   wakesParent: row.bool("parent_wakes"))
+                   wakesParent: row.bool("parent_wakes"), scheduleID: row.text("schedule_id"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

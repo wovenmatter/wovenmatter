@@ -14,6 +14,8 @@ struct ScheduledTaskSheet: View {
     let model: ApplicationModel
     let selection: ScheduledTaskSelection
     let onOpenSession: (String) -> Void
+    /// Shows the sessions of a task that starts a new one each run.
+    let onShowSessions: (String) -> Void
     @State private var draft: ScheduleDraft
     @State private var editing: Bool
     @State private var scope: EditScope = .series
@@ -23,10 +25,12 @@ struct ScheduledTaskSheet: View {
         case series, firstOccurrence
     }
 
-    init(model: ApplicationModel, selection: ScheduledTaskSelection, onOpenSession: @escaping (String) -> Void) {
+    init(model: ApplicationModel, selection: ScheduledTaskSelection, onOpenSession: @escaping (String) -> Void,
+         onShowSessions: @escaping (String) -> Void) {
         self.model = model
         self.selection = selection
         self.onOpenSession = onOpenSession
+        self.onShowSessions = onShowSessions
         _draft = State(initialValue: selection.draft)
         _editing = State(initialValue: selection.entry == nil)
     }
@@ -161,7 +165,12 @@ struct ScheduledTaskSheet: View {
                 if let error = entry.state?.lastError {
                     Text(error).foregroundStyle(WovenPalette.danger).fixedSize(horizontal: false, vertical: true)
                 }
-                if let id = entry.lastRunSessionID {
+                if entry.startsNewSessions {
+                    if entry.lastRunSessionID != nil {
+                        Button("Show recent sessions") { dismiss(); onShowSessions(entry.id) }
+                            .buttonStyle(WovenPrimaryButtonStyle())
+                    }
+                } else if let id = entry.lastRunSessionID {
                     Button("Open session") { dismiss(); onOpenSession(id) }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .disabled(model.workspace.conversation(id: id) == nil)

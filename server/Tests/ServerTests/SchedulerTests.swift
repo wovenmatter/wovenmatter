@@ -223,3 +223,21 @@ func scheduledTaskDoesNotSendItsPromptUnderRefusedSettings() async throws {
   #expect(state.lastSessionID == nil)
   #expect(try await runs(client).isEmpty)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func aSessionATaskStartsNamesTheTask() async throws {
+  let store = StandInRuntime.NativeStore()
+  let test = try await TestServer.start(store: store)
+  defer { test.server.stopLater() }
+  let client = try await test.connect()
+  let own = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Mine"))
+  var draft = task(on: test.server.machineID, startsAt: Date().addingTimeInterval(1), recurrence: Recurrence(unit: .day))
+  draft.newSessionEachRun = true
+  let entry = try await client.call(SaveSchedule(draft: draft))
+  try await waitFor { try await runs(client).count == 1 }
+  let sessions = try await client.call(ListSessions(includeArchived: true))
+  let started = sessions.filter { $0.scheduleID == entry.id }
+  #expect(started.count == 1)
+  #expect(started.first?.id == (try await client.call(ListSchedules()).first { $0.id == entry.id }?.state?.lastSessionID))
+  #expect(sessions.first { $0.id == own.id }?.scheduleID == nil)
+}
