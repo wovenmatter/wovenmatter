@@ -91,11 +91,23 @@ class PreviousRelease(unittest.TestCase):
         self.assertEqual(files, ['WovenMatter_0.6.7_2856_arm64.dmg', 'assembly/WovenMatter_0.6.6_2781_arm64.pack',
                                  'assembly/assembly.json'])
 
-    def test_a_build_not_older_than_the_new_one_is_not_used(self):
-        release(self.fixture, '0.6.6', 2781, True)
-        result, files = self.prepare(['v0.6.6'], 2781)
+    def test_only_the_first_release_starts_fresh(self):
+        result, files = self.prepare([], 2900)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(files, [])
+        self.assertEqual(files, ['first-release'])
+
+    def test_a_latest_build_not_older_than_the_new_one_stops_the_release(self):
+        release(self.fixture, '0.6.6', 2781, True)
+        result, _ = self.prepare(['v0.6.6'], 2781)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not older than build 2781', result.stderr)
+
+    def test_no_published_assembled_update_stops_the_release(self):
+        release(self.fixture, '0.6.6', 2781, False)
+        release(self.fixture, '0.6.7', 2856, False)
+        result, _ = self.prepare(['v0.6.7', 'v0.6.6'], 2900)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No published release has an assembled update', result.stderr)
 
     def test_a_checksum_mismatch_stops_the_release(self):
         release(self.fixture, '0.6.6', 2781, True)

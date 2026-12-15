@@ -143,6 +143,15 @@ def fails(action):
         return
     raise AssertionError('Invalid update was accepted')
 
+def refused(action, reason):
+    """Like fails, for this reason only."""
+    try:
+        action()
+    except (AssertionError, ValueError) as error:
+        assert reason in str(error), f'Refused for another reason: {error}'
+        return
+    raise AssertionError('Invalid update was accepted')
+
 with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     root = Path(temp)
     tools = Path(os.environ.get('WOVENMATTER_TEST_SPARKLE_TOOLS') or run(ROOT / 'scripts/prepare-sparkle-tools.sh'))
@@ -307,12 +316,14 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     # A release without its assembled update is refused: every installed app
     # would download the whole disk image.
     output = release('full', new)
-    fails(lambda: assets.prepare(output, '0.3.0', 2, 'a' * 40))
+    refused(lambda: assets.prepare(output, '0.3.0', 2, 'a' * 40), 'The release has no assembled update')
     # So is one the published release's app would not use, being no smaller than the image.
     unrelated = dmg(2, 'new', os.urandom(len(runtime)), 'unrelated')
     output = release('unrelated', unrelated)
-    fails(lambda: assembly.build(output / 'WovenMatter_0.3.0_2_arm64.dmg', '0.3.0', 2, output / 'appcast.xml', output,
-                                 keyfile, tools, previous, prefix=PREFIX, notarized=False))
+    refused(lambda: assembly.build(output / 'WovenMatter_0.3.0_2_arm64.dmg', '0.3.0', 2, output / 'appcast.xml',
+                                   output, keyfile, tools, previous, prefix=PREFIX, notarized=False),
+            'would not use the assembled update')
+    assert not (output / 'assembly.json').exists(), 'A refused assembled update reached the release folder'
     print(f'Update round trips passed: {full.stat().st_size:,}-byte full update and its assembled update, '
           'each reconstructing the signed app; tampering, stray files, a wrong source revision, a missing '
           'assembled update and one no smaller than the image are refused.')

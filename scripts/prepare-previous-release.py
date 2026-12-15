@@ -6,10 +6,12 @@ signed index and pack, into assembly/), which may be from an earlier release
 when the latest has none: the new release continues its patch chains and copies
 the files it already compressed. Never a draft or prerelease.
 
-Leaves the folder empty when there is no usable release (none published, an
-older release record, or a build not older than the new one), so the new
-release's assembled update starts fresh. A release whose bytes do not match its
-published checksum stops the release."""
+Only when no release was ever published does the new release start fresh: the
+folder then holds just FIRST_RELEASE. Anything else that leaves no patch base or
+no assembled update to continue (the latest release without a record, a build
+not older than the new one, no published assembled update) stops the release,
+which would otherwise make every installed app download the whole disk image,
+as does a release whose bytes do not match its published checksum."""
 import argparse
 import hashlib
 import json
@@ -33,9 +35,8 @@ def digest(path):
     return h.hexdigest()
 
 
-def skip(reason):
-    print(f'No previous release: {reason}. The assembled update starts fresh.', file=sys.stderr)
-    sys.exit(0)
+# The marker of the one case that starts fresh (scripts/generate-update-feed.sh).
+FIRST_RELEASE = 'first-release'
 
 
 def record(tag, names, folder):
@@ -83,14 +84,16 @@ def main(folder, build):
     # Highest version first, not the order the releases were created in.
     releases.sort(key=lambda r: tuple(int(n) for n in r['tagName'][1:].split('.')), reverse=True)
     if not releases:
-        skip('no published release')
+        (folder / FIRST_RELEASE).write_text('No release has been published; the assembled update starts fresh.\n')
+        print('No published release: the assembled update starts fresh.', file=sys.stderr)
+        return
     tag = releases[0]['tagName']
     names = assets(tag)
     published, checksums = record(tag, names, folder)
     if not published:
-        skip(f'{tag} has no release record')
+        raise SystemExit(f'The latest release {tag} has no release record to patch from')
     if published['build'] >= build:
-        skip(f'published build {published["build"]} is not older than build {build}')
+        raise SystemExit(f'The latest release {tag} has build {published["build"]}, not older than build {build}')
     download(tag, published['full_asset'], checksums, folder)
     print(f'Prepared previous release {published["full_asset"]}.', file=sys.stderr)
 
@@ -114,7 +117,7 @@ def main(folder, build):
         download(tag, pack, checksums, assembly)
         print(f'Prepared the assembled update of {tag}.', file=sys.stderr)
         return
-    print('No published assembled update: every file is compressed afresh.', file=sys.stderr)
+    raise SystemExit('No published release has an assembled update to continue')
 
 
 if __name__ == '__main__':

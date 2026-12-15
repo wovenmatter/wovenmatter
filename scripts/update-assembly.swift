@@ -234,12 +234,9 @@ func build(_ arguments: Arguments) async throws {
     // installed app download that file whole, so any that cannot be made fails.
     DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
         let job = jobs[index]
-        // A patch needs about twelve times the file in memory.
-        let cost = job.size * 12
-        guard let previousApp, cost <= budget.total else {
-            lock.withLock { failure = UA.Failure("\(job.path) is too large to patch in this machine's memory.") }
-            return
-        }
+        // A patch needs about twelve times the file in memory; one larger than the budget runs alone.
+        let cost = min(job.size * 12, budget.total)
+        guard let previousApp else { return }
         budget.take(cost)
         defer { budget.give(cost) }
         guard let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),

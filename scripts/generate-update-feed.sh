@@ -7,7 +7,8 @@ output="${4:?}"
 # A folder holding the published release's signed DMG, which the assembled
 # update patches from, and in assembly/ the newest published assembled update,
 # whose chains it continues and whose compressed files it copies
-# (scripts/prepare-previous-release.py). Empty or absent: it starts fresh.
+# (scripts/prepare-previous-release.py), or only first-release when no release
+# was ever published. Absent: it starts fresh.
 previous="${5:-}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
 # A guard against a hung build: the assembled update takes a few minutes, and
@@ -20,14 +21,17 @@ assembly="$(mktemp -d)"
 trap 'rm -rf "$archives" "$assembly"' EXIT
 asset="WovenMatter_${version}_${build}_arm64.dmg"
 
-if [ -n "$previous" ] && [ -d "$previous" ]; then
+# The release folder given must hold the published release and assembled
+# update, unless no release was ever published; without a folder (a local or
+# test run) the assembled update starts fresh.
+if [ -n "$previous" ] && [ -f "$previous/first-release" ]; then
+  previous=''
+elif [ -n "$previous" ]; then
   found=()
   while IFS= read -r -d '' candidate; do found+=("$candidate"); done \
     < <(find "$previous" -maxdepth 1 -type f -name 'WovenMatter_*_arm64.dmg' -print0)
-  [ "${#found[@]}" -le 1 ] || { echo 'Expected at most one published release.' >&2; exit 65; }
-  [ "${#found[@]}" -eq 1 ] || previous=''
-else
-  previous=''
+  [ "${#found[@]}" -eq 1 ] && [ -f "$previous/assembly/assembly.json" ] \
+    || { echo 'The previous release folder lacks the published release or its assembled update.' >&2; exit 65; }
 fi
 
 # Annotated so the failed release run shows why.

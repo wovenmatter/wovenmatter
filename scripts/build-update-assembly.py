@@ -102,9 +102,6 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
                 unpacking = pool.submit(unpack)
                 reports = list(pool.map(lambda item: rebuild(*item), seeds))
                 unpacking.result()
-        output.mkdir(parents=True, exist_ok=True)
-        for name in ['assembly.json', pack_name]:
-            subprocess.run(['cp', out / name, output / name], check=True)
         sizes = ', '.join(f'{downloaded:,} bytes from {name}' for name, downloaded in reports)
         # The app takes the assembled update only when it is clearly smaller than
         # the disk image (DesktopUpdater.swift); otherwise the published release's
@@ -114,6 +111,9 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
             if name == 'previous' and not downloaded * 100 < full * 85:
                 raise ValueError(f'From the published release a client would download {downloaded:,} of the '
                                  f'{full:,}-byte disk image, so the app would not use the assembled update.')
+        output.mkdir(parents=True, exist_ok=True)
+        for name in ['assembly.json', pack_name]:
+            subprocess.run(['cp', out / name, output / name], check=True)
         print(f'Assembled update verified: {(output / pack_name).stat().st_size:,}-byte pack; a client downloads {sizes}.')
 
 
