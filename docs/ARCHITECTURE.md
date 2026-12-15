@@ -192,6 +192,11 @@ machine.
   database's tables and rows from its owner, or from any online machine's
   latest copy. The price list for API estimates is read from an online
   machine. A device never reads limits, which are a machine's own sign-ins.
+- **Channels.** A device runs no channels. Its UI lists them from the device's
+  library (`bots.saved`) and follows and calls each on the server of the
+  machine it runs on, as a Mac's UI does. A rename or deletion of a channel's
+  chat that reaches the device's core is sent on to the channel's machine, so
+  it happens in the runtime and is never written only to the device's library.
 
 ## Connections
 
