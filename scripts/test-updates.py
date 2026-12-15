@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -269,10 +270,28 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
                            '</item></channel></rss>')
         out = root / f'probe-{build}' / 'out'
         previous = releases.get(build - 1)
-        run(ROOT / 'scripts/update-assembly.sh', 'build', '--app', app, '--version', f'0.3.{build}', '--build', build,
-            '--pack-url', f'{web}Probe_{build}.pack', '--full', 64 * 1024 * 1024, '--appcast', appcast,
-            '--key', keyfile, '--sign-update', tools / 'bin/sign_update', '--public-key', public, '--out', out,
-            *(['--previous-app', previous[0], '--previous-index', previous[1] / 'assembly.json'] if previous else []))
+
+        def build_probe(out, previous_pack=None):
+            return subprocess.run([str(a) for a in [
+                ROOT / 'scripts/update-assembly.sh', 'build', '--app', app, '--version', f'0.3.{build}',
+                '--build', build, '--pack-url', f'{web}Probe_{build}.pack', '--full', 64 * 1024 * 1024,
+                '--appcast', appcast, '--key', keyfile, '--sign-update', tools / 'bin/sign_update',
+                '--public-key', public, '--out', out,
+                *(['--previous-app', previous[0], '--previous-index', previous[1] / 'assembly.json',
+                   '--previous-pack', previous_pack or previous[1] / f'Probe_{build - 1}.pack'] if previous else [])]],
+                capture_output=True, text=True, check=True).stderr
+        if previous:
+            # A previous pack whose files differ from its signed index is refused.
+            index = json.loads((previous[1] / 'assembly.json').read_text().split('\n', 1)[1])
+            corrupt = bytearray((previous[1] / f'Probe_{build - 1}.pack').read_bytes())
+            for offset in range(index['manifest']['offset']):
+                corrupt[offset] ^= 0xFF
+            (root / 'corrupt.pack').write_bytes(corrupt)
+            fails(lambda: build_probe(root / f'probe-{build}' / 'corrupt', root / 'corrupt.pack'))
+        log = build_probe(out)
+        # Sparkle's framework is unchanged, so its files are copied from the previous pack.
+        copied = re.search(r'Copied (\d+) unchanged files', log)
+        assert not previous or (copied and int(copied[1]) > 0), f'Nothing was copied from the previous pack:\n{log}'
         shutil.copyfile(out / f'Probe_{build}.pack', served / f'Probe_{build}.pack')
         releases[build] = (app, out)
     newest = releases[3][1]

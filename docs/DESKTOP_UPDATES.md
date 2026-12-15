@@ -145,8 +145,10 @@ image.
 
 Before any signing key reaches the runner, `scripts/prepare-previous-release.py`
 downloads the signed disk image of the latest published release, never a draft
-or prerelease, with its `assembly.json` when it has one, and checks them
-against that release's `SHA256SUMS.txt`; a mismatch stops the release. Signing
+or prerelease, and the `assembly.json` and pack of the newest published release
+that has an assembled update (the same release, or an earlier one when the
+latest has none), and checks each against its release's `SHA256SUMS.txt`; a
+mismatch stops the release. Signing
 (`scripts/resign-release-app.py`) keeps the signed bytes of code unchanged
 since that image. With no published release record, or no older
 build, the assembled update starts fresh.
@@ -159,12 +161,15 @@ After the feed is signed, `scripts/build-update-assembly.py` builds the
 assembled update from the notarized disk image's app (`scripts/update-assembly.sh`,
 which compiles `scripts/update-assembly.swift` with the app's own
 `UpdateAssembly.swift`), with patches from the published release's app and
-chains continued from its `assembly.json`. The step has `WOVENMATTER_ASSEMBLY_TIME_LIMIT`
+chains continued from the newest published `assembly.json`. A file that pack
+already holds is copied from it, checked against its signed piece hash, so only
+new and changed files are compressed, largest first. The step has `WOVENMATTER_ASSEMBLY_TIME_LIMIT`
 seconds (900) and its patches half of that; a file without a patch is fetched
 whole. The signed archive is then rebuilt as a client
-would, from nothing and from the published release's app, and must match byte for byte; it
-is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the trust
-checks and match the signed app file for file. The archive itself is never
+would, from nothing (every file from the new pack alone) and from the published
+release's app, and each must match its signed length and SHA-256; at the same
+time it is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the
+trust checks and match the signed app file for file. The archive itself is never
 uploaded. An assembled update that fails to build or verify, or passes the
 limit, is left out with a warning; the release ships without it.
 

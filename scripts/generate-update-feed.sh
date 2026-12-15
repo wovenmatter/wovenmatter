@@ -4,9 +4,10 @@ version="${1:?VERSION BUILD DMG OUTPUT [PREVIOUS_RELEASE]}"
 build="${2:?}"
 dmg="${3:?}"
 output="${4:?}"
-# A folder holding the published release's signed DMG and assembly.json
-# (scripts/prepare-previous-release.py), whose patch chains the assembled update
-# continues. Empty or absent: it starts fresh.
+# A folder holding the published release's signed DMG, which the assembled
+# update patches from, and in assembly/ the newest published assembled update,
+# whose chains it continues and whose compressed files it copies
+# (scripts/prepare-previous-release.py). Empty or absent: it starts fresh.
 previous="${5:-}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
 # How long building and verifying the assembled update may take before the

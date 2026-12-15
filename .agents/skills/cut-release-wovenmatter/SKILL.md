@@ -169,7 +169,7 @@ See [desktop updates](../../../docs/DESKTOP_UPDATES.md).
 - Generate the feed once from the final notarized DMG alone, with
   `--maximum-deltas 0`. Releases offer no Sparkle deltas.
 - Build the assembled update once, after the feed is signed, chained from the
-  published release's `assembly.json`. One that fails to build or verify ships
+  newest published `assembly.json`, copying the files its pack already holds. One that fails to build or verify ships
   the release without it; never rebuild it by hand.
 - Build the DMG in two steps (uncompressed image, then LZMA `ULMO`); no size cap
   or compression retries.
