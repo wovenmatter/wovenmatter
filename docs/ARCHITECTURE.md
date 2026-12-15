@@ -1481,12 +1481,13 @@ the person's first channel on the machine they pick, as it makes any other.
   the way a session's do, starting in the bot's own folder. Nothing isolates a
   bot from the rest of the machine. The runtime gets the same environment as a
   session, GitHub access included.
-- Making a channel makes its folder, named after it, in the server's folders
-  root, where new projects' folders are made (`~/Woven Matter` unless
-  `--folders` names another). The runtime records it with the channel. A
+- Making a channel makes its folder, named after it, in `Channels` in the
+  server's folders root, where new projects' folders are made
+  (`~/Woven Matter/Channels` unless `--folders` names another root), so a
+  channel's folder is never mistaken for a project's. The runtime records it with the channel. A
   channel that has none (an earlier release's) gets one when it next opens.
   Purging a channel removes its folder, and moving it away removes it from the
-  old machine; only a folder directly in the folders root is ever removed.
+  old machine; only a folder directly in `Channels` is ever removed.
   The runtime's database (its channels, chats, memories) is in the server's
   data folder (`bots/`); what runs the runtime (sockets, logs, which channel a
   move holds) is kept outside it.

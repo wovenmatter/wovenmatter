@@ -39,8 +39,8 @@ export const runtimeConfigSchema = z.strictObject({
   /** The bots folder: everything a bot is, with nothing tied to this machine. */
   dataDir: absolute,
   /**
-   * Where each channel gets a folder of its own, named after it: the place Woven Matter makes new
-   * projects' folders.
+   * Where each channel gets a folder of its own, named after it: `Channels` in the place Woven
+   * Matter makes new projects' folders.
    */
   folders: absolute,
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
