@@ -61,7 +61,7 @@ describe("running chats", () => {
   const forumListed = async () =>
     (await server.request<{ forumRoomIds: number[] }>("runs.list")).forumRoomIds;
 
-  it("says when a bot's main channel or one of its threads has a turn running, and when it ends", async () => {
+  it("says when a channel's main chat or one of its threads has a turn running, and when it ends", async () => {
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
     const idle = { botId: bot.id, main: false, threads: [] };
 
@@ -91,11 +91,11 @@ describe("running chats", () => {
     await expect.poll(() => app.idleForUpdate()).toBe(true);
   });
 
-  it("says which Forum room has a bot's turn running, and never as the bot's own chats", async () => {
+  it("says which Forum room has a channel's turn running, and never as the channel's own chats", async () => {
     // Only the first bot the runtime makes: another bot would take a turn on its replies.
     let bots: BotSummary[] = [];
     for (let tries = 0; bots.length === 0; tries += 1) {
-      if (tries > 300) throw new Error("the first bot never appeared");
+      if (tries > 300) throw new Error("the first channel never appeared");
       bots = (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
       if (bots.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
     }

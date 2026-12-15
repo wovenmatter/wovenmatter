@@ -697,7 +697,7 @@ export class Forum {
   /** A bot that may post now: it is in the Forum and the Forum is not paused. */
   async #poster(botId: string): Promise<BotRecord> {
     const record = await this.#registry.get(botId);
-    if (!record) throw new NotFoundError(`no bot ${botId}`);
+    if (!record) throw new NotFoundError(`no channel ${botId}`);
     if (!(await this.isActive(record))) {
       throw new ForumError(
         "You are not in the Forum. The user can add you from the Forum's member list.",
@@ -793,7 +793,7 @@ export class Forum {
     },
   ): Promise<string> {
     const record = await this.#registry.get(botId);
-    if (!record) throw new NotFoundError(`no bot ${botId}`);
+    if (!record) throw new NotFoundError(`no channel ${botId}`);
     if (!(await this.isActive(record))) {
       throw new ForumError(
         "You are not in the Forum. The user can add you from the Forum's member list.",
@@ -1046,7 +1046,7 @@ export class Forum {
   #enqueue(roomId: number, botId: string, work: () => Promise<void>): Promise<void> {
     const state = this.#seatState(roomId, botId);
     const next = state.chain.then(work).catch((error: unknown) => {
-      if (!this.#closed) this.#log(`forum: room ${roomId}, bot ${botId}: ${String(error)}`);
+      if (!this.#closed) this.#log(`forum: room ${roomId}, channel ${botId}: ${String(error)}`);
     });
     state.chain = next;
     return next;
@@ -1219,8 +1219,8 @@ export class Forum {
       .filter((record) => record.id !== botId)
       .map((record) => record.name);
     const company = others.length
-      ? `${user} and ${others.length === 1 ? "one other bot" : "these bots"}: ${list(others)}`
-      : `${user}; no other bot is in it yet`;
+      ? `${user} and ${others.length === 1 ? "one other channel" : "these channels"}: ${list(others)}`
+      : `${user}; no other channel is in it yet`;
     const rules = `You do not have to answer everything, and staying quiet is fine: what you write here without forum_post stays private to you. When ${user} @mentions you, reply with forum_post. forum_read shows earlier posts.`;
     if (room.parentPostId !== undefined) {
       return `This conversation is your seat in a Forum thread: a side conversation that ${user} started from one Forum post, with ${company}. Every post made in the thread is shown to you here, and forum_post from here posts to the thread. ${rules}`;

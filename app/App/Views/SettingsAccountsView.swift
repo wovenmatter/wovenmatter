@@ -82,9 +82,9 @@ struct SettingsAccountsView: View {
 /// other machines, each by name.
 enum SignInMachinePicker {
     static let title = "Sign in on"
-    static let pageDetail = "Used by Pi Durable and bots on the selected device. Codex, Claude Code, Grok Build, and OpenCode sign in on their own pages. Usage limits shows the accounts signed in on all your machines."
+    static let pageDetail = "Used by Pi Durable and channels on the selected device. Codex, Claude Code, Grok Build, and OpenCode sign in on their own pages. Usage limits shows the accounts signed in on all your machines."
     /// Marks the machine whose bots use its sign-ins.
-    static let botsMark = "Bots"
+    static let botsMark = "Channels"
 
     /// Machine IDs in picker order. A selected machine stays listed while the list loads.
     static func options(_ machines: [Machine], selected: String?) -> [String] {

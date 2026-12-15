@@ -62,7 +62,7 @@ export function turnOf(context: unknown): Turn {
   const json = JSON.stringify(context);
   const users = messages.filter((message) => message.role === "user").map((m) => textOf(m.content));
   return {
-    bot: /You are ([^,"\\]+), (?:a personal assistant bot|the setup bot)/.exec(json)?.[1] ?? "",
+    bot: /You are ([^,"\\]+), (?:a channel in Woven Matter|the setup channel)/.exec(json)?.[1] ?? "",
     user: users.at(-1) ?? "",
     users,
     afterTool: messages.at(-1)?.role === "toolResult",

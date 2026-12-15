@@ -32,8 +32,8 @@ struct SettingsGitHubView: View {
         var message: String {
             switch self {
             case .replace: "The current key stops working for Woven on every machine. Add the new public key to GitHub afterwards."
-            case .remove: "Agents and bots on every machine stop using it for GitHub. Remove it from your GitHub account too."
-            case .removeToken: "Agents and bots lose access to the token as your machines sync. Revoke it on GitHub to stop any copies from working."
+            case .remove: "Agents and channels on every machine stop using it for GitHub. Remove it from your GitHub account too."
+            case .removeToken: "Agents and channels lose access to the token as your machines sync. Revoke it on GitHub to stop any copies from working."
             }
         }
 
@@ -59,7 +59,7 @@ struct SettingsGitHubView: View {
     var body: some View {
         SettingsPage(
             title: "GitHub",
-            detail: "Use the same SSH key, access token, and commit identity for agents and bots across your machines.",
+            detail: "Use the same SSH key, access token, and commit identity for agents and channels across your machines.",
             reservesRailControlSpace: reservesRailControlSpace,
             onBack: onBack
         ) {
@@ -234,7 +234,7 @@ struct SettingsGitHubView: View {
         let trimmed = { (value: String) in value.trimmingCharacters(in: .whitespacesAndNewlines) }
         let changed = trimmed(currentName) != snapshot.identity.name || trimmed(currentEmail) != snapshot.identity.email
         return SettingsSection(title: "Git identity",
-                               detail: "Author name and email on commits agents and bots make. Leave both blank to keep each machine's own git settings.") {
+                               detail: "Author name and email on commits agents and channels make. Leave both blank to keep each machine's own git settings.") {
             VStack(alignment: .leading, spacing: 12) {
                 SettingsField("Name") {
                     TextField("Your name", text: Binding(get: { currentName }, set: { name = $0 }))
@@ -315,7 +315,7 @@ struct SettingsGitHubView: View {
         let places = GitHubPlace.list(model.machines.machines)
         let listed = places.map(\.id)
         return SettingsSection(title: "Where credentials go",
-                               detail: "Agents and bots can use your GitHub credentials on machines where access is on. Your name and email apply everywhere.") {
+                               detail: "Agents and channels can use your GitHub credentials on machines where access is on. Your name and email apply everywhere.") {
             SettingsToggleRow(title: "New places get credentials", detail: "Machines you add later.",
                               isOn: Binding(get: { snapshot.access.newPlaces }, set: { value in
                                   Task { await store.runGitHub(.setNewPlaces(value, listed: listed)) }

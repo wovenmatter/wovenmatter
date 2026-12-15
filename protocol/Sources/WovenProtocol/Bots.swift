@@ -174,7 +174,7 @@ public enum BotsEvent: Codable, Sendable, Hashable {
     case "status": self = .status(try container.decode(BotsStatus.self, forKey: .status))
     case "message": self = .message(try container.decode(JSONValue.self, forKey: .message))
     case let other:
-      throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown bots event \(other)")
+      throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown channels event \(other)")
     }
   }
 

@@ -10,14 +10,14 @@ import { tempDir } from "./helpers.ts";
 const BOT = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
 const ctx = BACKGROUND_CONTEXT;
 
-describe("local bot environment", () => {
+describe("local channel environment", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
   beforeEach(async () => {
     dir = await tempDir();
   });
   afterEach(() => dir.cleanup());
 
-  it("runs a bot's tools on this machine in its own folder", async () => {
+  it("runs a channel's tools on this machine in its own folder", async () => {
     const env = new LocalBotEnvironment(join(dir.path, "files"));
     const exec = await env.harnessEnv(BOT)({ conversationId: 1 } as unknown as EnvTarget, ctx);
     let output = "";
@@ -26,7 +26,7 @@ describe("local bot environment", () => {
     expect(output.trim()).toBe(await realpath(env.folder(BOT)));
   });
 
-  it("writes a bot's files out and back, and purges them", async () => {
+  it("writes a channel's files out and back, and purges them", async () => {
     const env = new LocalBotEnvironment(join(dir.path, "files"));
     const archive = join(dir.path, `${BOT}.tar`);
     expect(await env.exportFiles(BOT, archive)).toBe(false);

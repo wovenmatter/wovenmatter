@@ -45,7 +45,7 @@ enum VisualReplies {
     case (let html?, nil):
       return html
     case (nil, let path?):
-      guard !fromBot else { throw ToolFailure("A bot's files are not on this machine, so give the HTML itself as `html`.") }
+      guard !fromBot else { throw ToolFailure("A channel's files are not on this machine, so give the HTML itself as `html`.") }
       return try file(path)
     case (nil, nil):
       throw ToolFailure("Give `html`, or the `path` of an HTML file.")
@@ -73,8 +73,7 @@ enum VisualReplies {
   /// Embeds each local image the HTML refers to as a data URI. A path read
   /// once is embedded everywhere it appears. Fails when the HTML is empty or
   /// too long, uses viewport-height lengths, or would be over `embeddedLimit`.
-  /// `readingDisk` false (a bot, whose files are in its own machine, not this
-  /// one) reads nothing: the HTML stays as authored and every local path is
+  /// `readingDisk` false (a bot) reads nothing: the HTML stays as authored and every local path is
   /// in `missingImages`.
   static func prepare(_ html: String, readingDisk: Bool = true) throws -> PreparedVisualReply {
     guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ToolFailure("The visual reply is empty.") }

@@ -6,12 +6,12 @@ import { sdkChanged, usePiDurableSDK } from "./pi-durable-sdk.ts";
 const USAGE = `Usage: node bots/src/cli.ts serve --config <file>
        node bots/src/cli.ts files export|import|remove --config <file> [--dir <folder>]
 
-serve runs the Woven Matter bots runtime: every bot in one process, a WebSocket on the configured
-Unix socket for the server, each bot's tools on this machine in its own folder. The server writes
+serve runs the Woven Matter channels runtime: every channel in one process, a WebSocket on the configured
+Unix socket for the server, each channel's tools on this machine in its own folder. The server writes
 the JSON config and supervises this process.
 
-files, while the runtime is stopped, writes each bot's files as archives in <folder>, reads such
-archives back into the bots' folders, or removes every bot's files.`;
+files, while the runtime is stopped, writes each channel's files as archives in <folder>, reads such
+archives back into the channels' folders, or removes every channel's files.`;
 
 async function main(argv: string[]): Promise<void> {
   const { positionals, values } = parseArgs({

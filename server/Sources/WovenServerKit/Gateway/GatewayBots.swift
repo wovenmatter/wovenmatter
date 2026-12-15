@@ -148,7 +148,7 @@ final class GatewayClient: Sendable {
       let opening = Task {
         _ = try await self.send("initialize", params: [
           "protocolVersion": .string("2025-06-18"), "capabilities": .object([:]),
-          "clientInfo": .object(["name": .string("Woven Matter bots"), "version": .string("current")]),
+          "clientInfo": .object(["name": .string("Woven Matter channels"), "version": .string("current")]),
         ], timeout: 60)
         self.write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/initialized")]))
       }
@@ -203,7 +203,7 @@ final class GatewayClient: Sendable {
         write(.object(["jsonrpc": .string("2.0"), "id": id, "result": .object([:])]))
       } else if let id = message["id"], id != .null {
         write(.object(["jsonrpc": .string("2.0"), "id": id,
-                       "error": .object(["code": .integer(-32601), "message": .string("Woven Matter's bots don't answer \(method).")])]))
+                       "error": .object(["code": .integer(-32601), "message": .string("Woven Matter's channels don't answer \(method).")])]))
       } else if method == "notifications/tools/list_changed" {
         changed()
       }

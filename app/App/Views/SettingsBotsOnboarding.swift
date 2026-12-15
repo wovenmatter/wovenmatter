@@ -40,12 +40,12 @@ struct BotOnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             steps
             BotSettingsErrorNotice(state: state)
-            if !bots.isConnected { SettingsEmpty("Bots are not connected.") }
+            if !bots.isConnected { SettingsEmpty("Channels are not connected.") }
             if bots.onboarding?.signedIn == true {
                 modelCard
             } else {
                 SettingsSection(title: "Sign in to get started",
-                                detail: "Bots need a subscription or API key from Subscriptions & API Keys; one is enough.") {
+                                detail: "Channels need a subscription or API key from Subscriptions & API Keys; one is enough.") {
                     Button("Open Subscriptions & API Keys", action: onOpenConnections)
                         .buttonStyle(WovenPrimaryButtonStyle())
                 }
@@ -81,9 +81,9 @@ struct BotOnboardingView: View {
     private static let rowHeight: CGFloat = 28
 
     private var modelCard: some View {
-        SettingsSection(title: (bots.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for your bots"
-                                                                       : "Your bots' default model isn't signed in",
-                        detail: "Choose a model to default to; you can change it anytime by asking a bot or in Settings.") {
+        SettingsSection(title: (bots.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for your channels"
+                                                                       : "Your channels' default model isn't signed in",
+                        detail: "Choose a model to default to; you can change it anytime by asking a channel or in Settings.") {
             if let catalog {
                 if catalog.providers.isEmpty { SettingsEmpty("Sign in to a model provider first.") }
                 else {

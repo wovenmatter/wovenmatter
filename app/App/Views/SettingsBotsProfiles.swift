@@ -37,7 +37,7 @@ struct BotSettingsProfiles: View {
     }
 
     private func profilesSection(_ profiles: [PiBotProfile], providers: [PiBotProviderModels], reasoningLevels: [String]) -> some View {
-        SettingsSection(title: "Profiles", detail: "New bots use the default. Changes apply from each bot's next reply.") {
+        SettingsSection(title: "Profiles", detail: "New channels use the default. Changes apply from each channel's next reply.") {
             ForEach(profiles) { profile in
                 if editing == profile.id {
                     editor(profile, providers: providers, reasoningLevels: reasoningLevels)
@@ -69,7 +69,7 @@ struct BotSettingsProfiles: View {
             SettingsValueRow(label: "Fallbacks", value: fallbacks.isEmpty ? "None" : fallbacks.joined(separator: " → "))
             SettingsValueRow(label: "Model pool", value: profile.pool.isEmpty ? "Main model only" : "Main model + " + profile.pool.map(\.model).joined(separator: ", "))
             SettingsValueRow(label: "Memory extraction", value: "\(profile.memoryModel ?? "Active main model") · \(profile.memoryReasoning.capitalized)")
-            SettingsValueRow(label: "Used by", value: users.isEmpty ? "No bots" : users.joined(separator: ", "))
+            SettingsValueRow(label: "Used by", value: users.isEmpty ? "No channels" : users.joined(separator: ", "))
             HStack(spacing: 8) {
                 Button("Edit") { editing = profile.id }.disabled(editing != nil)
                 if !profile.isDefault {
@@ -91,7 +91,7 @@ struct BotSettingsProfiles: View {
 
     private func delete(_ profile: PiBotProfile) {
         let count = live.filter { $0.profileId == profile.id }.count
-        let note = count > 0 ? " \(count) bot(s) on it move to the default profile." : ""
+        let note = count > 0 ? " \(count) channel(s) on it move to the default profile." : ""
         state.confirm("Delete profile \(profile.name)?\(note)", action: "Delete") {
             Task {
                 await state.run {
@@ -104,7 +104,7 @@ struct BotSettingsProfiles: View {
 
     private func titlesSection(_ catalog: PiBotModelCatalog) -> some View {
         let roles = titleDraft ?? catalog.roles
-        return SettingsSection(title: "Thread titles", detail: "One model names every bot's threads from their first message.") {
+        return SettingsSection(title: "Thread titles", detail: "One model names every channel's threads from their first message.") {
             SettingsRow(title: "Model") {
                 BotSettingsModelPicker(providers: catalog.providers, selection: Binding(
                     get: { (titleDraft ?? catalog.roles).titles },

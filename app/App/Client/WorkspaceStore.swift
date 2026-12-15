@@ -390,7 +390,7 @@ final class WorkspaceStore {
     /// name a machine's server gives it (the dev instance's stand-in, say).
     private func runtimeName(_ runtime: RuntimeKind) -> String {
         if let kind = AgentRuntimeKind(runtime: runtime) { return kind.displayName }
-        if runtime == .bots { return "Bots" }
+        if runtime == .bots { return "Channels" }
         return machines?.machineRuntimes.values.joined().first { $0.runtime == runtime }?.name ?? runtime.rawValue
     }
 

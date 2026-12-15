@@ -749,7 +749,7 @@ func aSessionMessagesABotAsItself() async throws {
   let tools = try #require(await host.server.bots.toolsForTests)
 
   // A session a bot sent off reports back: the bot's chat gets it as from that session.
-  let result = await tools.call("message_bot", arguments: .object(["botID": .string("b1"), "text": .string("Done.")]),
+  let result = await tools.call("message_channel", arguments: .object(["channelID": .string("b1"), "text": .string("Done.")]),
                                 caller: ToolCaller(machineID: host.server.machineID, sessionID: session.id))
   #expect(!result.isError)
   let sent = try #require(runtime.received.last { $0["type"]?.string == "message.send" })
@@ -775,9 +775,9 @@ func aSessionRepliesToTheLatestBotThreadOrToMainWhenItWasDeleted() async throws 
   let caller = ToolCaller(machineID: host.server.machineID, sessionID: sessionID)
   func message(_ destination: [String: JSONValue]) async -> ToolResult {
     var arguments = destination
-    arguments["botID"] = .string("b1")
+    arguments["channelID"] = .string("b1")
     arguments["text"] = .string("Done.")
-    return await tools.call("message_bot", arguments: .object(arguments), caller: caller)
+    return await tools.call("message_channel", arguments: .object(arguments), caller: caller)
   }
   func reply(_ destination: [String: JSONValue] = [:]) async throws -> Int {
     let result = await message(destination)
@@ -839,15 +839,15 @@ func aBotIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
   #expect(!names.contains("set_timer"))
   let refused = try await botCall(runtime, "b1", "computer")
   #expect(refused.isError)
-  #expect(refused.textContent == "Computer Use is disabled for this bot.")
+  #expect(refused.textContent == "Computer Use is disabled for this channel.")
 
   // The groups the host's one read found decide the call; it does not read them again.
   let tools = try #require(await host.server.bots.toolsForTests)
   let bot = ToolCaller(machineID: host.server.machineID, botID: "b1")
   let given = await tools.call("computer", arguments: .object([:]), caller: bot, botGroups: [.computer])
-  #expect(given.textContent != "Computer Use is disabled for this bot.")
+  #expect(given.textContent != "Computer Use is disabled for this channel.")
   let none = await tools.call("list_artifacts", arguments: .object([:]), caller: bot, botGroups: [])
-  #expect(none.textContent == "Notes is disabled for this bot.")
+  #expect(none.textContent == "Notes is disabled for this channel.")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -860,7 +860,7 @@ func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
 
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: .string("broken")))
   #expect(try await offered(runtime, "b1") == nil)
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
 
   // A part that is not as written grants nothing, and leaves the valid parts beside it.
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
@@ -871,7 +871,7 @@ func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
     #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
   let b1 = try #require(try await offered(runtime, "b1"))
   #expect(b1.contains("list_places") && !b1.contains("list_artifacts") && !b1.contains("browser"))
-  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this bot.")
+  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this channel.")
   #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
   #expect(try #require(try await offered(runtime, "b3")).contains("list_artifacts"))
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
@@ -890,7 +890,7 @@ func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
   // Closed, every read fails: the list is an error the runtime tries again, not "not allowed".
   await host.server.library.close()
   await #expect(throws: (any Error).self) { _ = try await offered(runtime, "b1") }
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -907,14 +907,14 @@ func aBotFollowsTheGroupsForEveryBotUnlessItHasItsOwn() async throws {
   let b1 = try #require(try await offered(runtime, "b1"))
   #expect(b1.contains("list_artifacts") && b1.contains("list_places"))
   #expect(!b1.contains("browser") && !b1.contains("start_session") && !b1.contains("computer"))
-  #expect(try await botCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this bot.")
+  #expect(try await botCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this channel.")
 
   // Its own set, in place of the one for every bot.
   let b2 = try #require(try await offered(runtime, "b2"))
   #expect(b2.contains("computer") && b2.contains("start_session"))
   #expect(!b2.contains("list_artifacts") && !b2.contains("browser"))
-  #expect(try await botCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this bot.")
-  #expect(try await botCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this bot.")
+  #expect(try await botCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this channel.")
+  #expect(try await botCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this channel.")
 
   // The runtime is told, so every bot asks for its tools again.
   for _ in 0..<400 where !runtime.received.contains(where: { $0["type"]?.string == "tools.refresh" }) {
@@ -943,14 +943,14 @@ func pausedAndDeniedBotsGetNoWovenToolsAndTheEarlierShapeKeepsItsMeaning() async
   // Only `paused` and `denied`: every other bot gets the standard groups.
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": false, "denied": ["b1"]}"#)))
   #expect(try await offered(runtime, "b1") == nil)
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
   let b2 = try #require(try await offered(runtime, "b2"))
   #expect(b2.contains("browser") && !b2.contains("computer"))
 
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
     #"{"paused": true, "denied": [], "botGroups": {"b2": ["computer"]}}"#)))
   #expect(try await offered(runtime, "b2") == nil)
-  #expect(try await botCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this bot in Settings.")
+  #expect(try await botCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this channel in Settings.")
 }
 
 @Test

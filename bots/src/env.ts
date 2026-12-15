@@ -41,7 +41,7 @@ export class LocalBotEnvironment implements BotEnvironmentAdapter {
   }
 
   folder(botId: string): string {
-    if (!/^[A-Za-z0-9_-]+$/.test(botId)) throw new Error(`invalid bot id: ${botId}`);
+    if (!/^[A-Za-z0-9_-]+$/.test(botId)) throw new Error(`invalid channel id: ${botId}`);
     return join(this.#files, botId);
   }
 

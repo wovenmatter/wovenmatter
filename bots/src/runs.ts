@@ -30,7 +30,7 @@ function turns(graph: TaskGraph): string {
 }
 
 /**
- * Which of each bot's own chats have a turn running: its main channel and its threads. Forum
+ * Which of each bot's own chats have a turn running: its main chat and its threads. Forum
  * seats are not its own chats, so their turns never count. Follows each bot's task graph and
  * tells `notify` only when a bot's chats change, to none as well.
  */
@@ -70,7 +70,7 @@ export class BotRuns {
       if (!advanced) this.#graph(watched, observation.value);
     } catch (error) {
       if (this.#bots.get(bot.id) === watched) this.#bots.delete(bot.id);
-      this.#log(`bot ${bot.id}: running chats not followed: ${String(error)}`);
+      this.#log(`channel ${bot.id}: running chats not followed: ${String(error)}`);
     }
   }
 
@@ -108,7 +108,7 @@ export class BotRuns {
     this.#look(watched);
   }
 
-  /** Sort the busy conversations into the bot's main channel and threads. */
+  /** Sort the busy conversations into the bot's main chat and threads. */
   #look(watched: Watched): void {
     watched.looking = watched.looking.then(async () => {
       if (this.#bots.get(watched.bot.id) !== watched) return;
@@ -125,6 +125,6 @@ export class BotRuns {
       if (this.#bots.get(watched.bot.id) !== watched || same(run, watched.run)) return;
       watched.run = run;
       this.#notify(run);
-    }).catch((error: unknown) => this.#log(`bot ${watched.bot.id}: running chats: ${String(error)}`));
+    }).catch((error: unknown) => this.#log(`channel ${watched.bot.id}: running chats: ${String(error)}`));
   }
 }

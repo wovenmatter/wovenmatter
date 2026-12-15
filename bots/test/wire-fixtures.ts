@@ -73,7 +73,7 @@ const bot = {
 
 const first = {
   id: FIRST,
-  name: "Bot",
+  name: "Channel",
   createdAt: AT,
   manager: false,
   orchestrator: false,
@@ -433,7 +433,7 @@ const hostCalls = {
     {},
   ),
   ...host("mirror.purge", { botId: MAX }, {}),
-  "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the bots." } satisfies HostReply,
+  "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the channels." } satisfies HostReply,
 };
 
 /** Every fixture, keyed by shape name. */

@@ -6,7 +6,7 @@ struct BotConversationKey: Hashable, Sendable {
     /// The bots' host.
     let machineID: String
     let botID: String
-    /// nil is the bot's main channel, or the Forum itself.
+    /// nil is the bot's main chat, or the Forum itself.
     let conversationID: Int?
 }
 

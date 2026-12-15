@@ -27,10 +27,6 @@ for every package update. Three separate mechanisms do that:
 | `default-agent/.node-version` and the Node checksums in `scripts/prepare-default-agent.sh` | One current stable Node release and its official macOS archive SHA-256 values | Maintenance PR, all copies together |
 | `harnesses/npm-version.json` | The private Mac npm archive and its registry integrity | Maintenance PR |
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
-| `DOCKER_VERSION` and `DOCKER_SHA256` in `bots/engine/bots-engine.py` | The Docker Engine static release that Linux bot engines install, with its x86_64 and aarch64 archive SHA-256 values | Maintenance PR; both checksums together |
-| `bots/image/toolchain/Dockerfile` (`NODE_VERSION`, `PLAYWRIGHT_VERSION`) | The bot toolchain's copy of the Node and Playwright selections. Bots get it through the runtime's shared volume, so a change updates them in place | The same maintenance PR, kept equal to `default-agent/.node-version` and the lockfile's Playwright |
-| `bots/image/Dockerfile` and `bots/image/chromium-packages.txt` | The bot base image: the Ubuntu release, its packages (they float and are upgraded at build and by every bots Update), and Chromium's system libraries from Playwright's Ubuntu list | Refresh `chromium-packages.txt` from `playwright-core`'s native dependency table when Ubuntu or Chromium's libraries change |
-| `app/VMHelper/guest-version.json` and `app/VMHelper/Guest/docker-archive-keyring.asc` | The Mac VM guest for the bots engine: Ubuntu cloud image serial, URL, size and SHA-256; Docker apt repository, signing-key fingerprint and file SHA-256, exact `docker-ce` and `containerd.io` versions | Maintenance PR, record and key together |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
 | `app/Browser/cef-version.json` | Exact CEF build and archive SHA-1 values per architecture | Maintenance PR |
 | `app/Updater/sparkle-version.json` and the Xcode Sparkle revision | Release, exact commit, and tools archive SHA-256 for the updater | Maintenance PR, both together |
@@ -90,25 +86,6 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   dependencies, so the replacement is explicit). Maintenance reviews npm's
   vendored selections on every refresh and removes a repair once npm ships a
   secure version. No global npm or active Node tree changes.
-- **Docker Engine** for Linux bots is an exact static release, because the
-  bot engine runs as root with a verified, distribution-independent binary set
-  on Ubuntu, Debian and Arch alike. `bots/engine/bots-engine.py install`
-  downloads it and verifies the SHA-256 before installing it. A changed
-  selection reaches a machine's installed engine when the person chooses
-  Update, which the bots' host offers whenever its installed copy of the
-  installer differs from the one its server carries. Maintenance
-  selects the newest stable `docker-<version>.tgz` and records both
-  architectures' checksums. The Mac VM selects the same Docker release from
-  Docker's signed APT repository.
-- **Woven Mac VM guest** (the bots engine on a Mac) is an exact selection for
-  security and core function: a VM that changed itself broke earlier tests,
-  so nothing in it updates on its own. The
-  official Ubuntu LTS arm64 cloud image is pinned by serial directory and
-  SHA-256; the helper verifies size and digest before converting it.
-  `docker-ce`, `docker-ce-cli` and `containerd.io` are exact versions from
-  Docker's apt repository, verified with the bundled signing key whose
-  fingerprint and digest are recorded. A new image serial or package pin
-  affects only new installs; an installed VM keeps what it was built with.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
@@ -134,12 +111,9 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   SDK and ws selections as `default-agent` for its type check and tests. At
   run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
   (`bots/src/pi-durable-sdk.ts`), and packaging removes bots' own copy
-  (`scripts/prune-bots-sdk.py`). One SDK update covers both. The bot base
-  image and toolchain image build through the Engine API from `bots/image`
-  under content-hash tags. The base image gets `gh` from Ubuntu's signed
-  package archive with the same update policy as Git and OpenSSH. Ubuntu's
-  package supports the token environment and pull request commands used here.
-  Docker image updates pick up Ubuntu's package updates.
+  (`scripts/prune-bots-sdk.py`). One SDK update covers both. A bot's tools
+  use the host's own installed programs, as a session's do; nothing is
+  installed for the bots.
 
 ## SDK updates on installed apps
 

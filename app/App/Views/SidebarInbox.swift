@@ -7,7 +7,7 @@ enum InboxKind: String, CaseIterable, Sendable {
     case bots
 }
 
-/// One Inbox row: a chat, a bot's channel or thread, the Forum or a Forum thread.
+/// One Inbox row: a chat, a bot's main chat or thread, the Forum or a Forum thread.
 private enum InboxItem: Identifiable {
     case chat(WorkspaceConversationRecord)
     case bot(BotChatSummary)
@@ -404,7 +404,7 @@ struct SidebarInboxPage: View {
     /// team for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, device, project, bot, group or team") {
+                         help: "Filter by chats or channels, device, project, channel, group or team") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
@@ -418,9 +418,9 @@ struct SidebarInboxPage: View {
     @ViewBuilder
     private var filterChoicesList: some View {
         RailFilterSection(title: "Show")
-        RailFilterChoice(title: "Chats and bots", chosen: kind == .all) { kind = .all }
+        RailFilterChoice(title: "Chats and channels", chosen: kind == .all) { kind = .all }
         RailFilterChoice(title: "Chats", chosen: kind == .chats) { chooseChats { kind = .chats } }
-        RailFilterChoice(title: "Bots", chosen: kind == .bots) { chooseBots { kind = .bots } }
+        RailFilterChoice(title: "Channels", chosen: kind == .bots) { chooseBots { kind = .bots } }
         if kind != .bots {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
@@ -441,8 +441,8 @@ struct SidebarInboxPage: View {
             }
         }
         if kind != .chats {
-            RailFilterSection(title: "Bot")
-            RailFilterChoice(title: "All bots", chosen: botID == nil) { botID = nil }
+            RailFilterSection(title: "Channel")
+            RailFilterChoice(title: "All channels", chosen: botID == nil) { botID = nil }
             RailFilterChoice(title: "Forum", chosen: botID == BotTarget.forumBotID) { chooseBots { botID = BotTarget.forumBotID } }
             ForEach(bots.bots) { bot in
                 RailFilterChoice(title: bot.name, chosen: botID == bot.id) { chooseBots { botID = bot.id } }

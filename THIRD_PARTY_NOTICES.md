@@ -2,8 +2,8 @@
 
 Woven Matter includes, adapts, or installs the third-party software and assets
 below. Each keeps its own license. Where a component ships its own license and
-notice files (for example inside bundled `node_modules`, `Resources/BrowserLicenses`,
-or a container image), those files are retained unchanged. The app's own copy
+notice files (for example inside bundled `node_modules`, `Resources/BrowserLicenses`),
+those files are retained unchanged. The app's own copy
 of these attributions is `app/App/ThirdPartyNotices.txt`.
 
 ## Harnesses
@@ -189,35 +189,6 @@ BSD-3-Clause, ISC, 0BSD and Unlicense terms. The
 is © Anthropic PBC and used under
 [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). Each
 package's license and notice files remain in the bundled `node_modules`.
-
-The in-container helper (`bots/helper/`) adapts Pi Bot's environment agent.
-Bot containers are built at run time from `bots/image` on Ubuntu LTS,
-with Python, git, build tools, tini and Chromium's system libraries, and
-their toolchain from `bots/image/toolchain` (Chromium, Playwright and Node.js),
-installed from their official distributions inside the bot engine; their
-licenses and notices remain in each image under `/usr/share/doc` and in the
-toolchain's installed packages.
-No container image is shipped in the app.
-
-## Woven VM guest and bot engines
-
-On Apple silicon Macs, the Woven VM downloads the pinned
-[Ubuntu LTS server cloud image](https://cloud-images.ubuntu.com/releases/)
-for arm64 from Canonical on first run (`app/VMHelper/guest-version.json`
-records its URL, serial, size and SHA-256, which is checked before use). The
-image is not redistributed in the app. Ubuntu is a trademark of Canonical Ltd.;
-the image's packages remain under their own licenses, listed in the guest under
-`/usr/share/doc/*/copyright`. Woven Matter converts the image to a raw disk and
-configures it through cloud-init; it does not modify the packages in the image.
-
-Inside the guest, Docker Engine (Docker CE, containerd, runc and their plugins)
-is installed unmodified from [Docker's signed apt repository](https://download.docker.com/linux/ubuntu)
-at the versions pinned in `guest-version.json`. The app bundles only Docker's
-public repository signing key (`Resources/WovenVM/docker-archive-keyring.asc`),
-verified by fingerprint and SHA-256. On Linux machines, `bots/engine/bots-engine.py`
-installs Docker's official static binaries, pinned with SHA-256 in that script. Docker Engine (Moby) is licensed under
-Apache-2.0, containerd and runc under Apache-2.0; their licenses ship with the
-packages and archives. Docker is a trademark of Docker, Inc.
 
 ## Sparkle
 

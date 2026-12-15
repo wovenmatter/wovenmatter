@@ -291,7 +291,7 @@ extension PiBotForumScheduleDraft {
     }
 }
 
-// MARK: - Models, profiles, containers
+// MARK: - Models and profiles
 
 extension PiBotModelCatalog {
     init(_ catalog: BotsWire.ModelCatalog) {

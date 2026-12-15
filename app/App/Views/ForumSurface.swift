@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Forum and, on wide panels, a thread beside it, laid out like a bot's channel.
+/// The Forum and, on wide panels, a thread beside it, laid out like a bot's main chat.
 struct ForumWorkspace: View {
     @Bindable var bots: BotsStore
     let target: BotTarget
@@ -81,7 +81,7 @@ struct ForumWorkspace: View {
 }
 
 private struct ForumPane: View {
-    /// The window of recent posts rendered at once, like a bot channel's message page.
+    /// The window of recent posts rendered at once, like a bot's main chat's message page.
     private static let postPage = 60
     private static let endID = "forum-end"
 
@@ -220,8 +220,8 @@ private struct ForumPane: View {
                 Button(isPaused ? "Resume" : "Pause") { setPaused(!isPaused) }
                     .buttonStyle(WovenQuietButtonStyle())
                     .disabled(pausing || forum == nil || !bots.isConnected)
-                    .help(isPaused ? "Let bots see the Forum again. Each one catches up on what it missed."
-                                   : "Stop every bot's Forum reply and hold new posts until you resume.")
+                    .help(isPaused ? "Let channels see the Forum again. Each one catches up on what it missed."
+                                   : "Stop every channel's Forum reply and hold new posts until you resume.")
             }
             ForEach(headerActions) { item in
                 Button(action: item.action) {
@@ -360,7 +360,7 @@ private struct ForumPane: View {
             ConversationEmptyState(
                 icon: .messageSquareReply,
                 title: "Say hello to the Forum",
-                detail: "You and your bots share this channel. Every bot sees every post and answers when it wants to. @mention one to ask it directly."
+                detail: "You and your channels share this room. Every channel sees every post and answers when it wants to. @mention one to ask it directly."
             )
             thinkingRow
         } else {
@@ -395,9 +395,9 @@ private struct ForumPane: View {
 
     private var emptyThreadDetail: String {
         let names = bots.bots.filter { memberIDs.contains($0.id) }.map(\.name)
-        if names.isEmpty { return "@mention a bot to bring it into this thread." }
+        if names.isEmpty { return "@mention a channel to bring it into this thread." }
         let verb = names.count == 1 ? "is" : "are"
-        return "\(PiBotForumMentions.list(names)) \(verb) in this thread. @mention another bot to add it."
+        return "\(PiBotForumMentions.list(names)) \(verb) in this thread. @mention another channel to add it."
     }
 
     /// Who has a turn running here, so it shows that bots saw a post before any has answered.
@@ -532,7 +532,7 @@ private struct ForumPane: View {
         let named = bots.bots.filter { forum?.isActive($0.id) == true }.map { bot in
             ComposerMention(name: bot.name, detail: isThread && !members.contains(bot.id) ? "Adds it to this thread" : nil)
         }
-        return named + [ComposerMention(name: PiBotForumMentions.everyoneKeyword, detail: isThread ? "Every bot in this thread" : "Every bot in the Forum")]
+        return named + [ComposerMention(name: PiBotForumMentions.everyoneKeyword, detail: isThread ? "Every channel in this thread" : "Every channel in the Forum")]
     }
 
     private func chooseFiles() {
@@ -755,7 +755,7 @@ private struct ForumPausedBanner: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
             VStack(alignment: .leading, spacing: 2) {
                 Text("The Forum is paused.").font(.system(size: 12.5, weight: .medium))
-                Text("Bots see no posts until you resume. You can still post; each bot catches up then.")
+                Text("Channels see no posts until you resume. You can still post; each channel catches up then.")
                     .font(.system(size: 12))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -815,14 +815,14 @@ private struct ForumMembersButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
-        .accessibilityLabel(activeCount == 1 ? "1 bot in the Forum" : "\(activeCount) bots in the Forum")
-        .help("Bots in the Forum")
+        .accessibilityLabel(activeCount == 1 ? "1 channel in the Forum" : "\(activeCount) channels in the Forum")
+        .help("Channels in the Forum")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("In the Forum")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("A bot that is in sees every post. Switched out, it sees none and leaves its threads.")
+                    Text("A channel that is in sees every post. Switched out, it sees none and leaves its threads.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
@@ -876,21 +876,21 @@ private struct ForumThreadMembersButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
-        .accessibilityLabel(names.count == 1 ? "1 bot in this thread" : "\(names.count) bots in this thread")
-        .help("Bots in this thread")
+        .accessibilityLabel(names.count == 1 ? "1 channel in this thread" : "\(names.count) channels in this thread")
+        .help("Channels in this thread")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("In this thread")
                     .font(.system(size: 13, weight: .semibold))
                 if names.isEmpty {
-                    Text("No bots yet.")
+                    Text("No channels yet.")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.mutedForeground)
                 }
                 ForEach(names, id: \.self) { name in
                     Text(name).font(.system(size: 12.5))
                 }
-                Text("@mention a bot to add it.")
+                Text("@mention a channel to add it.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
             }

@@ -46,11 +46,11 @@ let usage = """
     app-state ID KEY JSON            set one key of an app's saved state
     setting KEY JSON                 set a synced setting, e.g. setting tools.defaults '["notes"]'
     databases | db-create NAME | db-execute ID SQL | db-query ID SQL | db-delete ID
-    bots                             the bots and their chats as the library holds them
-    bots-call JSON                   pass one request to the bots runtime, e.g. '{"type":"bots.list"}'
-    bots-follow [OPEN_JSON]          print the bots' status and messages (or one opened conversation's)
-    bots-host MACHINE                choose the bots' first host, as Settings → Bots does
-    bots-transfer MACHINE            move the bots to that machine, as Settings → Bots does
+    channels                             the channels and their chats as the library holds them
+    bots-call JSON                   pass one request to the channels runtime, e.g. '{"type":"bots.list"}'
+    bots-follow [OPEN_JSON]          print the channels' status and messages (or one opened conversation's)
+    bots-host MACHINE                choose the channels' first host, as Settings → Channels does
+    bots-transfer MACHINE            move the channels to that machine, as Settings → Channels does
   """
 
 func fail(_ message: String) -> Never {
@@ -445,7 +445,7 @@ do {
   case "bots":
     let saved = try await client.call(ListSavedBots())
     for bot in saved.bots {
-      out("bot \(bot.id)\t\(bot.name)\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
+      out("channel \(bot.id)\t\(bot.name)\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
     }
     for chat in saved.chats {
       out("chat \(chat.session.id)\t\(chat.kind.rawValue)\t\(chat.session.title)\tconversation \(chat.conversationID)"

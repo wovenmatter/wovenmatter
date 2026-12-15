@@ -140,7 +140,7 @@ export async function captureRequest(
     }
     url = target;
     headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    return new Response(JSON.stringify({ error: { message: "bot request capture" } }), {
+    return new Response(JSON.stringify({ error: { message: "channel request capture" } }), {
       status: 400,
       headers: { "content-type": "application/json" },
     });

@@ -49,8 +49,8 @@ struct BotSettingsBots: View {
 
     private func botsSection(_ live: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
         let layout = PiBotSidebarLayout(bots: live, groups: bots.groups)
-        return SettingsSection(title: "Bots", detail: "Each bot's name, profile, and team. Teams are optional.") {
-            SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every bot and team.") {
+        return SettingsSection(title: "Channels", detail: "Each channel's name, profile, and team. Teams are optional.") {
+            SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every channel and team.") {
                 BotSettingsReferencePicker(selection: live.first(where: \.orchestrator)?.id ?? "",
                     options: [.init("", "None")] + live.map { .init($0.id, $0.name) },
                     label: "Orchestrator") { id in act { try await bots.setOrchestrator(botID: id.isEmpty ? nil : id) } }
@@ -116,7 +116,7 @@ struct BotSettingsBots: View {
     }
 
     private func deletedSection(_ deleted: [PiBotDeletedBot]) -> some View {
-        SettingsSection(title: "Deleted bots", detail: "Deleted bots keep their conversations and threads until you delete them permanently.") {
+        SettingsSection(title: "Deleted channels", detail: "Deleted channels keep their conversations and threads until you delete them permanently.") {
             ForEach(deleted) { bot in
                 SettingsRow(title: bot.name, detail: "Deleted \(deletedDate(bot.deletedAt))") {
                     Button { purge(bot) } label: {
@@ -154,7 +154,7 @@ struct BotSettingsBots: View {
                 await state.run {
                     let result = try await bots.purgeBot(id: bot.id)
                     if let error = result.environmentError {
-                        state.error = "\(bot.name) was deleted permanently, but its files were not removed: \(error)"
+                        state.error = "\(bot.name) was deleted permanently, but its folder was not removed: \(error)"
                     }
                     try await refresh()
                 }
@@ -171,7 +171,7 @@ private struct BotSettingsBotName: View {
     @FocusState private var focused: Bool
 
     private var note: String? {
-        if bot.orchestrator && !(bot.manager && !members.isEmpty) { return "Oversees every bot and team" }
+        if bot.orchestrator && !(bot.manager && !members.isEmpty) { return "Oversees every channel and team" }
         if bot.manager { return "Team: " + members.map(\.name).joined(separator: ", ") }
         return nil
     }

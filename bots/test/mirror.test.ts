@@ -77,7 +77,7 @@ describe("the library copy", () => {
     await server.until(() => library.items(botId).some((item) => item.text === answer));
   };
 
-  it("pushes a bot's finished items once, above the server's checkpoint, and resends the same keys", async () => {
+  it("pushes a channel's finished items once, above the server's checkpoint, and resends the same keys", async () => {
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
     await say(bot.id, "hello", "echo: hello (n1)");
     await say(bot.id, "again", "echo: again (n2)");
@@ -123,7 +123,7 @@ describe("the library copy", () => {
     expect(library.forum.at(-1)).toMatchObject({ rooms: [{ roomId: 1 }], upTo: 2 });
   });
 
-  it("drops a purged bot's copy, again on the next connection when the server could not", async () => {
+  it("drops a purged channel's copy, again on the next connection when the server could not", async () => {
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Gone" });
     await say(bot.id, "hello", "echo: hello (n1)");
     await server.request("bots.delete", { botId: bot.id });
@@ -140,7 +140,7 @@ describe("the library copy", () => {
   });
 });
 
-describe("a bot's turns in the library", () => {
+describe("a channel's turns in the library", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
   let app: TestRuntime;
   let server: FakeServer;
@@ -370,10 +370,10 @@ describe("library items", () => {
     expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
   });
 
-  it("saves a file send_file handed back as the bot's message with it, after the call, in the copy and in the chat", () => {
+  it("saves a file send_file handed back as the channel's message with it, after the call, in the copy and in the chat", () => {
     const attachment = { name: "sales.pdf", mimeType: "application/pdf", digest: "c".repeat(64), size: 2048 };
     const call = entry(2, [
-      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/Users/sam/files/sales.pdf" } }]),
+      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/home/sam/files/sales.pdf" } }]),
     ]);
     const result = entry(3, [
       { role: "toolResult", toolCallId: "f1", toolName: "woven_send_file", content: [{ type: "text", text: "Sent." }], details: { wovenAttachment: attachment, wovenCaption: "Q3" }, isError: false, timestamp: 2500 },
@@ -390,8 +390,8 @@ describe("library items", () => {
   });
 });
 
-describe("a bot's send_file", () => {
-  it("reads only a file in the bot's files, of at most 25 MB, through its environment", async () => {
+describe("a channel's send_file", () => {
+  it("reads only a file in the channel's files, of at most 25 MB, through its environment", async () => {
     const dir = await tempDir();
     try {
       const env = new NodeExecutionEnv({ cwd: dir.path });

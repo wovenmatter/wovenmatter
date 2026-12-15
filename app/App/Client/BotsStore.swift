@@ -7,7 +7,7 @@ struct BotsCallError: LocalizedError, Equatable {
     let message: String
     var errorDescription: String? { message }
 
-    static let notConnected = BotsCallError(message: "Bots are not connected.")
+    static let notConnected = BotsCallError(message: "Channels are not connected.")
 }
 
 /// The bots and the Forum, on the bots' host: bots, groups, threads, the Forum and
@@ -116,7 +116,7 @@ final class BotsStore {
 
     /// "This Mac", or the host's name.
     var displayName: String {
-        guard let hostMachine else { return "Bots" }
+        guard let hostMachine else { return "Channels" }
         return hostMachine.isThisMachine ? "This Mac" : hostMachine.name
     }
 
@@ -391,7 +391,7 @@ final class BotsStore {
 
     // MARK: Activity
 
-    /// A bot's main channel or own thread, the Forum or a Forum thread is running a turn.
+    /// A bot's main chat or own thread, the Forum or a Forum thread is running a turn.
     /// In the Forum and its threads that is any bot's turn there.
     func isRunning(_ target: BotTarget) -> Bool {
         guard isConnected else { return false }
@@ -413,7 +413,7 @@ final class BotsStore {
         return runs[botID]?.threads.isEmpty == false
     }
 
-    /// A bot's main channel or own thread, the Forum or a Forum thread has a reply the
+    /// A bot's main chat or own thread, the Forum or a Forum thread has a reply the
     /// person has not seen.
     func isUnread(_ target: BotTarget) -> Bool {
         let unread = chatIndex
@@ -426,7 +426,7 @@ final class BotsStore {
         chatIndex.threads[botID]?.isEmpty == false
     }
 
-    /// The last message sent or received in a bot's main channel, or in the Forum, on one
+    /// The last message sent or received in a bot's main chat, or in the Forum, on one
     /// line; with `includingThreads`, in any of its threads too.
     func lastMessage(botID: String, includingThreads: Bool) -> LastMessage? {
         let index = chatIndex
@@ -451,7 +451,7 @@ final class BotsStore {
         /// Unread threads by bot, the Forum's under `BotTarget.forumBotID`.
         var threads: [String: Set<Int>] = [:]
         var forum = false
-        /// The last message in each bot's main channel, the Forum's under `BotTarget.forumBotID`.
+        /// The last message in each bot's main chat, the Forum's under `BotTarget.forumBotID`.
         var lastMessages: [String: LastMessage] = [:]
         /// The newest last message among each bot's threads, or the Forum's.
         var lastThreadMessages: [String: LastMessage] = [:]
@@ -498,13 +498,13 @@ final class BotsStore {
         workspace?.markConversationRead(id: id)
     }
 
-    /// The session that holds a bot's main channel or own thread, the Forum or a Forum thread.
+    /// The session that holds a bot's main chat or own thread, the Forum or a Forum thread.
     func sessionID(for target: BotTarget) -> String? {
         (target.isForum ? savedForumRoom(roomID: target.conversationID)
             : savedChat(botID: target.botID, conversationID: target.conversationID))?.session.id
     }
 
-    /// Every bot's main channel and own threads, the Forum and its threads, newest first.
+    /// Every bot's main chat and own threads, the Forum and its threads, newest first.
     var chatSummaries: [BotChatSummary] {
         guard let host = hostMachineID, let workspace else { return [] }
         let names = Dictionary(bots.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -536,7 +536,7 @@ final class BotsStore {
         .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
     }
 
-    /// A bot's saved conversation: its main channel when `conversationID` is nil.
+    /// A bot's saved conversation: its main chat when `conversationID` is nil.
     func savedChat(botID: String, conversationID: Int?) -> SavedBotChat? {
         savedChats.first { chat in
             chat.botID == botID && (conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main))
@@ -819,7 +819,7 @@ final class BotsStore {
     @ObservationIgnored private var chats: [BotConversationKey: BotChatStore] = [:]
     @ObservationIgnored private var rooms: [Int?: ForumRoomStore] = [:]
 
-    /// The open chat for one bot conversation (nil is its main channel), kept while the window lasts.
+    /// The open chat for one bot conversation (nil is its main chat), kept while the window lasts.
     func conversation(botID: String, conversationID: Int?) -> BotChatStore {
         let key = BotConversationKey(machineID: hostMachineID ?? "", botID: botID, conversationID: conversationID)
         if let chat = chats[key] { return chat }

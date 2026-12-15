@@ -1,10 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// A file a bot handed back: its path in the bot's files and the bytes the
-/// bots runtime read there. A bot's files are in its container, not on this
-/// machine's disk, so the runtime reads them, as the bot's own tools do, and
-/// sends them with the call.
+/// A file a bot handed back: its path and the bytes the bots runtime read
+/// there. The runtime reads it from the bot's own folder, as the bot's own
+/// tools do, and sends it with the call.
 struct BotFile: Sendable, Hashable {
   var path: String
   var data: Data

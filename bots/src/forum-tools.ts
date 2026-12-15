@@ -26,7 +26,7 @@ export function forumTools(
     defineTool({
       name: "forum_post",
       description:
-        "Post to the Forum, the group chat the user and every bot here share. From your Forum conversation or a Forum thread it posts there; from any other conversation it posts to the Forum. Everyone in that room sees it. You cannot @mention or start threads: only the user does.",
+        "Post to the Forum, the group chat the user and every channel here share. From your Forum conversation or a Forum thread it posts there; from any other conversation it posts to the Forum. Everyone in that room sees it. You cannot @mention or start threads: only the user does.",
       parameters: Type.Object({
         text: Type.String({ description: "The post" }),
         threadID: Type.Optional(
@@ -90,7 +90,7 @@ export function forumTools(
       ),
       mention: Type.Optional(
         Type.Array(Type.String(), {
-          description: 'add: names of bots the post asks to reply, or ["everyone"]',
+          description: 'add: names of channels the post asks to reply, or ["everyone"]',
         }),
       ),
     }),
@@ -120,7 +120,7 @@ export function forumTools(
         const mentions: string[] = [];
         for (const name of everyone ? [] : asked) {
           const found = bots.find((bot) => bot.name.toLowerCase() === name);
-          if (!found) throw new Error(`no bot named ${name}`);
+          if (!found) throw new Error(`no channel named ${name}`);
           mentions.push(found.id);
         }
         let at: number | undefined;

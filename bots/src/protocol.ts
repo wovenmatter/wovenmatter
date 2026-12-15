@@ -172,7 +172,7 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId,
     subscriptionId: requestId.optional(),
   }),
-  // Stop the conversation's reply (the main channel when `conversationId` is omitted) and drop
+  // Stop the conversation's reply (the main chat when `conversationId` is omitted) and drop
   // its queued follow-ups. The partial reply stays, marked `stopped`.
   z.strictObject({
     id: requestId,
@@ -185,7 +185,7 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("message.send"),
     botId,
     conversationId: conversationId.optional(),
-    /** An explicit thread must exist; a reply falls back to the main channel. */
+    /** An explicit thread must exist; a reply falls back to the main chat. */
     routing: messageRouting.optional(),
     /** May be empty when the message is images alone. */
     text: z.string().max(100_000),
@@ -194,7 +194,7 @@ export const requestSchema = z.discriminatedUnion("type", [
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
     fromMachine: machineId.optional(),
-    /** Set by the server: an agent session sent this (`message_bot`), saved as from it. */
+    /** Set by the server: an agent session sent this (`message_channel`), saved as from it. */
     from: z
       .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
       .optional(),
@@ -224,7 +224,7 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId,
     pinned: z.boolean(),
   }),
-  // Delete a thread at the source, stopping its turn first; the main channel is refused.
+  // Delete a thread at the source, stopping its turn first; the main chat is refused.
   z.strictObject({ id: requestId, type: z.literal("thread.delete"), botId, conversationId }),
   z.object({
     id: requestId,
@@ -502,7 +502,7 @@ export type ForumScheduleSummary = {
 };
 
 /**
- * A bot's chats with a turn running: its main channel, and its own threads by conversation id,
+ * A bot's chats with a turn running: its main chat, and its own threads by conversation id,
  * ascending. Never its Forum seats, subagents or background work.
  */
 export type BotRun = { botId: string; main: boolean; threads: number[] };
@@ -732,7 +732,7 @@ export type MirrorItem = {
   tool?: { name: string; input: string; output?: string; failed: boolean };
   /** visualReply: shown in place of the `render_html` call that published it. */
   visualReply?: VisualReply;
-  /** user: an agent session that sent it (`message_bot`), not the person. */
+  /** user: an agent session that sent it (`message_channel`), not the person. */
   from?: { name: string; sessionId: string };
   /**
    * user: images the person attached; assistant: the file the bot handed back with `send_file`. In
@@ -753,7 +753,7 @@ export type MirrorBot = {
     /** ISO 8601. */
     createdAt: string;
   };
-  /** The main channel and every thread (Forum seats go with the Forum; subagents are never mirrored). */
+  /** The main chat and every thread (Forum seats go with the Forum; subagents are never mirrored). */
   conversations: MirrorConversation[];
   /** Sorted by entry, then n. At most 200. */
   items: MirrorItem[];

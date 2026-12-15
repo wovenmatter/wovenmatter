@@ -13,15 +13,15 @@ struct SettingsBotsYouAndForum: View {
 
     private func forumSection(_ forum: PiBotForumState) -> some View {
         let active = forum.activeBotIDs.count
-        return SettingsSection(title: "Forum", detail: "One channel in the sidebar where you and your bots talk together.") {
+        return SettingsSection(title: "Forum", detail: "One room in the sidebar where you and your channels talk together.") {
             SettingsToggleRow(
                 title: "Pause the Forum",
-                detail: "Stops bots' Forum replies and holds new posts. On resume each bot catches up.",
+                detail: "Stops channels' Forum replies and holds new posts. On resume each channel catches up.",
                 isOn: Binding(get: { bots.forum?.paused == true }, set: { paused in Task { await bots.setForumPaused(paused) } })
             )
-            SettingsSummaryRow("Bots in the Forum", value: "\(active) of \(forum.bots.count)") {
+            SettingsSummaryRow("Channels in the Forum", value: "\(active) of \(forum.bots.count)") {
                 ForumMemberSwitches(bots: bots)
-                SettingsNote("A bot that is in sees every post. Switched out, it sees none and leaves its threads.")
+                SettingsNote("A channel that is in sees every post. Switched out, it sees none and leaves its threads.")
             }
         }
     }
@@ -42,7 +42,7 @@ private struct SettingsBotsUserName: View {
     var body: some View {
         SettingsSection {
             SettingsRow(title: "Your name",
-                        detail: "What your bots call you. Your first bot asks for it, and any bot saves it when you tell it.") {
+                        detail: "What your channels call you. Your first channel asks for it, and any channel saves it when you tell it.") {
                 TextField(text: Binding(get: { text }, set: { draft = String($0.prefix(80)) }),
                           prompt: Text(verbatim: "Your name")) { Text("Your name") }
                     .labelsHidden()

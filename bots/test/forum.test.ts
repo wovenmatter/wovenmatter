@@ -19,7 +19,7 @@ const postsOn =
     return { say: turn.afterTool ? "done" : otherwise };
   };
 
-describe("a Forum reply a mentioned bot owes", () => {
+describe("a Forum reply a mentioned channel owes", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
   let t: ForumTest;
   let ada: Bot;
@@ -40,7 +40,7 @@ describe("a Forum reply a mentioned bot owes", () => {
     await dir.cleanup();
   });
 
-  it("takes a file a bot handed back from its seat as a post of its own, which others hear by name", async () => {
+  it("takes a file a channel handed back from its seat as a post of its own, which others hear by name", async () => {
     await start({ brain: () => ({ say: "noted" }) });
     await t.forum.postAsUser({ text: "Morning", mentions: [] });
     await t.settle();
@@ -127,7 +127,7 @@ describe("a Forum reply a mentioned bot owes", () => {
     await expect(t.forum.deleteThread(thread.roomId)).rejects.toThrow(`no Forum room ${thread.roomId}`);
   });
 
-  it("stops the bots working in one room on Stop, and leaves other rooms working", async () => {
+  it("stops the channels working in one room on Stop, and leaves other rooms working", async () => {
     let release!: () => void;
     const held = new Promise((resolve) => {
       release = () => resolve(undefined);
@@ -160,7 +160,7 @@ describe("a Forum reply a mentioned bot owes", () => {
     expect((await t.forum.store.unanswered([asked?.id ?? 0])).get(asked?.id ?? 0)?.[0]?.reason).toBe("its reply was stopped");
   });
 
-  it("says which rooms have a bot's turn running, each room apart, until the last turn there ends", async () => {
+  it("says which rooms have a channel's turn running, each room apart, until the last turn there ends", async () => {
     let releaseForum!: () => void;
     let releaseThread!: () => void;
     const inForum = new Promise((resolve) => (releaseForum = () => resolve(undefined)));

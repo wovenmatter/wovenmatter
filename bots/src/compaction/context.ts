@@ -25,7 +25,7 @@ import {
 } from "./native.ts";
 
 /**
- * Compaction for every conversation of a bot: the main channel and every thread run exactly this
+ * Compaction for every conversation of a bot: the main chat and every thread run exactly this
  * code. Ported from Woven Matter's `default-agent/src/native-context.mjs`,
  * `native-compaction-registry.mjs` and the hooks in `durable-session.mjs`.
  *
@@ -83,7 +83,7 @@ export class HarnessRef {
     this.#harness = harness;
   }
   async conversation(id: HookApi["conversationId"]): Promise<Conversation> {
-    if (!this.#harness) throw new Error("the bot harness is not open yet");
+    if (!this.#harness) throw new Error("the channel harness is not open yet");
     const conversation = await this.#harness.conversation(id, BACKGROUND_CONTEXT);
     if (!conversation) throw new Error(`conversation ${id} is not open`);
     return conversation;

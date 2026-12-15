@@ -225,7 +225,7 @@ export type PoolModel = {
 export type Profile = {
   readonly id: string;
   readonly name: string;
-  /** `provider/model-id` of the main channel and every thread; unset until the user picks one. */
+  /** `provider/model-id` of the main chat and every thread; unset until the user picks one. */
   readonly main?: string;
   /** The reasoning level of the main model and its fallbacks (each runs its nearest supported level). */
   readonly reasoning: Reasoning;

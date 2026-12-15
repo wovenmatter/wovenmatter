@@ -179,7 +179,7 @@ final class LibraryItemsStore {
 
     /// A place's name in the filters: a project, No project or Bots.
     func placeName(_ place: LibraryPlace) -> String {
-        guard let projectID = place.projectID else { return "Bots" }
+        guard let projectID = place.projectID else { return "Channels" }
         if projectID.isEmpty { return "No project" }
         return projects.first { $0.id == projectID }?.name ?? "Project"
     }
@@ -187,7 +187,7 @@ final class LibraryItemsStore {
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
         let place: String
         if item.runtime == .bots {
-            place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Bots"
+            place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Channels"
         } else {
             place = item.projectID.flatMap { id in projects.first { $0.id == id }?.name } ?? "No project"
         }

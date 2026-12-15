@@ -58,10 +58,10 @@ final class NodeBotsRuntime: BotsRuntimeProcess {
   private let state = ExitState()
 
   init(config: URL, log: URL) throws {
-    guard let node = Resources.node else { throw RuntimeError.failed("The bots need Node, which is not on this machine.") }
+    guard let node = Resources.node else { throw RuntimeError.failed("The channels need Node, which is not on this machine.") }
     let entry = Resources.root.appendingPathComponent("bots/src/cli.ts")
     guard FileManager.default.fileExists(atPath: entry.path) else {
-      throw RuntimeError.failed("The bots runtime is missing from \(entry.deletingLastPathComponent().path).")
+      throw RuntimeError.failed("The channels runtime is missing from \(entry.deletingLastPathComponent().path).")
     }
     // A log past 10 MB starts again.
     if let size = (try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? Int, size > 10 << 20 {

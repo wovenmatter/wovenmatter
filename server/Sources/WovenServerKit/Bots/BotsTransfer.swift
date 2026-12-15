@@ -54,14 +54,14 @@ struct BotsFiles: Sendable {
   var run: @Sendable (_ action: Action, _ config: URL, _ folder: URL?) async throws -> Void
 
   static let node = BotsFiles { action, config, folder in
-    guard let node = Resources.node else { throw RuntimeError.failed("The bots need Node, which is not on this machine.") }
+    guard let node = Resources.node else { throw RuntimeError.failed("The channels need Node, which is not on this machine.") }
     let entry = Resources.root.appendingPathComponent("bots/src/cli.ts").path
     var arguments = [entry, "files", action.rawValue, "--config", config.path]
     if let folder { arguments += ["--dir", folder.path] }
     let (status, errors) = try await runNode(node, arguments, in: config.deletingLastPathComponent())
     guard status == 0 else {
       let last = errors.split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit \(status)"
-      throw RuntimeError.failed("The bots' files could not be \(action == .export ? "written out" : "read in"): \(last)")
+      throw RuntimeError.failed("The channels' files could not be \(action == .export ? "written out" : "read in"): \(last)")
     }
   }
 
@@ -191,8 +191,8 @@ extension BotsHost {
   /// run there. The transfer goes on if the caller goes away.
   func transfer(to target: String, caller: Caller) async throws {
     guard setting == thisMachine, hostID == thisMachine, hold == nil, outgoing == nil, incoming == nil, ending == nil else {
-      if setting == thisMachine { throw ProtocolError(.busy, "The bots are already moving.") }
-      throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: setting)
+      if setting == thisMachine { throw ProtocolError(.busy, "The channels are already moving.") }
+      throw ProtocolError(.notOwner, "This machine does not run the channels.", machineID: setting)
     }
     guard !machineGone else {
       throw ProtocolError(.busy, "This machine is being removed.")
@@ -205,7 +205,7 @@ extension BotsHost {
     }
     // Checked again with nothing waited on until `outgoing` is set.
     guard !machineGone, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
-      throw ProtocolError(.busy, "The bots are being changed. Try again shortly.")
+      throw ProtocolError(.busy, "The channels are being changed. Try again shortly.")
     }
     let id = UUID().uuidString.lowercased()
     let work = Task { try await self.sendBots(id, to: target, client: client) }
@@ -296,7 +296,7 @@ extension BotsHost {
     }
     guard committed else {
       if await giveUp(id, target: target, started: true) { return }
-      throw ProtocolError(.failed, "The connection to \(await name(of: target)) was lost. The bots run here again.")
+      throw ProtocolError(.failed, "The connection to \(await name(of: target)) was lost. The channels run here again.")
     }
     await removeCopy(id, target: target)
   }
@@ -391,7 +391,7 @@ extension BotsHost {
       }
       // A target that never started the bots cleans up by itself.
       guard started, ContinuousClock.now < quiet else { break }
-      progress(target, .starting, message: "Waiting for \(await name(of: target)) to stop the bots.")
+      progress(target, .starting, message: "Waiting for \(await name(of: target)) to stop the channels.")
       try? await Task.sleep(for: .seconds(2))
     }
     remove(outgoingFolder)
@@ -430,18 +430,18 @@ extension BotsHost {
     // The library's value: the cached one may not have caught up with sync yet.
     let stored = ((try? await library.setting(botsHostSetting)) ?? nil)?.value.string
     guard caller.hello.role == .server, source == stored, source != thisMachine else {
-      throw ProtocolError(.refused, "Only the bots' host sends them.")
+      throw ProtocolError(.refused, "Only the channels' host sends them.")
     }
     await ending?.value
     if let incoming {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That transfer has begun.") }
-      guard await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is becoming the bots' host.") }
+      guard await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is becoming the channels' host.") }
     }
     // Nothing held here and nothing outgoing: a removal still under way would
     // remove what this transfer puts in place.
     guard incoming == nil, ending == nil, hold == nil, outgoing == nil,
           readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
-      throw ProtocolError(.busy, "This machine is still removing its old copy of the bots. Try again shortly.")
+      throw ProtocolError(.busy, "This machine is still removing its old copy of the channels. Try again shortly.")
     }
     guard !machineGone else {
       throw ProtocolError(.busy, "\(await name(of: thisMachine)) is being removed.")
@@ -565,7 +565,7 @@ extension BotsHost {
       guard ContinuousClock.now < deadline else {
         let missing = try await library.botsTransferMissing(transfer.expected, sessions: sessions) ?? "nothing"
         throw ProtocolError(.failed, status.state == .ready
-          ? "\(await name(of: thisMachine)) did not receive \(missing) from the bots." : status.message ?? "The bots did not start.")
+          ? "\(await name(of: thisMachine)) did not receive \(missing) from the channels." : status.message ?? "The channels did not start.")
       }
       try await Task.sleep(for: .milliseconds(250))
     }
@@ -582,10 +582,10 @@ extension BotsHost {
     if transfer.phase == .committing {
       // A repeated commit waits for the first.
       while incoming?.id == id { try await Task.sleep(for: .milliseconds(50)) }
-      guard committed(id) else { throw ProtocolError(.failed, "The bots could not be moved here.") }
+      guard committed(id) else { throw ProtocolError(.failed, "The channels could not be moved here.") }
       return
     }
-    guard transfer.phase == .confirmed else { throw ProtocolError(.notFound, "The bots have not started here yet.") }
+    guard transfer.phase == .confirmed else { throw ProtocolError(.notFound, "The channels have not started here yet.") }
     incoming?.phase = .committing
     await hosting.committing()
     do {
@@ -610,7 +610,7 @@ extension BotsHost {
   /// transfer; refused once it has begun to make itself the host.
   func abortReceived(_ id: String) async throws {
     guard !committed(id), await abortIncoming(id) else {
-      throw ProtocolError(.busy, "\(await name(of: thisMachine)) is becoming the bots' host.")
+      throw ProtocolError(.busy, "\(await name(of: thisMachine)) is becoming the channels' host.")
     }
   }
 
@@ -745,7 +745,7 @@ extension BotsHost {
     func unknown() async throws {
       let here = await presence()
       guard here.hostMachineID == nil, !here.hasBots else {
-        throw ProtocolError(.refused, "The bots already have a host. Moving them is a transfer.")
+        throw ProtocolError(.refused, "The channels already have a host. Moving them is a transfer.")
       }
     }
     try await unknown()
@@ -758,7 +758,7 @@ extension BotsHost {
       guard let there = try? await client.call(BotsPresence(), timeout: .seconds(10)) else { continue }
       if peerID == machineID { askedChosen = true }
       if there.hostMachineID != nil || there.hasBots {
-        throw ProtocolError(.refused, "\(await name(of: peerID)) knows of the bots already. Wait until it has synced.",
+        throw ProtocolError(.refused, "\(await name(of: peerID)) knows of the channels already. Wait until it has synced.",
                             machineID: peerID)
       }
     }

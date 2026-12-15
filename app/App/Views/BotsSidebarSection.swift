@@ -33,7 +33,7 @@ struct SidebarBotsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
-                SidebarPageTitle(title: "Bots", subtitle: subtitle)
+                SidebarPageTitle(title: "Channels", subtitle: subtitle)
                     .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
             }
             ScrollView {
@@ -62,7 +62,7 @@ struct SidebarBotsPage: View {
                 onSelect: actions.onSelectBot,
                 onOpenSettings: actions.onOpenBotSettings)
         } else {
-            RailRow(icon: .plus, title: "Set up bots", hoverID: "bots:setup", action: actions.onOpenBotSettings)
+            RailRow(icon: .plus, title: "Set up channels", hoverID: "bots:setup", action: actions.onOpenBotSettings)
         }
     }
 
@@ -91,7 +91,7 @@ struct BotsMenu: ViewModifier {
                     creatingGroup = true
                 }
                 .disabled(!bots.isConnected)
-                Button("Bot settings…", action: onOpenSettings)
+                Button("Channel settings…", action: onOpenSettings)
             }
             .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
                 BotNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
@@ -179,7 +179,7 @@ struct BotsSidebarSection: View {
 
     private var forumThreadsExpanded: Bool { expandedThreads.contains(BotTarget.forumBotID) }
 
-    /// The Forum sits with the bots: its row opens the channel and a chevron reveals its threads.
+    /// The Forum sits with the bots: its row opens the Forum and a chevron reveals its threads.
     private var forumRow: some View {
         let expanded = forumThreadsExpanded
         let paused = bots.forum?.paused == true
@@ -207,7 +207,7 @@ struct BotsSidebarSection: View {
             .contextMenu {
                 Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
                     .disabled(!bots.isConnected || bots.forum == nil)
-                Button("Bot settings…", action: onOpenSettings)
+                Button("Channel settings…", action: onOpenSettings)
             }
             if expanded { forumThreadRows }
         }
@@ -246,23 +246,23 @@ struct BotsSidebarSection: View {
 
     private var statusText: String? {
         switch bots.state {
-        case .ready: bots.isConnected ? nil : "Connecting to your bots…"
-        case .starting: "Starting bots…"
-        case .off: "Bots are off"
+        case .ready: bots.isConnected ? nil : "Connecting to your channels…"
+        case .starting: "Starting channels…"
+        case .off: "Channels are off"
         case .unreachable: "\(bots.displayName) is unavailable"
-        case .failed: "Bots could not start"
-        case .transferring: "Moving bots…"
+        case .failed: "Channels could not start"
+        case .transferring: "Moving channels…"
         }
     }
 
     private var newBotRow: some View {
-        RailRow(icon: .plus, title: "New bot", hoverID: "bots:new") {
+        RailRow(icon: .plus, title: "New channel", hoverID: "bots:new") {
             newBotName = ""
             creatingBot = true
         }
         .disabled(!bots.isConnected)
         .popover(isPresented: $creatingBot, arrowEdge: .trailing) {
-            BotNamePopover(title: "New bot", placeholder: "Bot name", actionTitle: "Create", name: $newBotName,
+            BotNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newBotName,
                            onCancel: { creatingBot = false }) {
                 let name = trimmed(newBotName)
                 creatingBot = false
@@ -283,7 +283,7 @@ struct BotsSidebarSection: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(BotBlock.blocks(item.rows)) { block in botBlock(block) }
                     if item.rows.isEmpty {
-                        Text("No bots in this group")
+                        Text("No channels in this group")
                             .font(.system(size: 11))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 4)
@@ -319,7 +319,7 @@ struct BotsSidebarSection: View {
             }
             Button("Cancel", role: .cancel) { deletingGroup = nil }
         } message: {
-            Text("Its bots stay and move back to the main list.")
+            Text("Its channels stay and move back to the main list.")
         }
     }
 
@@ -426,7 +426,7 @@ struct BotsSidebarSection: View {
             .dragHandle(.bot(bot.id))
             .popover(isPresented: Binding(get: { renamingBotID == bot.id },
                                           set: { if !$0, renamingBotID == bot.id { renamingBotID = nil } }), arrowEdge: .trailing) {
-                BotNamePopover(title: "Rename bot", placeholder: "Bot name", actionTitle: "Rename", name: $renamedBotName,
+                BotNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $renamedBotName,
                                onCancel: { renamingBotID = nil }) {
                     let name = trimmed(renamedBotName)
                     renamingBotID = nil
@@ -445,13 +445,13 @@ struct BotsSidebarSection: View {
             .confirmationDialog("Delete \(bot.name)?", isPresented: Binding(
                 get: { deletingBot?.id == bot.id }, set: { if !$0 { deletingBot = nil } }
             ), titleVisibility: .visible) {
-                Button("Delete bot", role: .destructive) {
+                Button("Delete channel", role: .destructive) {
                     deletingBot = nil
                     Task { await bots.delete(botID: bot.id) }
                 }
                 Button("Cancel", role: .cancel) { deletingBot = nil }
             } message: {
-                Text("You can restore it from Settings → Bots.")
+                Text("You can restore it from Settings → Channels.")
             }
             if expanded { threadRows(bot) }
         }

@@ -34,8 +34,7 @@ Machines on different releases stay online to each other. When a release
 changes the library they can't sync until they match, so update them all.
 Elsewhere in Settings, **Can't sync right now** opens this page.
 
-The bots are updated from **Settings → Bots → Manage → Update bots**; see
-[Bots](bots.md).
+Channels are part of the app and update with it; see [Channels](channels.md).
 
 ## Before you update
 

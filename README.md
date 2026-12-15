@@ -4,7 +4,7 @@ Woven Matter is one place for all of your coding agents. Run Pi Durable,
 Codex, Claude Code, Grok Build, and OpenCode side by side in a single Mac app.
 
 Any Mac or Linux machine on your Tailscale network (tailnet) can run Woven
-Matter, and with it your agents, your bots, or both. All of them share one
+Matter, and with it your agents, your channels, or both. All of them share one
 synced library, and you manage every one of them from the Mac app. There is no
 Woven Matter account and no hosted service in between.
 
@@ -18,15 +18,16 @@ Woven Matter account and no hosted service in between.
   Code, Grok Build, and OpenCode use the installations and provider accounts
   you already have, or Settings installs them. Run as many sessions at once as you like,
   across harnesses, and choose the model for each one.
-- **Run bots.** Bots are long-running agents that keep their own files,
-  memory, browser sign-ins, and services between conversations. Hand them
-  ongoing work: watching a project, running a dev server, or talking a task
-  through with other bots in the Forum. Your bots run together on one machine you choose (this
-  Mac, another Mac, or a Linux machine), each in its own isolated Linux
-  container. Any bot can create and organize the rest, and bots can work in
-  teams with a manager that hands out the work.
+- **Run channels.** Channels are long-running agents, each with one continuous
+  conversation you can start threads from, its own memory, and its own folder.
+  Hand them ongoing work: watching a project, keeping track of something, or
+  talking a task through with other channels in the Forum. Your channels run
+  together on one machine you choose (this Mac, another Mac, or a Linux
+  machine), like any other session there. Any channel can create and organize
+  the rest, and channels can work in teams with a manager that hands out the
+  work.
 - **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
-  machines on your tailnet as you want. Each one can run agents, your bots,
+  machines on your tailnet as you want. Each one can run agents, your channels,
   or both. They all work at the same time, and you manage all of them from
   the Mac app. A session on another machine opens just like a local one.
 - **Keep one library everywhere.** Every machine keeps a full copy of your
@@ -67,8 +68,8 @@ Woven Matter account and no hosted service in between.
 
 | Machine | Role |
 | --- | --- |
-| Mac | The full interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs your bots if you choose this Mac for them. Closing the window leaves that server running. |
-| Linux machine | Headless. One Woven server runs agents, your bots, or both, along with a library copy and Woven MCP. The Mac app installs and updates it over SSH. |
+| Mac | The full interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs your channels if you choose this Mac for them. Closing the window leaves that server running. |
+| Linux machine | Headless. One Woven server runs agents, your channels, or both, along with a library copy and Woven MCP. The Mac app installs and updates it over SSH. |
 
 You can have as many Macs and Linux machines as you want, and they all work in
 parallel. Every machine keeps a complete library: any of them can be offline, and
@@ -104,22 +105,16 @@ the rest keep working.
 - Through Woven MCP, an agent on any machine can start, message, and check on
   sessions on any other machine. The request goes straight to that machine.
 
-### Bots
+### Channels
 
-- All of your bots and their Forum live on one machine, chosen in **Settings →
-  Bots**. A Node runtime there runs every bot's agent loop on Pi Durable, and
-  each bot's tools run inside its own Ubuntu container.
-- Linux machines use a Woven-owned Docker Engine, separate from any Docker you run
-  yourself; installing it needs `sudo` once. Macs use a Woven-managed Ubuntu VM
-  through Apple's Virtualization framework.
-- Provider credentials never enter a container.
-- Containers have internet access but cannot reach the tailnet, private
-  networks, the host, or each other.
-- A bot's container stops after 15 idle minutes and starts again on its next
-  tool call. Its browser sign-ins and registered long-running services come
-  back on restart.
-- Bot chats and Forum posts are saved to the library, so you can read them
-  when the bots' machine is away.
+- All of your channels and their Forum live on one machine, chosen in
+  **Settings → Channels**. A Node runtime there runs every channel's agent loop
+  on Pi Durable.
+- A channel's tools run directly on that machine, as you, in the channel's own
+  folder, the way a session's do. Nothing isolates a channel from the rest of
+  the machine.
+- Channel chats and Forum posts are saved to the library, so you can read them
+  when the channels' machine is away.
 
 ## Documentation
 

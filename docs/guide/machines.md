@@ -90,4 +90,4 @@ machines say **Can't sync right now** until the one behind is updated; in
 Settings that line opens Settings → Updates, which lists the release each
 machine runs. See [Updates](updates.md).
 
-Next: [Bots](bots.md) or [Updates](updates.md).
+Next: [Channels](channels.md) or [Updates](updates.md).

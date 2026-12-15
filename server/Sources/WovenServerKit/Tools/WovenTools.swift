@@ -122,7 +122,7 @@ final class WovenTools: Sendable {
   func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
             botGroups: Set<ToolGroup>? = nil, botFile: BotFile? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
-    guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
+    guard tool.forBots || caller.botID == nil else { return .error("Channels cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
     if !forwarded, let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
       if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
@@ -130,7 +130,7 @@ final class WovenTools: Sendable {
       }
       if caller.sessionID == nil, let botID = caller.botID {
         let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
-        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this bot.") }
+        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }

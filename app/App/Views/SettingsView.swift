@@ -230,7 +230,7 @@ struct SettingsView: View {
                     bots: model.bots,
                     section: botSection,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
+                    backTitle: "Channels",
                     onBack: { route = .bots }
                 )
             }
@@ -337,19 +337,19 @@ struct SettingsView: View {
         case .mcp: "MCP"
         case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
-        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
+        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Channel"
         case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
-        case .bots: "Bots"
+        case .bots: "Channels"
         case .botsMachine(let id): machineTitle(id)
         case .botsSection(_, let section): section.title
         }
     }
 
     private func machineTitle(_ machineID: String) -> String {
-        model.machines.machine(id: machineID)?.name ?? "Bots"
+        model.machines.machine(id: machineID)?.name ?? "Channels"
     }
 
     private func backTitle(_ origin: HarnessSettingsOrigin) -> String {
@@ -405,7 +405,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "GitHub",
-                    detail: "Your SSH key, access token, and commit identity for agents and bots.",
+                    detail: "Your SSH key, access token, and commit identity for agents and channels.",
                     status: model.settings.github.map { github in
                         if github.hasToken { github.key == nil ? "Token added" : "Key and token added" }
                         else { github.key == nil ? "No credentials" : "Key added" }
@@ -421,8 +421,8 @@ struct SettingsView: View {
                     action: { route = .agents }
                 )
                 SettingsDestinationRow(
-                    title: "Bots",
-                    detail: "Where your bots run and their models.",
+                    title: "Channels",
+                    detail: "Where your channels run and their models.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
                     action: { open(.bots, .bots, from: .landing) }
                 )

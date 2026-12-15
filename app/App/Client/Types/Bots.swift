@@ -69,7 +69,7 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
     /// What a bot does, separate from its name.
     var role: String {
         if orchestrator { return "Orchestrator" }
-        return manager ? "Manager" : "Bot"
+        return manager ? "Manager" : "Channel"
     }
 
     /// Whether it can go on a team: teams are one level deep, so not while it manages one,
@@ -108,7 +108,7 @@ struct PiBotThread: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A bot's main channel or own thread, the Forum or a Forum thread, as the Inbox lists it.
+/// A bot's main chat or own thread, the Forum or a Forum thread, as the Inbox lists it.
 struct BotChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String
     let target: BotTarget
@@ -598,7 +598,7 @@ struct PiBotModelStatusText: Equatable, Sendable {
         }
         if status.kind == .paused {
             lines.append(others.isEmpty
-                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Bots → Profiles."
+                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Channels → Profiles."
                 : "\(botName) is out of usage: every fallback is out too.")
         } else {
             lines.append("\(botName) is now using \(status.active ?? primaryModel) until then.")

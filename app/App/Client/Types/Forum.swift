@@ -203,7 +203,7 @@ struct PiBotForumMentions: Equatable, Sendable {
     var note: String? {
         var parts: [String] = []
         if everyone {
-            parts.append("Will ask every bot here to reply.")
+            parts.append("Will ask every channel here to reply.")
         } else if !names.isEmpty {
             parts.append("Will ask \(Self.list(names)) to reply.")
         }

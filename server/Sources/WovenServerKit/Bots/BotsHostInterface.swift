@@ -54,7 +54,7 @@ struct BotsHostInterface: Sendable {
       // One read decides both whether the bot may call and which groups it may use.
       let access = await library.botsWovenToolsOrRefused()
       guard access.allows(botID), let tools = tools.current else {
-        return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
+        return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this channel in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
       let inForum = params["forum"]?.bool == true
@@ -192,7 +192,7 @@ struct MirrorBot: Decodable, Sendable {
     var tool: Tool?
     /// A visual reply the bot published with `render_html`.
     var visualReply: VisualReply?
-    /// A message an agent session sent (`message_bot`).
+    /// A message an agent session sent (`message_channel`).
     var from: From?
     /// The images the person attached to their message, or the file the bot handed back (`send_file`).
     var attachments: [Attachment]?

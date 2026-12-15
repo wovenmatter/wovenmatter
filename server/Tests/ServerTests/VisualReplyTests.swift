@@ -104,7 +104,7 @@ func aBotIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() asyn
   let offered = tools.listing(forBots: true).compactMap { $0["name"]?.string }
   #expect(["render_html", "preview_html", "browser", "computer"].allSatisfy(offered.contains))
   let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1")
-  #expect(await tools.call("list_bots", arguments: .object([:]), caller: bot) == .error("Bots cannot use list_bots."))
+  #expect(await tools.call("list_channels", arguments: .object([:]), caller: bot) == .error("Channels cannot use list_channels."))
 
   let image = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
   try (Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 24)).write(to: image)

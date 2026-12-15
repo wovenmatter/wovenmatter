@@ -39,7 +39,7 @@ with the chats that set them.
 harness and reasoning level, over a range you choose. It counts everything
 Codex, Claude Code, Grok Build, OpenCode and the Pi CLI did on each machine,
 whether in Woven Matter or in the CLI or another app, as well as Pi Durable and
-the bots. Each machine reads its own harnesses' history every two minutes, and
+the channels. Each machine reads its own harnesses' history every two minutes, and
 the records sync, so every machine sees all of it. A session that ran in Woven
 Matter says so beside its harness. A machine that can't sync right now says so
 instead of showing its usage.
@@ -53,4 +53,4 @@ with this machine's sign-ins. Use **Manage subscriptions and keys** to add or
 manage accounts in **Settings → Subscriptions & API Keys**. A limit the
 provider does not report is never shown as zero or full.
 
-Next: [Bots](bots.md).
+Next: [Channels](channels.md).

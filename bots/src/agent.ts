@@ -96,7 +96,7 @@ export type BotAgentOptions = {
   /** pi-ai models resolving credentials from the shared credential store. */
   readonly models: Models | (() => Models);
   /**
-   * The bot's model profile, read live: its main model drives the main channel and threads;
+   * The bot's model profile, read live: its main model drives the main chat and threads;
    * `run_subagent` runs on the conversation's own current model or a pool model. Never hardcoded.
    */
   readonly profile: Profile | (() => Profile);
@@ -190,7 +190,7 @@ export function withFallbackNote(
 }
 
 /**
- * The agent every new bot's main channel starts with: its profile's main model at the profile's
+ * The agent every new bot's main chat starts with: its profile's main model at the profile's
  * reasoning level, which pi-ai clamps to the model on each request. Threads inherit it via fork.
  */
 export function defaultAgent(main: ModelRef, reasoning: Reasoning): AgentChange {
@@ -206,12 +206,12 @@ const local = (folder: string) =>
 
 /** Every bot's setup instructions: accounts, model profiles and organizing bots for the user. */
 export const SETUP_PROMPT = `
-You also take care of setup when the user asks: creating, renaming and organizing bots and teams, and model profiles (which models bots use).
+You also take care of setup when the user asks: creating, renaming and organizing channels and teams, and model profiles (which models channels use).
 Before you change model profiles, say exactly what you will change and ask the user to confirm, unless the user already asked for that change: their request is the go-ahead. Do not ask twice.
-Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring bots is done by the user in the Bots settings.
-Links: when you point the user to a page, say where it is in words (for example "Settings → Bots → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter.
-Models work through profiles. A profile has a main model, which runs a bot's main channel and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory; unset, the bot's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the bot switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every bot runs one profile; new bots get the default profile, and editing a profile changes every bot on it from its next reply.
-Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a bot without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which bot runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
+Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring channels is done by the user in the Channels settings.
+Links: when you point the user to a page, say where it is in words (for example "Settings → Channels → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter.
+Models work through profiles. A profile has a main model, which runs a channel's main chat and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory; unset, the channel's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the channel switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every channel runs one profile; new channels get the default profile, and editing a profile changes every channel on it from its next reply.
+Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a channel without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which channel runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
 
 /** Who the user is and, for a bot in the Forum, that the Forum exists. */
 async function shared(options: BotAgentOptions): Promise<string> {
@@ -227,7 +227,7 @@ async function shared(options: BotAgentOptions): Promise<string> {
   const forum = platform.forum?.();
   const self = forum ? await platform.manager().registry.get(options.bot.id) : undefined;
   if (forum && self && (await forum.isActive(self))) {
-    text += `\nYou are in the Forum, a group chat ${name ?? "the user"} and every bot here share. You hear it in a conversation of its own; from any conversation, forum_post posts to it and forum_read reads it back. While you are in it you manage the user's scheduled Forum posts with forum_schedule when they ask.`;
+    text += `\nYou are in the Forum, a group chat ${name ?? "the user"} and every channel here share. You hear it in a conversation of its own; from any conversation, forum_post posts to it and forum_read reads it back. While you are in it you manage the user's scheduled Forum posts with forum_schedule when they ask.`;
   }
   return text;
 }
@@ -243,11 +243,11 @@ async function roles(options: BotAgentOptions): Promise<string> {
   const bots = platform ? await platform.manager().list() : [];
   const self = bots.find((bot) => bot.id === options.bot.id);
   // The current name: the user may rename a bot at any time.
-  let text = `You are ${self?.name ?? options.bot.name}, a personal assistant bot in Woven Matter. Be concise and helpful.${tools}`;
+  let text = `You are ${self?.name ?? options.bot.name}, a channel in Woven Matter: a long-running personal assistant. Be concise and helpful.${tools}`;
   if (!platform) return text;
   text +=
-    "\nYou can create bots when the user asks (create_bot) and message any bot (message_bot)." + SETUP_PROMPT;
-  text += "\nIn message_bot, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the bot wrote from.";
+    "\nYou can create channels when the user asks (create_channel) and message any channel (message_channel)." + SETUP_PROMPT;
+  text += "\nIn message_channel, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the channel wrote from.";
   const orchestrator = bots.find((bot) => bot.orchestrator);
   if (self?.orchestrator) {
     const teams = bots
@@ -259,23 +259,23 @@ async function roles(options: BotAgentOptions): Promise<string> {
     const others = bots
       .filter((bot) => !bot.orchestrator && !bot.manager && !bot.managerId)
       .map((bot) => bot.name);
-    text += `\nYou are the orchestrator: you lead and oversee every bot and team here. Orchestrate the work across them (message_bot): hand team work to each team's manager, and other work to bots directly. Teams: ${teams.length ? teams.join("; ") : "none"}. Bots on no team: ${others.length ? others.join(", ") : "none"}.`;
+    text += `\nYou are the orchestrator: you lead and oversee every channel and team here. Orchestrate the work across them (message_channel): hand team work to each team's manager, and other work to channels directly. Teams: ${teams.length ? teams.join("; ") : "none"}. Channels on no team: ${others.length ? others.join(", ") : "none"}.`;
   } else if (orchestrator) {
-    text += `\n${orchestrator.name} is the orchestrator: it oversees every bot and team and may hand you work.`;
+    text += `\n${orchestrator.name} is the orchestrator: it oversees every channel and team and may hand you work.`;
   }
   if (self?.manager) {
     const members = bots.filter((bot) => bot.managerId === self.id).map((bot) => bot.name);
-    text += `\nYou manage a team: ${members.length ? members.join(", ") : "no members yet"}. Your main job is to assign work to your team and orchestrate it (message_bot); bots you create join your team.`;
+    text += `\nYou manage a team: ${members.length ? members.join(", ") : "no members yet"}. Your main job is to assign work to your team and orchestrate it (message_channel); channels you create join your team.`;
   } else if (self?.managerId) {
     const lead = bots.find((bot) => bot.id === self.managerId);
-    text += `\nYou are on ${lead?.name ?? "a"}'s team; ${lead?.name ?? "your manager"} assigns your work. Bots you create join this team.`;
+    text += `\nYou are on ${lead?.name ?? "a"}'s team; ${lead?.name ?? "your manager"} assigns your work. Channels you create join this team.`;
   }
   return text;
 }
 
 /**
  * Harness options for one bot, following the pi-durable-chat composition: one registry and
- * extension, `conversationCreated` configures only the root (main channel) conversation; forks
+ * extension, `conversationCreated` configures only the root (main chat) conversation; forks
  * keep the copies they were forked with. With an environment adapter the bot also gets Pi Durable's
  * coding tools (bash, read, write, edit), which run in that environment (the bot's folder);
  * without one it has no tools.
@@ -314,7 +314,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     : native.beforeRequest;
   const extension = defineExtension({
     name: "bot",
-    // One implementation for the main channel and every thread.
+    // One implementation for the main chat and every thread.
     hooks: [
       {
         task: "pi.generation",

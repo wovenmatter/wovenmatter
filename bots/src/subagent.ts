@@ -42,7 +42,7 @@ export type SubagentOptions = {
   readonly models?: () => Models;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the model list. */
   readonly limit?: (ref: string) => LimitEntry | undefined;
-  /** The bot can message other bots (`message_bot`); subagents never replace that. */
+  /** The bot can message other bots (`message_channel`); subagents never replace that. */
   readonly botMessaging?: boolean;
   /** Extensions the child must not have, besides this one (bot tools, the bot's own preamble). */
   readonly removeFromChild?: readonly Extension[];
@@ -161,7 +161,7 @@ export function childToolsText(tools: readonly string[] | undefined): string {
       : tools.length
         ? `It keeps these tools of yours: ${tools.join(", ")}.`
         : "It has no tools.";
-  return `${has} It gets none of your bot tools (messaging or managing bots, teams, settings and config, account notes, searching or reading your history), your identity, your memory or this conversation, so put everything it needs in the task.`;
+  return `${has} It gets none of your channel tools (messaging or managing channels, teams, settings and config, account notes, searching or reading your history), your identity, your memory or this conversation, so put everything it needs in the task.`;
 }
 
 function modelLine(model: Described): string {
@@ -218,7 +218,7 @@ export async function poolSection(
   );
   if (options.botMessaging) {
     lines.push(
-      "Subagents are separate from other bots: you can still give work to other bots with message_bot whenever that fits better.",
+      "Subagents are separate from other channels: you can still give work to other channels with message_channel whenever that fits better.",
     );
   }
   return lines.join("\n");

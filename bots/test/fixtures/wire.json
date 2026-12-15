@@ -651,7 +651,7 @@
     "bots": [
       {
         "id": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "name": "Bot",
+        "name": "Channel",
         "createdAt": "2026-11-19T09:30:00.000Z",
         "manager": false,
         "orchestrator": false,
@@ -1883,6 +1883,6 @@
   "host.error": {
     "type": "host.error",
     "id": "h-tools.access",
-    "message": "No machine runs the bots."
+    "message": "No machine runs the channels."
   }
 }

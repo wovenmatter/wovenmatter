@@ -130,7 +130,7 @@ public enum BotsWire {
     public var facts: [String]
   }
 
-  /// One bot's chats with a turn running: its main channel and its own threads by
+  /// One bot's chats with a turn running: its main chat and its own threads by
   /// conversation id, ascending.
   public struct Run: Codable, Sendable, Hashable {
     public var botId: String
@@ -481,7 +481,7 @@ public enum BotsWire {
       case "runs.forumChanged":
         self = .runsForumChanged(roomIds: try container.decode([Int].self, forKey: .roomIds))
       case let other:
-        throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown bots message \(other)")
+        throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown channels message \(other)")
       }
     }
 

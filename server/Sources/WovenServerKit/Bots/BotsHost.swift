@@ -342,7 +342,7 @@ actor BotsHost {
     }
     guard let transport else {
       await process.stop()
-      return "The bots runtime did not start. Its log is \(logURL.path)."
+      return "The channels runtime did not start. Its log is \(logURL.path)."
     }
     generation += 1
     let current = generation
@@ -361,7 +361,7 @@ actor BotsHost {
     transport.close()
     endConnection(current)
     await process.stop()
-    return "The bots runtime stopped. Restarting…"
+    return "The channels runtime stopped. Restarting…"
   }
 
   /// The connection ended: every waiting request fails and every opened
@@ -374,7 +374,7 @@ actor BotsHost {
     for waiting in failed.values {
       switch waiting {
       case .call(let continuation), .open(_, _, let continuation):
-        continuation.resume(throwing: ProtocolError(.failed, "The bots runtime stopped."))
+        continuation.resume(throwing: ProtocolError(.failed, "The channels runtime stopped."))
       case .ignored: break
       }
     }
@@ -408,7 +408,7 @@ actor BotsHost {
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"
-        ? ProtocolError(.failed, message["message"]?.string ?? "The bots runtime refused that.") : nil
+        ? ProtocolError(.failed, message["message"]?.string ?? "The channels runtime refused that.") : nil
       switch waiting {
       case .call(let continuation):
         if let failure { continuation.resume(throwing: failure) } else { continuation.resume(returning: message["data"] ?? .null) }
@@ -509,7 +509,7 @@ actor BotsHost {
   private func send(_ request: JSONValue, _ waiting: Pending) throws -> String {
     guard let connection else { throw ProtocolError(.failed, notReadyMessage) }
     guard case .object(var fields) = request, fields["type"]?.string != nil else {
-      throw ProtocolError(.badRequest, "A bots request is a JSON object with a type.")
+      throw ProtocolError(.badRequest, "A channels request is a JSON object with a type.")
     }
     nextID += 1
     let id = "w\(nextID)"
@@ -519,17 +519,17 @@ actor BotsHost {
       try connection.transport.send(String(decoding: try Wire.encoder.encode(JSONValue.object(fields)), as: UTF8.self))
     } catch {
       pending[id] = nil
-      throw ProtocolError(.failed, "The bots runtime stopped.")
+      throw ProtocolError(.failed, "The channels runtime stopped.")
     }
     return id
   }
 
   private var notReadyMessage: String {
     switch status.state {
-    case .starting: "The bots are starting."
-    case .transferring: "The bots are moving to another machine."
-    case .failed: status.message ?? "The bots runtime is not running."
-    default: "The bots runtime is not running."
+    case .starting: "The channels are starting."
+    case .transferring: "The channels are moving to another machine."
+    case .failed: status.message ?? "The channels runtime is not running."
+    default: "The channels runtime is not running."
     }
   }
 
@@ -545,7 +545,7 @@ actor BotsHost {
 
   /// `BotsCall`: run here when this machine is the host, else on the host's server.
   func call(_ request: JSONValue, caller: Caller) async throws -> JSONValue {
-    guard let hostID else { throw ProtocolError(.failed, "No machine runs the bots.") }
+    guard let hostID else { throw ProtocolError(.failed, "No machine runs the channels.") }
     let type = request["type"]?.string
     if ["conversation.open", "conversation.close", "forum.open", "forum.close"].contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
@@ -553,7 +553,7 @@ actor BotsHost {
     if hostID == thisMachine {
       // A purge drops the bot's tables: what they hold is counted first, or the purge waits.
       if type == "bots.purge", !(await usage.read()) {
-        throw ProtocolError(.failed, "The bot's usage could not be counted before it is purged. Try again.")
+        throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
       }
       return try await withCheckedThrowingContinuation { continuation in
         do { try send(request, .call(continuation)) } catch { continuation.resume(throwing: error) }
@@ -574,7 +574,7 @@ actor BotsHost {
   /// answers: a UI connects to it directly, and no server relays its stream.
   func subscribe(open: JSONValue?, caller: Caller) async throws -> (BotsOpened, Events) {
     if let hostID, hostID != thisMachine {
-      throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: hostID)
+      throw ProtocolError(.notOwner, "This machine does not run the channels.", machineID: hostID)
     }
     guard let open else {
       let (events, continuation) = makeStream()
@@ -614,7 +614,7 @@ actor BotsHost {
   private func hostClient(_ hostID: String, caller: Caller) async throws -> Client {
     // A request another server sent here is never sent on again.
     guard caller.hello.role != .server else {
-      throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: hostID)
+      throw ProtocolError(.notOwner, "This machine does not run the channels.", machineID: hostID)
     }
     guard let client = await peers.client(for: hostID) else { throw await unreachable(hostID) }
     return client
@@ -622,7 +622,7 @@ actor BotsHost {
 
   private func unreachable(_ hostID: String) async -> ProtocolError {
     let name = (try? await library.machine(hostID))?.name ?? hostID
-    return ProtocolError(.ownerUnreachable, "\(name) runs the bots and is not reachable.", machineID: hostID)
+    return ProtocolError(.ownerUnreachable, "\(name) runs the channels and is not reachable.", machineID: hostID)
   }
 
   /// Follows the host's server: its status, and its messages for
@@ -694,7 +694,7 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
       case .thread: .object(["type": .string("thread.delete"), "botId": .string(chat.botID ?? ""),
                              "conversationId": .integer(Int64(chat.conversationID))])
       case .forumThread: .object(["type": .string("forum.thread.delete"), "roomId": .integer(Int64(chat.conversationID))])
-      case .main: throw ProtocolError(.badRequest, "A bot's main chat goes with the bot.")
+      case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
       case .forum: throw ProtocolError(.badRequest, "The Forum cannot be deleted.")
       }
       _ = try await bots.call(delete, caller: caller)

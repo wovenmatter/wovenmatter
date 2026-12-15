@@ -3,7 +3,7 @@ import { defineExtension, defineTool, section, type Extension } from "@earendil-
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 import { type FileAttachment, MAX_FILE_BYTES } from "./attachments.ts";
-import type { HostChannel } from "./host/channel.ts";
+import type { HostLink } from "./host/link.ts";
 import type { BotConversation, VisualReply } from "./protocol.ts";
 
 /** One Woven tool as the server's catalog describes it (MCP's `tools/list` shape). */
@@ -87,7 +87,7 @@ const RETRY_MS = [1_000, 5_000, 15_000];
  */
 export function wovenTools(
   botId: string,
-  host: HostChannel,
+  host: HostLink,
   install: (extension: Extension) => void,
   seats: WovenForumSeats,
 ): () => void {
@@ -142,7 +142,7 @@ export function wovenTools(
  */
 function extension(
   botId: string,
-  host: HostChannel,
+  host: HostLink,
   tools: CatalogTool[],
   instructions: string,
   seats: WovenForumSeats,

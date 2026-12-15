@@ -21,7 +21,7 @@ import { FAUX_MODEL, openTestManager, tempDir } from "./helpers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
-describe("bot lifecycle", () => {
+describe("channel lifecycle", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
   beforeEach(async () => {
     dir = await tempDir();
@@ -30,7 +30,7 @@ describe("bot lifecycle", () => {
     await dir.cleanup();
   });
 
-  it("forks old messages with the bot's current model and reasoning", async () => {
+  it("forks old messages with the channel's current model and reasoning", async () => {
     const t = await openTestManager(join(dir.path, "bots.sqlite"));
     try {
       const bot = await t.manager.get((await t.manager.create("Ada")).id);
@@ -49,7 +49,7 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("creates and lists bots, each with a main-channel conversation", async () => {
+  it("creates and lists channels, each with a main-chat conversation", async () => {
     const t = await openTestManager(join(dir.path, "bots.sqlite"));
     try {
       expect(await t.manager.list()).toEqual([]);
@@ -82,18 +82,18 @@ describe("bot lifecycle", () => {
       await expect(bot.harness.closed).resolves.toBeDefined();
       expect(released).toEqual([record.id]);
       await expect(t.manager.get(record.id)).rejects.toThrow(NotFoundError);
-      await expect(t.manager.get(record.id)).rejects.toThrow(`bot ${record.id} was deleted`);
+      await expect(t.manager.get(record.id)).rejects.toThrow(`channel ${record.id} was deleted`);
       expect(await t.manager.list()).toEqual([]);
       expect(await t.manager.delete(record.id)).toBe(false);
       expect(released).toEqual([record.id]);
       // Unknown bots keep their own error.
-      await expect(t.manager.get("00000000-0000-4000-8000-000000000000")).rejects.toThrow(/no bot/);
+      await expect(t.manager.get("00000000-0000-4000-8000-000000000000")).rejects.toThrow(/no channel/);
     } finally {
       await t.close();
     }
   });
 
-  it("restores a soft-deleted bot with its history and threads, ready to message", async () => {
+  it("restores a soft-deleted channel with its history and threads, ready to message", async () => {
     const path = join(dir.path, "bots.sqlite");
     const t = await openTestManager(path);
     let alphaId: string;
@@ -272,13 +272,13 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("makes one first bot on the first start, an ordinary bot that greets once and never comes back", async () => {
+  it("makes one first channel on the first start, an ordinary channel that greets once and never comes back", async () => {
     const path = join(dir.path, "bots.sqlite");
     let t = await openTestManager(path, { createFirstBot: true });
     const first = await t.manager.firstBot();
     try {
       expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME]);
-      if (!first) throw new Error("no first bot");
+      if (!first) throw new Error("no first channel");
       const bot = await t.manager.get(first.id);
       expect(await bot.greet()).toBe(true);
       expect(await bot.greet()).toBe(false);
@@ -312,7 +312,7 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("opens a first bot whose start stopped before it opened, rather than making another", async () => {
+  it("opens a first channel whose start stopped before it opened, rather than making another", async () => {
     const path = join(dir.path, "bots.sqlite");
     const id = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
     const stopped = await openSharedDatabase(path);
@@ -337,7 +337,7 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("turns an earlier release's Admin Bot into an ordinary first bot, out of the Forum as it was", async () => {
+  it("turns an earlier release's Admin Bot into an ordinary first channel, out of the Forum as it was", async () => {
     const path = join(dir.path, "bots.sqlite");
     const admin = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
     const ada = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
@@ -406,7 +406,7 @@ describe("teams, groups and order", () => {
   const names = async (t: Awaited<ReturnType<typeof openTestManager>>) =>
     (await t.manager.list()).map((bot) => bot.name);
 
-  it("makes a bot a manager exactly while someone is on its team", async () => {
+  it("makes a channel a manager exactly while someone is on its team", async () => {
     const t = await openTestManager(join(dir.path, "bots.sqlite"));
     try {
       const lead = await t.manager.create("Lead");
@@ -613,7 +613,7 @@ describe("teams, groups and order", () => {
     }
   });
 
-  it("lists bots kept before the order existed by age, ahead of bots made since", async () => {
+  it("lists channels kept before the order existed by age, ahead of channels made since", async () => {
     const t = await openTestManager(join(dir.path, "bots.sqlite"));
     try {
       const a = await t.manager.create("A");
@@ -628,7 +628,7 @@ describe("teams, groups and order", () => {
     }
   });
 
-  it("keeps one order for every bot: new and restored bots go last", async () => {
+  it("keeps one order for every channel: new and restored channels go last", async () => {
     const path = join(dir.path, "bots.sqlite");
     let t = await openTestManager(path);
     const ids: string[] = [];

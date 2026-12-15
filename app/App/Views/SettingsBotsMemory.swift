@@ -9,10 +9,10 @@ struct BotSettingsMemory: View {
     private var bot: PiBotSummary? { bots.first { $0.id == picked } ?? bots.first }
 
     var body: some View {
-        SettingsSection(title: "Memory", detail: "Facts a bot keeps from its conversations and sees on every turn.") {
-            SettingsRow(title: "Bot", detail: "Changes apply from its next reply.") {
+        SettingsSection(title: "Memory", detail: "Facts a channel keeps from its conversations and sees on every turn.") {
+            SettingsRow(title: "Channel", detail: "Changes apply from its next reply.") {
                 BotSettingsReferencePicker(selection: bot?.id ?? "", options: bots.map { .init($0.id, $0.name) },
-                    label: "Bot whose memory to show") { picked = $0 }
+                    label: "Channel whose memory to show") { picked = $0 }
             }
             if let bot {
                 if factsBotID != bot.id || facts == nil { SettingsEmpty("Loading…") }
@@ -110,7 +110,7 @@ private struct BotSettingsFactForm: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(onCancel == nil ? "Something this bot should remember" : "", text: $value)
+            TextField(onCancel == nil ? "Something this channel should remember" : "", text: $value)
                 .wovenInput().accessibilityLabel(label).focused($focused)
                 .onChange(of: value) { _, text in if text.count > 1000 { value = String(text.prefix(1000)) } }
                 .onSubmit { save() }.onExitCommand { onCancel?() }

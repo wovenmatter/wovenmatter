@@ -7,7 +7,7 @@ import { hostImages } from "./attachments.ts";
 import type { BotManager, ModelStatus } from "./bots.ts";
 import { NotFoundError } from "./bots.ts";
 import type { Forum } from "./forum.ts";
-import type { HostChannel } from "./host/channel.ts";
+import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
@@ -39,7 +39,7 @@ export type BotServerOptions = {
   /** The Unix socket to listen on; its directory keeps others out. */
   readonly socket: string;
   /** The host interface, carried on the server's connection. */
-  readonly host: HostChannel;
+  readonly host: HostLink;
   readonly manager: BotManager;
   readonly log?: (message: string) => void;
   /** Settings backend; without it the settings requests fail. */
@@ -366,7 +366,7 @@ class Connection {
           .then(async (first) => {
             if (first) await (await manager.get(first.id)).greet();
           })
-          .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
+          .catch((error: unknown) => this.#server.log(`first channel greeting: ${String(error)}`));
         return { profile: describeProfile(saved, store.defaultId) };
       }
       case "profiles.list":
@@ -774,7 +774,7 @@ class Server {
   }
 
   readonly manager: BotManager;
-  readonly host: HostChannel;
+  readonly host: HostLink;
   readonly settings: SettingsService | undefined;
   requests = 0;
   received = 0;
@@ -838,7 +838,7 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
     });
   });
   await chmod(options.socket, 0o600);
-  log(`bots runtime listening on ${options.socket}`);
+  log(`channels runtime listening on ${options.socket}`);
 
   return {
     socket: options.socket,

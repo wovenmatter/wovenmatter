@@ -135,7 +135,7 @@ struct SettingsUpdatesView: View {
     private func machineSummary(_ machine: Machine) -> String {
         let product = machine.isThisMachine ? thisMacProduct
             : (machine.platform == .linux ? "Woven server" : "Woven Matter") + (machine.appVersion.map { " " + $0 } ?? "")
-        return [product, hasBots(machine) ? "Bots" : nil].compactMap { $0 }.joined(separator: " · ")
+        return [product, hasBots(machine) ? "Channels" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A machine's name and version. Opening it shows its Update buttons.

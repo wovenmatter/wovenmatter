@@ -119,19 +119,19 @@ function limiter(platform: BotPlatform): MessageLimiter {
 function commonTools(botId: string, platform: BotPlatform) {
   return [
     defineTool({
-      name: "list_bots",
+      name: "list_channels",
       description:
-        "List every bot on this machine: id, name, whether it is the orchestrator or a team manager, and its manager.",
+        "List every channel on this machine: id, name, whether it is the orchestrator or a team manager, and its manager.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () => run(async () => (await platform.manager().list()).map(describeBot)),
     }),
     defineTool({
-      name: "create_bot",
+      name: "create_channel",
       description:
-        "Create a new bot when the user asks for one. A bot created by a team manager or a team member joins that team automatically.",
+        "Create a new channel when the user asks for one. A channel created by a team manager or a team member joins that team automatically.",
       parameters: Type.Object({
-        name: Type.String({ description: "Name of the new bot (1-80 characters)" }),
+        name: Type.String({ description: "Name of the new channel (1-80 characters)" }),
       }),
       execute: (args) =>
         run(async () =>
@@ -139,13 +139,13 @@ function commonTools(botId: string, platform: BotPlatform) {
         ),
     }),
     defineTool({
-      name: "message_bot",
+      name: "message_channel",
       description:
-        "Send a message to another bot without waiting for a reply. By default it goes to the chat the target bot most recently messaged this chat from. If that chat is gone, the message came from the Forum, or the bot has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
+        "Send a message to another channel without waiting for a reply. By default it goes to the chat the target channel most recently messaged this chat from. If that chat is gone, the message came from the Forum, or the channel has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
       parameters: Type.Object({
-        botID: Type.String({ description: "Target bot id (from list_bots)" }),
+        channelID: Type.String({ description: "Target channel id (from list_channels)" }),
         text: Type.String({ description: "The message" }),
-        threadID: Type.Optional(Type.Integer({ minimum: 0, description: "An existing thread of the target bot" })),
+        threadID: Type.Optional(Type.Integer({ minimum: 0, description: "An existing thread of the target channel" })),
         mainChat: Type.Optional(Type.Boolean({ description: "Send to the main chat" })),
       }),
       execute: (args, api) =>
@@ -153,19 +153,19 @@ function commonTools(botId: string, platform: BotPlatform) {
           if (args.mainChat && args.threadID !== undefined) {
             throw new Error("Choose either `threadID` or `mainChat`.");
           }
-          if (args.botID === botId) throw new Error("a bot cannot message itself");
+          if (args.channelID === botId) throw new Error("a channel cannot message itself");
           const manager = platform.manager();
           const sender = await manager.get(botId);
-          const target = await manager.get(args.botID);
+          const target = await manager.get(args.channelID);
           // A request is the chain of bot-to-bot messages after one user message.
           const round = (await sender.round(api.conversationId)) + 1;
           const maxRounds = platform.maxRoundsPerRequest ?? 5;
           if (round > maxRounds) {
             throw new Error(
-              `bot-to-bot round limit reached (${maxRounds} per request); reply to the user instead`,
+              `channel-to-channel round limit reached (${maxRounds} per request); reply to the user instead`,
             );
           }
-          if (!limiter(platform).take(botId, args.botID)) {
+          if (!limiter(platform).take(botId, args.channelID)) {
             throw new Error(
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target.record.name}`,
             );
@@ -176,9 +176,9 @@ function commonTools(botId: string, platform: BotPlatform) {
             : args.threadID ?? (await sender.replyTo(api.conversationId, target.id));
           const origin = chat?.threadTitle
             ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
-            : chat ? ` in its main channel (conversation ${chat.id})` : "";
+            : chat ? ` in its main chat (conversation ${chat.id})` : "";
           const { conversation } = await target.send(
-            `[Message from bot "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`,
+            `[Message from channel "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`,
             destination,
             round,
             undefined,
@@ -207,15 +207,15 @@ function snippet(text: string, needle: string): string {
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
 }
 
-/** Every bot: read and search its own main channel and threads (never another bot's). */
+/** Every bot: read and search its own main chat and threads (never another bot's). */
 function historyTools(botId: string, platform: BotPlatform) {
   return [
     defineTool({
       name: "read_thread",
       description:
-        "Read one of your own threads (or your main channel) as a compact transcript: its own messages, newest last. Pass the conversation id from search_history as threadID.",
+        "Read one of your own threads (or your main chat) as a compact transcript: its own messages, newest last. Pass the conversation id from search_history as threadID.",
       parameters: Type.Object({
-        threadID: Type.Integer({ description: "Conversation id of your thread or main channel" }),
+        threadID: Type.Integer({ description: "Conversation id of your thread or main chat" }),
         limit: Type.Optional(
           Type.Integer({ minimum: 1, maximum: 200, description: "Newest messages (default 40)" }),
         ),
@@ -239,7 +239,7 @@ function historyTools(botId: string, platform: BotPlatform) {
           }
           const main = (await bot.main()).id === conversation.id;
           const header = main
-            ? `Main channel (conversation ${conversation.id})`
+            ? `Main chat (conversation ${conversation.id})`
             : `Thread ${conversation.id}: ${thread?.title || "Untitled thread"}`;
           return [header, ...(lines.length ? lines.reverse() : ["(no messages yet)"])].join("\n");
         }),
@@ -247,7 +247,7 @@ function historyTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "search_history",
       description:
-        "Search your own main channel and threads for text (case-insensitive substring). Returns snippets with the conversation id and thread title, newest first; open one with read_thread.",
+        "Search your own main chat and threads for text (case-insensitive substring). Returns snippets with the conversation id and thread title, newest first; open one with read_thread.",
       parameters: Type.Object({
         query: Type.String({ description: "Text to look for" }),
         limit: Type.Optional(
@@ -289,7 +289,7 @@ function historyTools(botId: string, platform: BotPlatform) {
             .slice(0, limit)
             .map((hit) => ({
               ...hit,
-              title: hit.conversationId === main ? "Main channel" : hit.title || "Untitled thread",
+              title: hit.conversationId === main ? "Main chat" : hit.title || "Untitled thread",
             }));
           return results.length ? results : `No messages contain "${args.query.trim()}".`;
         }),
@@ -306,22 +306,22 @@ function setupTools(botId: string, platform: BotPlatform) {
   };
   return [
     defineTool({
-      name: "rename_bot",
+      name: "rename_channel",
       description:
-        "Rename a bot (id from list_bots), or yourself, when the user asks. Roles stay as they are.",
+        "Rename a channel (id from list_channels), or yourself, when the user asks. Roles stay as they are.",
       parameters: Type.Object({
-        botID: Type.Optional(Type.String({ description: "The bot to rename; omit for yourself" })),
+        channelID: Type.Optional(Type.String({ description: "The channel to rename; omit for yourself" })),
         name: Type.String({ description: "The new name (1-80 characters)" }),
       }),
       execute: (args) =>
         run(async () =>
-          describeBot(await platform.manager().rename(args.botID ?? botId, args.name)),
+          describeBot(await platform.manager().rename(args.channelID ?? botId, args.name)),
         ),
     }),
     defineTool({
       name: "set_team",
       description:
-        "Organize teams when the user asks. botID and managerID default to yourself. Teams are one level deep, and a bot manages a team exactly while someone is on it. join: put botID on managerID's team (managerID becomes its manager; it must not be on a team itself, and botID must not manage one). leave: take botID off its team (a manager whose last member leaves no longer manages). replace_manager: make botID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make botID the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botID is ignored).",
+        "Organize teams when the user asks. channelID and managerID default to yourself. Teams are one level deep, and a channel manages a team exactly while someone is on it. join: put channelID on managerID's team (managerID becomes its manager; it must not be on a team itself, and channelID must not manage one). leave: take channelID off its team (a manager whose last member leaves no longer manages). replace_manager: make channelID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make channelID the one optional orchestrator, which oversees every channel and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (channelID is ignored).",
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal("join"),
@@ -330,7 +330,7 @@ function setupTools(botId: string, platform: BotPlatform) {
           Type.Literal("make_orchestrator"),
           Type.Literal("clear_orchestrator"),
         ]),
-        botID: Type.Optional(Type.String({ description: "The bot; omit for yourself" })),
+        channelID: Type.Optional(Type.String({ description: "The channel; omit for yourself" })),
         managerID: Type.Optional(
           Type.String({ description: "The team's manager; omit for yourself" }),
         ),
@@ -342,7 +342,7 @@ function setupTools(botId: string, platform: BotPlatform) {
             await manager.setOrchestrator(undefined);
             return "There is no orchestrator now.";
           }
-          const target = args.botID ?? botId;
+          const target = args.channelID ?? botId;
           const lead = args.managerID ?? botId;
           switch (args.action) {
             case "make_orchestrator":
@@ -360,7 +360,7 @@ function setupTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "settings_status",
       description:
-        "Read the current setup: which Woven Matter provider connections and search keys are available to bots (never the secrets), the thread-title model and every available model. Model profiles: list_profiles.",
+        "Read the current setup: which Woven Matter provider connections and search keys are available to channels (never the secrets), the thread-title model and every available model. Model profiles: list_profiles.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () =>
@@ -408,7 +408,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     defineTool({
       name: "list_profiles",
       description:
-        "List the model profiles (main model, its reasoning level, its ordered fallbacks, memory extraction model, model pool with optional notes, model preferences), which is the default, and which profile each bot runs.",
+        "List the model profiles (main model, its reasoning level, its ordered fallbacks, memory extraction model, model pool with optional notes, model preferences), which is the default, and which profile each channel runs.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () =>
@@ -429,7 +429,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "save_profile",
-      description: `Create (create: true) or replace a model profile. main runs the main channel and threads of every bot on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the bot is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. memoryReasoning (optional; new profiles: medium) is memory extraction's reasoning level on whichever model extracts; omit it to keep the current one. Models must be listed by settings_status. Changes apply from each bot's next reply. ${confirm}`,
+      description: `Create (create: true) or replace a model profile. main runs the main chat and threads of every channel on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the channel is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. memoryReasoning (optional; new profiles: medium) is memory extraction's reasoning level on whichever model extracts; omit it to keep the current one. Models must be listed by settings_status. Changes apply from each channel's next reply. ${confirm}`,
       parameters: Type.Object({
         id: Type.String({ description: "lowercase letters, digits, - and _" }),
         name: Type.String(),
@@ -494,7 +494,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "delete_profile",
-      description: `Delete a model profile (not the default). Bots on it go back to the default profile. ${confirm}`,
+      description: `Delete a model profile (not the default). Channels on it go back to the default profile. ${confirm}`,
       parameters: Type.Object({ id: Type.String() }),
       execute: (args) =>
         run(async () => {
@@ -504,7 +504,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "set_default_profile",
-      description: `Make a profile the default: every bot without its own profile, and every new bot, runs it. ${confirm}`,
+      description: `Make a profile the default: every channel without its own profile, and every new channel, runs it. ${confirm}`,
       parameters: Type.Object({ id: Type.String() }),
       execute: (args) =>
         run(async () => {
@@ -513,22 +513,22 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
         }),
     }),
     defineTool({
-      name: "set_bot_profile",
-      description: `Choose which profile a bot runs (bot ids from list_bots); omit profileID for the default. Applies from the bot's next reply. ${confirm}`,
+      name: "set_channel_profile",
+      description: `Choose which profile a channel runs (channel ids from list_channels); omit profileID for the default. Applies from the channel's next reply. ${confirm}`,
       parameters: Type.Object({
-        botID: Type.String(),
+        channelID: Type.String(),
         profileID: Type.Optional(Type.String()),
       }),
       execute: (args) =>
         run(async () => {
-          const record = await platform.manager().setProfile(args.botID, args.profileID);
+          const record = await platform.manager().setProfile(args.channelID, args.profileID);
           return `${record.name} now runs profile "${store().resolve(record.profile).id}".`;
         }),
     }),
     defineTool({
       name: "set_user_name",
       description:
-        "Save what the user wants to be called. Every bot is told this name. Call it when the user tells you their name or asks to be called something else.",
+        "Save what the user wants to be called. Every channel is told this name. Call it when the user tells you their name or asks to be called something else.",
       parameters: Type.Object({
         name: Type.String({ description: "The name (80 characters at most)" }),
       }),
@@ -537,7 +537,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
           const save = platform.setUserName;
           if (!save) throw new Error("the user's name can't be saved on this server");
           const saved = await save(args.name);
-          return saved ? `Saved: every bot now calls the user ${saved}.` : "Cleared the user's name.";
+          return saved ? `Saved: every channel now calls the user ${saved}.` : "Cleared the user's name.";
         }),
     }),
     defineTool({

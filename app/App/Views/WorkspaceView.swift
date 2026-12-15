@@ -813,7 +813,7 @@ struct WorkspaceView: View {
     }
 
     private func selectDefaults() {
-        // A bot channel is a complete selection; there is no chat to restore.
+        // A bot's main chat is a complete selection; there is no chat to restore.
         if chatPanels.activeBotTarget != nil { return }
         // A successful creation may arrive before the read projection. Keep its
         // selected ID until the next snapshot instead of restoring an older chat.

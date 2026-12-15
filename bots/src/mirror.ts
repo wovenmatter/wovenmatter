@@ -4,7 +4,7 @@ import { type EntryRecord, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durab
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Bot, BotManager } from "./bots.ts";
 import { conversationId as toConversationId } from "./ids.ts";
-import type { HostChannel } from "./host/channel.ts";
+import type { HostLink } from "./host/link.ts";
 import type { MirrorBot, MirrorConversation, MirrorForum, MirrorItem } from "./protocol.ts";
 import type { ForumStore } from "./storage/forum.ts";
 import type { BotRecord } from "./storage/registry.ts";
@@ -16,7 +16,7 @@ const FORUM = "forum";
 
 type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
 
-/** The agent session a chat message came from (`message_bot`), when not the person. */
+/** The agent session a chat message came from (`message_channel`), when not the person. */
 function sender(entry: EntryRecord): MirrorItem["from"] {
   const data = entry.data as { from?: { name?: unknown; sessionId?: unknown } } | undefined;
   const from = data && typeof data === "object" && !Array.isArray(data) ? data.from : undefined;
@@ -143,7 +143,7 @@ function batches<T>(list: readonly T[], idOf: (value: T) => number, upTo: number
 }
 
 /**
- * The library copy of the bots: each bot's main channel and threads, and the Forum, pushed to the
+ * The library copy of the bots: each bot's main chat and threads, and the Forum, pushed to the
  * server above the checkpoints the server keeps (nothing about the copy is stored here). On every
  * connection, and after any failure, the checkpoints are asked for again; then work follows
  * commits (debounced) plus a slow sweep. The server skips items it already has, so a resend is
@@ -152,7 +152,7 @@ function batches<T>(list: readonly T[], idOf: (value: T) => number, upTo: number
 export class LibraryMirror {
   readonly #manager: BotManager;
   readonly #forum: ForumStore;
-  readonly #host: HostChannel;
+  readonly #host: HostLink;
   readonly #log: (message: string) => void;
   readonly #debounceMs: number;
   readonly #timers = new Map<string, NodeJS.Timeout>();
@@ -170,7 +170,7 @@ export class LibraryMirror {
   constructor(options: {
     manager: BotManager;
     forum: ForumStore;
-    host: HostChannel;
+    host: HostLink;
     log?: (message: string) => void;
     debounceMs?: number;
     sweepMs?: number;
@@ -234,7 +234,7 @@ export class LibraryMirror {
       (await this.#checkpoints)?.bots.delete(botId);
       this.#meta.delete(botId);
     } catch (error) {
-      this.#log(`bot ${botId}: library copy not removed yet: ${(error as Error).message}`);
+      this.#log(`channel ${botId}: library copy not removed yet: ${(error as Error).message}`);
     }
   }
 

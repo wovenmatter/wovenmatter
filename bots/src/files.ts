@@ -33,7 +33,7 @@ export async function botFiles(
     if (action === "export") {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       for (const id of ids) {
-        if (await env.exportFiles(id, join(dir, `${id}.tar`))) log(`bot ${id}: files written`);
+        if (await env.exportFiles(id, join(dir, `${id}.tar`))) log(`channel ${id}: files written`);
       }
       return;
     }
@@ -42,7 +42,7 @@ export async function botFiles(
       const id = name.replace(/\.tar$/, "");
       if (!name.endsWith(".tar") || !known.has(id)) continue;
       await env.importFiles(id, join(dir, name));
-      log(`bot ${id}: files read in`);
+      log(`channel ${id}: files read in`);
     }
   } finally {
     await db.close();

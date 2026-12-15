@@ -26,7 +26,7 @@ export type HostCall = <M extends HostMethod>(
  * on the same connection. With no server connected a call fails at once; a reply that does not
  * arrive in time fails the call, and a lost connection fails every call still waiting.
  */
-export class HostChannel {
+export class HostLink {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
   readonly #connected = new Set<() => void>();

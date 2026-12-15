@@ -16,7 +16,7 @@ import { type BotEnvironmentAdapter, LocalBotEnvironment } from "./env.ts";
 import { hostImages } from "./attachments.ts";
 import { type Forum, openForum, USER_NAME } from "./forum.ts";
 import { gatewayTools } from "./gateway-tools.ts";
-import { HostChannel } from "./host/channel.ts";
+import { HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
@@ -40,7 +40,7 @@ export type BotsRuntime = {
   readonly db: SqliteDatabase;
   readonly models: Models;
   readonly manager: BotManager;
-  readonly host: HostChannel;
+  readonly host: HostLink;
   readonly availability: ModelAvailability;
   readonly server: BotServer;
   readonly env?: BotEnvironmentAdapter;
@@ -81,7 +81,7 @@ export async function startRuntime(
   let forum: Forum | undefined;
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
   const settings = options.settings ?? (await SettingsStore.open(config.paths.settings));
-  const host = new HostChannel(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
+  const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
   const runs = new BotRuns({
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
@@ -93,7 +93,7 @@ export async function startRuntime(
     (await host.call("credentials", { provider: "web-search" }).catch(() => undefined))?.searchProvider;
   const platform: BotPlatform = {
     manager: () => {
-      if (!manager) throw new Error("bots are still starting");
+      if (!manager) throw new Error("channels are still starting");
       return manager;
     },
     settings: () => settingsService,
@@ -257,7 +257,7 @@ export async function startRuntime(
           profile: () => profiles.resolve(self.assignedProfile(bot.id)),
           onSubagent: (event) =>
             log(
-              `bot ${bot.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
+              `channel ${bot.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
             ),
           modelLimit: (ref) => availability.limit(ref),
           platform,
@@ -266,7 +266,7 @@ export async function startRuntime(
           contextWindows: settings.current.contextWindows,
           ...(env ? { env } : {}),
           images,
-          onReport: (error) => log(`bot ${bot.id}: ${String(error)}`),
+          onReport: (error) => log(`channel ${bot.id}: ${String(error)}`),
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(bot.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(bot.id, conversationId),
@@ -274,7 +274,7 @@ export async function startRuntime(
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
               .recordUsage(bot.id, conversationId, purpose, usage)
-              .catch((error: unknown) => log(`bot ${bot.id}: usage not saved: ${String(error)}`)),
+              .catch((error: unknown) => log(`channel ${bot.id}: usage not saved: ${String(error)}`)),
         });
       },
       onBotOpened: (bot) => {
@@ -285,7 +285,7 @@ export async function startRuntime(
       forumConversations: (botId) => room.conversationsOf(botId),
       onBotClosed: (bot, reason) => {
         runs.forget(bot.id);
-        if (reason !== "closed") log(`bot ${bot.id} harness ${reason}`);
+        if (reason !== "closed") log(`channel ${bot.id} harness ${reason}`);
       },
       onBotDeleted: async (bot) => {
         runs.forget(bot.id);
@@ -313,7 +313,7 @@ export async function startRuntime(
           report.missingThreads.length &&
             `threads ${report.missingThreads.join(", ")} have no stored conversation`,
         ].filter(Boolean);
-        if (parts.length) log(`bot ${bot.id} recovery: ${parts.join("; ")}`);
+        if (parts.length) log(`channel ${bot.id} recovery: ${parts.join("; ")}`);
       },
     });
     manager = opened;

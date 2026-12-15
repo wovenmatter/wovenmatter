@@ -155,7 +155,7 @@ actor Subagents {
   }
 
   init(library: Library, sessions: SessionManager, peers: PeerSync?,
-       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No bots here.") }) {
+       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No channels here.") }) {
     self.library = library
     self.sessions = sessions
     self.peers = peers

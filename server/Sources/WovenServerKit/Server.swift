@@ -643,7 +643,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(SetSetting.self) { request, _ in
     // Only `ChooseBotsHost` and a transfer write where the bots live.
     guard request.key != botsHostSetting else {
-      throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")
+      throw ProtocolError(.badRequest, "The channels' host is chosen once, then changed by moving the channels.")
     }
     // What runtimes were last used with and offer is written by the servers they ran on.
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {

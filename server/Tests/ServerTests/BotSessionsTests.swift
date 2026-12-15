@@ -127,7 +127,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(try await eventually {
     let read = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot).structuredContent
     let transcript = read?["text"]?.string ?? ""
-    return read?["state"]?.string == "idle" && transcript.contains("Scout: Keep going.") && transcript.contains("This message is from the bot")
+    return read?["state"]?.string == "idle" && transcript.contains("Scout: Keep going.") && transcript.contains("This message is from the channel")
   })
   // The last item read is the last thing said, not the turn's end.
   let last = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID), "limit": .integer(1)]),

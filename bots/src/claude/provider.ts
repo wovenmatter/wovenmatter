@@ -190,7 +190,7 @@ export function claudeRequest(messages: readonly Message[], model: Model<Api>, c
   const extraBody = JSON.stringify({ tools: inventory });
   if (Buffer.byteLength(extraBody) > MAX_EXTRA_BODY) {
     throw new ClaudeAgentError(
-      `This bot's tools are too large to send through Claude Code (${Math.round(Buffer.byteLength(extraBody) / 1024)} KB).`,
+      `This channel's tools are too large to send through Claude Code (${Math.round(Buffer.byteLength(extraBody) / 1024)} KB).`,
     );
   }
   return { frames, inventory, extraBody, names, system: system ?? "" };

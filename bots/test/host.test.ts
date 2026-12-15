@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HostChannel } from "../src/host/channel.ts";
+import { HostLink } from "../src/host/link.ts";
 import type {
   AccountsSummary,
   BotSummary,
@@ -52,7 +52,7 @@ describe("the host interface", () => {
     }
   });
 
-  it("replies to the sending bot's thread by default and can explicitly choose its main chat", async () => {
+  it("replies to the sending channel's thread by default and can explicitly choose its main chat", async () => {
     const { models, faux } = echoModels();
     app = await startTestRuntime(dir.path, { models });
     const ada = await app.manager.get((await app.manager.create("Ada")).id);
@@ -74,18 +74,18 @@ describe("the host interface", () => {
       if (last?.role === "user") {
         const text = JSON.stringify(last.content);
         if (text.includes("Ask Grace.")) {
-          return fauxAssistantMessage([fauxToolCall("message_bot", {
-            botID: grace.id, threadID: graceThread.conversationId, text: "Check the build.",
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: grace.id, threadID: graceThread.conversationId, text: "Check the build.",
           })], { stopReason: "toolUse" });
         }
         if (text.includes("Check the build.")) {
-          return fauxAssistantMessage([fauxToolCall("message_bot", {
-            botID: ada.id, text: "The build passed.",
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: ada.id, text: "The build passed.",
           })], { stopReason: "toolUse" });
         }
         if (text.includes("Update Ada's main chat.")) {
-          return fauxAssistantMessage([fauxToolCall("message_bot", {
-            botID: ada.id, mainChat: true, text: "Available for review.",
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: ada.id, mainChat: true, text: "Available for review.",
           })], { stopReason: "toolUse" });
         }
       }
@@ -128,7 +128,7 @@ describe("the host interface", () => {
     }
   });
 
-  it("shows a bot the images attached to a chat message and a Forum post, read from the server's content", async () => {
+  it("shows a channel the images attached to a chat message and a Forum post, read from the server's content", async () => {
     // A 1×1 PNG, kept where the server would keep content.
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -196,7 +196,7 @@ describe("the host interface", () => {
     }
   });
 
-  it("orders bots and keeps teams one level deep and together in groups, over the wire", async () => {
+  it("orders channels and keeps teams one level deep and together in groups, over the wire", async () => {
     app = await startTestRuntime(dir.path, { models: echoModels().models });
     const server = await FakeServer.open(app.socket, {
       "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
@@ -237,7 +237,7 @@ describe("the host interface", () => {
       await server.waitFor(
         (message) => message.type === "bots.changed" && server.messages.indexOf(message) >= before,
       );
-      await expect(server.request("bots.reorder", { botIds: [solo.id] })).rejects.toThrow(/every bot/);
+      await expect(server.request("bots.reorder", { botIds: [solo.id] })).rejects.toThrow(/every channel/);
       expect((await names()).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
 
       await server.request("bots.setTeam", { botId: member.id, managerId: null });
@@ -300,7 +300,7 @@ describe("the host interface", () => {
     return { server, bot, asked, offers };
   };
 
-  it("offers a bot the Woven tools the server lists, again when the server says they changed", async () => {
+  it("offers a channel the Woven tools the server lists, again when the server says they changed", async () => {
     let listing: Listing = { allowed: true, instructions: "", tools: [tool("list_places")] };
     const { server, asked, offers } = await withWovenTools(() => listing);
     try {
@@ -321,7 +321,7 @@ describe("the host interface", () => {
     }
   });
 
-  it("offers every bot the MCP gateway's tools, again when the server says they changed", async () => {
+  it("offers every channel the MCP gateway's tools, again when the server says they changed", async () => {
     let servers = [{ server: "lookup", tools: [tool("find")] }];
     const { server, offers } = await withWovenTools(() => ({ allowed: false }), {
       "gateway.list": () => ({ servers }),
@@ -371,22 +371,22 @@ describe("the host interface", () => {
   });
 
   it("fails a request the server refuses, with the server's message", async () => {
-    const channel = new HostChannel();
-    channel.attach((request) =>
-      queueMicrotask(() => channel.deliver({ type: "host.error", id: request.id, message: "No such bot." })),
+    const link = new HostLink();
+    link.attach((request) =>
+      queueMicrotask(() => link.deliver({ type: "host.error", id: request.id, message: "No such channel." })),
     );
-    await expect(channel.call("tools.access", { botId: "x" })).rejects.toThrow("No such bot.");
+    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow("No such channel.");
   });
 
   it("fails plainly with no server, without an answer in time, and when the server goes away", async () => {
-    const channel = new HostChannel({ timeoutMs: 50 });
-    await expect(channel.call("tools.access", { botId: "x" })).rejects.toThrow(
+    const link = new HostLink({ timeoutMs: 50 });
+    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow(
       "The Woven server is not connected.",
     );
     const sent: HostRequest[] = [];
-    const detach = channel.attach((request) => sent.push(request));
-    await expect(channel.call("tools.access", { botId: "x" })).rejects.toThrow(/did not answer tools.access in time/);
-    const waiting = channel.call("tools.access", { botId: "y" });
+    const detach = link.attach((request) => sent.push(request));
+    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow(/did not answer tools.access in time/);
+    const waiting = link.call("tools.access", { botId: "y" });
     detach();
     await expect(waiting).rejects.toThrow("The Woven server disconnected.");
     expect(sent.map((request) => request.method)).toEqual(["tools.access", "tools.access"]);

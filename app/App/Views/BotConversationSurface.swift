@@ -37,7 +37,7 @@ struct BotIssueButtons: View {
     }
 }
 
-/// A bot's channel or thread in a chat panel, from the bots' host.
+/// A bot's main chat or thread in a chat panel, from the bots' host.
 struct BotConversationSurface: View {
     @Bindable var bots: BotsStore
     let panelID: ChatPanelID
@@ -105,8 +105,8 @@ struct BotConversationSurface: View {
                 )
             } else if bots.hasLoadedBots {
                 ZStack {
-                    ConversationEmptyState(icon: .bot, title: "This bot was deleted",
-                        detail: "Restore it from Settings → Bots, or choose another bot.")
+                    ConversationEmptyState(icon: .bot, title: "This channel was deleted",
+                        detail: "Restore it from Settings → Channels, or choose another channel.")
                     controls
                 }
             } else {
@@ -161,7 +161,7 @@ struct BotConversationSurface: View {
     }
 }
 
-/// A thread beside its channel: where the split starts and how far the divider moves.
+/// A thread beside its main chat: where the split starts and how far the divider moves.
 enum BotThreadSplit {
     static let wideWidth: CGFloat = 760
     static let minimumThreadWidth: CGFloat = 340
@@ -172,7 +172,7 @@ enum BotThreadSplit {
     }
 }
 
-/// The divider between a channel and the thread beside it.
+/// The divider between a main chat and the thread beside it.
 struct BotThreadResizer: View {
     @Binding var threadWidth: CGFloat
     let available: CGFloat
@@ -205,7 +205,7 @@ struct BotThreadResizer: View {
     }
 }
 
-/// Marks a main channel or the Forum read while it shows beside a thread in the active panel.
+/// Marks a main chat or the Forum read while it shows beside a thread in the active panel.
 /// The panel's own target, the thread, is marked by `WorkspaceView` as a chat is.
 struct MarksBotChatRead: ViewModifier {
     let bots: BotsStore
@@ -221,7 +221,7 @@ struct MarksBotChatRead: ViewModifier {
     }
 }
 
-/// The main channel and, on wide panels, a thread beside it. Narrow panels show one at a time.
+/// The main chat and, on wide panels, a thread beside it. Narrow panels show one at a time.
 private struct BotConversationWorkspace: View {
     @Bindable var bots: BotsStore
     let bot: PiBotSummary
@@ -993,7 +993,7 @@ struct BotsUnavailableView: View {
                 Text(detail).font(.system(size: 12.5)).foregroundStyle(WovenPalette.mutedForeground)
                     .multilineTextAlignment(.center).frame(maxWidth: 420)
             }
-            Button("Open Bot Settings", action: onOpenSettings).buttonStyle(SettingsQuietButtonStyle())
+            Button("Open Channel Settings", action: onOpenSettings).buttonStyle(SettingsQuietButtonStyle())
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1002,20 +1002,20 @@ struct BotsUnavailableView: View {
     private var name: String { bots?.displayName ?? "that machine" }
 
     private var title: String {
-        guard let bots, bots.hostMachine != nil else { return "This bot's machine isn't connected" }
+        guard let bots, bots.hostMachine != nil else { return "This channel's machine isn't connected" }
         switch bots.state {
-        case .off: return "Bots are off"
-        case .starting: return "Starting bots…"
+        case .off: return "Channels are off"
+        case .starting: return "Starting channels…"
         case .ready: return "Connecting…"
         case .unreachable: return "\(name) is unavailable"
-        case .failed: return "Bots could not start"
-        case .transferring: return "Moving bots…"
+        case .failed: return "Channels could not start"
+        case .transferring: return "Moving channels…"
         }
     }
 
     private var detail: String? {
-        guard let bots, bots.hostMachine != nil else { return "Choose where bots run in Settings → Bots, then try again." }
-        if bots.state == .off { return "Turn them on in Settings → Bots." }
+        guard let bots, bots.hostMachine != nil else { return "Choose where channels run in Settings → Channels, then try again." }
+        if bots.state == .off { return "Turn them on in Settings → Channels." }
         return bots.message
     }
 }

@@ -7,10 +7,10 @@ enum WovenInstructions {
   static let text = about(preview: """
     `preview_html` can check it first.
     """, reports: """
-    Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
-    If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
-    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
-    When your reply goes to a bot automatically, do not message it the result.
+    Reply to a channel with `message_channel`. It reaches the chat the channel last messaged this session from. \
+    If the thread was deleted, the message came from the Forum, or the channel has never messaged the session, \
+    it reaches the channel's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
+    When your reply goes to a channel automatically, do not message it the result.
     """, subagents: """
     - Within a project always start subagents unless the person explicitly requests an independent session. \
     Across projects sessions are always independent. Use `start_session` rather than your own subagent tool when the work needs another \
@@ -28,9 +28,9 @@ enum WovenInstructions {
     use it, not simctl, to boot, install, launch and screenshot, and `computer` on the device's window to tap and type.
     """)
 
-  /// A bot lives in its own container: the server embeds none of its files.
+  /// The server embeds none of a bot's files.
   static let forBots = about(preview: """
-    `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
+    `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a channel.
     """, reports: """
     Within a project start a subagent unless the person explicitly requests an independent session. Across projects \
     sessions are always independent. By default a session you start reports to the chat you started it from (your main chat from the Forum) each time a turn \
@@ -136,7 +136,7 @@ enum WovenInstructions {
   private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
-    bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
+    channels with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
     - Read before you write. `read_artifact` returns a `basedOn` stamp; pass it to `edit_artifact`. If someone \

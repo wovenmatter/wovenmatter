@@ -129,7 +129,7 @@ const BOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Per-bot table prefix, mirroring Woven's `wm_pi_<id>_`. */
 export function botPrefix(botId: string): string {
-  if (!BOT_ID.test(botId)) throw new Error(`invalid bot id ${JSON.stringify(botId)}`);
+  if (!BOT_ID.test(botId)) throw new Error(`invalid channel id ${JSON.stringify(botId)}`);
   const prefix = `bot_${botId.replaceAll("-", "")}_`;
   validateSqliteSchemaPrefix(prefix);
   return prefix;
@@ -494,7 +494,7 @@ export class BotRegistry {
       const live = new Set(rows.map((row) => row.id));
       const given = new Set(ids);
       if (given.size !== ids.length || given.size !== live.size || ids.some((id) => !live.has(id))) {
-        throw new Error("botIds must contain every bot exactly once");
+        throw new Error("botIds must contain every channel exactly once");
       }
       await writeOrder(tx, ids);
     });
@@ -791,7 +791,7 @@ export class BotRegistry {
       if (!row) return undefined;
       // Only ever the bot's own `bot_<32 hex>_` prefix, never another bot's or a shared table.
       if (row.schema_prefix !== botPrefix(id)) {
-        throw new Error(`bot ${id} has an unexpected table prefix; not purged`);
+        throw new Error(`channel ${id} has an unexpected table prefix; not purged`);
       }
       const objects = await prefixedObjects(tx, row.schema_prefix);
       const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;

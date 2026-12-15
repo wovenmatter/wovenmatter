@@ -9,13 +9,13 @@ enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .profiles: "Profiles"
-        case .bots: "Bots and teams"
+        case .bots: "Channels and teams"
         }
     }
     var detail: String {
         switch self {
         case .profiles: "Main models, fallbacks, model pools, and thread titles."
-        case .bots: "Roles, teams, memory, rebuilds, and deleted bots."
+        case .bots: "Roles, teams, memory, and deleted channels."
         }
     }
     var glyph: LucideGlyph {
@@ -31,12 +31,12 @@ struct SettingsBotsSectionPage: View {
     @Bindable var bots: BotsStore
     let section: PiBotSettingsSection
     var reservesRailControlSpace = false
-    var backTitle = "Bots"
+    var backTitle = "Channels"
     let onBack: () -> Void
     @State private var state: BotSettingsState
 
     init(bots: BotsStore, section: PiBotSettingsSection, reservesRailControlSpace: Bool = false,
-         backTitle: String = "Bots", onBack: @escaping () -> Void) {
+         backTitle: String = "Channels", onBack: @escaping () -> Void) {
         self.bots = bots; self.section = section
         self.reservesRailControlSpace = reservesRailControlSpace
         self.backTitle = backTitle
@@ -48,7 +48,7 @@ struct SettingsBotsSectionPage: View {
         SettingsPage(title: section.title, detail: section.detail + " On \(bots.displayName).",
                      reservesRailControlSpace: reservesRailControlSpace, backTitle: backTitle, onBack: onBack) {
             BotSettingsErrorNotice(state: state)
-            if !bots.isConnected { SettingsEmpty("Bots are not connected.") }
+            if !bots.isConnected { SettingsEmpty("Channels are not connected.") }
             sectionBody
                 .disabled(state.disabled)
         }
@@ -93,7 +93,7 @@ final class BotSettingsState {
     /// A change: the section's controls wait until it finishes.
     @discardableResult
     func run(_ work: @MainActor () async throws -> Void) async -> Bool {
-        guard bots.isConnected else { error = "Bots are not connected."; return false }
+        guard bots.isConnected else { error = "Channels are not connected."; return false }
         error = nil
         pending += 1
         defer { pending -= 1 }

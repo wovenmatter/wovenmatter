@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import type { HostCall } from "./host/channel.ts";
+import type { HostCall } from "./host/link.ts";
 
 /** Images on one message or post. */
 export const MAX_ATTACHMENTS = 8;

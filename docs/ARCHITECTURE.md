@@ -78,8 +78,8 @@ chat runs on. A **project** is one name in the sidebar, with a folder on each
 of its devices, and **All projects** is the choice of none. A **folder** is a
 directory on one device, in one project. The **host** is only the machine the
 bots run on. The **library** is the synced database. iPhones
-and iPads are **Apple devices**. What a bot keeps in its container is its
-**files**.
+and iPads are **Apple devices**. A bot's own directory on the host is its
+**folder**.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
@@ -116,22 +116,8 @@ downloads the official Node for Linux from nodejs.org and checks it against
 the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
-out. The bots' container engine is a system unit, `woven-bots-engine`,
-which the server installs, updates and removes itself by running the
-installer it carries, `bots/engine/bots-engine.py`, with sudo. It runs the
-command with `sudo -n`; only when sudo answers that it needs a password does
-it run it once more, with the password the person typed in the app, given to
-sudo on standard input for that one request and never kept. The host's status
-says when its engine is missing, unfinished (the installer records its own
-completion last) or differs from the installer the server carries; moving the
-bots to a Linux machine installs its engine first. An engine belongs to one
-account, and no other account's server changes it. After the bots move away,
-the old host removes its engine (a Mac deletes the bots' VM); when sudo there
-asks for a password, it keeps a record and offers the removal in the app. The
-host's own engine is removed only with the machine: removing a machine asks
-its server to remove its engine first, and the SSH uninstall removes one it
-can without a password. A development instance appends its instance name to
-both unit names. It stays off the tailnet unless it is given a port of its own
+out. A development instance appends its instance name to
+the unit name. It stays off the tailnet unless it is given a port of its own
 (for example 47338); it then listens on that port, finds only servers on that
 port, and installs servers that use it.
 
@@ -1161,8 +1147,7 @@ window holds, and returns a screenshot; it saves nothing.
 
   A tab a session opens with `browser` belongs to the session's machine, so
   its localhost is that machine's own: see the in-app browser's loopback,
-  above. A bot's localhost is its container's, so its tabs belong to the Mac
-  whose window opens them.
+  above. A bot's tabs belong to the host the same way.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 - `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
   own Xcode (`xcrun simctl`). The server carries it out as the person, so a
@@ -1246,7 +1231,7 @@ window holds, and returns a screenshot; it saves nothing.
   it; the instructions for chat sessions teach the rest.
 - A session a bot started with its reports on reports each turn the bot
   asked for by itself (see Subagents). Any other session reports back with
-  `message_bot`. It uses that bot's most recent
+  `message_channel`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main
@@ -1327,6 +1312,12 @@ delete them.
 
 ## Bots
 
+The person and the models see bots as **channels**: the app, the guide, the
+prompts and the tool names (`message_channel`, `list_channels`) say channel.
+The code, the wire and everything stored keep "bot" (the `bots/` runtime, the
+`bots` and `bot_chats` tables, the `bots` runtime kind, the `bots.host`
+setting, the `bot:` session identifiers), so no stored data changes name.
+
 There is one set of bots and one Forum. They live on one machine that the
 person chooses from their Woven machines; that choice is a synced setting, and
 only that machine's server runs the bots runtime. The setting is never written
@@ -1352,9 +1343,8 @@ transfer.
   (`content.file`) whenever a model is to see it: with the message, and for a
   post, in each seat's input that shows it. The library saves them as the
   message's attachments.
-- A bot hands the person a file from its files with `send_file` too. The bots
-  runtime reads it through the bot's own environment, as the bot's tools read
-  its files, and sends its bytes with the call; the host's server makes the
+- A bot hands the person a file from its folder with `send_file` too. The bots
+  runtime reads it as the bot's tools do, and sends its bytes with the call; the host's server makes the
   same `Attachment` from them and returns it with the call's result. In a
   bot's chat or thread it is the bot's message with that attachment; from a
   Forum seat it is a post of its own in the room, stored with the post's
@@ -1374,7 +1364,7 @@ transfer.
   `runs.list` with both. A UI reads the list each time it reaches the runtime,
   keeps pushes that arrive meanwhile, and drops it all whenever the runtime is
   not live, so a stopped runtime shows nothing running.
-- A bot's `message_bot` tool names its sending chat in the message and saves
+- A bot's `message_channel` tool names its sending chat in the message and saves
   its identity with the input in the runtime's native transcript. A bot can
   explicitly choose an existing thread (`threadID`) or the target's main
   chat (`mainChat`). These choices are mutually exclusive. By default, the
@@ -1391,18 +1381,22 @@ transfer.
   the bot switched out). A Forum post carries the person's open notes to the
   bots as a chat message does, and Stop in a room stops the bots working there
   only; Pause stops every room.
+- A bot's tools (shell, read, write, edit) run on the host as the person, the
+  way a session's do, starting in the bot's own folder. Nothing isolates a bot
+  from the rest of the machine. The runtime gets the same environment as a
+  session, GitHub access included.
 - The bots folder on the host holds the bots' own database (bots,
-  chats, memories, the Forum, schedules) and the model profiles. Nothing in it
-  is tied to that machine. Each bot's files are a volume in that machine's
-  container engine and can be written out and read back as an archive.
-- What runs the bots (the engine, the Mac's virtual machine, sockets, logs) is
-  kept outside the bots folder and is never moved.
+  chats, memories, the Forum, schedules), the model profiles, and each bot's
+  folder under `files/`. Nothing in it is tied to that machine. A bot's folder
+  is written out and read back as an archive when the bots move.
+- What runs the bots (sockets, logs) is kept outside the bots folder and is
+  never moved.
 - **Transfer** moves the bots to another machine, in this order: the old host
   stops the bots (running turns are interrupted); writes each bot's files out
   as archives and sends them with the bots folder in pieces, each checked by
   digest; the target reads them in, starts the bots and confirms its library
   holds every bot and chat; the target sets the host to itself; the old host
-  removes its copy, then the engine the bots ran in. Any failure before the
+  removes its copy. Any failure before the
   switch leaves the bots on the old
   host: the target removes what it received and the old host starts them
   again. Each side records its step, so a restart ends in one of those two
@@ -1444,17 +1438,12 @@ transfer.
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.
 - Each server offers a private socket that signs with the GitHub SSH key.
-  Agents never receive the key file. A relay in each bot container forwards
-  requests to the server under that bot's identity.
+  Agents never receive the key file.
 - Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`
   launchers first on its children's `PATH`. Plain `ssh` reads Woven's
   configuration, which sends github.com to the socket and leaves every other
-  host to the person's own settings, as git does. A bot container's noexec
-  `/dev/shm` folder links its `bin` to the helper's launchers. The bot's
-  `SSH_AUTH_SOCK` is the relay, which lists and uses the key only on
-  connections that ssh binds to GitHub's host keys. The files name the relay
-  only after the container has connected to it, and access turned off removes
-  them and stops the relay.
+  host to the person's own settings, as git does. The bots runtime and its
+  bots' tools get the same.
 - The in-app browser's sign-ins sync while the synced setting
   `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
   for every Mac as an API key is, in its own table, `browser_cookies`,
@@ -1466,8 +1455,7 @@ transfer.
   the browser profile they were set in. See
   [the embedded browser](design/embedded-browser.md).
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
-  GitHub token when they run. The server checks access on the machine and
-  checks the bot's access for relayed requests. The launcher supplies
+  GitHub token when they run. The server checks access on the machine. The launcher supplies
   `GH_TOKEN` to the GitHub CLI process, and Git receives the token over its
   credential helper pipe for HTTPS requests to github.com. A process with
   permission to use the socket can read the token. Woven writes no token

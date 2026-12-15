@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// Settings → Bots: profiles, models, bots and teams, containers and memory.
+/// Settings → Bots: profiles, models, bots and teams, and memory.
 /// Each read and change is one `BotsCall` to the host's server.
 extension BotsStore {
     // MARK: Profiles and models

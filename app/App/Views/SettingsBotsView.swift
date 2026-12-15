@@ -23,8 +23,8 @@ struct SettingsBotsView: View {
 
     var body: some View {
         SettingsPage(
-            title: "Bots",
-            detail: "Run bots on this Mac, or on another Mac or Linux machine on your tailnet.",
+            title: "Channels",
+            detail: "Run channels on this Mac, or on another Mac or Linux machine on your tailnet.",
             reservesRailControlSpace: reservesRailControlSpace,
             backTitle: backTitle,
             onBack: onBack
@@ -43,7 +43,7 @@ struct SettingsBotsView: View {
         .confirmationDialog(confirmationTitle, isPresented: Binding(
             get: { pendingHost != nil }, set: { if !$0 { pendingHost = nil } }
         ), titleVisibility: .visible) {
-            Button(host == nil ? "Run bots there" : "Move bots") {
+            Button(host == nil ? "Run channels there" : "Move channels") {
                 let target = pendingHost
                 let moving = host != nil
                 pendingHost = nil
@@ -55,7 +55,7 @@ struct SettingsBotsView: View {
             }
             Button("Cancel", role: .cancel) { pendingHost = nil }
         } message: {
-            Text(host == nil ? "Bots start there." : "Bots stop here and start there with their files and conversations.")
+            Text(host == nil ? "Channels start there." : "Channels stop here and start there with their folders and conversations.")
         }
     }
 
@@ -70,11 +70,11 @@ struct SettingsBotsView: View {
     }
 
     private var whereSection: some View {
-        SettingsSection(title: "Where bots run", detail: "Bots run on one machine.") {
+        SettingsSection(title: "Where channels run", detail: "Channels run on one machine.") {
             // There is one set of bots: once they have a machine, choosing another moves them there.
-            SettingsRow(title: "Run bots on") {
+            SettingsRow(title: "Run channels on") {
                 if choosing || bots.transfer != nil { ProgressView().controlSize(.small) }
-                SettingsPicker("Run bots on", selection: Binding(
+                SettingsPicker("Run channels on", selection: Binding(
                     get: { host?.id ?? "" },
                     set: { if !$0.isEmpty, $0 != host?.id { pendingHost = $0 } }
                 ), options: (host == nil ? [""] : []) + candidates.map(\.id)) { id in
@@ -105,13 +105,13 @@ struct SettingsBotsView: View {
                     onOpenSection(machine.id, .profiles)
                 }
                 SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
-                                    value: bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots") {
+                                    value: bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels") {
                     onOpenSection(machine.id, .bots)
                 }
             }
             // Bots use the subscriptions and API keys of the machine they run on.
             SettingsSummaryLink(title: "Subscriptions & API Keys",
-                                detail: machine.isThisMachine ? "The sign-ins your bots use." : "Sign in for your bots on \(machine.name).") {
+                                detail: machine.isThisMachine ? "The sign-ins your channels use." : "Sign in for your channels on \(machine.name).") {
                 onOpenAccounts(machine.id)
             }
         }
@@ -124,7 +124,7 @@ struct SettingsBotsView: View {
     private var confirmationTitle: String {
         guard let pendingHost else { return "" }
         let name = candidates.first { $0.id == pendingHost }.map(label) ?? "this machine"
-        return host == nil ? "Run bots on \(name)?" : "Move bots to \(name)?"
+        return host == nil ? "Run channels on \(name)?" : "Move channels to \(name)?"
     }
 }
 
@@ -145,7 +145,7 @@ struct SettingsBotsMachineView: View {
             title: machine == nil ? "Machine" : bots.displayName,
             detail: machine.map { _ in BotMachineText.summary(bots) },
             reservesRailControlSpace: reservesRailControlSpace,
-            backTitle: "Bots",
+            backTitle: "Channels",
             onBack: onBack
         ) {
             if let machine {
@@ -199,7 +199,7 @@ enum BotMachineText {
     static func summary(_ bots: BotsStore) -> String {
         var parts = [bots.hostMachine?.platform.displayName ?? "Mac"]
         if bots.state == .ready, bots.hasLoadedBots {
-            parts.append(bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots")
+            parts.append(bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels")
         }
         return parts.joined(separator: " · ")
     }
@@ -208,11 +208,11 @@ enum BotMachineText {
     static func transfer(_ transfer: BotsTransferProgress, bots: BotsStore, machines: [Machine]) -> String {
         let name = machines.first { $0.id == transfer.targetMachineID }.map { $0.isThisMachine ? "this Mac" : $0.name } ?? "the other machine"
         let step = switch transfer.phase {
-        case .stopping: "Stopping bots"
-        case .exporting: "Writing out bot files"
+        case .stopping: "Stopping channels"
+        case .exporting: "Writing out channel folders"
         case .copying: "Copying to \(name)"
-        case .starting: "Starting bots on \(name)"
-        case .removing: "Removing bots from \(bots.displayName)"
+        case .starting: "Starting channels on \(name)"
+        case .removing: "Removing channels from \(bots.displayName)"
         }
         guard transfer.phase == .copying, let sent = transfer.bytesSent, let total = transfer.bytesTotal, total > 0 else {
             return step + "…"

@@ -65,7 +65,7 @@ enum LibraryAgentType {
   static let all: [RuntimeKind] = [.bots] + AgentRuntimeKind.presentationOrder.map(\.runtime)
 
   static func name(_ runtime: RuntimeKind) -> String {
-    runtime == .bots ? "Bots" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
+    runtime == .bots ? "Channels" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
   }
 }
 
