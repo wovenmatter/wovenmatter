@@ -1,6 +1,6 @@
 import Foundation
 
-/// One Inbox row: a chat, a bot's channel or thread, the Forum or a Forum thread.
+/// One Inbox row: a chat, or a channel's main chat or thread.
 enum InboxItem: Identifiable, Equatable {
     case chat(WorkspaceConversationRecord)
     case bot(BotChatSummary)
@@ -52,9 +52,9 @@ enum InboxItem: Identifiable, Equatable {
     }
 }
 
-/// What the Inbox's one filter control shows: chats and bot chats together or
-/// one of them, narrowed by device and project for chats, or by bot, group
-/// and team for bots. A chat choice and a bot choice never stand together,
+/// What the Inbox's one filter control shows: chats and channel chats together
+/// or one of them, narrowed by device and project for chats, or by channel and
+/// group for channels. A chat choice and a channel choice never stand together,
 /// since either would hide everything the other shows.
 struct InboxFilter: Equatable, RawRepresentable {
     enum Show: String, CaseIterable {
@@ -68,15 +68,14 @@ struct InboxFilter: Equatable, RawRepresentable {
     var projectID: String?
     var botID: String?
     var groupID: String?
-    var teamID: String?
 
     init() {}
 
     var isFiltering: Bool { show != .all || chatFiltered || botFiltered }
     var chatFiltered: Bool { machineID != nil || projectID != nil }
-    var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
-    /// A device or project choice narrows the list to chats, and a bot,
-    /// group or team choice to bots.
+    var botFiltered: Bool { botID != nil || groupID != nil }
+    /// A device or project choice narrows the list to chats, and a channel
+    /// or group choice to channels.
     var showsChats: Bool { show != .bots && !botFiltered }
     var showsBots: Bool { show != .chats && !chatFiltered }
 
@@ -85,10 +84,9 @@ struct InboxFilter: Equatable, RawRepresentable {
         choose(&self)
         botID = nil
         groupID = nil
-        teamID = nil
     }
 
-    /// A bot, group or team choice clears the chat choices.
+    /// A channel or group choice clears the chat choices.
     mutating func chooseBots(_ choose: (inout InboxFilter) -> Void) {
         choose(&self)
         machineID = nil
@@ -97,12 +95,11 @@ struct InboxFilter: Equatable, RawRepresentable {
 
     mutating func clear() { self = InboxFilter() }
 
-    /// The bot passes the Bot, Group and Team choices; the Forum has no group or team.
+    /// The channel passes the Channel and Group choices.
     func passes(botID id: String, bots: [PiBotSummary]) -> Bool {
         guard botID == nil || id == botID else { return false }
         let bot = bots.first { $0.id == id }
         if let groupID, bot?.groupId != groupID { return false }
-        if let teamID, id != teamID, bot?.managerId != teamID { return false }
         return true
     }
 
@@ -112,11 +109,10 @@ struct InboxFilter: Equatable, RawRepresentable {
         var projects: Set<String>?
         var bots: Set<String>?
         var groups: Set<String>?
-        var teams: Set<String>?
     }
 
-    /// The filter without choices of devices, projects, bots, groups or
-    /// teams that are gone.
+    /// The filter without choices of devices, projects, channels or groups
+    /// that are gone.
     func keeping(_ choices: Choices) -> InboxFilter {
         func kept(_ id: String?, _ known: Set<String>?) -> String? {
             guard let id, let known else { return id }
@@ -127,30 +123,28 @@ struct InboxFilter: Equatable, RawRepresentable {
         filter.projectID = kept(projectID, choices.projects)
         filter.botID = kept(botID, choices.bots)
         filter.groupID = kept(groupID, choices.groups)
-        filter.teamID = kept(teamID, choices.teams)
         return filter
     }
 
     // Kept for the session as one line per choice; identifiers hold no newlines.
     init?(rawValue: String) {
         let parts = rawValue.components(separatedBy: "\n")
-        guard parts.count == 6, let show = Show(rawValue: parts[0]) else { return nil }
+        guard parts.count == 5, let show = Show(rawValue: parts[0]) else { return nil }
         func id(_ index: Int) -> String? { parts[index].isEmpty ? nil : parts[index] }
         self.show = show
         machineID = id(1)
         projectID = id(2)
         botID = id(3)
         groupID = id(4)
-        teamID = id(5)
     }
 
     var rawValue: String {
-        [show.rawValue, machineID, projectID, botID, groupID, teamID].map { $0 ?? "" }.joined(separator: "\n")
+        [show.rawValue, machineID, projectID, botID, groupID].map { $0 ?? "" }.joined(separator: "\n")
     }
 }
 
 /// The Inbox's rows, worked out from what the UI already reads: every chat
-/// and bot chat that passes the search and filter, newest first, split as the
+/// and channel chat that passes the search and filter, newest first, split as the
 /// Mac's Inbox is: those pinned in the Inbox, the threads to settle, those
 /// with a turn running, and the Settled shelf.
 struct InboxContent {
@@ -163,7 +157,7 @@ struct InboxContent {
     private(set) var working: [InboxItem] = []
     /// Settled threads.
     private(set) var settled: [InboxItem] = []
-    /// There is no chat or bot chat at all, whatever the search and filter.
+    /// There is no chat or channel chat at all, whatever the search and filter.
     let isEmpty: Bool
 
     /// `activity` is a thread's running turn, waiting on the person or not.

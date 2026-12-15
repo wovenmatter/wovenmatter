@@ -76,7 +76,7 @@ extension TabRootHeader where Trailing == EmptyView {
     }
 }
 
-/// The header of a page that fills the screen (a chat, a bot's page, an
+/// The header of a page that fills the screen (a chat, a channel's page, an
 /// artifact), as an open session looks: a round back button in the top-left
 /// corner, the title in a strong weight with a muted line under it beside
 /// the back button, and the page's actions at the trailing edge. The system
@@ -222,7 +222,7 @@ private final class MobileSwipeBackDelegate: NSObject, UIGestureRecognizerDelega
 }
 
 extension View {
-    /// The shared header of a chat, a bot's page or an artifact.
+    /// The shared header of a chat, a channel's page or an artifact.
     func mobileDetailHeader<Actions: View>(title: String, subtitle: String?,
                                            @ViewBuilder actions: @escaping () -> Actions) -> some View {
         modifier(MobileDetailHeader(title: title, subtitle: subtitle, actions: actions))

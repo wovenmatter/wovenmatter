@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// A bot's main channel or one of its threads, followed on the bots' host while
-/// it shows, and read from the library while the host is away. The composer
-/// sits at the bottom; a thread started from a message opens as its own page.
+/// A channel's main chat or one of its threads, followed on the channel's
+/// machine while it shows, and read from the library while that machine is
+/// away. The composer sits at the bottom; a thread started from a message
+/// opens as its own page.
 struct BotChannel: View {
     /// The window of recent messages shown at once, as on the Mac.
     private static let messagePage = 60
 
     @Bindable var model: MobileModel
     let bot: PiBotSummary
-    /// nil is the main channel.
+    /// nil is the main chat.
     let conversationID: Int?
     let embedded: Bool
     @State private var attached: BotChatStore?
@@ -129,12 +130,12 @@ struct BotChannel: View {
     private var bottomStack: some View {
         VStack(alignment: .leading, spacing: 8) {
             // A failed reply already shows its error on the message itself; while
-            // the bots are away, the caption says why instead.
-            BotComposerNotes(caption: controller.isReady ? nil : BotsStatusCaption.text(bots),
-                             error: bots.isConnected && controller.error != entries.last?.error ? controller.error : nil) {
+            // the channel's machine is away, the caption says why instead.
+            BotComposerNotes(caption: controller.isReady ? nil : BotsStatusCaption.text(bots, botID: bot.id),
+                             error: bots.isLive(bot.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
-            BotComposer(draft: draftBinding, server: bots.server, identity: "bot:\(key.botID):\(key.conversationID ?? 0)",
+            BotComposer(draft: draftBinding, server: bots.server(for: bot.id), identity: "bot:\(key.botID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(bot.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
@@ -159,7 +160,7 @@ struct BotChannel: View {
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
         guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
-        // Cleared on the way out so typing keeps working; put back if the host refuses it.
+        // Cleared on the way out so typing keeps working; put back if the channel refuses it.
         bots.drafts[key] = BotDraftStore.Draft()
         let drafts = bots.drafts
         let key = key

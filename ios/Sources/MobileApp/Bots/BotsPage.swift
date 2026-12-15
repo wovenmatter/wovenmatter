@@ -1,49 +1,61 @@
 import SwiftUI
 
-/// The Bots page, opened from Home: New bot, the Forum and your bots, from the
-/// bots' host through the shared `BotsStore`. A row opens that bot's main
-/// channel and a chevron shows its threads; a channel, thread or the Forum
-/// opens as its own page. On iPad the list sits beside the open channel.
+/// The Channels page, opened from Home: New channel and your channels, each
+/// followed on the machine it runs on through the shared `BotsStore`. A row
+/// opens that channel's main chat and a chevron shows its threads; a main chat
+/// or thread opens as its own page. On iPad the list sits beside the open chat.
 struct BotsPage: View {
     @Bindable var model: MobileModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.wovenTheme) private var theme
+    @State private var choosingMachine = false
     @State private var naming = false
     @State private var newName = ""
-    /// On iPad, the channel beside the list; the Forum until another is chosen.
+    @State private var newMachineID = ""
+    /// On iPad, the chat beside the list; the first channel's until another is chosen.
     @State private var selection: BotTarget?
 
     private var bots: BotsStore { model.app.bots }
+    /// Machines a new channel can start on. A device runs none.
+    private var newBotMachines: [Machine] { bots.machineChoices.filter(\.isOnline) }
 
     var body: some View {
         Group {
-            if let host = bots.hostMachineID {
+            if bots.hasChannels {
                 if sizeClass == .regular {
                     HStack(spacing: 0) {
                         list.frame(width: 340)
                         Rectangle().fill(theme.palette.border).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
-                        let shown = selection.flatMap { $0.machineID == host ? $0 : nil } ?? .forum(machineID: host)
-                        BotPage(model: model, target: shown, embedded: true)
-                            .id(shown)
-                            .frame(maxWidth: .infinity)
+                        if let shown {
+                            BotPage(model: model, target: shown, embedded: true)
+                                .id(shown)
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
+                        }
                     }
                 } else {
                     list
                 }
             } else {
-                BotsEmptyState(model: model)
+                BotsEmptyState(model: model, canCreate: !newBotMachines.isEmpty, onNew: startNew)
             }
         }
-        .navigationTitle("Bots")
+        .navigationTitle("Channels")
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
-        .alert("New bot", isPresented: $naming) {
-            TextField("Bot name", text: $newName)
+        .confirmationDialog("Runs on", isPresented: $choosingMachine, titleVisibility: .visible) {
+            ForEach(newBotMachines) { machine in
+                Button(machine.name) { name(on: machine.id) }
+            }
+        }
+        .alert("New channel", isPresented: $naming) {
+            TextField("Channel name", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Create") { create() }
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Bots", isPresented: Binding(get: { bots.notice != nil }, set: { if !$0 { bots.notice = nil } })) {
+        .alert("Channels", isPresented: Binding(get: { bots.notice != nil }, set: { if !$0 { bots.notice = nil } })) {
             Button("OK", role: .cancel) { bots.notice = nil }
         } message: {
             Text(bots.notice ?? "")
@@ -51,24 +63,25 @@ struct BotsPage: View {
     }
 
     private var list: some View {
-        BotsList(bots: bots, selected: sizeClass == .regular ? (selection ?? bots.hostMachineID.map { .forum(machineID: $0) }) : nil,
-                 onNew: {
-                     newName = ""
-                     naming = true
-                 },
-                 onOpen: open)
+        BotsList(bots: bots, selected: sizeClass == .regular ? shown : nil,
+                 canCreate: !newBotMachines.isEmpty, onNew: startNew, onOpen: open)
     }
 
-    /// How many bots there are and where they run, as the Mac's page says it.
+    /// On iPad, the chat beside the list.
+    private var shown: BotTarget? {
+        if let selection, bots.bots.contains(where: { $0.id == selection.botID }) { return selection }
+        return bots.bots.first.map { BotTarget(machineID: $0.machineID, botID: $0.id) }
+    }
+
+    /// How many channels there are, as the Mac's page says it.
     private var subtitle: String {
-        guard let host = bots.hostMachineID else { return "Not set up" }
-        let name = HomePlaces(model: model).title(of: host)
-        // Until the bots load, a count of none would be wrong.
-        guard !bots.bots.isEmpty || bots.isConnected else { return name }
-        return (bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots") + " · " + name
+        // Until the channels load, a count of none would be wrong.
+        guard bots.hasLoadedBots else { return "" }
+        let count = bots.bots.count
+        return "\(count) \(count == 1 ? "channel" : "channels")"
     }
 
-    /// Shows a channel: beside the list on iPad, as its own page on iPhone.
+    /// Shows a chat: beside the list on iPad, as its own page on iPhone.
     private func open(_ target: BotTarget) {
         if sizeClass == .regular {
             selection = target
@@ -77,21 +90,41 @@ struct BotsPage: View {
         }
     }
 
+    /// New channel asks where it runs when more than one machine could run it.
+    private func startNew() {
+        if newBotMachines.count > 1 {
+            choosingMachine = true
+        } else if let machine = newBotMachines.first {
+            name(on: machine.id)
+        }
+    }
+
+    private func name(on machineID: String) {
+        newMachineID = machineID
+        newName = ""
+        naming = true
+    }
+
     private func create() {
         let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        guard !name.isEmpty, let host = bots.hostMachineID else { return }
+        let machineID = newMachineID
+        guard !name.isEmpty, !machineID.isEmpty else { return }
+        // The person's first channel greets them and helps choose a model.
+        let first = bots.hasLoadedBots && !bots.hasChannels
         Task {
-            if let bot = await bots.createBot(name: name) { open(BotTarget(machineID: host, botID: bot.id)) }
+            if let bot = await bots.createBot(name: name, on: machineID, first: first) {
+                open(BotTarget(machineID: machineID, botID: bot.id))
+            }
         }
     }
 }
 
-/// Before any machine runs bots: what they are, and that they are set up on a
-/// Mac. With no machine connected yet, the way to connect one.
+/// Before there are any channels: what they are, and New channel once a
+/// machine that can run one is connected; with none, the way to connect one.
 private struct BotsEmptyState: View {
     @Bindable var model: MobileModel
-
-    private var hasMachine: Bool { model.app.machines.isConnected }
+    let canCreate: Bool
+    let onNew: () -> Void
 
     var body: some View {
         ScrollView {
@@ -101,17 +134,22 @@ private struct BotsEmptyState: View {
                     LucideIcon(glyph: .bot, size: 26).foregroundStyle(WovenPalette.primaryForeground)
                 }
                 .accessibilityHidden(true)
-                Text("Your bots")
+                Text("Your channels")
                     .font(.title3.weight(.semibold))
                     .padding(.top, 18)
-                Text("Bots are agents with their own memory and files that you talk with here, one to one and together in the Forum. You set them up in Woven Matter on a Mac, and they run on one of your devices.")
+                Text("Channels are agents with their own memory and files that you talk with here. Each runs on one of your Macs or Linux machines.")
                     .font(.callout)
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 360)
                     .padding(.top, 8)
-                if !hasMachine {
+                if canCreate {
+                    Button("New channel", action: onNew)
+                        .buttonStyle(WovenPrimaryButtonStyle())
+                        .padding(.top, 22)
+                        .accessibilityIdentifier("bots-new")
+                } else if !model.app.machines.isConnected {
                     Button("Connect a device") { model.openConnect() }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)

@@ -125,7 +125,7 @@ struct InboxTime: View {
     }
 }
 
-/// How a bot chat names itself and where it lives, as the Mac's Inbox rows say it.
+/// How a channel chat names itself and where it lives, as the Mac's Inbox rows say it.
 struct InboxBotChatLabel {
     let title: String
     let place: String
@@ -133,10 +133,8 @@ struct InboxBotChatLabel {
 
     init(_ chat: BotChatSummary) {
         let (place, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
-        case .main: ("Main channel", .bot, "Bot")
-        case .thread: (chat.botName ?? "Bot", .messageSquare, "Untitled thread")
-        case .forum: ("Bots", .messageSquareReply, "Forum")
-        case .forumThread: ("Forum", .messageSquare, "Untitled thread")
+        case .main: ("Main chat", .bot, "Channel")
+        case .thread: (chat.botName ?? "Channel", .messageSquare, "Untitled thread")
         }
         self.place = place
         self.glyph = glyph

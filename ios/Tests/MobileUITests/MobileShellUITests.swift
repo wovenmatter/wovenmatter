@@ -104,8 +104,8 @@ final class MobileShellUITests: XCTestCase {
 
         // A page opened from Home keeps the bar, and back returns to Home.
         any["home-bots"].tap()
-        XCTAssertTrue(any["bots-empty-state"].waitForExistence(timeout: 5), "Bots opens from Home")
-        XCTAssertTrue(app.buttons["tab-home"].exists, "Bots keeps the bar")
+        XCTAssertTrue(any["bots-empty-state"].waitForExistence(timeout: 5), "Channels opens from Home")
+        XCTAssertTrue(app.buttons["tab-home"].exists, "Channels keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(any["home-bots"].waitForExistence(timeout: 5), "Back returns to Home")
 

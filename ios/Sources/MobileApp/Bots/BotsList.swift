@@ -1,18 +1,18 @@
 import SwiftUI
 
-/// The Bots page's list, in the Mac sidebar's order: New bot, the Forum, the
-/// bots outside groups, then the groups. A row opens the channel; its chevron
-/// shows the threads, pinned first and then newest. Thread lists start closed,
-/// and a closed row also shows what its threads are doing.
+/// The Channels page's list, in the Mac sidebar's order: New channel, the
+/// channels outside groups, then the groups. A row opens the channel's main
+/// chat; its chevron shows the threads, pinned first and then newest. Thread
+/// lists start closed, and a closed row also shows what its threads are doing.
 struct BotsList: View {
     @Bindable var bots: BotsStore
-    /// The channel shown beside the list, on iPad.
+    /// The chat shown beside the list, on iPad.
     let selected: BotTarget?
+    /// Some machine that can run a new channel is online.
+    let canCreate: Bool
     let onNew: () -> Void
     let onOpen: (BotTarget) -> Void
     @State private var expanded: Set<String> = []
-
-    private var host: String { bots.hostMachineID ?? "" }
 
     var body: some View {
         ScrollView {
@@ -20,7 +20,7 @@ struct BotsList: View {
                 Button(action: onNew) {
                     HStack(spacing: 12) {
                         LucideIcon(glyph: .plus, size: 18).frame(width: 34, height: 34)
-                        Text("New bot").font(.body)
+                        Text("New channel").font(.body)
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 8)
@@ -29,9 +29,9 @@ struct BotsList: View {
                 }
                 .buttonStyle(HomeRowButtonStyle())
                 .foregroundStyle(WovenPalette.foreground)
-                .disabled(!bots.isConnected)
+                .disabled(!canCreate)
                 .accessibilityIdentifier("bots-new")
-                if let status = BotsStatusCaption.text(bots) {
+                ForEach(BotsStatusCaption.texts(bots), id: \.self) { status in
                     Text(status)
                         .font(.footnote)
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -40,9 +40,8 @@ struct BotsList: View {
                         .padding(.bottom, 8)
                         .accessibilityIdentifier("bots-status")
                 }
-                forumRow
-                // As on the Mac: the bots outside groups, then the groups.
-                ForEach(bots.layout.pinned + bots.layout.ungrouped) { row in botRow(row) }
+                // As on the Mac: the channels outside groups, then the groups.
+                ForEach(bots.layout.ungrouped) { row in botRow(row) }
                 ForEach(bots.layout.groups) { group in
                     Text(group.group.name)
                         .font(.footnote.weight(.semibold))
@@ -61,52 +60,22 @@ struct BotsList: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.never)
-        .onChange(of: bots.isConnected) { _, connected in
-            if connected { Task { await loadOpenThreads() } }
-        }
+        .task(id: bots.bots.filter { bots.isLive($0.id) }.map(\.id)) { await loadOpenThreads() }
         .accessibilityIdentifier("bots-list")
     }
 
     // MARK: Rows
 
-    private var forumRow: some View {
-        let isOpen = expanded.contains(BotTarget.forumBotID)
-        let target = BotTarget.forum(machineID: host)
-        return VStack(alignment: .leading, spacing: 2) {
-            BotsListRow(glyph: .messageSquareReply, title: "Forum", trailing: bots.forum?.paused == true ? "Paused" : nil,
-                        running: bots.isRunning(target) || (!isOpen && bots.isAnyThreadRunning(botID: BotTarget.forumBotID)),
-                        unread: bots.isUnread(target) || (!isOpen && bots.isAnyThreadUnread(botID: BotTarget.forumBotID)),
-                        expanded: isOpen, selected: selected == target,
-                        onOpen: { onOpen(target) }, onToggle: { toggle(BotTarget.forumBotID) })
-                .accessibilityIdentifier("bots-forum")
-            if isOpen {
-                let threads = PiBotForumThread.sorted(bots.forum?.threads ?? [])
-                if threads.isEmpty {
-                    BotsListNote(text: bots.forum == nil ? "Loading threads…" : "No threads yet")
-                }
-                ForEach(threads) { thread in
-                    let target = BotTarget.forum(machineID: host, roomID: thread.roomId)
-                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, running: bots.isRunning(target),
-                                  unread: bots.isUnread(target), selected: selected == target,
-                                  canPin: bots.isConnected, onOpen: { onOpen(target) }) {
-                        Task { await bots.setForumThreadPinned(roomID: thread.roomId, pinned: !thread.isPinned) }
-                    }
-                    .accessibilityIdentifier("bots-forum-thread-\(thread.roomId)")
-                }
-            }
-        }
-    }
-
     private func botRow(_ row: PiBotSidebarLayout.Row) -> some View {
         let bot = row.bot
         let isOpen = expanded.contains(bot.id)
-        let target = BotTarget(machineID: host, botID: bot.id)
+        let target = BotTarget(machineID: bot.machineID, botID: bot.id)
         return VStack(alignment: .leading, spacing: 2) {
-            BotsListRow(glyph: bot.manager ? .circleUser : .bot, title: bot.name,
-                        trailing: Self.statusLabel(bot),
+            BotsListRow(glyph: .bot, title: bot.name,
+                        trailing: Self.statusLabel(bot, bots: bots),
                         running: bots.isRunning(target) || (!isOpen && bots.isAnyThreadRunning(botID: bot.id)),
                         unread: bots.isUnread(target) || (!isOpen && bots.isAnyThreadUnread(botID: bot.id)),
-                        expanded: isOpen, selected: selected == target,
+                        expanded: isOpen, selected: selected?.botID == bot.id && selected?.conversationID == nil,
                         onOpen: { onOpen(target) }, onToggle: { toggle(bot.id) })
                 .accessibilityIdentifier("bots-bot-\(bot.id)")
             if isOpen {
@@ -115,22 +84,29 @@ struct BotsList: View {
                     BotsListNote(text: bots.threadsByBot[bot.id] == nil ? "Loading threads…" : "No threads yet")
                 }
                 ForEach(threads) { thread in
-                    let target = BotTarget(machineID: host, botID: bot.id, conversationID: thread.conversationId)
+                    let target = BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: thread.conversationId)
                     BotsThreadRow(title: thread.label, isPinned: thread.isPinned, running: bots.isRunning(target),
-                                  unread: bots.isUnread(target), selected: selected == target,
-                                  canPin: bots.isConnected, onOpen: { onOpen(target) }) {
+                                  unread: bots.isUnread(target),
+                                  selected: selected?.botID == bot.id && selected?.conversationID == thread.conversationId,
+                                  canPin: bots.isLive(bot.id), onOpen: { onOpen(target) }) {
                         Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
                     .accessibilityIdentifier("bots-thread-\(bot.id)-\(thread.conversationId)")
                 }
             }
         }
-        .padding(.leading, row.isTeamMember ? 16 : 0)
     }
 
-    /// As the Mac's row says it: not "Paused", which is only the Forum's.
-    static func statusLabel(_ bot: PiBotSummary) -> String? {
-        switch bot.modelStatus?.kind {
+    /// As the Mac's row says it.
+    @MainActor static func statusLabel(_ bot: PiBotSummary, bots: BotsStore) -> String? {
+        if let move = bots.moving(bot.id) {
+            if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
+                return "Moving \(Int(Double(sent) / Double(total) * 100))%"
+            }
+            return "Moving…"
+        }
+        if bot.moving { return "Moving…" }
+        return switch bot.modelStatus?.kind {
         case .paused: "Out of usage"
         case .fallback: "Fallback"
         case .returned, nil: nil
@@ -140,30 +116,43 @@ struct BotsList: View {
     private func toggle(_ id: String) {
         if expanded.remove(id) == nil {
             expanded.insert(id)
-            if id != BotTarget.forumBotID { Task { await bots.loadThreads(botID: id) } }
+            Task { await bots.loadThreads(botID: id) }
         }
     }
 
     private func loadOpenThreads() async {
-        for id in expanded where id != BotTarget.forumBotID && bots.threadsByBot[id] == nil {
+        for id in expanded where bots.isLive(id) && bots.threadsByBot[id] == nil {
             await bots.loadThreads(botID: id)
         }
     }
 }
 
-/// What the bots are doing when it is not simply ready, in the Mac rail's words.
-/// A host that is away is named, since it is what is unavailable.
+/// What keeps the channels' machines from running them, once for each
+/// different reason, in the Mac sidebar's words. A machine that is away is
+/// named, since it is what is unavailable.
 enum BotsStatusCaption {
-    @MainActor static func text(_ bots: BotsStore) -> String? {
-        switch bots.state {
-        case .ready: bots.isConnected ? nil : "Connecting to your bots…"
-        case .starting: "Starting bots…"
-        case .off: "Bots are off"
-        case .unreachable: bots.hostMachine.map { "\($0.name) is offline. Your bots answer when it’s back." }
-            ?? "Your bots answer when the device they run on is back."
-        case .failed: "Bots could not start"
-        case .transferring: "Moving bots…"
+    @MainActor static func texts(_ bots: BotsStore) -> [String] {
+        var texts: [String] = []
+        for machine in bots.channelMachines {
+            if let text = text(bots, machine: machine), !texts.contains(text) { texts.append(text) }
         }
+        return texts
+    }
+
+    /// Why one machine's channels do not answer now; nil while they do.
+    @MainActor static func text(_ bots: BotsStore, machine: String) -> String? {
+        switch bots.state(of: machine) {
+        case .ready: nil
+        case .starting: "Starting channels…"
+        case .off: "Channels are off"
+        case .unreachable: "\(bots.displayName(of: machine)) is unavailable"
+        case .failed: "Channels could not start"
+        }
+    }
+
+    /// Why one channel does not answer now; nil while it does.
+    @MainActor static func text(_ bots: BotsStore, botID: String) -> String? {
+        bots.machineID(of: botID).flatMap { text(bots, machine: $0) }
     }
 }
 

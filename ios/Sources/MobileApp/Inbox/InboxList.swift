@@ -1,7 +1,7 @@
 import SwiftUI
 import WovenProtocol
 
-/// The Inbox: every chat, bot chat and Forum room from every workspace that
+/// The Inbox: every chat and channel chat from every workspace that
 /// is not settled, newest first, under the search field and the one filter
 /// control, as on the Mac. Those pinned in the Inbox sit above them under
 /// Pinned, the others with a turn running below them under Working, and the
@@ -17,7 +17,7 @@ struct InboxList: View {
     @Bindable var model: MobileModel
     /// Opens a chat, by its session.
     let onOpenChat: (String) -> Void
-    /// Opens a bot's channel or thread, the Forum or a Forum thread.
+    /// Opens a channel's main chat or one of its threads.
     let onOpenBot: (BotTarget) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,7 +56,7 @@ struct InboxList: View {
                 WovenSearchField(text: $query, prompt: "Search inbox")
                     .accessibilityIdentifier("inbox-search")
                 InboxFilterMenu(filter: $filter, devices: devices, projects: places.projects,
-                                bots: app.bots.hostMachineID == nil ? nil : app.bots.bots,
+                                bots: app.bots.hasChannels ? app.bots.bots : nil,
                                 groups: app.bots.groups)
             }
             .padding(.horizontal, 16)
@@ -87,7 +87,7 @@ struct InboxList: View {
     @ViewBuilder private func sections(_ content: InboxContent) -> some View {
         if content.isEmpty {
             InboxEmptyState(title: "No chats yet",
-                            caption: "Your chats, bot chats and Forum rooms show here until you settle them.",
+                            caption: "Your chats and channel chats show here until you settle them.",
                             glyph: .messageSquare, identifier: "inbox-empty-no-chats")
                 .modifier(InboxListRow(separated: false))
         } else {
@@ -210,7 +210,7 @@ struct InboxList: View {
                      settled: settled, identifier: "inbox-bot-\(chat.sessionID)") {
                 HomeGlyph(glyph: label.glyph)
             } action: {
-                // Opening a bot chat reads it, as on the Mac.
+                // Opening a channel chat reads it, as on the Mac.
                 app.bots.markRead(chat.target)
                 onOpenBot(chat.target)
             }
@@ -274,7 +274,7 @@ struct InboxList: View {
     }
 
     /// What the filter can still choose, so none points at a device, project,
-    /// bot, group or team that is gone. Unknown until each has loaded.
+    /// channel or group that is gone. Unknown until each has loaded.
     private var choices: InboxFilter.Choices {
         var choices = InboxFilter.Choices()
         if let overview = app.workspace.workspaceOverview {
@@ -283,9 +283,8 @@ struct InboxList: View {
         }
         let bots = app.bots
         if bots.hasLoadedBots {
-            choices.bots = Set(bots.bots.map(\.id) + [BotTarget.forumBotID])
+            choices.bots = Set(bots.bots.map(\.id))
             choices.groups = Set(bots.groups.map(\.id))
-            choices.teams = Set(InboxFilterMenu.teams(bots.bots).map(\.id))
         }
         return choices
     }

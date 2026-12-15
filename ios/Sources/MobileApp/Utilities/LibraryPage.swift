@@ -101,7 +101,7 @@ struct LibraryPage: View {
         .id(library.page)
     }
 
-    /// A row for a page the Library tab holds, as Home's Bots row.
+    /// A row for a page the Library tab holds, as Home's Channels row.
     private func place(_ glyph: LucideGlyph, _ title: String, identifier: String,
                        action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -178,17 +178,15 @@ struct LibraryPage: View {
         library.open(item) { url, _ in preview = url }
     }
 
-    /// The chat the item came from: a bot's channel or thread or the Forum, a
-    /// chat, or the message itself for a chat the device no longer lists.
+    /// The chat the item came from: a channel's main chat or thread, on the
+    /// machine that runs the channel, a chat, or the message itself for a chat
+    /// the device no longer lists.
     private func openChat(_ item: WorkspaceLibraryItem) {
         if let chat = item.item.bot {
-            let host = model.app.bots.hostMachineID ?? item.item.machineID
-            let target: BotTarget = switch chat.kind {
-            case .main: BotTarget(machineID: host, botID: chat.botID ?? "")
-            case .thread: BotTarget(machineID: host, botID: chat.botID ?? "", conversationID: chat.conversationID)
-            case .forum: .forum(machineID: host)
-            case .forumThread: .forum(machineID: host, roomID: chat.conversationID)
-            }
+            let botID = chat.botID
+            let machine = model.app.bots.machineID(of: botID) ?? item.item.machineID
+            let target = BotTarget(machineID: machine, botID: botID,
+                                   conversationID: chat.kind == .thread ? chat.conversationID : nil)
             model.open(bot: target)
         } else if model.app.workspace.conversation(id: item.conversationID) != nil {
             model.open(sessionID: item.conversationID)
@@ -284,7 +282,7 @@ private struct LibraryFilterMenu: View {
     }
 
     /// Places with items, and any chosen that no longer have them, so a filter can always be
-    /// turned off: projects by name, then No project, then Bots.
+    /// turned off: projects by name, then No project, then Channels.
     private var places: [LibraryPlace] {
         (library.places + query.places.filter { !library.places.contains($0) }).sorted { first, second in
             func rank(_ place: LibraryPlace) -> Int { place.projectID == nil ? 2 : place.projectID == "" ? 1 : 0 }

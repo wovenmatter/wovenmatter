@@ -69,7 +69,7 @@ struct ConnectSection: View {
             if let line = statusLine {
                 SettingsCaption(line.text, isError: line.isError).accessibilityIdentifier("connect-status")
             }
-            SettingsCaption("Connect once to find your other machines. Remote chats and bots send messages and attachments to the AI providers on those machines.")
+            SettingsCaption("Connect once to find your other machines. Remote chats and channels send messages and attachments to the AI providers on those machines.")
             if cameraDenied, let url = URL(string: UIApplication.openSettingsURLString) {
                 Link("Allow camera access", destination: url)
                     .foregroundStyle(WovenPalette.success)

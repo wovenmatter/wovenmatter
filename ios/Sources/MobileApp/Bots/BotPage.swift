@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A bot's channel or thread, or the Forum or one of its threads: a page that
-/// fills the screen, or on iPad the channel beside the Bots list.
+/// A channel's main chat or one of its threads: a page that fills the
+/// screen, or on iPad the chat beside the Channels list.
 struct BotPage: View {
     @Bindable var model: MobileModel
     let target: BotTarget
@@ -9,25 +9,23 @@ struct BotPage: View {
     let embedded: Bool
 
     private var bots: BotsStore { model.app.bots }
-    /// A target left from a former host belongs to no bot shown here.
-    private var isOnHost: Bool { bots.hostMachineID == target.machineID }
 
     var body: some View {
         Group {
-            if isOnHost, bots.onboarding?.needed == true {
-                BotPageFrame(title: target.isForum ? "Forum" : "Bots", embedded: embedded) {
-                    BotsNotice(glyph: .bot, title: "Finish setting up your bots",
-                               detail: "Choose their model in Settings → Bots in Woven Matter on a Mac.")
+            if let bot = bots.bots.first(where: { $0.id == target.botID }) {
+                if bots.isLive(bot.id), bots.onboarding?.needed == true {
+                    BotPageFrame(title: bot.name, embedded: embedded) {
+                        BotsNotice(glyph: .bot, title: "Finish setting up your channels",
+                                   detail: "Choose their model in Settings → Channels in Woven Matter on a Mac.")
+                    }
+                } else {
+                    BotChannel(model: model, bot: bot, conversationID: target.conversationID, embedded: embedded)
                 }
-            } else if isOnHost, target.isForum {
-                ForumChannel(model: model, roomID: target.conversationID, embedded: embedded)
-            } else if isOnHost, let bot = bots.bots.first(where: { $0.id == target.botID }) {
-                BotChannel(model: model, bot: bot, conversationID: target.conversationID, embedded: embedded)
             } else {
-                BotPageFrame(title: "Bots", embedded: embedded) {
-                    if bots.hasLoadedBots || !isOnHost {
-                        BotsNotice(glyph: .bot, title: "This bot was deleted",
-                                   detail: "Restore it from Settings → Bots on a Mac, or choose another bot.")
+                BotPageFrame(title: "Channels", embedded: embedded) {
+                    if bots.hasLoadedBots {
+                        BotsNotice(glyph: .bot, title: "This channel was deleted",
+                                   detail: "Restore it from Settings → Channels on a Mac, or choose another channel.")
                     } else {
                         Text("Loading…").font(.callout).foregroundStyle(WovenPalette.mutedForeground)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

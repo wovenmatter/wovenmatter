@@ -836,22 +836,22 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   soft 58 by 34 point capsule centred 42 points above the bottom of the screen.
   The others are muted. Content ends 8 points above the capsule and fades
   beneath the bar over 12 points. The bar floats over the pages, hides while
-  the keyboard is up, and leaves with the push of a chat, a bot's page, a note
+  the keyboard is up, and leaves with the push of a chat, a channel's page, a note
   or an app, coming back on the way out. At regular width a leading rail lists
   the five by name in the same order and stays on every page. Each destination
-  keeps its own stack, scroll position and drafts. A chat, bot, note or app
+  keeps its own stack, scroll position and drafts. A chat, channel, note or app
   opens on the stack of the tab the person is
   on, so back returns to where they were, and choosing the tab showing returns
   it to its root. Every root page starts with the same header: the title, and
   its actions at the trailing edge.
-- **Open pages:** a chat, a bot's channel or thread, the Forum, a note and an app
+- **Open pages:** a chat, a channel's main chat or thread, a note and an app
   fill the screen with one header, as an open session looks: a round glass back
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
   trashed anywhere closes.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
-  trailing edge as the Mac sidebar's icons; then Bots; then Projects as the
+  trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
@@ -870,17 +870,19 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   open chat's harness is fixed. The "…" menu starts another new chat in the
   same project and holds the chat's own actions. The composer sits at the
   bottom with only the safe area under it.
-- **Bots:** opened from Home: New bot, the Forum and the bots in the Mac's
-  order, under "Bots" and how many there are and where; a row opens its channel
-  and its chevron its threads. At regular width the list sits beside the open
-  channel. With no machine running bots it says what bots are and that they are
-  set up on a Mac, with Connect a device while no machine is connected.
-- **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
+- **Channels:** opened from Home: New channel and the channels in the Mac's
+  order, under "Channels" and how many there are; a row opens its main chat
+  and its chevron its threads. New channel asks which machine runs it when more
+  than one could, then its name; a device never runs one. A machine that is
+  away is named once above the rows. At regular width the list sits beside the
+  open chat. With no channels it says what channels are, with New channel, or
+  Connect a device while no machine is connected.
+- **Inbox:** every chat and channel chat not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,
   a search field and one filter button. Its menu holds check rows in flat
-  sections: Show; Device and Project; Bot, Group and Team. Don't use submenus or
+  sections: Show; Device and Project; Channel and Group. Don't use submenus or
   toggles.
-  Rows: agent logo or bot glyph; the title (semibold while unread) with a short
+  Rows: agent logo or channel glyph; the title (semibold while unread) with a short
   time ("<1m", "12m", "3h"); then where it lives, with pin, running and unread
   marks; on hairlines that start under the text. Swipe from the trailing edge
   to Settle (a full swipe settles), from the leading edge to Pin. The context
@@ -895,7 +897,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Bots row,
+- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Channels row,
   above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and

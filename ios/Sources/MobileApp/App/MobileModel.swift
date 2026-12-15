@@ -96,7 +96,7 @@ final class MobileModel {
         #endif
     }
 
-    /// A chat, a bot's page or an artifact is showing, with the bottom bar
+    /// A chat, a channel's page or an artifact is showing, with the bottom bar
     /// gone to make room for the keyboard.
     var barHidden: Bool { paths[tab]?.last?.hidesBar == true }
 
@@ -153,7 +153,7 @@ final class MobileModel {
         push(.artifact(artifactID))
     }
 
-    /// Shows a bot's channel or thread, or the Forum, on the showing tab's stack.
+    /// Shows a channel's main chat or thread on the showing tab's stack.
     func open(bot target: BotTarget) {
         guard paths[tab]?.last != .bot(target) else { return }
         push(.bot(target))

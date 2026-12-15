@@ -2,7 +2,7 @@ import SwiftUI
 import WovenProtocol
 
 /// Home, where the app opens and you find your way around, as the Mac's
-/// sidebar is: the mark and the name with New Chat and New Note; Bots; then
+/// sidebar is: the mark and the name with New Chat and New Note; Channels; then
 /// Projects, with All projects, New project, every project (pinned first)
 /// and Trash, all at one level; then Recents across everything.
 struct HomeTab: View {
@@ -26,7 +26,7 @@ struct HomeTab: View {
                 }
             }
             List {
-                row(glyph: .bot, title: "Bots", identifier: "home-bots") { model.push(.bots) }
+                row(glyph: .bot, title: "Channels", identifier: "home-bots") { model.push(.bots) }
                 projectsSection
                 recents
             }

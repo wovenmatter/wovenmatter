@@ -2,10 +2,11 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A bot chat's or the Forum's composer: the chat page's surface, text area and
-/// dictation microphone, with one row beneath of attach, stop and send. Bots
-/// take photos as images and text and code files as message text. There are no model
-/// controls. Typing "@" lists `mentions` inline, narrowing as the name is typed.
+/// A channel chat's composer: the chat page's surface, text area and
+/// dictation microphone, with one row beneath of attach, stop and send.
+/// Channels take photos as images, staged in the content store of the
+/// channel's machine (`server`), and text and code files as message text.
+/// There are no model controls.
 struct BotComposer: View {
     @Binding var draft: BotDraftStore.Draft
     let server: ServerConnection?
@@ -14,9 +15,8 @@ struct BotComposer: View {
     let prompt: String
     /// The conversation takes a message now.
     let canSend: Bool
-    /// Stop interrupts the bots working here; nil when nothing runs.
+    /// Stop interrupts the channel working here; nil when nothing runs.
     let onStop: (() -> Void)?
-    var mentions: [ComposerMention] = []
     let onSend: () -> Void
     let onAttachFailed: (String) -> Void
     @State private var focused = false
@@ -27,8 +27,6 @@ struct BotComposer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var staging = false
 
-    private var matches: [ComposerMention] { Array(ComposerMention.matching(draft.text, among: mentions).prefix(6)) }
-
     private var sendable: Bool {
         canSend && !staging && !DictationSession.shared.isBusy
             && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty || !draft.images.isEmpty)
@@ -36,7 +34,6 @@ struct BotComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !matches.isEmpty { mentionList }
             if !draft.attachments.isEmpty || !draft.images.isEmpty { attachmentChips }
             HStack(alignment: .bottom, spacing: 8) {
                 MobileDictationComposer(text: $draft.text, focused: $focused, editor: dictationEditor,
@@ -92,31 +89,6 @@ struct BotComposer: View {
         }
     }
 
-    /// Who "@" offers, written out in full when chosen.
-    private var mentionList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(matches, id: \.name) { mention in
-                Button { complete(mention) } label: {
-                    HStack(spacing: 8) {
-                        Text("@\(mention.name)").font(.callout.weight(.medium)).lineLimit(1)
-                        if let detail = mention.detail {
-                            Text(detail).font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(WovenPalette.foreground)
-                .keepsKeyboard()
-                .accessibilityIdentifier("bot-mention-\(mention.name)")
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Mentions")
-    }
-
     private var attachmentChips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
@@ -143,21 +115,6 @@ struct BotComposer: View {
         }
         .padding(.leading, 9)
         .background(WovenPalette.background.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    }
-
-    /// Writes the chosen name out through the text view's own input, so the
-    /// keyboard's pending correction of the typed part cannot put it back.
-    private func complete(_ mention: ComposerMention) {
-        let completed = ComposerMention.completing(draft.text, with: mention)
-        guard let view = dictationEditor.textView, view.text == draft.text, let at = draft.text.lastIndex(of: "@"),
-              let start = view.position(from: view.beginningOfDocument, offset: draft.text[..<at].utf16.count),
-              let range = view.textRange(from: start, to: view.endOfDocument) else {
-            draft.text = completed
-            return
-        }
-        view.unmarkText()
-        view.replace(range, withText: "@\(mention.name) ")
-        draft.text = view.text
     }
 
     private func attach(temporary: Bool = false, files: @escaping @MainActor () async throws -> [URL]) {

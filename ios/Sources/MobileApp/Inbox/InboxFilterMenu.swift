@@ -8,16 +8,16 @@ struct InboxDevice: Identifiable, Equatable {
 
 /// The Inbox's one filter control, beside the search field: a button that
 /// opens a menu of check rows, as the Mac's popover has them. What to show
-/// comes first; then Device and Project for chats, and Bot (the Forum among
-/// them), Group and Team for bots, each a titled section. Group and Team hide
-/// while there are none. The rows stay in one menu: nested submenus of a menu
-/// button showed every row disabled on iOS 26.
+/// comes first; then Device and Project for chats, and Channel and Group for
+/// channels, each a titled section. Group hides while there are none. The rows
+/// stay in one menu: nested submenus of a menu button showed every row disabled
+/// on iOS 26.
 struct InboxFilterMenu: View {
     @Binding var filter: InboxFilter
     let devices: [InboxDevice]
     /// Every project, in the sidebar's order.
     let projects: [ProjectRecord]
-    /// The bots, or nil while no machine runs them.
+    /// The channels, or nil while there are none.
     let bots: [PiBotSummary]?
     let groups: [PiBotGroup]
     @Environment(\.wovenTheme) private var theme
@@ -25,9 +25,9 @@ struct InboxFilterMenu: View {
     var body: some View {
         Menu {
             section("Show") {
-                check("Chats and bots", chosen: filter.show == .all) { filter.show = .all }
+                check("Chats and channels", chosen: filter.show == .all) { filter.show = .all }
                 check("Chats", chosen: filter.show == .chats) { filter.chooseChats { $0.show = .chats } }
-                check("Bots", chosen: filter.show == .bots) { filter.chooseBots { $0.show = .bots } }
+                check("Channels", chosen: filter.show == .bots) { filter.chooseBots { $0.show = .bots } }
             }
             if filter.show != .bots { chatChoices }
             if filter.show != .chats, let bots { botChoices(bots) }
@@ -46,7 +46,7 @@ struct InboxFilterMenu: View {
         }
         .accessibilityLabel("Filter")
         .accessibilityValue(filter.isFiltering ? "On" : "Off")
-        .accessibilityHint("Chooses chats or bots, a device, project, bot, group or team")
+        .accessibilityHint("Chooses chats or channels, a device, project, channel or group")
         .accessibilityIdentifier("inbox-filter")
     }
 
@@ -78,12 +78,11 @@ struct InboxFilterMenu: View {
         }
     }
 
-    // MARK: Bots
+    // MARK: Channels
 
     @ViewBuilder private func botChoices(_ bots: [PiBotSummary]) -> some View {
-        section("Bot") {
-            check("All bots", chosen: filter.botID == nil) { filter.chooseBots { $0.botID = nil } }
-            check("Forum", chosen: filter.botID == BotTarget.forumBotID) { filter.chooseBots { $0.botID = BotTarget.forumBotID } }
+        section("Channel") {
+            check("All channels", chosen: filter.botID == nil) { filter.chooseBots { $0.botID = nil } }
             ForEach(bots) { bot in
                 check(bot.name, chosen: filter.botID == bot.id) { filter.chooseBots { $0.botID = bot.id } }
             }
@@ -93,15 +92,6 @@ struct InboxFilterMenu: View {
                 check("All groups", chosen: filter.groupID == nil) { filter.chooseBots { $0.groupID = nil } }
                 ForEach(groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
                     check(group.name, chosen: filter.groupID == group.id) { filter.chooseBots { $0.groupID = group.id } }
-                }
-            }
-        }
-        let teams = Self.teams(bots)
-        if !teams.isEmpty {
-            section("Team") {
-                check("All teams", chosen: filter.teamID == nil) { filter.chooseBots { $0.teamID = nil } }
-                ForEach(teams) { manager in
-                    check(manager.name, chosen: filter.teamID == manager.id) { filter.chooseBots { $0.teamID = manager.id } }
                 }
             }
         }
@@ -119,11 +109,5 @@ struct InboxFilterMenu: View {
             if chosen { Label(title, glyph: .check) } else { Text(title) }
         }
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-
-    /// Managers with a team, named by the manager.
-    static func teams(_ bots: [PiBotSummary]) -> [PiBotSummary] {
-        let managers = Set(bots.compactMap(\.managerId))
-        return bots.filter { managers.contains($0.id) }
     }
 }

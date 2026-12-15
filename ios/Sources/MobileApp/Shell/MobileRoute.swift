@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Every page a tab pushes onto its stack. Most keep the bottom bar; a chat,
-/// a bot's channel or thread or the Forum, and an artifact fill the screen,
+/// a channel's main chat or thread, and an artifact fill the screen,
 /// with the bar gone to make room for the keyboard.
 enum MobileRoute: Hashable {
     // Pages that keep the bottom bar.
@@ -9,7 +9,7 @@ enum MobileRoute: Hashable {
     case allProjects
     case project(String)
     case trash
-    /// The Forum and the bots.
+    /// The channels.
     case bots
     case settings(SettingsPage)
     case scheduledTasks, databases
@@ -21,7 +21,7 @@ enum MobileRoute: Hashable {
     // Pages that hide it.
     /// The chat open on this stack.
     case chat
-    /// A bot's main channel or one of its threads, or the Forum or one of its threads.
+    /// A channel's main chat or one of its threads.
     case bot(BotTarget)
     case artifact(String)
 

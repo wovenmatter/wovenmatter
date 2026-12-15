@@ -161,7 +161,7 @@ struct BotStreamingRow: View {
     }
 }
 
-/// The person's message on its way, before the host records it.
+/// The person’s message on its way, before the channel records it.
 struct BotPendingRow: View {
     let text: String
 
@@ -398,7 +398,7 @@ struct BotBanner: View {
     }
 }
 
-/// The quiet lines above a bot composer: what the bots are doing when they
+/// The quiet lines above a channel composer: what the channel is doing when it
 /// cannot take a message, and a send that failed.
 struct BotComposerNotes: View {
     let caption: String?
