@@ -599,7 +599,6 @@ struct WovenSearchField: View {
 }
 
 struct WovenPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.wovenTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
@@ -616,12 +615,6 @@ struct WovenPrimaryButtonStyle: ButtonStyle {
                 )
             )
             .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .overlay {
-                if theme.colorScheme == .dark {
-                    RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
-                        .stroke(theme.palette.themeRing, lineWidth: 1)
-                }
-            }
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { isHovering = $0 }
