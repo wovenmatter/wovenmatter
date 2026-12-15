@@ -39,9 +39,6 @@ struct BotsHostInterface: Sendable {
       }
       try await secrets.setSubscription(provider, credential)
       return .object([:])
-    case "tools.access":
-      guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
-      return .object(["allowed": .bool(await library.botsWovenToolsOrRefused().allows(botID))])
     case "tools.list":
       // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
       // so a changed setting applies then. The groups the bot may not use are left out. A
@@ -151,8 +148,8 @@ struct BotsHostInterface: Sendable {
     }
   }
 
-  /// After a transfer the visual replies and attached images of the chats are
-  /// still on the old host: fetched now, so this host holds them before the old one goes away.
+  /// After a move the visual replies and attached images of the chats are
+  /// still on the old machine: fetched now, so this one holds them before the old one removes its copy.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
     Task { [library, peers] in

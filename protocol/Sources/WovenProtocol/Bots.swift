@@ -177,7 +177,7 @@ public struct BotsCall: Request {
 }
 
 /// This machine's channels runtime's messages. Without `open`, the messages
-/// for everyone (`bots.changed`, `runtime.update`…). With `open` (a
+/// for everyone (`bots.changed`, `runs.changed`…). With `open` (a
 /// `conversation.open` request), that conversation: the reply carries its
 /// snapshot and the events are its `event` messages; ending the subscription
 /// closes it in the runtime. A channel on another machine is refused with

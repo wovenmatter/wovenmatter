@@ -14,7 +14,7 @@ public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
 /// Where a chat is, as the Library's Project filter names it.
 public struct LibraryPlace: Codable, Sendable, Hashable {
   /// The project that holds the chat; empty for chats in no project. Nil: the
-  /// bots' chats, wherever the bots run.
+  /// bots' chats, on whichever machine each runs.
   public var projectID: String?
 
   public init(projectID: String?) {

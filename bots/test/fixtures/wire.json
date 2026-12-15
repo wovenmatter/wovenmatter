@@ -252,9 +252,6 @@
       ]
     }
   },
-  "RuntimeStatus": {
-    "bots": 3
-  },
   "message.event.run": {
     "type": "event",
     "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
@@ -894,9 +891,6 @@
   "reply.models.setContextWindow": {
     "saved": true
   },
-  "reply.runtime.status": {
-    "bots": 3
-  },
   "reply.tools.refresh": {
     "refreshing": true
   },
@@ -958,21 +952,6 @@
     "type": "host.result",
     "id": "h-credentials.update",
     "data": {}
-  },
-  "host.tools.access": {
-    "type": "host",
-    "id": "h-tools.access",
-    "method": "tools.access",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    }
-  },
-  "host.tools.access.result": {
-    "type": "host.result",
-    "id": "h-tools.access",
-    "data": {
-      "allowed": false
-    }
   },
   "host.mirror.checkpoints": {
     "type": "host",
@@ -1201,7 +1180,7 @@
   },
   "host.error": {
     "type": "host.error",
-    "id": "h-tools.access",
+    "id": "h-credentials",
     "message": "No machine runs the channels."
   }
 }

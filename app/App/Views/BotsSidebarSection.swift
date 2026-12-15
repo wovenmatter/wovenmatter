@@ -194,7 +194,7 @@ struct BotsSidebarSection: View {
                 let name = trimmed(newBotName)
                 let machineID = newBotMachineID
                 // The person's first channel greets them and helps choose a model.
-                let first = !bots.hasChannels
+                let first = bots.hasLoadedBots && !bots.hasChannels
                 creatingBot = false
                 Task {
                     if let bot = await bots.createBot(name: name, on: machineID, first: first) {

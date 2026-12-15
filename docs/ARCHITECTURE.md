@@ -76,10 +76,9 @@ or an agent reads. A **machine** is the computer itself. A **device** is a
 machine as the person works with it: what a project has a folder on and what a
 chat runs on. A **project** is one name in the sidebar, with a folder on each
 of its devices, and **All projects** is the choice of none. A **folder** is a
-directory on one device, in one project. The **host** is only the machine the
-bots run on. The **library** is the synced database. iPhones
-and iPads are **Apple devices**. A bot's own directory on the host is its
-**folder**.
+directory on one device, in one project. The **library** is the synced
+database. iPhones and iPads are **Apple devices**. A channel's own directory,
+on the machine it runs on, is its **folder** too.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
@@ -678,7 +677,7 @@ for permissions and waits.
   as the channel moved) reports to the chat that holds its conversation
   now, else the bot's main chat, found from its first message's author; a
   turn that ended before its chat went counts as reported, as that chat's
-  record went with it. A bot's start in a thread the host has not saved
+  record went with it. A bot's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
   session and its turn's end, which a channel keeps as it moves, and the
@@ -896,8 +895,8 @@ page on any machine reads its own library and so shows every machine.
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
   store as it returns, counted at its own time, and what the sums hold beyond
-  those too. The bots keep each call they make outside a conversation (thread
-  titles, memory extraction, compaction) in their store too, as the provider
+  those too. The bots keep each call they make outside a conversation (memory
+  extraction, compaction) in their store too, as the provider
   answers. A bot's chat is filed under its chat on the machine that reads it.
   A store is read a page at a time, each from the place last saved.
   A channel that moves to another machine takes its part of the place its old
@@ -1146,7 +1145,7 @@ window holds, and returns a screenshot; it saves nothing.
 
   A tab a session opens with `browser` belongs to the session's machine, so
   its localhost is that machine's own: see the in-app browser's loopback,
-  above. A bot's tabs belong to the host the same way.
+  above. A bot's tabs belong to its channel's machine the same way.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 - `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
   own Xcode (`xcrun simctl`). The server carries it out as the person, so a
@@ -1180,12 +1179,12 @@ window holds, and returns a screenshot; it saves nothing.
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's
   own groups in their place. Unset, a bot may use what a session may (all but
-  the computer); a setting that cannot be read gives no bot any tools. The host's server offers a bot only its groups, refuses a call to
+  the computer); a setting that cannot be read gives no bot any tools. The server of a channel's machine offers a bot only its groups, refuses a call to
   any other when it is made, and tells the runtime when the setting changes,
   so every bot asks for its tools again. A session a bot starts takes the
   defaults for new chats on its machine, as any new session does, for each
   choice the bot does not make. Nothing on
-  the host's disk is read for a bot's visual reply, so it is previewed and
+  the channel machine's disk is read for a bot's visual reply, so it is previewed and
   stored as written.
 - Agents outside Woven Matter on that machine can use the same bridge without a
   key, only while the person turns that on, and only with the groups chosen
@@ -1218,7 +1217,7 @@ window holds, and returns a screenshot; it saves nothing.
   its chat id and thread title, when present. The receiving agent sees the bot
   and any thread it wrote from.
   Each session host keeps the latest destination per bot in memory, loaded
-  from its saved messages when the host opens.
+  from its saved messages when it opens.
 - A session started by a chat reports its requested turns by default (see
   Subagents). The chat may use `wait_session` (30 seconds unless set, at most
   45, which stops nothing when it runs out). Both chat sessions and bots
@@ -1332,9 +1331,20 @@ the person's first channel on the machine they pick, as it makes any other.
 - What every channel shares is the library's, not a machine's: the runtime's
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `bots.settings`, which the runtimes
-  write and each applies at once; the sidebar's groups and order are
+  write. Profiles and the name apply at once; the rest at a runtime's next
+  start or a channel's next open; the sidebar's groups and order are
   `bots.layout`, which the app writes. A runtime that kept them on its own
   machine in an earlier release saves them there once.
+- Earlier releases ran channel tools in a container engine. When its socket is
+  still there, the runtime copies each channel's `woven-bot-<id>-workspace`
+  volume into the channel's folder and removes that volume and its containers.
+  Once no channel's volume is left, it removes the engine's other containers,
+  volumes and images and marks the engine emptied. The server then removes the
+  engine itself: on a Mac its VM job, disks and sockets; on Linux the root
+  `woven-bots-engine` service, by its own uninstaller, where sudo needs no
+  password. A copy that fails, or an engine that does not answer, keeps the
+  rest for the next start. A machine that never had channels removes it at once.
+- Earlier releases had a Forum. The servers delete its chats from the library.
 - Bot chats are saved to the library like every other transcript, so they can
   be read when their machine is away. A visual reply a bot shows in its own chat is
   saved there as a `visualReply` item in place of its call. Its HTML is stored

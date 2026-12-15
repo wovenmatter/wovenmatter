@@ -11,7 +11,7 @@ struct SettingsBotsView: View {
     let onBack: () -> Void
     var onOpenWovenMCP: () -> Void = {}
     var onOpenUpdates: () -> Void = {}
-    var onOpenSection: (String, PiBotSettingsSection) -> Void = { _, _ in }
+    var onOpenSection: (PiBotSettingsSection) -> Void = { _ in }
 
     private var bots: BotsStore { model.bots }
 
@@ -28,14 +28,15 @@ struct SettingsBotsView: View {
             SettingsSection {
                 SettingsSummaryLink(title: "Woven MCP access", value: bots.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
             }
-            SettingsSection {
-                if let machineID = bots.settingsMachineID {
+            // Profiles and channels are read from a machine that runs channels.
+            if bots.isConnected {
+                SettingsSection {
                     SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and pools") {
-                        onOpenSection(machineID, .profiles)
+                        onOpenSection(.profiles)
                     }
                     SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
                                         value: bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels") {
-                        onOpenSection(machineID, .bots)
+                        onOpenSection(.bots)
                     }
                 }
             }

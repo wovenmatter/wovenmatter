@@ -372,20 +372,20 @@ describe("the host interface", () => {
     link.attach((request) =>
       queueMicrotask(() => link.deliver({ type: "host.error", id: request.id, message: "No such channel." })),
     );
-    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow("No such channel.");
+    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow("No such channel.");
   });
 
   it("fails plainly with no server, without an answer in time, and when the server goes away", async () => {
     const link = new HostLink({ timeoutMs: 50 });
-    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow(
+    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow(
       "The Woven server is not connected.",
     );
     const sent: HostRequest[] = [];
     const detach = link.attach((request) => sent.push(request));
-    await expect(link.call("tools.access", { botId: "x" })).rejects.toThrow(/did not answer tools.access in time/);
-    const waiting = link.call("tools.access", { botId: "y" });
+    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow(/did not answer mirror.purge in time/);
+    const waiting = link.call("mirror.purge", { botId: "y" });
     detach();
     await expect(waiting).rejects.toThrow("The Woven server disconnected.");
-    expect(sent.map((request) => request.method)).toEqual(["tools.access", "tools.access"]);
+    expect(sent.map((request) => request.method)).toEqual(["mirror.purge", "mirror.purge"]);
   });
 });

@@ -112,7 +112,7 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
   (`bots/src/pi-durable-sdk.ts`), and packaging removes bots' own copy
   (`scripts/prune-bots-sdk.py`). One SDK update covers both. A bot's tools
-  use the host's own installed programs, as a session's do; nothing is
+  use their machine's own installed programs, as a session's do; nothing is
   installed for the bots.
 
 ## SDK updates on installed apps

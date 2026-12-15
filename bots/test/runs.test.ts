@@ -36,7 +36,6 @@ describe("running chats", () => {
     app = await startTestRuntime(dir.path, { models });
     server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "tools.access": () => ({ allowed: false }),
     });
   });
   afterEach(async () => {

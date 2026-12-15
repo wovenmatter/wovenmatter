@@ -52,9 +52,6 @@ export class BotRuleError extends Error {
   override name = "BotRuleError";
 }
 
-/** The name of the bot made at first start, until the user names it. */
-export const FIRST_BOT_NAME = "Channel";
-
 /** A new bot's record, under a new id. */
 function newRecord(name: string): BotRecord {
   const id = randomUUID();
@@ -547,12 +544,10 @@ export type BotManagerOptions = {
   /** After a soft delete: release runtime resources. Never delete bot data. */
   readonly onBotDeleted?: (bot: BotRecord) => Promise<void>;
   /**
-   * After a purge: forget the bot elsewhere and remove its files. Returns undefined without an
-   * environment; a throw is reported as not removed.
+   * After a purge: forget the bot elsewhere and remove its folder. Returns undefined when it has
+   * no folder; a throw is reported as not removed.
    */
   readonly onBotPurged?: (botId: string, folder: string | undefined) => Promise<EnvironmentPurge | undefined>;
-  /** After a restore: bring the bot's runtime environment back up. */
-  readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
   /** Thread titles, made as every chat's are; threads stay untitled without it. */
   readonly titles?: TitleGenerator;
   readonly onReport?: (error: unknown) => void;
@@ -605,7 +600,7 @@ export type EnvironmentPurge = { readonly removed: boolean; readonly error?: str
 export type PurgeResult = {
   /** Tables of the bot's Pi Durable session that were dropped. */
   readonly tables: number;
-  /** Undefined when bots have no environment backend. */
+  /** Undefined when the bot had no folder to remove. */
   readonly environment?: EnvironmentPurge;
 };
 
@@ -613,11 +608,11 @@ export type PurgeResult = {
 export const RETURNED_STATUS_MS = 10 * 60_000;
 
 /** The hidden input that starts the first bot's first conversation (`Bot.greet`). */
-export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first channel. Start your first conversation now: one short, friendly, non-technical message.
+export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just made their first channel and opened this chat. You are that channel. Start your first conversation now: one short, friendly, non-technical message.
 - Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever channel they want.
 - Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_channel) and save their name (set_user_name).
-- Check settings_status and list_profiles, then say which providers are signed in and which model their channels use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Channels → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
-- Say that new channels use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
+- Check settings_status and list_profiles, then say which providers are signed in and which model their channels use by default. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Channels → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Say that new channels use this default model unless they name a model or profile when they ask for one, and offer to create more channels: ask what they would like help with.
 End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/bots/profiles).`;
 
 /** Why a bot can't take a message: its profile has no main model yet. */
@@ -882,7 +877,7 @@ export class BotManager {
     this.#options.onBotsChanged?.();
   }
 
-  /** The bot made at first start, while it is live: the one onboarding greets with. */
+  /** The person's first channel, while it is live: the one onboarding greets with. */
   async firstBot(): Promise<BotRecord | undefined> {
     const id = await this.registry.firstBot();
     return id ? this.registry.get(id) : undefined;
@@ -904,6 +899,13 @@ export class BotManager {
     else await this.registry.insert(record);
     await this.#start(record.id);
     this.#options.onBotsChanged?.();
+    // The first channel greets the person at once when a model is set already; otherwise
+    // choosing one in onboarding starts the greeting.
+    if (options.first && this.#options.profiles && this.#hasModel(record.id)) {
+      void this.get(record.id)
+        .then((bot) => bot.greet())
+        .catch((error: unknown) => this.#options.log?.(`first channel greeting: ${String(error)}`));
+    }
     return this.record(record.id);
   }
 
@@ -935,9 +937,14 @@ export class BotManager {
   async #open(id: string): Promise<Bot> {
     let record = await this.registry.get(id);
     if (record && !record.folder && this.#options.makeFolder) {
-      const folder = await this.#options.makeFolder(record.name);
-      await this.registry.setFolder(id, folder);
-      record = { ...record, folder };
+      // Without its folder the channel still opens, with no tools, and the next open tries again.
+      try {
+        const folder = await this.#options.makeFolder(record.name);
+        await this.registry.setFolder(id, folder);
+        record = { ...record, folder };
+      } catch (error) {
+        this.#options.log?.(`channel ${id}: its folder could not be made: ${String(error)}`);
+      }
     }
     if (!record) {
       // Soft-deleted bots are never opened, so never recovered or messaged.
@@ -1010,8 +1017,7 @@ export class BotManager {
   /**
    * Soft-delete a bot. Only the user deletes bots (the WebSocket `bots.delete` request); no agent
    * tool may call this. The registry row is marked deleted first, so no new open
-   * can start, then the in-memory harness is closed and evicted and the bot's runtime environment
-   * released. Its tables, threads and data stay in the database, so `restore()` can bring it back
+   * can start, then the in-memory harness is closed and evicted. Its tables, threads and data stay in the database, so `restore()` can bring it back
    * (from Settings → Bots → Deleted bots); only the user's explicit `purge()` removes it for good.
    */
   async delete(id: string): Promise<boolean> {
@@ -1026,7 +1032,7 @@ export class BotManager {
       if (bot) await bot.harness.close(ctx);
     }
     await this.#options.onBotDeleted?.(record).catch((error: unknown) => {
-      this.#options.log?.(`channel ${id}: deleted; environment stop failed: ${String(error)}`);
+      this.#options.log?.(`channel ${id}: deleted; ${String(error)}`);
     });
     return true;
   }
@@ -1040,8 +1046,8 @@ export class BotManager {
    * Permanently remove a soft-deleted bot: the user's explicit "Delete permanently" in Settings →
    * Bots → Deleted bots (`bots.purge`); no agent tool may call this. Live bots are
    * refused. The database part (registry row, threads, every table of its Pi
-   * Durable session) is one transaction; then `onBotPurged` removes its files. An
-   * environment failure does not undo the data purge; it is reported in the result.
+   * Durable session) is one transaction; then `onBotPurged` removes its folder. A
+   * failure there does not undo the data purge; it is reported in the result.
    */
   async purge(id: string): Promise<PurgeResult> {
     if (this.#closed) throw new Error("channel manager is closed");
@@ -1064,7 +1070,7 @@ export class BotManager {
       };
     }
     this.#options.log?.(
-      `channel ${id}: purged (${tables.length} tables)${environment && !environment.removed ? `; environment not removed: ${environment.error}` : ""}`,
+      `channel ${id}: purged (${tables.length} tables)${environment && !environment.removed ? `; folder not removed: ${environment.error}` : ""}`,
     );
     this.#options.onBotsChanged?.();
     return { tables: tables.length, ...(environment ? { environment } : {}) };
@@ -1073,14 +1079,12 @@ export class BotManager {
   /**
    * Restore a soft-deleted bot (user-only: no agent tool may call this). Clears
    * `deleted_at`, then opens the bot as on a normal load: its history and threads are intact, it
-   * goes through startup recovery, and its environment is re-acquired lazily through
-   * `harnessOptions`. Returns undefined for an unknown or live bot.
+   * goes through startup recovery. Returns undefined for an unknown or live bot.
    */
   async restore(id: string): Promise<BotRecord | undefined> {
     if (this.#closed) throw new Error("channel manager is closed");
     if (!(await this.registry.restore(id))) return undefined;
-    const bot = await this.get(id);
-    await this.#options.onBotRestored?.(bot.record);
+    await this.get(id);
     this.#options.onBotsChanged?.();
     return this.record(id);
   }

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Bot, BotRuleError, FIRST_BOT_NAME, NotFoundError } from "../src/bots.ts";
+import { type Bot, BotRuleError, NotFoundError } from "../src/bots.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import {
   BotRegistry,
@@ -218,7 +218,7 @@ describe("channel lifecycle", () => {
       await alpha.fork({ entryId: last.id as unknown as number });
       const beta = await t.manager.get(b.id);
       await (await beta.send("hi")).submission.wait(ctx);
-      await t.manager.registry.setNote("account", "plans");
+      await t.db.run(`INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`, "account", "plans", "");
       await t.manager.registry.updateMemory(a.id, () => ({
         facts: ["Alpha memory"],
         checkpoint: 1,
@@ -269,10 +269,10 @@ describe("channel lifecycle", () => {
   it("makes a first channel that greets once, an ordinary channel that never comes back", async () => {
     const path = join(dir.path, "bots.sqlite");
     let t = await openTestManager(path);
-    await t.manager.create(FIRST_BOT_NAME, { first: true });
+    await t.manager.create("Channel", { first: true });
     const first = await t.manager.firstBot();
     try {
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME]);
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Channel"]);
       if (!first) throw new Error("no first channel");
       const bot = await t.manager.get(first.id);
       expect(await bot.greet()).toBe(true);
@@ -309,7 +309,7 @@ describe("channel lifecycle", () => {
     await registry.createTables();
     await registry.insertFirstBot({
       id,
-      name: FIRST_BOT_NAME,
+      name: "Channel",
       prefix: botPrefix(id),
       createdAt: new Date().toISOString(),
     });

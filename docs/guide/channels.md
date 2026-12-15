@@ -45,8 +45,8 @@ while a channel's machine is away. They stay out of your regular chat lists.
 ### Your name
 
 Channels call you "the user" until they know your name. Set it in **Settings →
-Channels** under **Your name**, or tell any channel. Channel asks for it when it
-first greets you.
+Channels** under **Your name**, or tell any channel. Your first channel asks
+for it when it greets you.
 
 ## A channel's folder
 

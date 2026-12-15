@@ -70,11 +70,6 @@ export async function sdkChanged(location: PiDurableLocation): Promise<boolean> 
   return installed !== undefined && (await resolvePiDurableSDK(location)).root !== installed;
 }
 
-/** The `node_modules/` (with its slash) of the SDK copy this process loads, once it does. */
-export function sdkNodeModules(): string | undefined {
-  return installed === undefined ? undefined : join(installed, "node_modules") + sep;
-}
-
 /**
  * From now on, every import of an SDK package in this process (bots' own code and their other
  * dependencies alike) resolves from `root`, as if Pi Durable had imported it. A resolution that

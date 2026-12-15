@@ -154,7 +154,7 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   await a.server.discoverMachines()
   await b.server.discoverMachines()
 
-  // The bot and its main chat live on the Studio, which hosts the bots; the
+  // The bot and its main chat live on the Studio, which runs the channel; the
   // thread it speaks from is not saved yet.
   let prefix = "bot:\(UUID().uuidString):b1"
   let chatID = "\(prefix):7", mainID = "\(prefix):1"

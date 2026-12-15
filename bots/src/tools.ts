@@ -348,7 +348,7 @@ function setupTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "settings_status",
       description:
-        "Read the current setup: which Woven Matter provider connections and search keys are available to channels (never the secrets), the thread-title model and every available model. Model profiles: list_profiles.",
+        "Read the current setup: which Woven Matter provider connections and search keys are available to channels (never the secrets) and every available model. Model profiles: list_profiles.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () =>

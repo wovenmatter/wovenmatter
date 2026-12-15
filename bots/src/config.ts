@@ -40,9 +40,9 @@ export const runtimeConfigSchema = z.strictObject({
   dataDir: absolute,
   /**
    * Where each channel gets a folder of its own, named after it: the place Woven Matter makes new
-   * projects' folders. Without it, `<dataDir>/files`.
+   * projects' folders.
    */
-  folders: absolute.optional(),
+  folders: absolute,
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
   /**
@@ -57,6 +57,11 @@ export const runtimeConfigSchema = z.strictObject({
   settings: z.unknown().optional(),
   /** Channels a move holds: not opened when the runtime starts. */
   suspended: z.array(z.string().uuid()).default([]),
+  /**
+   * The Docker socket of the engine earlier releases ran channels' tools in, while it is still
+   * there: their files are carried into their folders (`carry.ts`).
+   */
+  earlierEngine: absolute.optional(),
 });
 
 export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
@@ -84,7 +89,7 @@ export function validateRuntimeConfig(input: unknown, source = "config"): Runtim
       dataDir,
       database: resolve(dataDir, "bots.sqlite"),
       settings: resolve(dataDir, "settings.json"),
-      folders: resolve(raw.folders ?? resolve(dataDir, "files")),
+      folders: resolve(raw.folders),
       claude: resolve(dirname(raw.socket), "claude-agent"),
     },
   };
@@ -144,8 +149,8 @@ const modelRef = z
   .describe("provider/model-id");
 
 /**
- * Settings the runtimes edit live (Settings → Channels in the Woven UI): model profiles, the
- * thread-title model, memory extraction, compaction, channel-to-channel limits, what channels call
+ * Settings the runtimes edit live (Settings → Channels in the Woven UI): model profiles, memory
+ * extraction, compaction, channel-to-channel limits, what channels call
  * the user and the user's account notes. One value for every machine's channels, kept in the
  * library (`bots.settings`); no secrets. Earlier releases kept it in `<dataDir>/settings.json`.
  */

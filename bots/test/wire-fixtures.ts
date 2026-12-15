@@ -20,7 +20,6 @@ import type {
   ProfilesList,
   Replies,
   RequestType,
-  RuntimeStatus,
   ServerMessage,
   StreamEvent,
   ThreadSummary,
@@ -168,8 +167,6 @@ const accounts = {
   search: { provider: "exa", providers: [{ id: "exa", label: "Exa", group: "Search", method: "api_key", configured: false }] },
 } satisfies AccountsSummary;
 
-const runtimeStatus = { bots: 3 } satisfies RuntimeStatus;
-
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
 
 const pushes = {
@@ -225,7 +222,6 @@ const replies = {
   "settings.accounts": accounts,
   "models.catalog": catalog,
   "models.setContextWindow": { saved: true },
-  "runtime.status": runtimeStatus,
   "tools.refresh": { refreshing: true },
   "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
   "user.get": { name: "Sam" },
@@ -249,7 +245,6 @@ const hostCalls = {
     { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
     {},
   ),
-  ...host("tools.access", { botId: ADA }, { allowed: false }),
   ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 } }),
   ...host(
     "mirror.bot",
@@ -301,7 +296,7 @@ const hostCalls = {
   ...host("channels.list", {}, { channels: [{ id: ADA, name: "Ada", machine: "Studio", here: true }, { id: MAX, name: "Max", machine: "Laptop", here: false }] }),
   ...host("channels.call", { request: { type: "bots.rename", botId: MAX, name: "Maxine" } }, { bot: { id: MAX, name: "Maxine" } }),
   ...host("titles.generate", { text: "Plan the move to Lisbon" }, { title: "Lisbon move plan" }),
-  "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the channels." } satisfies HostReply,
+  "host.error": { type: "host.error", id: "h-credentials", message: "No machine runs the channels." } satisfies HostReply,
 };
 
 /** Every fixture, keyed by shape name. */
@@ -316,7 +311,6 @@ export function wireFixtures(): Record<string, unknown> {
     OnboardingStatus: onboarding,
     ModelCatalog: catalog,
     AccountsSummary: accounts,
-    RuntimeStatus: runtimeStatus,
     ...pushes,
     ...Object.fromEntries(
       (Object.entries(replies) as [RequestType, unknown][]).map(([type, value]) => [`reply.${type}`, value]),

@@ -24,7 +24,6 @@ class Library {
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
-      "tools.access": () => ({ allowed: false }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
       "mirror.bot": (push) => {
         this.bots.set(push.bot.id, [...(this.bots.get(push.bot.id) ?? []), push]);

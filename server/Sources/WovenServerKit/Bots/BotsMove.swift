@@ -333,6 +333,8 @@ extension BotsHost {
     remove(outgoingFolder)
     remove(outgoingMarker)
     moving = nil
+    // After a restart the runtime may still be starting, with the channel held by its config.
+    try? await ensureRunning()
     _ = try? await runtimeCall(.object(["type": .string("bots.resume"), "botId": .string(botID)]))
     return false
   }
@@ -643,6 +645,11 @@ extension BotsHost {
     }
     remove(incomingFolder)
     remove(incomingMarker)
+    // The runtime started holding the channel the marker named: it runs here now.
+    if committed {
+      try? await ensureRunning()
+      _ = try? await runtimeCall(.object(["type": .string("bots.resume"), "botId": .string(marker.botID)]))
+    }
   }
 }
 

@@ -28,14 +28,14 @@ export const NOTES_TABLE = "bot_notes";
 /** The `bot_notes` records of what bots call the user and of the account notes, as earlier releases kept them. */
 export const USER_NAME = "user.name";
 export const ACCOUNT_NOTE = "account";
-/** The `bot_notes` record naming the bot made at first start, which onboarding greets with. */
+/** The `bot_notes` record naming the person's first channel, which onboarding greets with. */
 export const FIRST_BOT_NOTE = "firstBot";
 /** Marked main-model usage limits (`ModelAvailability`), so they outlive a restart. */
 export const LIMITS_TABLE = "bot_limits";
 /** Each bot's extracted memory (one fact per line) and its extraction checkpoint. */
 export const MEMORY_TABLE = "bot_memory";
 /**
- * Model calls made outside a conversation's own entries (titles, memory extraction, compaction),
+ * Model calls made outside a conversation's own entries (memory extraction, compaction),
  * one row each, with the conversation they were for. The server
  * counts usage from these and the entries.
  */
@@ -476,15 +476,6 @@ export class BotRegistry {
     return row ? { text: row.text, updatedAt: row.updated_at } : undefined;
   }
 
-  async setNote(name: string, text: string, at = new Date().toISOString()): Promise<void> {
-    await this.#db.run(
-      `INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`,
-      name,
-      text,
-      at,
-    );
-  }
-
   /** A bot's memory; empty with checkpoint 0 before its first extraction. */
   async memory(botId: string): Promise<BotMemory> {
     const row = await this.#db.get<{ facts: string; checkpoint: number; updated_at: string }>(
@@ -497,15 +488,6 @@ export class BotRegistry {
       checkpoint: row.checkpoint,
       updatedAt: row.updated_at,
     };
-  }
-
-  async saveMemory(
-    botId: string,
-    facts: readonly string[],
-    checkpoint: number,
-    at = new Date().toISOString(),
-  ): Promise<void> {
-    await writeMemory(this.#db, botId, facts, checkpoint, at);
   }
 
   /**

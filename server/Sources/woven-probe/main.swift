@@ -46,7 +46,7 @@ let usage = """
     app-state ID KEY JSON            set one key of an app's saved state
     setting KEY JSON                 set a synced setting, e.g. setting tools.defaults '["notes"]'
     databases | db-create NAME | db-execute ID SQL | db-query ID SQL | db-delete ID
-    channels                             the channels and their chats as the library holds them
+    bots                             the channels and their chats as the library holds them
     bots-call JSON                   pass one request to the channels runtime, e.g. '{"type":"bots.list"}'
     bots-follow [OPEN_JSON]          print this machine's channels' status and messages (or one opened conversation's)
     bots-move CHANNEL MACHINE        move one channel to that machine, as the sidebar's Move to does

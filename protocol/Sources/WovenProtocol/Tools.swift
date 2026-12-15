@@ -98,8 +98,8 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// sessions it starts may use. Set by its own server with `permission`.
   public var toolGroups: Set<ToolGroup>?
   /// For a bot: the session of its chat it speaks in, which the sessions it
-  /// starts report to. Set by the bots
-  /// host's server before a call goes to another machine's.
+  /// starts report to. Set by its machine's server before a call goes to
+  /// another machine's.
   public var botChatID: String?
 
   public init(machineID: String, sessionID: String? = nil, botID: String? = nil,

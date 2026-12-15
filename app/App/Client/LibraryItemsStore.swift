@@ -177,7 +177,7 @@ final class LibraryItemsStore {
 
     // MARK: Names
 
-    /// A place's name in the filters: a project, No project or Bots.
+    /// A place's name in the filters: a project, No project or Channels.
     func placeName(_ place: LibraryPlace) -> String {
         guard let projectID = place.projectID else { return "Channels" }
         if projectID.isEmpty { return "No project" }

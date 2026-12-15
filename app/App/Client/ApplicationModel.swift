@@ -167,7 +167,6 @@ final class ApplicationModel {
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, workspaceRead, settingsRead)
-        // After the settings, which name the bots' host.
         if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }

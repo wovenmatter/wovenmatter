@@ -734,7 +734,7 @@ actor Subagents {
   }
 
   /// Says again the open prompts whose parent's owner changed since they
-  /// were said: a bot chat deleted, or the bots moved to another host.
+  /// were said: a bot chat deleted, or its channel moved to another machine.
   private func tellMoved() async {
     for (sessionID, prompts) in told {
       for (promptID, open) in prompts {

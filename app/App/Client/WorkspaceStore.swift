@@ -602,7 +602,7 @@ final class WorkspaceStore {
                     show(&record, update)
                     workspaceOverview?.botChats[index] = record
                 }
-                // The bots' host also writes the thread as its runtime changes it, so it records
+                // The channel's machine also writes the thread as its runtime changes it, so it records
                 // this too, and a later change there keeps it.
                 saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
             }

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
@@ -33,6 +34,7 @@ import { SettingsStore, startingSettings } from "./settings/store.ts";
 import { openSharedDatabase } from "./storage/database.ts";
 import { ACCOUNT_NOTE, BotRegistry, USER_NAME } from "./storage/registry.ts";
 import { TitleGenerator } from "./titles.ts";
+import { carryEngineFiles, EARLIER_ENGINE_EMPTIED } from "./carry.ts";
 import { type BotPlatform, checkUserName, forgetBotMessages } from "./tools.ts";
 
 export type BotsRuntime = {
@@ -197,8 +199,31 @@ export async function startRuntime(
         `usage limit (from before the restart): ${entry.model} (${entry.account}): ${entry.kind}, retry ${new Date(entry.retryAt).toISOString()}`,
       );
     }
-    const titles = new TitleGenerator(async (text) => (await host.call("titles.generate", { text })).title);
+    // The server's title runtime may take up to 90 seconds.
+    const titles = new TitleGenerator(
+      async (text) => (await host.call("titles.generate", { text }, { timeoutMs: 120_000 })).title,
+    );
     const images = await createNodePiImages();
+    if (env && config.earlierEngine) {
+      const channels = [...(await registry.list()), ...(await registry.listDeleted())];
+      const emptied = await carryEngineFiles({
+        socket: config.earlierEngine,
+        channels: channels.map((bot) => bot.id),
+        folder: async (botId) => {
+          const bot = channels.find((entry) => entry.id === botId);
+          if (bot?.folder) return bot.folder;
+          const folder = await env.make(bot?.name ?? botId);
+          await registry.setFolder(botId, folder);
+          return folder;
+        },
+        log,
+      }).catch((error: unknown) => {
+        log(`earlier engine: ${String(error)}`);
+        return false;
+      });
+      // The server removes a Mac's earlier VM once this is here.
+      if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
+    }
     const opened = await BotManager.open({
       db,
       suspended: config.suspended,
@@ -267,8 +292,7 @@ export async function startRuntime(
         forgetBotMessages(platform, botId);
         await mirror?.purged(botId);
         if (!env || !folder) return undefined;
-        await env.remove(folder);
-        return { removed: true };
+        return { removed: await env.remove(folder) };
       },
       onBotRemoved: async (botId, folder) => {
         runs.forget(botId);

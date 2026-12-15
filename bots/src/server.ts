@@ -422,8 +422,6 @@ class Connection {
       case "tools.refresh":
         this.#server.host.toolsChanged();
         return { refreshing: true };
-      case "runtime.status":
-        return { bots: (await manager.list()).length };
       case "threads.list": {
         const target = await manager.get(request.botId);
         return { threads: (await target.threads(request.query)).map(thread) };

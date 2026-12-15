@@ -66,8 +66,8 @@ enum MachineConnectionState: Hashable, Sendable {
     }
 }
 
-/// The runtimes a session can run on. Bots are not here: they have their own
-/// surface on the bots' host.
+/// The runtimes a session can run on. Bots are not here: each has its own
+/// surface on the machine it runs on.
 enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
     case defaultAgent = "default_agent"
     case codex

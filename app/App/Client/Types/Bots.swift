@@ -265,7 +265,7 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
     static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
 
     /// Files dropped, pasted or chosen in a bot's composer:
-    /// images go into the host's content store, to reach the model as images;
+    /// images go into the content store of the channel's machine, to reach the model as images;
     /// text files become message text.
     @MainActor
     static func stage(_ urls: [URL], server: ServerConnection?) async throws

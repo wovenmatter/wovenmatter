@@ -6,7 +6,7 @@ import WovenProtocol
 /// own connection to the server, not a bridge, so this server is the MCP
 /// client: one connection to each gateway server, through the same relay a
 /// session's bridge gets, shared by every bot. A command server starts in
-/// the home folder of the bots' host.
+/// the home folder of this machine.
 actor GatewayBots {
   private let gateway: GatewayService
   /// Each open connection, with its server as it was set up then.

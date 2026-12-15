@@ -61,6 +61,8 @@ actor BotsHost {
   let dataFolder: URL
   /// Where each channel's own folder is made.
   let foldersRoot: URL
+  /// A development instance's name.
+  let instance: String?
   var thisMachine: String { library.machineID }
 
   /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
@@ -101,7 +103,7 @@ actor BotsHost {
   private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
   private var opened: [String: Opened] = [:]
 
-  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, foldersRoot: URL,
+  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, foldersRoot: URL, instance: String? = nil,
        hosting: BotsHosting = .standard) {
     self.library = library
     self.peers = peers
@@ -112,6 +114,7 @@ actor BotsHost {
     self.hosting = hosting
     self.dataFolder = dataFolder
     self.foldersRoot = foldersRoot
+    self.instance = instance.flatMap { $0.isEmpty ? nil : $0 }
     self.status = BotsStatus(machineID: library.machineID, state: .off)
   }
 
@@ -161,7 +164,9 @@ actor BotsHost {
       return try await self.call(request, relayed: false)
     }
     recoverMove()
-    if hasStore { startRuntime() }
+    if hasStore { startRuntime() } else { removeEarlierEngine() }
+    let library = library
+    Task { try? await library.removeForumChats() }
     let changes = library.changes()
     watcher = Task { [weak self] in
       await self?.settingsChanged()
@@ -262,7 +267,7 @@ actor BotsHost {
         let config = try await writeConfig()
         unlink(config.socket)
         let process = try hosting.launch(configURL, logURL)
-        message = await run(process, socket: config.socket)
+        message = await run(process, socket: config.socket, carrying: config.earlierEngine != nil)
       } catch is CancellationError {
         break
       } catch {
@@ -294,14 +299,71 @@ actor BotsHost {
     let config = BotsRuntimeConfig(
       dataDir: botsFolder.path, folders: foldersRoot.path, socket: socketPath,
       piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path),
-      settings: settings, suspended: heldChannels)
+      settings: settings, suspended: heldChannels, earlierEngine: earlierEngine)
     try config.write(to: configURL)
     return config
   }
 
+  /// The Docker socket of the engine earlier releases ran channels' tools in, while it is there:
+  /// the runtime carries each channel's files from it, then empties it. On Linux the engine
+  /// itself is the system's (`woven-bots-engine`); on a Mac it ran in a VM of this app's.
+  private var earlierEngine: String? {
+    #if os(macOS)
+    let path = SocketFolder.directory(for: dataFolder).appendingPathComponent("docker.sock").path
+    #else
+    let path = "/run/woven-bots-engine" + (instance.map { "-" + $0 } ?? "") + "/docker.sock"
+    #endif
+    let emptied = earlierEngineEmptied.path
+    return FileManager.default.fileExists(atPath: path) && !FileManager.default.fileExists(atPath: emptied) ? path : nil
+  }
+
+  /// Written by the runtime once it has carried every channel's files out of the earlier
+  /// engine and emptied it.
+  private var earlierEngineEmptied: URL { botsFolder.appendingPathComponent("earlier-engine-emptied") }
+
+  /// Earlier releases ran channels' tools in an engine of their own: on a Mac a Linux VM, the
+  /// launchd job `<bundle>.vm` with its disks in `vm/`; on Linux the root service
+  /// `woven-bots-engine`. Once the runtime has emptied it, or with no channels here, it goes.
+  /// Until then it stays: nothing else reads its files.
+  func removeEarlierEngine() {
+    let emptied = earlierEngineEmptied.path
+    guard !hasStore || FileManager.default.fileExists(atPath: emptied) else { return }
+    let manager = FileManager.default
+    #if os(macOS)
+    guard let bundle = Bundle.main.bundleIdentifier else { return }
+    let job = dataFolder.appendingPathComponent(bundle + ".vm.plist")
+    let disks = dataFolder.appendingPathComponent("vm", isDirectory: true)
+    guard manager.fileExists(atPath: job.path) || manager.fileExists(atPath: disks.path) else { return }
+    let launchctl = Process()
+    launchctl.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    launchctl.arguments = ["bootout", "gui/\(getuid())/\(bundle).vm"]
+    launchctl.standardOutput = FileHandle.nullDevice
+    launchctl.standardError = FileHandle.nullDevice
+    if (try? launchctl.run()) != nil { launchctl.waitUntilExit() }
+    for name in ["docker.sock", "control.sock"] {
+      unlink(SocketFolder.directory(for: dataFolder).appendingPathComponent(name).path)
+    }
+    try? manager.removeItem(at: job)
+    try? manager.removeItem(at: disks)
+    #else
+    guard manager.fileExists(atPath: "/usr/local/lib/woven-bots-engine" + (instance.map { "-" + $0 } ?? "") + "/bots-engine")
+    else { return }
+    let script = LinuxInstall.engineRemoval(instance: instance)
+    Task.detached {
+      let shell = Process()
+      shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+      shell.arguments = ["-c", script]
+      shell.standardOutput = FileHandle.nullDevice
+      shell.standardError = FileHandle.nullDevice
+      if (try? shell.run()) != nil { shell.waitUntilExit() }
+    }
+    #endif
+  }
+
   /// Connects to a started runtime and serves it until it or the connection
   /// ends. Returns what to say about the end; the process is stopped by then.
-  private func run(_ process: any BotsRuntimeProcess, socket: String) async -> String {
+  /// `carrying`: it copies an earlier engine's files first, which can take long.
+  private func run(_ process: any BotsRuntimeProcess, socket: String, carrying: Bool) async -> String {
     let transport: (any MessageTransport)? = await withTaskGroup(of: (any MessageTransport)?.self) { group in
       group.addTask {
         await process.exited()
@@ -309,7 +371,7 @@ actor BotsHost {
       }
       group.addTask {
         // It listens once it has opened its database; that can take a while.
-        for _ in 0..<1200 where !Task.isCancelled {
+        for _ in 0..<(carrying ? 36_000 : 1200) where !Task.isCancelled {
           if let transport = try? await connectWebSocket(.unix(path: socket)) { return transport }
           try? await Task.sleep(for: .milliseconds(100))
         }
@@ -328,6 +390,8 @@ actor BotsHost {
     let current = generation
     connection = (transport, current)
     setStatus(localStatus(.ready))
+    // The runtime has carried what it could from an earlier engine first.
+    removeEarlierEngine()
     // A change made while it started.
     Task { await self.pushSettings() }
     await withTaskGroup(of: Void.self) { group in
@@ -541,6 +605,11 @@ actor BotsHost {
     if ["conversation.open", "conversation.close"].contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
     }
+    // Only this server asks these, for a move or a settings change.
+    if ["bots.suspend", "bots.resume", "bots.export", "bots.import", "bots.remove", "settings.changed", "tools.refresh"]
+      .contains(type) {
+      throw ProtocolError(.badRequest, "\(type ?? "") is the server's own.")
+    }
     if let host = try await elsewhere(request["botId"]?.string) {
       guard !relayed else { throw ProtocolError(.notOwner, "This machine does not run that channel.", machineID: host) }
       guard let client = await peers.client(for: host) else { throw await unreachable(host) }
@@ -642,7 +711,7 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
   // A bot chat is deleted in the runtime first, so it is gone at the source
-  // and the bots never save it again (on this host or the next). Replaces
+  // and the channel never saves it again (on this machine or the next). Replaces
   // the general handler.
   router.on(DeleteSession.self) { request, caller in
     if let chat = try await library.savedBots().chats.first(where: { $0.session.id == request.sessionID }) {

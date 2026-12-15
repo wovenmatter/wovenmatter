@@ -8,6 +8,7 @@ import { socketDirectory } from "./helpers.ts";
 export function testConfig(dataDir: string, socket: string): RuntimeConfig {
   return validateRuntimeConfig({
     dataDir,
+    folders: join(dataDir, "folders"),
     socket,
   });
 }

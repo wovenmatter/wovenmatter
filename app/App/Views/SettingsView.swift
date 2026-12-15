@@ -63,7 +63,7 @@ private enum SettingsRoute: Equatable {
     case dictation
     case analytics
     case bots
-    case botsSection(machineID: String, PiBotSettingsSection)
+    case botsSection(PiBotSettingsSection)
 }
 
 struct SettingsView: View {
@@ -213,9 +213,9 @@ struct SettingsView: View {
                     onBack: { back(from: .bots) },
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
-                    onOpenSection: { route = .botsSection(machineID: $0, $1) }
+                    onOpenSection: { route = .botsSection($0) }
                 )
-            case .botsSection(_, let botSection):
+            case .botsSection(let botSection):
                 SettingsBotsSectionPage(
                     bots: model.bots,
                     section: botSection,
@@ -252,9 +252,9 @@ struct SettingsView: View {
     private func openPendingBotsSettings() {
         let navigation = model.navigation
         guard navigation.pendingBotsSettings else { return }
-        if let machineID = navigation.pendingBotProfilesMachine {
-            route = .botsSection(machineID: machineID, .profiles)
-            navigation.pendingBotProfilesMachine = nil
+        if navigation.pendingBotProfiles {
+            route = .botsSection(.profiles)
+            navigation.pendingBotProfiles = false
         } else if route != .bots { open(.bots, .bots, from: .landing) }
         navigation.pendingBotsSettings = false
     }
@@ -333,7 +333,7 @@ struct SettingsView: View {
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
         case .bots: "Channels"
-        case .botsSection(_, let section): section.title
+        case .botsSection(let section): section.title
         }
     }
 

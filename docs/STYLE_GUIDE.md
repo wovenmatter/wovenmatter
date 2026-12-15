@@ -385,10 +385,10 @@ when an intentional design change is accepted.
     and one device its default.
   - **Folder:** a directory on one device, in one project. Change folder… picks
     another directory for a device.
-  - **Host:** only the machine the channels run on, "the channels' host". Never a machine
-    in general, and never a verb: a machine runs agents.
+  - **Host:** not a word for a machine: no machine is the channels' host, and never a
+    verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
-  - **A channel's folder:** the directory a channel works in on the channels' host. Never its
+  - **A channel's folder:** the directory a channel works in on its machine. Never its
     workspace.
   - Keep "This Mac" where the text is about the Mac itself, and All projects as
     the choice of no project.

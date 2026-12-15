@@ -28,7 +28,7 @@ const windowsOf = (model: object): readonly number[] =>
   (model as { contextWindows?: readonly number[] }).contextWindows ?? [];
 
 /**
- * Backs the Bots settings the runtime still owns (model catalog, title model) and read-only
+ * Backs the Bots settings the runtime still owns (model catalog, context windows) and read-only
  * connection status. Sign-ins and keys belong to Woven settings; nothing here writes a secret.
  */
 export class SettingsService {
@@ -86,7 +86,7 @@ export class SettingsService {
     }
   }
 
-  /** Models of providers with a working connection, and the title model. */
+  /** Models of providers with a working connection. */
   async modelCatalog(): Promise<ModelCatalog> {
     const models = this.#options.models;
     await this.#options.refreshModels?.();

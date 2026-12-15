@@ -167,6 +167,18 @@ extension Library {
     }
   }
 
+  /// Earlier releases had a Forum, saved as bot chats of kinds `forum` and
+  /// `forumThread`. It is gone: its chats are deleted in every library.
+  public func removeForumChats() async throws {
+    try await write { writer in
+      let sessions = try writer.db.query(
+        "SELECT session_id FROM bot_chats WHERE kind IN ('forum', 'forumThread') AND deleted = 0"
+      ).compactMap { $0.text("session_id") }
+      for session in sessions { try writer.deleteSessionTree(session) }
+      try writer.db.run("DELETE FROM bot_checkpoints WHERE key = 'forum'")
+    }
+  }
+
   /// The machine channel `botID` runs on; nil before its machine first saved it.
   public func botHost(_ botID: String) async throws -> String? {
     try await read { db in

@@ -11,7 +11,7 @@ byte the same from release to release, so updates reuse it rather than
 downloading it again (docs/DESKTOP_UPDATES.md).
 
 --check-entitlements confirms the signed app kept the entitlements its sources
-declare, so a lost JIT or virtualization entitlement fails before notarization.
+declare, so a lost JIT entitlement fails before notarization.
 """
 from contextlib import contextmanager
 import os

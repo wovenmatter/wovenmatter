@@ -148,7 +148,7 @@ export const requestSchema = z.discriminatedUnion("type", [
     routing: messageRouting.optional(),
     /** May be empty when the message is images alone. */
     text: z.string().max(100_000),
-    /** Images the person attached, in the host server's content store. */
+    /** Images the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
@@ -212,7 +212,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     model: modelRefText,
     contextWindow: z.number().int().positive(),
   }),
-  z.strictObject({ id: requestId, type: z.literal("runtime.status") }),
   // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
   z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
   // Every bot's chats with a turn running now; `runs.changed` pushes follow.
@@ -399,10 +398,6 @@ export type ModelOption = {
 export type ProviderModels = { id: string; name: string; access: ModelAccess; models: ModelOption[] };
 export type ModelCatalog = { providers: ProviderModels[]; reasoningLevels: string[] };
 
-export type RuntimeStatus = {
-  bots: number;
-};
-
 /** What each request returns in its `result`. */
 export type Replies = {
   "bots.list": { bots: BotSummary[] };
@@ -451,7 +446,6 @@ export type Replies = {
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
   "models.setContextWindow": { saved: true };
-  "runtime.status": RuntimeStatus;
   "tools.refresh": { refreshing: true };
   /** Only the bots with something running. */
   "runs.list": { runs: BotRun[] };
@@ -537,8 +531,6 @@ export type HostMethods = {
     data: { credential: HostCredential | null; searchProvider?: SearchProviderId };
   };
   "credentials.update": { params: { provider: string; credential: HostCredential }; data: Empty };
-  /** Whether the bot may use Woven tools (`bots.wovenTools`). */
-  "tools.access": { params: { botId: string }; data: { allowed: boolean } };
   /**
    * The Woven tools the bot may use (the groups it may not are left out) and their instructions,
    * when it may use them; asked on every connection and on `tools.refresh`.

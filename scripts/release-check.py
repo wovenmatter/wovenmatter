@@ -71,9 +71,6 @@ def npm(folder, *args):
 def numeric(version):
     return tuple(int(part) for part in re.findall(r'\d+', version)[:3])
 
-def every_number(version):
-    return tuple(int(part) for part in re.findall(r'\d+', version))
-
 def tags(url, pattern):
     """Stable tags of a Git repository whose whole name matches `pattern`, by its first group."""
     output = subprocess.run(['git', 'ls-remote', '--tags', '--refs', url], capture_output=True, text=True, check=True, timeout=90).stdout

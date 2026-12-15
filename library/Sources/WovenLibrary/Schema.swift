@@ -540,7 +540,7 @@ public enum Schema {
     ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
     // for a bot's conversations. Kept by the library,
-    // not the bots' folder, so bots moved to another machine save their
+    // not the bots' folder, so a channel moved to another machine saves its
     // history again there, in sessions that machine owns.
     Table("bot_checkpoints", .local, [
       .key("key"),

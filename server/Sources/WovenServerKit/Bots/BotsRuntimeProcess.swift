@@ -43,6 +43,8 @@ struct BotsRuntimeConfig: Encodable, Equatable {
   var settings: JSONValue?
   /// Channels a move holds: not opened.
   var suspended: [String]
+  /// An earlier release's engine, whose files the runtime carries.
+  var earlierEngine: String?
 
   /// Writes the file, readable only by this user, replacing the old one in one step.
   func write(to url: URL) throws {

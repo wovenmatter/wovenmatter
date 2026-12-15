@@ -121,10 +121,14 @@ final class BotsStore {
 
     private func isReady(_ machineID: String) -> Bool { state(of: machineID) == .ready }
 
-    /// The machine a channel runs on.
+    /// The machine a channel runs on. While it moves, both machines list it until the old one
+    /// lets it go: the library names the one it runs on.
     func machineID(of botID: String) -> String? {
-        if let machine = liveBots.first(where: { $0.value.contains { $0.id == botID } })?.key { return machine }
-        return savedBots.first { $0.id == botID }?.hostMachineID
+        let live = liveBots.filter { $0.value.contains { $0.id == botID } }.map(\.key).sorted()
+        let saved = savedBots.first { $0.id == botID }?.hostMachineID
+        if live.count == 1 { return live[0] }
+        if let saved, live.isEmpty || live.contains(saved) { return saved }
+        return live.first
     }
 
     /// The server of the channel's machine.
@@ -237,6 +241,8 @@ final class BotsStore {
                 all += savedBots.filter { $0.hostMachineID == machine && !$0.trashed }.map(PiBotSummary.init(saved:))
             }
         }
+        // A channel two machines list while it moves shows once, where it runs.
+        all = all.filter { bot in all.filter { $0.id == bot.id }.count == 1 || bot.machineID == machineID(of: bot.id) }
         let layout = self.layoutSetting
         let place = Dictionary(layout.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let groups = Set(layout.groups.map(\.id))
@@ -623,6 +629,7 @@ final class BotsStore {
             var fields: [String: JSONValue] = ["name": .string(name)]
             if first { fields["first"] = .bool(true) }
             let bot = try await createCall(on: machineID, fields)
+            if first { firstChannelMachineID = machineID }
             created = PiBotSummary(bot, machineID: machineID)
         }
         await loadBots(on: machineID)
@@ -776,10 +783,17 @@ final class BotsStore {
         return saved
     }
 
+    /// The machine the person's first channel was just made on: its sign-ins and its greeting.
+    @ObservationIgnored private var firstChannelMachineID: String?
+    private var onboardingMachineID: String? {
+        if let first = firstChannelMachineID, isReady(first) { return first }
+        return settingsMachineID
+    }
+
     func refreshOnboarding(onError: (String) -> Void = { _ in }) async {
-        guard isConnected else { return }
+        guard let machine = onboardingMachineID else { return }
         do {
-            let status = try await call("onboarding.status", as: BotsWire.OnboardingStatus.self)
+            let status = try await call(on: machine, "onboarding.status", as: BotsWire.OnboardingStatus.self)
             onboarding = PiBotOnboardingStatus(mainModel: status.mainModel, mainModelAvailable: status.mainModelAvailable,
                                                signedIn: status.signedIn, needed: status.needed)
         } catch {
@@ -789,7 +803,8 @@ final class BotsStore {
     }
 
     func setOnboardingMainModel(_ model: String) async throws {
-        _ = try await call("onboarding.setMainModel", ["model": .string(model)])
+        guard let machine = onboardingMachineID else { throw BotsCallError.notConnected }
+        _ = try await call(on: machine, "onboarding.setMainModel", ["model": .string(model)])
         settingsRevision += 1
         await refreshOnboarding()
     }
