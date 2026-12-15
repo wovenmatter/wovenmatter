@@ -161,16 +161,20 @@ machine.
   machine list as a Mac's does (`machines.subscribe`): the core lists each
   machine at the address the device remembers for it, online while the device
   is linked to it, and sends the list again whenever a link starts or ends or
-  an address is learned.
+  an address is learned. The UI and sync connections on iOS both require a
+  live tunnel interface with its own tailnet IPv4 address and bind to that
+  interface and address. A link or QR code requires confirmation. A different
+  server at a remembered address requires an explicit new connection.
 - **Sync.** Everything happens over connections the device opens to servers. It
   pulls with `sync.pull` as a server does, and hands its own rows over the same
   connection with `sync.push`, after the cursor the server keeps for it
-  (`sync.cursor`). Rows pass on unchanged both ways, and a server announces
-  pushed rows as it announces pulled ones. The device's hello carries its
-  library's shape, and the shape rule is the machines' own: a device on any
-  release syncs with a server whose library has its shape; with another shape
-  it stays linked and shows the machine online, unable to sync, and nothing is
-  pulled or pushed until the one behind is updated.
+  (`sync.cursor`). The device compares keys before downloading (`sync.index`)
+  and uploading (`sync.offer`). Keys include the stamp, deletion and merged
+  history. A server acknowledges a complete match or requests the missing
+  rows. Files travel separately in parts. Update all machines to a release
+  with device support before connecting. Among those releases, only matching
+  library shapes sync. A different shape stays linked and shows online,
+  unable to sync until the one behind is updated.
 - **The core in the app.** The device runs the server's core, the same code a
   machine's server is built on, listening on nothing. Its UI connects to it
   over an in-memory connection exactly as the Mac UI connects to its own
@@ -182,7 +186,8 @@ machine.
   finished item once, as on a machine. It is named from the first line of its
   first message, with no model asked. It is not given the session tools by
   default, since a device reaches only its own sessions. A machine shows a
-  device's session with its saved items and sending disabled.
+  device's session with its saved items and sending disabled. A machine
+  cannot take over a Quick Chat, since it cannot tell when the device is idle.
 - **Usage.** The in-app Pi Durable keeps its conversations as a machine's
   does, in `pi-durable/pi-durable.sqlite` in the device's data folder, through
   the SDK's own SQLite storage over the device's SQLite. The core counts it
