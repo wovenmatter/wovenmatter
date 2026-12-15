@@ -154,6 +154,10 @@ def refused(action, reason):
 
 with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     root = Path(temp)
+    # Patches rebuild their files, stay small and are made quickly, repetitive files included.
+    run('xcrun', 'swiftc', '-swift-version', '6', '-O', ROOT / 'app/App/Platform/UpdateAssembly.swift',
+        ROOT / 'scripts/test-support/UpdatePatchTests.swift', '-o', root / 'check-update-patches')
+    print(run(root / 'check-update-patches'))
     tools = Path(os.environ.get('WOVENMATTER_TEST_SPARKLE_TOOLS') or run(ROOT / 'scripts/prepare-sparkle-tools.sh'))
     # A temporary signing identity, unrelated to the production release key.
     keyfile = root / 'key'
