@@ -5,14 +5,12 @@ struct BotSettingsProfiles: View {
     @State private var profiles: [PiBotProfile]?
     @State private var catalog: PiBotModelCatalog?
     @State private var editing: String?
-    @State private var titleDraft: PiBotRoles?
     @State private var refreshes = 0
 
     var body: some View {
         Group {
             if let profiles, let catalog {
                 profilesSection(profiles, providers: catalog.providers, reasoningLevels: catalog.reasoningLevels)
-                titlesSection(catalog)
                 availableSection(catalog.providers)
             } else { SettingsEmpty("Loading…") }
         }
@@ -97,39 +95,6 @@ struct BotSettingsProfiles: View {
                 await state.run {
                     profiles = try await state.bots.deleteProfile(id: profile.id)
                     try await refresh()
-                }
-            }
-        }
-    }
-
-    private func titlesSection(_ catalog: PiBotModelCatalog) -> some View {
-        let roles = titleDraft ?? catalog.roles
-        return SettingsSection(title: "Thread titles", detail: "One model names every channel's threads from their first message.") {
-            SettingsRow(title: "Model") {
-                BotSettingsModelPicker(providers: catalog.providers, selection: Binding(
-                    get: { (titleDraft ?? catalog.roles).titles },
-                    set: { titleDraft = PiBotRoles(titles: $0, titlesReasoning: roles.titlesReasoning) }), label: "Title model",
-                    emptyLabel: "Default profile's main model")
-            }
-            SettingsRow(title: "Reasoning") {
-                SettingsPicker("Title reasoning", selection: Binding(
-                    get: { roles.titlesReasoning },
-                    set: { titleDraft = PiBotRoles(titles: roles.titles, titlesReasoning: $0) }
-                ), options: catalog.reasoningLevels) { $0.capitalized }
-            }
-            if roles != catalog.roles {
-                HStack(spacing: 8) {
-                    Button("Save") {
-                        Task {
-                            await state.run {
-                                let saved = try await state.bots.setRoles(roles)
-                                refreshes += 1 // Older reads still hold the previous roles.
-                                self.catalog?.roles = saved
-                                titleDraft = nil
-                            }
-                        }
-                    }.buttonStyle(WovenPrimaryButtonStyle())
-                    Button("Reset") { titleDraft = nil }
                 }
             }
         }

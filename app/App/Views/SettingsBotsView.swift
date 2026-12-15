@@ -31,7 +31,7 @@ struct SettingsBotsView: View {
             }
             SettingsSection {
                 if let machineID = bots.settingsMachineID {
-                    SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and thread titles") {
+                    SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and pools") {
                         onOpenSection(machineID, .profiles)
                     }
                     SettingsSummaryLink(title: PiBotSettingsSection.bots.title,

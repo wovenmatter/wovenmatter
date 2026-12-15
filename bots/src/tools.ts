@@ -365,7 +365,6 @@ function setupTools(botId: string, platform: BotPlatform) {
               provider: accounts.search.provider,
               configured: accounts.search.providers.filter((p) => p.configured).map((p) => p.id),
             },
-            titles: { model: catalog.roles.titles, reasoning: catalog.roles.titlesReasoning },
             models: catalog.providers.map((p) => ({
               provider: p.id,
               models: p.models.map((m) => `${p.id}/${m.id}`),

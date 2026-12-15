@@ -65,9 +65,10 @@ Settings → Channels lists these below **Woven MCP access**:
 
 - **Profiles**: the main model for a channel's main chat and threads and its
   reasoning level (High unless you pick another), fallback models, a pool of
-  models for subagents, the memory extraction model and its reasoning level
-  (Medium unless you pick another), and the model that names threads. The main
-  model picks each subagent's model and reasoning level.
+  models for subagents, and the memory extraction model and its reasoning level
+  (Medium unless you pick another). The main model picks each subagent's model
+  and reasoning level. Threads are named the way your chats are, with the
+  title setup in **Settings → General → Conversation titles**.
 - **Channels**: each channel's name and profile, in the sidebar's order. This
   page also has each channel's memory, and deleted channels you can **Restore**.
 - **Subscriptions & API Keys**: the sign-ins your channels use. A channel uses

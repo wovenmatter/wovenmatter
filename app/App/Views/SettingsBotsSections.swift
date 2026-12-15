@@ -14,7 +14,7 @@ enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     }
     var detail: String {
         switch self {
-        case .profiles: "Main models, fallbacks, model pools, and thread titles."
+        case .profiles: "Main models, fallbacks, and model pools."
         case .bots: "Names, profiles, memory, and deleted channels."
         }
     }

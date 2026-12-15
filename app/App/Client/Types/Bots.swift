@@ -334,14 +334,8 @@ struct PiBotProviderModels: Equatable, Identifiable, Sendable {
     let models: [PiBotModelOption]
 }
 
-struct PiBotRoles: Equatable, Sendable {
-    var titles: String
-    var titlesReasoning: String
-}
-
 struct PiBotModelCatalog: Equatable, Sendable {
     var providers: [PiBotProviderModels]
-    var roles: PiBotRoles
     var reasoningLevels: [String]
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }

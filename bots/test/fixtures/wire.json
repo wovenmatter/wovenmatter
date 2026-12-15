@@ -220,10 +220,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -886,10 +882,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -898,13 +890,6 @@
       "xhigh",
       "max"
     ]
-  },
-  "reply.models.setRoles": {
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
-    "restartRequired": false
   },
   "reply.models.setContextWindow": {
     "saved": true
@@ -1197,6 +1182,21 @@
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Maxine"
       }
+    }
+  },
+  "host.titles.generate": {
+    "type": "host",
+    "id": "h-titles.generate",
+    "method": "titles.generate",
+    "params": {
+      "text": "Plan the move to Lisbon"
+    }
+  },
+  "host.titles.generate.result": {
+    "type": "host.result",
+    "id": "h-titles.generate",
+    "data": {
+      "title": "Lisbon move plan"
     }
   },
   "host.error": {

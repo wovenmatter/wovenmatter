@@ -208,12 +208,6 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({ id: requestId, type: z.literal("models.catalog") }),
   z.strictObject({
     id: requestId,
-    type: z.literal("models.setRoles"),
-    titles: modelRefText.optional(),
-    titlesReasoning: z.string().max(16).optional(),
-  }),
-  z.strictObject({
-    id: requestId,
     type: z.literal("models.setContextWindow"),
     model: modelRefText,
     contextWindow: z.number().int().positive(),
@@ -403,9 +397,7 @@ export type ModelOption = {
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };
 export type ProviderModels = { id: string; name: string; access: ModelAccess; models: ModelOption[] };
-/** The title model ("" when unset: the default profile's main model) and its reasoning level. */
-export type Roles = { titles: string; titlesReasoning: string };
-export type ModelCatalog = { providers: ProviderModels[]; roles: Roles; reasoningLevels: string[] };
+export type ModelCatalog = { providers: ProviderModels[]; reasoningLevels: string[] };
 
 export type RuntimeStatus = {
   bots: number;
@@ -458,7 +450,6 @@ export type Replies = {
   "threads.list": { threads: ThreadSummary[] };
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
-  "models.setRoles": { roles: Roles; restartRequired: false };
   "models.setContextWindow": { saved: true };
   "runtime.status": RuntimeStatus;
   "tools.refresh": { refreshing: true };
@@ -632,6 +623,11 @@ export type HostMethods = {
   "channels.list": { params: Empty; data: { channels: ChannelListing[] } };
   /** A request for a channel on another machine, run there through the servers. */
   "channels.call": { params: { request: Record<string, unknown> }; data: unknown };
+  /**
+   * A title for a thread from its first message, made the way Woven Matter titles every chat
+   * (Settings → General); none when titles are off or none could be made.
+   */
+  "titles.generate": { params: { text: string }; data: { title?: string } };
 };
 
 /** A channel as every machine lists it. */

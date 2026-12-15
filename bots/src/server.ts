@@ -416,10 +416,6 @@ class Connection {
         return this.#settings().accounts();
       case "models.catalog":
         return this.#settings().modelCatalog();
-      case "models.setRoles": {
-        const { id: _id, type: _type, ...roles } = request;
-        return { roles: await this.#settings().setRoles(roles), restartRequired: false };
-      }
       case "models.setContextWindow":
         await this.#settings().setContextWindow(request.model, request.contextWindow);
         return { saved: true };

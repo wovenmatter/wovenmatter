@@ -1373,6 +1373,10 @@ the person's first channel on the machine they pick, as it makes any other.
   goes back the same way. Bot-to-bot round and rate limits apply to every
   destination. The person creates bot threads by forking a message in the
   chat.
+- A channel's thread is titled from its first message the way every chat is:
+  the runtime asks its server (`titles.generate`), which uses the title
+  setup of Settings → General. With titles off, a thread keeps no title until
+  the person names it. Profiles hold no title model.
 - A bot's tools (shell, read, write, edit) run on its machine as the person,
   the way a session's do, starting in the bot's own folder. Nothing isolates a
   bot from the rest of the machine. The runtime gets the same environment as a

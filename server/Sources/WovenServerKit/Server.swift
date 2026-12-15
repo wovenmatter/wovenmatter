@@ -210,6 +210,7 @@ public final class WovenServer: Sendable {
     let browser = BrowserStore(library: library, secrets: secrets)
     registerBrowser(&routes, browser: browser)
     await bots.offerTools(tools)
+    await bots.offerTitles(titles)
     await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()

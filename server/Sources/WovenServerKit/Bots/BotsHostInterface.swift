@@ -20,6 +20,8 @@ struct BotsHostInterface: Sendable {
   let gateway = GatewayBotsLink()
   /// Runs a request about a channel on its machine (`BotsHost.call`).
   let route = BotsRouteLink()
+  /// Titles a channel's thread as every chat is titled.
+  let titles = BotsTitlesLink()
 
   /// This machine.
   private var host: String { library.machineID }
@@ -141,6 +143,9 @@ struct BotsHostInterface: Sendable {
         throw RuntimeError.failed("channels.call needs a request.")
       }
       return try await route.call(request)
+    case "titles.generate":
+      guard let text = params["text"]?.string else { throw RuntimeError.failed("titles.generate needs the text.") }
+      return .object((await titles.title(for: text)).map { ["title": .string($0)] } ?? [:])
     default:
       throw RuntimeError.failed("Woven Matter does not offer \(method).")
     }
@@ -313,6 +318,14 @@ final class BotsReceiving: Sendable {
   func add(_ botID: String) { _ = ids.withLock { $0.insert(botID) } }
   func remove(_ botID: String) { _ = ids.withLock { $0.remove(botID) } }
   func contains(_ botID: String) -> Bool { ids.withLock { $0.contains(botID) } }
+}
+
+/// `Titles.title(for:)`, for a channel's thread.
+final class BotsTitlesLink: Sendable {
+  typealias Make = @Sendable (String) async -> String?
+  private let make = Mutex<Make?>(nil)
+  func attach(_ value: @escaping Make) { make.withLock { $0 = value } }
+  func title(for text: String) async -> String? { await make.withLock { $0 }?(text) }
 }
 
 /// `BotsHost.call`, for a runtime's request about a channel on another machine.

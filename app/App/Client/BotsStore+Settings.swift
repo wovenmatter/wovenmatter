@@ -34,13 +34,6 @@ extension BotsStore {
         return list
     }
 
-    /// Returns the roles as saved.
-    func setRoles(_ roles: PiBotRoles) async throws -> PiBotRoles {
-        var fields: [String: JSONValue] = ["titlesReasoning": .string(roles.titlesReasoning)]
-        if !roles.titles.isEmpty { fields["titles"] = .string(roles.titles) }
-        return PiBotRoles(try await call("models.setRoles", fields, as: BotsWire.RolesResult.self).roles)
-    }
-
     // MARK: Bots
 
     /// The deleted channels of every machine whose channels run.

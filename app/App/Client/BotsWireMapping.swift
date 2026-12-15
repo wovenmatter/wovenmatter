@@ -192,13 +192,7 @@ extension PiBotModelCatalog {
                                         maxTokens: model.maxTokens, input: model.input ?? [], pricing: pricing,
                                         limit: model.limit.map { .init(label: $0.label, resetsAt: $0.resetsAt) })
             })
-        }, roles: PiBotRoles(catalog.roles), reasoningLevels: catalog.reasoningLevels)
-    }
-}
-
-extension PiBotRoles {
-    init(_ roles: BotsWire.Roles) {
-        self.init(titles: roles.titles, titlesReasoning: roles.titlesReasoning)
+        }, reasoningLevels: catalog.reasoningLevels)
     }
 }
 

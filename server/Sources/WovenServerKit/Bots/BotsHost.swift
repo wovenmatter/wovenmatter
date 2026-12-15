@@ -127,6 +127,11 @@ actor BotsHost {
   /// The runtime is connected.
   var isReady: Bool { connection != nil }
 
+  /// Thread titles, made with the same setup as every chat's.
+  func offerTitles(_ titles: Titles) {
+    interface.titles.attach { await titles.title(for: $0) }
+  }
+
   /// The Woven MCP, offered to the channels here.
   func offerTools(_ tools: WovenTools) {
     interface.tools.attach(tools)

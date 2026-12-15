@@ -160,7 +160,6 @@ const catalog = {
       ],
     },
   ],
-  roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
 
@@ -225,7 +224,6 @@ const replies = {
   "threads.list": { threads: [thread] },
   "settings.accounts": accounts,
   "models.catalog": catalog,
-  "models.setRoles": { roles: catalog.roles, restartRequired: false },
   "models.setContextWindow": { saved: true },
   "runtime.status": runtimeStatus,
   "tools.refresh": { refreshing: true },
@@ -302,6 +300,7 @@ const hostCalls = {
   ),
   ...host("channels.list", {}, { channels: [{ id: ADA, name: "Ada", machine: "Studio", here: true }, { id: MAX, name: "Max", machine: "Laptop", here: false }] }),
   ...host("channels.call", { request: { type: "bots.rename", botId: MAX, name: "Maxine" } }, { bot: { id: MAX, name: "Maxine" } }),
+  ...host("titles.generate", { text: "Plan the move to Lisbon" }, { title: "Lisbon move plan" }),
   "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the channels." } satisfies HostReply,
 };
 

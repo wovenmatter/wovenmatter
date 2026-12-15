@@ -3,6 +3,11 @@ import { z } from "zod";
 import { ConfigError, type RawSettings, settingsSchema } from "../config.ts";
 
 export function parseSettings(input: unknown, source = "settings"): RawSettings {
+  // Channels once chose their own title model; their threads are titled as every chat is now.
+  if (input && typeof input === "object" && "titles" in input) {
+    const { titles: _titles, ...rest } = input as Record<string, unknown>;
+    input = rest;
+  }
   const result = settingsSchema.safeParse(input);
   if (!result.success) {
     throw new ConfigError(`invalid ${source}:\n${z.prettifyError(result.error)}`);
@@ -13,7 +18,7 @@ export function parseSettings(input: unknown, source = "settings"): RawSettings 
 /**
  * The settings every machine's channels share, as the library holds them (`bots.settings`): read
  * from the runtime's config at start, then every change is a serialized read-modify-write that
- * `persist` saves in the library before it applies, so concurrent edits (profiles, title model)
+ * `persist` saves in the library before it applies, so concurrent edits (profiles, context windows)
  * never lose each other here. A change made on another machine arrives with `replace`. Without
  * `persist` (tests) the settings live in memory only.
  */

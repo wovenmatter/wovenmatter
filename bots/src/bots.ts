@@ -27,7 +27,6 @@ import {
   type ThreadRecord,
 } from "./storage/registry.ts";
 import type { TitleGenerator } from "./titles.ts";
-import { replyUsage } from "./usage.ts";
 import { displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -512,10 +511,8 @@ export class ThreadTitles {
     const run = (async () => {
       const thread = await this.#registry.getThread(botId, conversationId);
       if (!thread || thread.title) return;
-      const title = await this.#generator.generate(firstPrompt, this.#abort.signal, (reply) => {
-        void this.#registry.recordUsage(botId, conversationId, "title", replyUsage(reply)).catch(this.#onReport);
-      });
-      if (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title)) {
+      const title = await this.#generator.generate(firstPrompt, this.#abort.signal);
+      if (title && (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title))) {
         this.#onTitled(botId, conversationId);
       }
     })()
@@ -556,7 +553,7 @@ export type BotManagerOptions = {
   readonly onBotPurged?: (botId: string, folder: string | undefined) => Promise<EnvironmentPurge | undefined>;
   /** After a restore: bring the bot's runtime environment back up. */
   readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
-  /** Thread title generation (`[models.titles]`); threads stay untitled without it. */
+  /** Thread titles, made as every chat's are; threads stay untitled without it. */
   readonly titles?: TitleGenerator;
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */

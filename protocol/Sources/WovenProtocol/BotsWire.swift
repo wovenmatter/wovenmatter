@@ -211,22 +211,10 @@ public enum BotsWire {
     public var models: [ModelOption]
   }
 
-  public struct Roles: Codable, Sendable, Hashable {
-    public var titles: String
-    public var titlesReasoning: String
-  }
-
   /// `models.catalog`.
   public struct ModelCatalog: Codable, Sendable, Hashable {
     public var providers: [ProviderModels]
-    public var roles: Roles
     public var reasoningLevels: [String]
-  }
-
-  /// `models.setRoles`.
-  public struct RolesResult: Codable, Sendable, Hashable {
-    public var roles: Roles
-    public var restartRequired: Bool
   }
 
   // MARK: Conversations
