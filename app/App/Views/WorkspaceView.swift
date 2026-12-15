@@ -56,12 +56,16 @@ extension EnvironmentValues {
 /// would be drawn again on every pass of the window.
 @MainActor final class WorkspaceWindowActions {
     private var openDocumentPreview: @MainActor (URL, String?) -> Void = { _, _ in }
+    private var openImageViewer: @MainActor (ImageViewerRequest) -> Void = { _ in }
     private var openConversation: @MainActor (String) -> Void = { _ in }
     private var openURL: @MainActor (URL) -> OpenURLAction.Result = { _ in .systemAction }
     private var menu: WorkspaceMenuActions?
 
     private lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
         self?.openDocumentPreview(url, identity)
+    }
+    private lazy var forwardedOpenImageViewer: @MainActor (ImageViewerRequest) -> Void = { [weak self] request in
+        self?.openImageViewer(request)
     }
     /// SwiftUI calls it on the main thread.
     private lazy var forwardedOpenConversation: (String) -> Void = { [weak self] id in
@@ -82,6 +86,11 @@ extension EnvironmentValues {
         return forwardedOpenDocumentPreview
     }
 
+    func forwarding(openImageViewer open: @escaping @MainActor (ImageViewerRequest) -> Void) -> @MainActor (ImageViewerRequest) -> Void {
+        openImageViewer = open
+        return forwardedOpenImageViewer
+    }
+
     func forwarding(openConversation open: @escaping @MainActor (String) -> Void) -> (String) -> Void {
         openConversation = open
         return forwardedOpenConversation
@@ -100,6 +109,7 @@ extension EnvironmentValues {
     /// Lets go of the window's closures, which hold the view that holds this box.
     func forget() {
         openDocumentPreview = { _, _ in }
+        openImageViewer = { _ in }
         openConversation = { _ in }
         openURL = { _ in .systemAction }
         menu = nil
@@ -115,6 +125,8 @@ struct WorkspaceView: View {
     @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
+    /// The pictures shown over the window, when any are.
+    @State private var imageViewer: ImageViewerRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(WovenTheme.storageKey) private var themeRawValue = WovenTheme.green.rawValue
@@ -215,7 +227,16 @@ struct WorkspaceView: View {
 
     var body: some View {
         workspaceWithAttachments
+        .overlay {
+            if let imageViewer {
+                ImageViewerOverlay(request: imageViewer) { self.imageViewer = nil }
+                    .id(imageViewer.id)
+                    .environment(\.workspaceApplicationModel, model)
+            }
+        }
         .sidebarDragLayer()
+        // Pictures in a chat open over the window, not in the side pane.
+        .environment(\.openImageViewer, windowActions.forwarding(openImageViewer: { imageViewer = $0 }))
         .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
             newNote: { createNote() },
