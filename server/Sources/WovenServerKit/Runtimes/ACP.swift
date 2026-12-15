@@ -1066,7 +1066,7 @@ actor ACPState {
   }
 
   private func permissionRequest(id: JSONValue, _ params: JSONValue) {
-    let options = (params["options"]?.array ?? []).compactMap { option -> PromptOption? in
+    var options = (params["options"]?.array ?? []).compactMap { option -> PromptOption? in
       guard let optionID = option["optionId"]?.string else { return nil }
       return PromptOption(id: optionID, name: option["name"]?.string ?? optionID,
                           allowsOnce: option["kind"]?.string == "allow_once")
@@ -1076,16 +1076,21 @@ actor ACPState {
       return
     }
     let promptID = UUID().uuidString.lowercased()
-    waiting[promptID] = .permission(id: id, options: options)
     let call = params["toolCall"]
-    let previous = call?["toolCallId"]?.string.flatMap { tools[$0]?.title }
-    var title = call?["title"]?.string ?? previous ?? "The agent asks for permission."
-    // For a message-only MCP request codex-acp puts the actual question
-    // (including the app name) in rawInput, with a generic tool title.
-    if profile.kind == .codex, let input = call?["rawInput"], input["url"] == nil, let server = input["serverName"]?.string,
-       let message = input["description"]?.string, !message.isEmpty {
-      title = "\(server)\n\(message)"
+    var title = call?["title"]?.string ?? "The agent asks for permission."
+    // The Mac launcher keeps Computer Use separate from the JavaScript
+    // call. codex-acp puts its question and risk warning in rawInput.
+    if profile.kind == .codex, let input = call?["rawInput"],
+       input["schema"]?["title"]?.string == "Computer Use" || input["serverName"]?.string == "cua_repl" {
+      title = input["description"]?.string ?? title
+      // Only the person can grant app access. An allowsOnce option also
+      // permits a Full Access parent to grant it through answer_session.
+      for index in options.indices where options[index].allowsOnce {
+        options[index].allowsOnce = false
+        options[index].name = "Allow once"
+      }
     }
+    waiting[promptID] = .permission(id: id, options: options)
     emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
   }
 
@@ -1099,17 +1104,30 @@ actor ACPState {
     }
     let promptID = UUID().uuidString.lowercased()
     let message = params["message"]?.string ?? ""
-    // Codex can also send an app access approval as a choice form. It
-    // must follow the approval rules for subagents, even when the form
-    // offers a persistent choice.
+    // The choice form supported by T3 Code carries the scope in both
+    // content and metadata. Never delegate an app form to a parent as
+    // an ordinary question, even when its schema is unfamiliar.
     let meta = params["_meta"]
     let app = meta?["app_name"]?.string ?? meta?["appName"]?.string ?? meta?["app"]?.string ?? meta?["target"]?["app"]?.string
-    if profile.kind == .codex, fields.count == 1, fields[0].id == "approval", fields[0].kind == .choice,
-       app != nil || meta?["persist"] != nil {
-      var options = fields[0].options
-      for index in options.indices { options[index].allowsOnce = options[index].id == "once" }
+    let computer = meta?["connector_id"]?.string == "computer-use" || meta?["connector_name"]?.string == "Computer Use"
+    let scopes = ["once", "session", "always"]
+    let approval = fields.first { $0.id == "approval" }
+    let scopeChoice = approval?.options.contains { scopes.contains($0.id) } == true
+    if profile.kind == .codex, computer || scopeChoice || (approval != nil && app != nil) {
+      let persist = meta?["persist"]
+      let options = (approval?.options ?? []).filter { option in
+        guard scopes.contains(option.id) else { return false }
+        guard option.id != "once", let persist else { return true }
+        return persist.string == option.id || persist.array?.contains(.string(option.id)) == true
+      }
+      guard fields.count == 1, approval?.kind == .choice, !options.isEmpty else {
+        await connection.respond(id, result: .object(["action": .string("decline")]))
+        return
+      }
+      let target = app ?? meta?["tool_params"]?["app_name"]?.string ?? meta?["tool_params"]?["app"]?.string
       var title = message
-      if let app, !app.isEmpty, !message.contains(app) { title = "\(app)\n\(message)" }
+      if let target, !target.isEmpty, !message.contains(target) { title = "\(target)\n\(message)" }
+      if let warning = meta?["subtitle"]?.string, !warning.isEmpty { title += "\n\(warning)" }
       waiting[promptID] = .appAccess(id: id, options: options)
       emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
       return

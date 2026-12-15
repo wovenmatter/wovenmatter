@@ -107,7 +107,8 @@ test ! -e "$bots/node_modules/@earendil-works"
 # The bundled Node runs the bots CLI (bots have no version of their own).
 "${resources}/default-agent/bin/node" "$bots/src/cli.ts" --help | grep '^Usage: ' >/dev/null
 test -f "${resources}/harnesses/catalog.json"
-test -x "${resources}/harnesses/codex-app-server.mjs"
+test -x "${resources}/harnesses/codex-app-server.sh"
+test -f "${resources}/harnesses/codex-app-server.mjs"
 test -f "${resources}/harnesses/woven-mcp.mjs"
 test -f "${resources}/default-agent/.node-version"
 

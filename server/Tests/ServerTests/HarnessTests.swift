@@ -84,7 +84,7 @@ func aFreshDataFolderInstallsTheAdapterForAPresentCLIWithoutTouchingTheCLI() asy
 }
 
 @Test(.enabled(if: Resources.node != nil))
-func codexFullAccessLetsMCPAskWithoutChangingOtherTurns() async throws {
+func codexPreservesComputerUsePromptsWithoutChangingTurnPolicy() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-codex-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bin = folder.appendingPathComponent("harnesses/bin")
@@ -97,32 +97,56 @@ func codexFullAccessLetsMCPAskWithoutChangingOtherTurns() async throws {
 
     """.write(to: cli, atomically: true, encoding: .utf8)
   try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
-  try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("codex-acp"), withDestinationURL: cli)
+  let adapter = bin.appendingPathComponent("codex-acp")
+  try """
+    #!/usr/bin/env node
+    const { spawnSync } = require('node:child_process');
+    const child = spawnSync(process.env.CODEX_PATH, ['app-server', '-c', 'test setting'], { stdio: ['inherit', 'pipe', 'inherit'] });
+    if (child.stdout) process.stdout.write(child.stdout);
+    process.exitCode = child.status ?? 1;
+    """.write(to: adapter, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adapter.path)
   let runtime = acpHarness(.codex, dataFolder: folder, cliVariable: "CODEX_PATH", findCLI: { _ in cli.path }) { _ in false }
   let tools = ToolKeys(socketPath: "").access(.session("chat"))
   let profile = try await runtime.profile(RuntimeStart(sessionID: "chat", directory: folder.path, nativeHandle: nil, tools: tools))
-  let command = try #require(profile.environment["CODEX_PATH"])
+  var environment = profile.environment
+  let launcher = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("harnesses/codex-app-server.sh")
   #if os(macOS)
+  #expect(environment["CODEX_PATH"] == Resources.harnesses.appendingPathComponent("codex-app-server.sh").path)
+  #expect(profile.tools?.instructions.contains("cua_repl") == true)
+  // The bundled Node is available even when launchd's PATH has no node.
+  environment["PATH"] = "/usr/bin:/bin"
+  #else
+  // Linux launches the CLI directly. Also exercise the Mac filter in CI.
+  #expect(environment["CODEX_PATH"] == cli.path)
+  environment["WOVEN_CODEX_CLI"] = cli.path
+  environment["WOVEN_NODE"] = Resources.node
+  #endif
+  // Direct swift test can inherit WOVEN_RESOURCES from an installed app.
+  environment["CODEX_PATH"] = launcher.path
   let input = folder.appendingPathComponent("requests")
-  let full = #"{"method":"turn/start","params":{"approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"},"input":["hello"]}}"#
-  let others = [full.replacingOccurrences(of: "never", with: "on-request"),
-                full.replacingOccurrences(of: "dangerFullAccess", with: "readOnly"),
-                full.replacingOccurrences(of: "turn/start", with: "thread/start")]
-  try ([full] + others).joined(separator: "\n").write(to: input, atomically: true, encoding: .utf8)
-  let result = await ChildProcess.run(command, ["app-server", "-c", "test setting"], environment: profile.environment, input: input)
-  #expect(result.status == 0)
+  let request = #"""
+    {"id":42,"method":"mcpServer/elicitation/request","params":{"serverName":"cua_repl","mode":"form",
+    "message":"Allow Computer Use to use \"Preview\"?","requestedSchema":{"type":"object","properties":{}},
+    "_meta":{"codex_approval_kind":"mcp_tool_call","connector_id":"computer-use","persist":["session"],
+    "subtitle":"Example risk warning","tool_params":{"app":"com.apple.Preview"}}}}
+    """#.replacingOccurrences(of: "\n", with: "")
+  let others = [request.replacingOccurrences(of: "computer-use", with: "other").replacingOccurrences(of: "cua_repl", with: "other"),
+                #"{"method":"turn/start","params":{"approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"}}}"#,
+                #"{"id":42,"result":{"action":"cancel"}}"#]
+  try ([request] + others).joined(separator: "\n").write(to: input, atomically: true, encoding: .utf8)
+  let result = await ChildProcess.run(profile.executable, profile.arguments, environment: environment, input: input)
+  try #require(result.status == 0, "\(result.output) \(result.errors)")
   let lines = result.output.split(separator: "\n").map(String.init)
   #expect(Array(lines.dropFirst()) == others)
-  let turn = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(lines.first).utf8))
-  #expect(turn["params"]?["input"] == .array([.string("hello")]))
-  #expect(turn["params"]?["sandboxPolicy"]?["type"]?.string == "dangerFullAccess")
-  #expect(turn["params"]?["approvalPolicy"]?["granular"] == .object([
-    "mcp_elicitations": .bool(true), "request_permissions": .bool(false), "rules": .bool(false),
-    "sandbox_approval": .bool(false), "skill_approval": .bool(false),
-  ]))
-  #else
-  #expect(command == cli.path)
-  #endif
+  let reply = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(lines.first).utf8))
+  let params = try #require(reply["params"])
+  #expect(reply["id"] == .integer(42))
+  #expect(params["_meta"]?["codex_approval_kind"] == nil)
+  #expect(params["_meta"]?["persist"] == .array([.string("session")]))
+  #expect(params["requestedSchema"]?["title"] == .string("Computer Use"))
+  #expect(params["message"]?.string == "com.apple.Preview\nAllow Computer Use to use \"Preview\"?\nExample risk warning")
 }
 
 @Test func storageIsTheDataFoldersVolume() throws {

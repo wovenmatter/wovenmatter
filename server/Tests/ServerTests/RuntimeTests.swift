@@ -133,7 +133,9 @@ func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
   defer { try? FileManager.default.removeItem(at: store) }
   let runtime = try fakeRuntime(store: store)
   let chat = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
-  for (text, choice, expected) in [("app permission", "allow", "allow"), ("app access", "once", "accept once"),
+  for (text, choice, expected) in [("app permission", "accept", "accept"), ("app permission", nil, "cancelled"),
+                                   ("app permission", "allow_session", "allow_session"), ("app access", "once", "accept once"),
+                                   ("app access restricted", "session", "accept session session"), ("app access untagged", "once", "accept once"),
                                    ("app access", "session", "accept session session"), ("app access", "always", "accept always always"),
                                    ("app access", nil, "decline")] {
     try await chat.send(Turn(text: text))
@@ -141,7 +143,16 @@ func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
     for await event in chat.events {
       if case .prompt(let prompt) = event {
         #expect(prompt.kind == .approval && prompt.text.contains("Preview"))
-        #expect(prompt.options.filter(\.allowsOnce).map(\.id) == [text == "app access" ? "once" : "allow"])
+        #expect(!Subagents.tells(prompt, true))
+        #expect(Subagents.question(prompt, mayApprove: true).contains("Only the person"))
+        if text == "app permission" {
+          #expect(prompt.text.contains("Example risk warning"))
+          #expect(prompt.options.first?.name == "Allow once")
+        }
+        if text == "app access restricted" {
+          #expect(prompt.options.map(\.id) == ["once", "session"])
+          await #expect(throws: RuntimeError.self) { try await chat.answer(promptID: prompt.id, with: .option("always")) }
+        }
         try await chat.answer(promptID: prompt.id, with: choice.map(PromptAnswer.option) ?? .declined)
       }
       if case .text(let part) = event { reply += part }

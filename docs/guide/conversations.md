@@ -78,11 +78,15 @@ agent's preview of a visual reply before it shows it, need it open on the
 agent's own Mac.
 
 On a Mac, Codex prefers OpenAI’s Computer Use for desktop apps when your
-Codex installation offers it. When Codex asks to use an app, you can approve
-or cancel in the chat, even in Full Access. **More options** shows any
-longer access Codex offers. Manage OpenAI’s Computer Use in ChatGPT or Codex.
-The **Computer Use** switch under Woven MCP controls Woven’s own tool, which
-Codex can use when OpenAI’s tool is unavailable.
+Codex installation offers it. **Full Access** can let Codex use an app
+without asking you. In **Auto**, Codex reviews requests and may ask you
+in the chat. Use **Choose response** to see the available access options,
+or **Cancel** to refuse. Only you can answer these requests, including in
+a subagent’s chat.
+
+Manage OpenAI’s Computer Use in ChatGPT or Codex. The **Computer Use**
+switch under Woven MCP controls Woven’s own tool, which Codex can use
+when OpenAI’s tool is unavailable.
 
 ## Visual replies
 
