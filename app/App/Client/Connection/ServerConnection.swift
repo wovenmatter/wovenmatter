@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if os(iOS)
+import Synchronization
+#endif
 import WovenProtocol
 
 /// The UI's connection to one machine's server. It keeps reconnecting with
@@ -8,7 +11,8 @@ import WovenProtocol
 @MainActor
 @Observable
 final class ServerConnection {
-    let endpoint: ServerEndpoint
+    /// Where the server listens; nil for a server in this process.
+    let endpoint: ServerEndpoint?
     private(set) var isConnected = false
     /// The server's hello on the current or last connection.
     private(set) var remote: Hello?
@@ -18,8 +22,33 @@ final class ServerConnection {
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private let hello: Hello
+    /// Followers waiting for a new connection, woken when one opens.
+    @ObservationIgnored private var connectionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    init(endpoint: ServerEndpoint) {
+    #if os(iOS)
+    @ObservationIgnored private var retryDelay: Task<Void, Never>?
+    private let expectedMachineID: String?
+    private(set) var identityChanged = false
+
+    func retryNow() { retryDelay?.cancel() }
+
+    /// Opens a new connection to a server in this process, such as the device's own core.
+    @ObservationIgnored private var connector: (@Sendable () async throws -> any MessageTransport)?
+
+    init(connector: @escaping @Sendable () async throws -> any MessageTransport) {
+        self.expectedMachineID = nil
+        self.endpoint = nil
+        self.connector = connector
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        hello = Hello(role: .ui, machine: WovenProtocol.Machine(id: "ui-" + UUID().uuidString.lowercased(), name: "Woven Matter"),
+                      appVersion: version)
+    }
+    #endif
+
+    init(endpoint: ServerEndpoint, machineID: String? = nil) {
+        #if os(iOS)
+        self.expectedMachineID = machineID
+        #endif
         self.endpoint = endpoint
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         hello = Hello(role: .ui, machine: WovenProtocol.Machine(id: "ui-" + UUID().uuidString.lowercased(), name: "Woven Matter"),
@@ -32,6 +61,9 @@ final class ServerConnection {
     }
 
     func stop() {
+        #if os(iOS)
+        retryNow()
+        #endif
         runner?.cancel()
         runner = nil
         Task { [client] in await client?.close() }
@@ -43,9 +75,17 @@ final class ServerConnection {
         var delay = Duration.milliseconds(250)
         while !Task.isCancelled {
             do {
-                let transport = try await SocketTransport.connect(endpoint)
+                let (transport, closed) = try await open()
                 let client = Client(transport: transport)
                 let remote = try await client.open(hello)
+                #if os(iOS)
+                if let expectedMachineID, remote.role != .server || remote.machine.id != expectedMachineID {
+                    identityChanged = true
+                    await client.close()
+                    throw ConnectionClosed()
+                }
+                identityChanged = false
+                #endif
                 guard !Task.isCancelled else {
                     await client.close()
                     return
@@ -54,15 +94,37 @@ final class ServerConnection {
                 self.remote = remote
                 generation += 1
                 isConnected = true
+                wakeConnectionWaiters()
                 delay = .milliseconds(250)
-                await transport.closed()
+                await closed()
                 await client.close()
                 if self.client === client { self.client = nil }
                 isConnected = false
             } catch {}
+            #if os(iOS)
+            guard !Task.isCancelled else { return }
+            let interval = delay
+            let pause = Task<Void, Never> { try? await Task.sleep(for: interval) }
+            retryDelay = pause
+            await pause.value
+            retryDelay = nil
+            #else
             try? await Task.sleep(for: delay)
+            #endif
             delay = min(delay * 2, .seconds(10))
         }
+    }
+
+    /// A new transport, and what returns once it has closed.
+    private func open() async throws -> (any MessageTransport, @Sendable () async -> Void) {
+        #if os(iOS)
+        if let connector {
+            let transport = WatchedTransport(try await connector())
+            return (transport, { await transport.closed() })
+        }
+        #endif
+        let transport = try await SocketTransport.connect(endpoint!)
+        return (transport, { await transport.closed() })
     }
 
     // MARK: Requests
@@ -138,11 +200,76 @@ final class ServerConnection {
 
     /// The current client once its connection is newer than `generation`;
     /// nil when the task is cancelled first.
+    /// It waits without polling: a connection to a machine that is away may
+    /// not open for hours, and nothing should wake meanwhile.
     private func connection(newerThan generation: Int) async -> (Client, Int)? {
         while !Task.isCancelled {
             if let client, self.generation > generation { return (client, self.generation) }
-            try? await Task.sleep(for: .milliseconds(100))
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if Task.isCancelled { continuation.resume() } else { connectionWaiters[id] = continuation }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.connectionWaiters.removeValue(forKey: id)?.resume() }
+            }
         }
         return nil
     }
+
+    private func wakeConnectionWaiters() {
+        let waiters = connectionWaiters
+        connectionWaiters = [:]
+        for waiter in waiters.values { waiter.resume() }
+    }
 }
+
+#if os(iOS)
+/// Passes another transport through and says when it has closed, as
+/// `SocketTransport` does, for a server in this process.
+private final class WatchedTransport: MessageTransport, Sendable {
+    let incoming: AsyncThrowingStream<String, any Error>
+    private let base: any MessageTransport
+    private let state = Mutex<(isClosed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+    init(_ base: any MessageTransport) {
+        self.base = base
+        let (incoming, continuation) = AsyncThrowingStream<String, any Error>.makeStream()
+        self.incoming = incoming
+        let source = base.incoming
+        Task { [self] in
+            do {
+                for try await text in source { continuation.yield(text) }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+            finish()
+        }
+    }
+
+    private func finish() {
+        let waiters = state.withLock { state in
+            state.isClosed = true
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
+    func send(_ text: String) throws { try base.send(text) }
+    func sendWhenWritten(_ text: String) async throws { try await base.sendWhenWritten(text) }
+    func close() { base.close() }
+
+    func closed() async {
+        await withCheckedContinuation { continuation in
+            let done = state.withLock { state in
+                if state.isClosed { return true }
+                state.waiters.append(continuation)
+                return false
+            }
+            if done { continuation.resume() }
+        }
+    }
+}
+#endif

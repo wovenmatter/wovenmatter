@@ -6,6 +6,9 @@ import WovenProtocol
 /// This Mac's server sums every machine's synced records, which cover every harness on
 /// that machine, inside Woven Matter or not. Limits are read from every machine this Mac
 /// reaches, and an account signed in on several of them is one account.
+/// On an iPhone or iPad the device's core sums the same synced records; limits are
+/// not read there, since a device holds no machine's sign-ins, and the public price
+/// table comes from an online machine's server.
 @MainActor
 @Observable
 final class UsageStore {
@@ -69,7 +72,7 @@ final class UsageStore {
         // an earlier refresh still owed them: this call takes that read over
         // from the start, so an older call's reply can no longer apply.
         var limitsOwner: Int?
-        if refreshLimits || limitsOwed || !limitsRead {
+        if Self.readsLimits, refreshLimits || limitsOwed || !limitsRead {
             limitsOwed = true
             limitRequests += 1
             limitsOwner = limitRequests
@@ -125,6 +128,25 @@ final class UsageStore {
 
     private static let automaticInterval: TimeInterval = 5
 
+    /// Limits are the answering server's own sign-ins: this Mac's. A device's
+    /// core has none to read.
+    #if os(macOS)
+    static let readsLimits = true
+    #else
+    static let readsLimits = false
+    #endif
+
+    /// The server the price table is read from: this Mac's. A device's core
+    /// does not download it, so there it is any online machine's.
+    private var pricesServer: ServerConnection? {
+        #if os(macOS)
+        return server
+        #else
+        guard let machineStore else { return nil }
+        return machineStore.machines.lazy.compactMap { machineStore.connection(for: $0.id) }.first
+        #endif
+    }
+
     /// Reads usage for the range and shows it, unless a later read began.
     /// Only a read the page asked for sets or clears the error; an automatic
     /// one leaves it as it is, and on failure changes nothing.
@@ -163,7 +185,7 @@ final class UsageStore {
     /// Loads the API list-price table, again when `force` is set.
     func loadPrices(force: Bool = false) async {
         guard force || (prices.table == nil && !prices.isLoading) else { return }
-        guard let server, server.isConnected else {
+        guard let server = pricesServer, server.isConnected else {
             prices.error = ClientError.notConnected.localizedDescription
             return
         }

@@ -20,20 +20,6 @@
       <key>NSPrivacyCollectedDataTypeTracking</key><false/>
       <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
     </dict>
-    <!-- Product analytics, relayed only through a paired Mac: the random library analytics ID ... -->
-    <dict>
-      <key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeUserID</string>
-      <key>NSPrivacyCollectedDataTypeLinked</key><false/>
-      <key>NSPrivacyCollectedDataTypeTracking</key><false/>
-      <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAnalytics</string></array>
-    </dict>
-    <!-- ... and the generic app_opened / app_active signals. -->
-    <dict>
-      <key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeProductInteraction</string>
-      <key>NSPrivacyCollectedDataTypeLinked</key><false/>
-      <key>NSPrivacyCollectedDataTypeTracking</key><false/>
-      <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAnalytics</string></array>
-    </dict>
   </array>
   <key>NSPrivacyAccessedAPITypes</key><array>
     <!-- App preferences (@AppStorage, UserDefaults.standard), read and written by this app only. -->
@@ -41,7 +27,7 @@
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
     </dict>
-    <!-- Metadata of files inside the app container: Pi Durable checkpoints, saved files, rendered images. -->
+    <!-- Metadata of files inside the app container: the Pi Durable store, saved files, rendered images. -->
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array>

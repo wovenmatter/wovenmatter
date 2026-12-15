@@ -16,8 +16,10 @@ struct WorkspaceSessionIndicators: View {
     var showsPullRequest = false
     var body: some View {
         HStack(spacing: 5) {
+            #if os(macOS)
             if showsSubagents { WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: showsWorking) }
             if showsPullRequest { WorkspacePullRequestBadge(sessionID: sessionID) }
+            #endif
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")

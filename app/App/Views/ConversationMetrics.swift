@@ -29,7 +29,11 @@ enum ConversationMetrics {
     static let sideInset: CGFloat = 32
     /// The transcript column: user bubbles, everything in an assistant turn
     /// and the composer share its edges. Settings pages use the same width.
+    #if os(macOS)
     static let column = SettingsMetrics.pageWidth
+    #else
+    static let column: CGFloat = 720
+    #endif
     /// Work rows: icon column, then the gap to their text.
     static let iconColumn: CGFloat = 17
     static let iconGap: CGFloat = 9
@@ -42,6 +46,13 @@ enum ConversationMetrics {
     static let bubbleInsets = EdgeInsets(top: 10, leading: blockInset, bottom: 10, trailing: blockInset)
     /// The row under a reply that holds Copy, or the dots while it runs.
     static let actionRowHeight: CGFloat = 24
+    /// The box of a transcript's icon buttons: the panel buttons' hover box
+    /// on a Mac, a touch target on an iPhone or iPad.
+    #if os(macOS)
+    @MainActor static var iconButtonBox: CGFloat { PanelControlButton.size }
+    #else
+    static let iconButtonBox: CGFloat = 44
+    #endif
     /// The least space left of a user's message; in a column narrower than
     /// `narrowColumn`, the smaller lead.
     static let bubbleLead: CGFloat = 72
@@ -148,6 +159,7 @@ struct ConversationTextButton: View {
 }
 
 extension View {
+    #if os(macOS)
     /// The panel buttons of a composer row, each centred in the margin beside
     /// the transcript's column (the composer is as wide as the column), on the
     /// composer's bottom control row. Applied to the row at the panel's full
@@ -164,6 +176,7 @@ extension View {
                 trailing().padding(.trailing, inset).padding(.bottom, ConversationComposer.verticalPadding)
             }
     }
+    #endif
 
     /// The edges of a transcript, the same in agent chats, bot chats and the
     /// Forum. It uses the panel's whole height: rows scroll up to the top edge,

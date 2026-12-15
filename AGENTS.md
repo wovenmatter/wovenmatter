@@ -20,14 +20,14 @@
 - For UI work, follow [the style guide](docs/STYLE_GUIDE.md).
 - Validate: `scripts/test-changes.sh`. It runs the static checks, the server
   package's tests (which cover `library/` and `protocol/`) and, on a Mac, an iOS
-  build of the server core. It also runs the Pi Durable
+  build of the server core and the iOS package tests. It also runs the Pi Durable
   and bots tests. The Linux PR workflow runs the parts of `--ci` behind
   one CI gate, with static checks alone for the Mac and documentation
   changes described in CONTRIBUTING.md. `WOVEN_SWIFT_SCRATCH_PATH` gives a
   run its own Swift build folder. Tests must not consume provider services.
 - Keep one-off audit reports, generated coverage inventories, and review evidence
   out of Git. Record results in PR descriptions or external build artifacts.
-- Manual releases, installation, publication and delivery require an explicit
+- Manual desktop releases, installation, publication and delivery require an explicit
   request. For manual publication verify the private draft and obtain Trey's
   explicit approval of the exact description for that commit. Version
   confirmation alone is insufficient. Only the separately authorized Mac Mini
@@ -35,7 +35,9 @@
   approval. Never use `--approved-notes` for that job. Both paths build locally,
   sign and notarize on GitHub, verify privately, and read back publication.
   Follow `.agents/skills/cut-release-wovenmatter/SKILL.md`.
-- `ios/` is not part of the build. Leave it alone.
+- The iPhone and iPad app lives in `ios/`. Validate it with `scripts/test-ios.sh`.
+  Its TestFlight and App Store builds follow `ios/README.md` independently
+  of desktop releases. Use the iOS tooling only for iOS delivery.
 
 ## Dependencies
 
@@ -61,7 +63,7 @@ Follow [the dependency policy](docs/DEPENDENCIES.md).
   dependency upkeep belongs in Codex or on an owned machine, configured
   separately from repository CI.
 - Bundled signed or offline components reach users only through app delivery.
-- Release preparation uses only `scripts/release-check.py --security-only` on
+- Desktop release preparation uses only `scripts/release-check.py --security-only` on
   the Mac against the exact release commit. Report ordinary findings, hold for
   confirmed serious exposure in shipped code, known exploitation or incomplete
   required checks after retry. Consume committed selections. Keep freshness
