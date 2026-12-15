@@ -1,9 +1,14 @@
 import Foundation
-#if os(Linux)
+#if canImport(Glibc)
 import Glibc
-import Crypto
+#elseif canImport(Musl)
+import Musl
 #else
 import Darwin
+#endif
+#if os(Linux)
+import Crypto
+#else
 import CryptoKit
 #endif
 import WovenProtocol
