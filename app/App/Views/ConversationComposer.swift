@@ -793,9 +793,6 @@ struct ConversationComposer: View {
                 .frame(width: 36, height: 36)
                 .background(WovenPalette.primaryFill)
                 .clipShape(Circle())
-                .overlay {
-                    if theme.colorScheme == .dark { Circle().stroke(theme.palette.themeRing, lineWidth: 1) }
-                }
         }
         .buttonStyle(.plain)
         .disabled(!canSend && !showsStop)
