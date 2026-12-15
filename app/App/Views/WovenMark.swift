@@ -26,3 +26,15 @@ struct WovenMark: View {
         .accessibilityHidden(true)
     }
 }
+
+extension HarnessLogo {
+    init(runtimeKind: AgentRuntimeKind) {
+        switch runtimeKind {
+        case .codex: self = .codex
+        case .claudeCode: self = .claude
+        case .grokBuild: self = .grok
+        case .defaultAgent: self = .defaultAgent
+        case .opencode: self = .openCode
+        }
+    }
+}

@@ -143,18 +143,6 @@ enum HarnessLogo: String, CaseIterable, Sendable {
     }
 }
 
-extension HarnessLogo {
-    init(runtimeKind: AgentRuntimeKind) {
-        switch runtimeKind {
-        case .codex: self = .codex
-        case .claudeCode: self = .claude
-        case .grokBuild: self = .grok
-        case .defaultAgent: self = .defaultAgent
-        case .opencode: self = .openCode
-        }
-    }
-}
-
 protocol AgentLogoStyle: RawRepresentable, CaseIterable, Hashable, Sendable where RawValue == String {
     static var settingKey: String { get }
     static var defaultStyle: Self { get }
