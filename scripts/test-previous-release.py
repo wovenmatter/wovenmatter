@@ -91,10 +91,10 @@ class PreviousRelease(unittest.TestCase):
         self.assertEqual(files, ['WovenMatter_0.6.7_2856_arm64.dmg', 'assembly/WovenMatter_0.6.6_2781_arm64.pack',
                                  'assembly/assembly.json'])
 
-    def test_only_the_first_release_starts_fresh(self):
-        result, files = self.prepare([], 2900)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(files, ['first-release'])
+    def test_no_published_release_stops_the_release(self):
+        result, _ = self.prepare([], 2900)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No published release to patch from', result.stderr)
 
     def test_a_latest_build_not_older_than_the_new_one_stops_the_release(self):
         release(self.fixture, '0.6.6', 2781, True)

@@ -6,12 +6,11 @@ signed index and pack, into assembly/), which may be from an earlier release
 when the latest has none: the new release continues its patch chains and copies
 the files it already compressed. Never a draft or prerelease.
 
-Only when no release was ever published does the new release start fresh: the
-folder then holds just FIRST_RELEASE. Anything else that leaves no patch base or
-no assembled update to continue (the latest release without a record, a build
-not older than the new one, no published assembled update) stops the release,
-which would otherwise make every installed app download the whole disk image,
-as does a release whose bytes do not match its published checksum."""
+Anything that leaves no patch base or no assembled update to continue (no
+published release, the latest without a record, a build not older than the new
+one, no published assembled update) stops the release, which would otherwise
+make every installed app download the whole disk image, as does a release
+whose bytes do not match its published checksum."""
 import argparse
 import hashlib
 import json
@@ -35,8 +34,6 @@ def digest(path):
     return h.hexdigest()
 
 
-# The marker of the one case that starts fresh (scripts/generate-update-feed.sh).
-FIRST_RELEASE = 'first-release'
 
 
 def record(tag, names, folder):
@@ -84,9 +81,7 @@ def main(folder, build):
     # Highest version first, not the order the releases were created in.
     releases.sort(key=lambda r: tuple(int(n) for n in r['tagName'][1:].split('.')), reverse=True)
     if not releases:
-        (folder / FIRST_RELEASE).write_text('No release has been published; the assembled update starts fresh.\n')
-        print('No published release: the assembled update starts fresh.', file=sys.stderr)
-        return
+        raise SystemExit('No published release to patch from')
     tag = releases[0]['tagName']
     names = assets(tag)
     published, checksums = record(tag, names, folder)

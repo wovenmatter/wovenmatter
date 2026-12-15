@@ -150,10 +150,9 @@ that has an assembled update (the same release, or an earlier one when the
 latest has none), and checks each against its release's `SHA256SUMS.txt`; a
 mismatch stops the release. Signing
 (`scripts/resign-release-app.py`) keeps the signed bytes of code unchanged
-since that image. Only when no release has ever been published does the
-assembled update start fresh; a latest release without a record or with a build
-not older than the new one, or no published assembled update at all, stops the
-release.
+since that image. No published release, a latest release without a record or
+with a build not older than the new one, or no published assembled update at
+all stops the release.
 
 The feed is generated once, after the disk image is signed, notarized and
 stapled, with only that image and `--maximum-deltas 0`: releases offer no
