@@ -561,3 +561,63 @@ func theSimulatorToolActsOnTheDeviceNamedElseTheOneBooted() throws {
   bothBooted[2].booted = true
   #expect(throws: ToolFailure.self) { try Simulators.device(nil, in: bothBooted) }
 }
+
+@Test(.timeLimit(.minutes(1)))
+func backgroundAccessNeedsTheSignedMacWindow() async throws {
+  let machine = try await TestServer.start(name: "Host")
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let id = machine.server.machineID
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Browser grants"))
+  let tabs = #"{"action":"background-tabs"}"#
+  #expect(try await callTool(client, from: session.id, "browser", tabs).failed)
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SetSetting(key: BackgroundAccess.key(machine: id), value: .bool(true)))
+  }
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SetBackgroundAccess(key: "", machine: id, bot: nil, enabled: true))
+  }
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(RelayLiveBrowser(command: .init(.list, tab: nil, viewer: UUID())))
+  }
+  let secrets = FileSecretStore(file: machine.folder.appendingPathComponent("secrets.json"))
+  let key = try secrets.read(browserWindowSecret)?.base64EncodedString() ?? "AA=="
+  let grant = SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: true)
+  if MachinePlatform.current != .mac {
+    await #expect(throws: ProtocolError.self) { _ = try await client.call(grant) }
+    await #expect(throws: ProtocolError.self) { _ = try await client.call(ListBrowserCookies(key: key)) }
+    return
+  }
+  _ = try await client.call(grant)
+  #expect(try await !callTool(client, from: session.id, "browser", tabs).failed)
+  _ = try await client.call(SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: false))
+  #expect(try await callTool(client, from: session.id, "browser", tabs).failed)
+}
+
+// An explicitly prepared application bundle keeps this test offline.
+@Test(.enabled(if: MachinePlatform.current == .mac && ProcessInfo.processInfo.environment["WOVEN_TEST_BUNDLED_BROWSER"] == "1"),
+      .timeLimit(.minutes(1)))
+func backgroundBrowserAcrossServers() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let viewer = try await a.connect(), host = try await b.connect()
+  try await untilLinked(viewer, to: b.server.machineID)
+  let key = try #require(try FileSecretStore(file: a.folder.appendingPathComponent("secrets.json"))
+    .read(browserWindowSecret)).base64EncodedString()
+  let session = try await host.call(CreateSession(runtime: StandInRuntime.kind, title: "Live"))
+  let id = b.server.machineID
+  _ = try await viewer.call(SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: true))
+  try await until { try await host.call(ListSettings()).contains { $0.key == BackgroundAccess.key(machine: id) } }
+  let call = try await callTool(host, from: session.id, "browser", #"{"action":"open","url":"about:blank"}"#)
+  try #require(!call.failed, "Opening failed: \(call.output ?? "")")
+  let token = UUID()
+  func send(_ action: LiveBrowserCommand.Action, _ tab: String? = nil) async throws -> LiveBrowserReply {
+    try await viewer.call(ViewLiveBrowser(key: key, machine: id, command: .init(action, tab: tab, viewer: token)))
+  }
+  let tab = try #require(try await send(.list).tabs?.first?.id)
+  #expect(try await send(.take, tab).controlling == true)
+  let close = #"{"action":"close","tabId":"\#(tab)"}"#
+  #expect(try await callTool(host, from: session.id, "browser", close).failed)
+  #expect(try await send(.release, tab).controlling == false)
+  #expect(try await !callTool(host, from: session.id, "browser", close).failed)
+}

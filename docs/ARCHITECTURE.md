@@ -1127,12 +1127,12 @@ window; the server asks a connected UI to do them. So is `preview_html`, which
 renders HTML as the chat would show it as a visual reply, in a web view no
 window holds, and returns a screenshot; it saves nothing.
 
-- `browser` is the person's own browser, in the Woven Matter window they see,
-  for every caller on every machine alike. Agents are told to use it, not
-  their own browser, a web fetch or search, for the tabs the person has open
-  there or when the person speaks of the browser; nothing about what a caller
-  may use changes. The caller's server checks the caller may use it, then
-  picks the window:
+- `browser` handles both visible and background pages. The caller's server
+  checks tool access first. A native tab always uses a Mac window. With a
+  sending machine, ordinary `tabs` and `open` prefer that window and then
+  any reachable window. For unattended work these actions prefer an
+  authorized local background browser. With no window, only an authorized
+  background browser can start a page. Window selection follows these rules.
   - **The Mac the person sent from.** The app names its own machine with each
     message and post the person sends: to a session, a bot's chat or the
     Forum. The owner of a session keeps it, as live state, for the turn that
@@ -1155,14 +1155,23 @@ window holds, and returns a screenshot; it saves nothing.
     `note` names both and says why.
 
   The call is forwarded there like any tool for another machine and carried
-  out by that Mac's UI; with the app open on none, it fails and says so. Tab
-  identifiers belong to that window, so after the window changes an agent
-  lists the tabs again.
+  out by that Mac's UI. Native identifiers are shared across Macs. An agent
+  lists tabs again when a window changes or a tab disappears.
 
   A tab a session opens with `browser` belongs to the session's machine, so
   its localhost is that machine's own: see the in-app browser's loopback,
   above. A bot's localhost is its container's, so its tabs belong to the Mac
   whose window opens them.
+
+  Explicit `open-background` and `background-tabs` use the caller's own
+  server on Mac or Linux. Background tab IDs stay there. Each session or
+  bot gets its own disposable Chromium process with that host's localhost.
+  A machine grant in Browser settings is required. Bots also need their
+  own grant there. Both default off. Only a signed Mac window can issue
+  grants. The host checks them again for each action. A signed Mac window
+  can watch the live page and take exclusive control using the existing
+  server link. Frame and input traffic is transient. Background tabs never
+  enter the synced tab strip.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 - `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
   own Xcode (`xcrun simctl`). The server carries it out as the person, so a
@@ -1474,9 +1483,11 @@ transfer.
   them and stops the relay.
 - The in-app browser's sign-ins sync while the synced setting
   `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
-  for every Mac as an API key is, in its own table, `browser_cookies`,
-  under a digest of its domain, path and name; Linux servers hold none. Only
-  a Mac's own window gets them opened: each request carries a key the server
+  for each Mac and each Linux machine granted background access, as an API
+  key is, in `browser_cookies` under a digest of its domain, path and name.
+  Background workers receive opened cookies over private pipes. Linux
+  refuses the cookie RPCs. Only a Mac's own window may use those RPCs and
+  each request carries a key the server
   keeps in the Keychain, which gives it only to this same signed program,
   never to another program of the same user. Chromium keeps them in memory.
   Turning sync off clears what is shared. Loopback cookies never leave

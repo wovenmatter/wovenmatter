@@ -75,6 +75,7 @@ final class WovenTools: Sendable {
   let peers: PeerSync
   let bots: BotsHost
   let ui = UIToolBroker()
+  let background: BackgroundBrowsers
   /// Chat sessions' subagents: their reports, waits, questions and Stop.
   let subagents: Subagents
   /// Reads the pull requests and runs chats here watch.
@@ -86,8 +87,9 @@ final class WovenTools: Sendable {
   let catalog: [WovenTool]
   private let byName: [String: WovenTool]
 
-  init(library: Library, sessions: SessionManager, databases: Databases, peers: PeerSync, bots: BotsHost,
+  init(background: BackgroundBrowsers, library: Library, sessions: SessionManager, databases: Databases, peers: PeerSync, bots: BotsHost,
        pullRequests: PullRequestWatcher? = nil) {
+    self.background = background
     self.pullRequests = pullRequests
     self.library = library
     self.sessions = sessions

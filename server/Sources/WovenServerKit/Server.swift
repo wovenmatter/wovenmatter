@@ -114,6 +114,7 @@ public final class WovenServer: Sendable {
   private let subagents: Subagents
   private let loopback: Loopback
   private let browser: BrowserStore
+  private let background: BackgroundBrowsers
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -134,7 +135,7 @@ public final class WovenServer: Sendable {
       dataFolder: options.dataFolder, machineID: library.machineID))
     for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
     // Made before the window asks, so it can read it from the Keychain.
-    _ = try await secrets.browserWindowKey()
+    if MachinePlatform.current == .mac { _ = try await secrets.browserWindowKey() }
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
@@ -200,7 +201,10 @@ public final class WovenServer: Sendable {
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)
     registerBotsEngine(&routes, bots: bots)
-    let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
+    let browser = BrowserStore(library: library, secrets: secrets)
+    let background = BackgroundBrowsers(store: browser)
+    registerBrowser(&routes, browser: browser, background: background, peers: peers)
+    let tools = WovenTools(background: background, library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
                            pullRequests: pullRequests)
     registerTools(&routes, tools: tools)
     registerSubagents(&routes, subagents: tools.subagents)
@@ -208,8 +212,6 @@ public final class WovenServer: Sendable {
     registerMCPGateway(&routes, gateway: gateway)
     let loopback = Loopback(peers: peers)
     registerLoopback(&routes, loopback: loopback, library: library)
-    let browser = BrowserStore(library: library, secrets: secrets)
-    registerBrowser(&routes, browser: browser)
     await bots.offerTools(tools)
     await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
@@ -289,7 +291,7 @@ public final class WovenServer: Sendable {
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener,
                              endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
-                             subagents: tools.subagents, loopback: loopback, browser: browser)
+                             subagents: tools.subagents, loopback: loopback, browser: browser, background: background)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
@@ -307,7 +309,8 @@ public final class WovenServer: Sendable {
                github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
                endpoint: MCPEndpoint, scheduler: Scheduler,
                titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents, loopback: Loopback,
-               browser: BrowserStore) {
+               browser: BrowserStore, background: BackgroundBrowsers) {
+    self.background = background
     self.loopback = loopback
     self.browser = browser
     self.keepAwake = keepAwake
@@ -368,6 +371,7 @@ public final class WovenServer: Sendable {
     for listener in listeners { await listener.stop() }
     await tailnetListener?.stop()
     endpoint.stop()
+    await background.stop()
     await loopback.stop()
     await bots.stop()
     await peers.stop()
@@ -393,6 +397,7 @@ public final class WovenServer: Sendable {
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
       // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
       // where sudo asks for no password.
+      await self.background.stop()
       await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true
@@ -649,6 +654,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await library.settings()
   }
   router.on(SetSetting.self) { request, _ in
+    guard !request.key.hasPrefix(BackgroundAccess.prefix) else {
+      throw ProtocolError(.refused, "Change background access in Browser settings.")
+    }
     // Only `ChooseBotsHost` and a transfer write where the bots live.
     guard request.key != botsHostSetting else {
       throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")

@@ -96,8 +96,22 @@ Closing a tab closes it on every Mac.
 Sign-ins are shared too: sign in to a site on one Mac and you are signed in on
 every Mac, and so are the agents that use the browser. Signing out spreads the
 same way. Sign-ins to `localhost` dev servers are not shared. Turn
-this off with **Sync sign-ins across your Macs** in Settings → Browser.
+this off with **Sync browser sign-ins** in Settings → Browser.
 **Clear Browser Data…** signs you out of every site.
+
+### Background browsers
+
+In **Settings → Browser**, enable each machine where agents can browse
+without an open Mac window. Bots also need individual permission. With
+sign-in sync on, enabled Linux machines receive encrypted copies of your
+cookies. Trust every program running as your Linux user with those sign-ins.
+An offline machine receives changes when it reconnects.
+
+An unattended agent can open a page on its own machine. Choose **Live
+browsers** beside the tab-strip plus, then choose the machine and page.
+**Take control** pauses the agent's browser actions while you interact with
+the page. **Release control** lets it continue where you left off. These
+pages close after thirty minutes idle or when their server stops.
 
 ## Databases
 
