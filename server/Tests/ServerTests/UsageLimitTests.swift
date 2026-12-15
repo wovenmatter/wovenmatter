@@ -24,11 +24,12 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   let failed = UsageLimit(provider: "codex", account: "acct/a@example.com", accountLabel: "a@example.com",
                           checkedAt: now.addingTimeInterval(60), error: "Codex did not answer.")
   let other = UsageLimit(provider: "codex", account: "acct/b@example.com", accountLabel: "b@example.com", checkedAt: now)
-  let unknown = UsageLimit(provider: "codex", account: "", accountLabel: "ChatGPT", checkedAt: now, error: "Codex did not answer.")
+  let unknown = UsageLimit(provider: "codex", account: "", accountLabel: "ChatGPT", checkedAt: now)
+  let unknownFailure = UsageLimit(provider: "codex", account: "", accountLabel: "ChatGPT", checkedAt: now, error: "Codex did not answer.")
 
   let merged = UsageLimit.merged([(machineID: "mini", limits: [older, other, unknown]),
-                                  (machineID: "air", limits: [newer, unknown]),
-                                  (machineID: "server", limits: [failed])])
+                                  (machineID: "air", limits: [newer, unknown, unknownFailure]),
+                                  (machineID: "server", limits: [failed, unknownFailure])])
   // The same account on three machines is one, from its newest reading that succeeded.
   #expect(merged.count == 4)
   #expect(merged[0].limit == newer)
@@ -37,6 +38,8 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(merged[1].limit == other && merged[1].machineIDs == ["mini"])
   // A reading that does not know its account stays its machine's own.
   #expect(merged[2].machineIDs == ["mini"] && merged[3].machineIDs == ["air"])
+  // A failure that does not know its account names no one signed in, so it is no account.
+  #expect(!merged.contains { $0.limit.error != nil && $0.limit.account.isEmpty })
 
   // With no reading that succeeded, the newest failure stands.
   let onlyFailures = UsageLimit.merged([(machineID: "a", limits: [failed]),
@@ -199,6 +202,22 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(ProviderLimits.windowLabel(minutes: 30 * 24 * 60) == "Monthly")
   #expect(ProviderLimits.isoDate("2026-12-17T07:00:00Z") == Date(timeIntervalSince1970: 1_797_490_800))
   #expect(ProviderLimits.isoDate("not a date") == nil)
+}
+
+@Test func aMachineWithoutTheSignInAddsNoAccount() {
+  // Claude Code signed in on one machine and not installed on another: one Claude.
+  let claude = UsageLimit(provider: "claude", account: "a@example.com/org", accountLabel: "a@example.com", plan: "Claude Max",
+                          windows: [.init(id: "seven_day", label: "Weekly", usedPercent: 40, windowMinutes: 10080, resetsAt: nil)],
+                          checkedAt: now)
+  let notInstalled = UsageLimit(provider: "claude", account: "", accountLabel: "Claude", checkedAt: now,
+                                error: "Claude Code process exited with code 1.")
+  let merged = UsageLimit.merged([(machineID: "air", limits: [claude]), (machineID: "server", limits: [notInstalled])])
+  #expect(merged.count == 1 && merged[0].limit == claude && merged[0].machineIDs == ["air"])
+  // Signed in nowhere, it is no account either.
+  #expect(UsageLimit.merged([(machineID: "server", limits: [notInstalled])]).isEmpty)
+  // A key the provider refuses is signed out, not an account that needs attention.
+  #expect(ProviderLimits.ProviderRefusal(status: 401).signedOut && ProviderLimits.ProviderRefusal(status: 403).signedOut)
+  #expect(!ProviderLimits.ProviderRefusal(status: 500).signedOut)
 }
 
 @Test func aReadingWithoutItsWorkspaceJoinsThePersonsOneAccount() {
