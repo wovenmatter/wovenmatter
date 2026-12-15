@@ -148,10 +148,7 @@ struct LinuxInstall: Sendable {
         rm -rf "$root/node.next"
         mkdir -p "$root/node.next" "$root/node"
         url="https://nodejs.org/dist/v\(nodeVersion)/\(nodeName).tar.gz"
-        if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$root/node.next/node.tar.gz" "$url"
-        elif command -v wget >/dev/null 2>&1; then wget -q -O "$root/node.next/node.tar.gz" "$url"
-        else echo "Downloading Node needs curl or wget." >&2; exit 1
-        fi
+        \(Self.download(to: "$root/node.next/node.tar.gz", what: "Node", from: "nodejs.org"))
         [ "$(sha256sum "$root/node.next/node.tar.gz" | cut -d ' ' -f 1)" = "\(nodeSHA256)" ] \\
           || { echo "The Node download from nodejs.org does not match its SHA-256." >&2; exit 1; }
         tar -xzf "$root/node.next/node.tar.gz" --strip-components=1 -C "$root/node.next" \\
@@ -191,6 +188,21 @@ struct LinuxInstall: Sendable {
     return machineID
   }
 
+  /// Downloads `$url` to `file` with curl or wget, retrying, and stops the
+  /// install with its own message when that fails or the transfer stalls, well
+  /// within the SSH command's time limit.
+  static func download(to file: String, what: String, from host: String) -> String {
+    """
+    if command -v curl >/dev/null 2>&1; then
+      download() { curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 10000 --speed-time 60 -o "\(file)" "$url"; }
+    elif command -v wget >/dev/null 2>&1; then
+      download() { wget -q --timeout=60 --tries=3 -O "\(file)" "$url"; }
+    else echo "Downloading \(what) needs curl or wget." >&2; exit 1
+    fi
+    download || { echo "\(what) could not be downloaded from \(host)." >&2; exit 1; }
+    """
+  }
+
   /// The Chromium version and each platform's archive SHA-256, as `default-agent/browser-build.json` records them.
   struct BrowserBuild: Decodable {
     var version: String
@@ -213,11 +225,7 @@ struct LinuxInstall: Sendable {
         rm -rf "$root/browser.next"
         mkdir -p "$root/browser.next" "$root/browser"
         url="https://cdn.playwright.dev/builds/cft/\(version)/\(platform)/\(name).zip"
-        if command -v curl >/dev/null 2>&1; then download() { curl -fsSL --retry 3 -o "$root/browser.next/browser.zip" "$url"; }
-        elif command -v wget >/dev/null 2>&1; then download() { wget -q -O "$root/browser.next/browser.zip" "$url"; }
-        else echo "Downloading Chromium needs curl or wget." >&2; exit 1
-        fi
-        download || { echo "Chromium could not be downloaded from cdn.playwright.dev." >&2; exit 1; }
+        \(download(to: "$root/browser.next/browser.zip", what: "Chromium", from: "cdn.playwright.dev"))
         [ "$(sha256sum "$root/browser.next/browser.zip" | cut -d ' ' -f 1)" = "\(sha256)" ] \\
           || { echo "The Chromium download from cdn.playwright.dev does not match its SHA-256." >&2; exit 1; }
         "$node/bin/node" -e 'require(process.argv[1]).utils.extractZip(process.argv[2], { dir: process.argv[3] })' \\

@@ -181,6 +181,8 @@ func theInstallDownloadsChromiumOnlyWhenItsVersionIsMissing() async throws {
   #expect(installed.status == 0, "\(installed.errors)")
   #expect(downloads().count == 1)
   #expect(downloads().first?.hasSuffix(" https://cdn.playwright.dev/builds/cft/1.2.3/linux64/chrome-headless-shell-linux64.zip") == true)
+  // A stalled transfer fails on its own, well within the SSH command's time limit.
+  #expect(downloads().first?.contains("--connect-timeout 20 --speed-limit 10000 --speed-time 60") == true)
   #expect(FileManager.default.isExecutableFile(atPath: shell.path))
   #expect(FileManager.default.isExecutableFile(atPath: linked.path))
   #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("browser.next").path))

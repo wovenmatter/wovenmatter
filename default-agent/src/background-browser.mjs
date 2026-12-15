@@ -15,7 +15,7 @@ function setupError(error) {
   if (missing) return 'Chromium needs ' + missing[1] + '. Install the Chromium system libraries on this host.';
   if (/sandbox|namespace|zygote|Operation not permitted/i.test(message))
     return 'Chromium cannot start its sandbox. Check the host’s user namespace and AppArmor policy.';
-  return 'Bundled Chromium could not start. Update this host and check its browser dependencies.';
+  return 'Chromium could not start. Update this host and check its browser dependencies.';
 }
 
 const viewport = { width: 1280, height: 800 };
