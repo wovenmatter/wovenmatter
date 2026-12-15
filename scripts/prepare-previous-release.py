@@ -80,6 +80,8 @@ def main(folder, build):
     releases = [r for r in json.loads(gh('release', 'list', '--exclude-drafts', '--exclude-pre-releases',
                                          '--limit', '20', '--json', 'tagName,isDraft,isPrerelease'))
                 if not r['isDraft'] and not r['isPrerelease'] and re.fullmatch(r'v\d+\.\d+\.\d+', r['tagName'])]
+    # Highest version first, not the order the releases were created in.
+    releases.sort(key=lambda r: tuple(int(n) for n in r['tagName'][1:].split('.')), reverse=True)
     if not releases:
         skip('no published release')
     tag = releases[0]['tagName']

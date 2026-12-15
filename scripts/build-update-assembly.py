@@ -13,10 +13,12 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('update_paths', ROOT / 'scripts/verify-update-paths.py')
@@ -38,9 +40,13 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
     # The newest published assembled update, which may be older than the patch base.
     published = folder / 'assembly' if folder else None
     previous_index = published / 'assembly.json' if published and (published / 'assembly.json').is_file() else None
-    previous_packs = sorted(published.glob('*.pack')) if previous_index else []
-    if len(previous_packs) > 1:
-        raise ValueError('Expected at most one published pack')
+    previous_pack = previous_url = None
+    if previous_index:
+        # The pack its index names, so the copied files are that index's own.
+        previous_url = json.loads(previous_index.read_text().split('\n', 1)[1])['pack']
+        previous_pack = published / previous_url.rsplit('/', 1)[-1]
+        if not previous_pack.is_file():
+            raise ValueError(f'The published assembled update lacks its pack {previous_pack.name}')
     with paths.mounted_app(dmg) as app, tempfile.TemporaryDirectory(prefix='wovenmatter-assembly-') as temp:
         work = Path(temp)
         # macOS tar, which Sparkle unpacks archives with, rewrites non-ASCII names.
@@ -56,31 +62,33 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
             if previous:
                 args += ['--previous-app', previous]
                 if previous_index:
-                    args += ['--previous-index', previous_index]
-                    if previous_packs:
-                        args += ['--previous-pack', previous_packs[0]]
+                    args += ['--previous-index', previous_index, '--previous-pack', previous_pack]
             tool(*args)
             out = work / 'out'
             archive = next(out.glob('*.tar'))
 
             # Rebuilt as clients would, from nothing (every file from this pack
-            # alone) and from the published app, alongside the unpack check. Each must reproduce
-            # the archive's signed length and SHA-256, which assemble checks.
+            # alone) and from the published app, alongside the unpack check.
+            # Each must reproduce the archive's signed length and SHA-256, which
+            # assemble checks; the rebuild from nothing must also equal the file
+            # that was signed, byte for byte.
             def rebuild(name, seed):
+                started = time.monotonic()
                 rebuilt = work / f'from-{name}'
+                # Only a client with an earlier app follows chains, which may reach the published pack.
+                local = ['--pack', f'{previous_url}={previous_pack}'] if seed and previous_pack else []
                 report = json.loads(tool('assemble', '--index', out / 'assembly.json', '--public-key', public,
                                          '--pack', f'{pack_url}={out / pack_name}', *local, '--out', rebuilt,
                                          *(['--installed', seed] if seed else [])))
+                if not seed:
+                    subprocess.run(['cmp', '-s', archive, report['archive']], check=True)
                 subprocess.run(['rm', '-rf', rebuilt], check=True)
+                print(f'Rebuilt the archive from {name} in {time.monotonic() - started:.1f}s.', file=sys.stderr)
                 return name, report['downloaded']
-            # The published pack is served locally too, should a chain reach into it.
-            local = []
-            if previous_packs:
-                published_url = json.loads(previous_index.read_text().split('\n', 1)[1])['pack']
-                local = ['--pack', f'{published_url}={previous_packs[0]}']
 
             # Unpacked the way Sparkle unpacks a .tar update, into exactly the signed app.
             def unpack():
+                started = time.monotonic()
                 unpacked = work / 'unpacked'
                 unpacked.mkdir()
                 subprocess.run(['/usr/bin/tar', '-xC', unpacked, '-f', archive], check=True)
@@ -88,6 +96,8 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
                 paths.trust(rebuilt_app, notarized)
                 if paths.tree(rebuilt_app) != paths.tree(app):
                     raise ValueError('The assembled archive does not unpack into the signed app')
+                print(f'Unpacked and checked the archive in {time.monotonic() - started:.1f}s.', file=sys.stderr)
+            print(f'{shutil.disk_usage(work).free:,} bytes free before verification.', file=sys.stderr)
             seeds = [('nothing', None)] + ([('previous', previous)] if previous else [])
             with ThreadPoolExecutor(len(seeds) + 1) as pool:
                 unpacking = pool.submit(unpack)
@@ -119,8 +129,9 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--key', type=Path, required=True)
     parser.add_argument('--tools', type=Path, required=True)
-    parser.add_argument('--previous', type=Path, help='folder holding the published release and, in assembly/, '
-                        'the newest published assembled update (scripts/prepare-previous-release.py)')
+    parser.add_argument('--previous', type=Path,
+                        help='folder holding the published release and, in assembly/, '
+                             'the newest published assembled update (scripts/prepare-previous-release.py)')
     parser.add_argument('--patch-limit', type=int, default=900)
     args = parser.parse_args()
     build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous,

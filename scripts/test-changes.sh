@@ -36,6 +36,7 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
 PINS
   python3 -B scripts/test-release-check.py
   python3 -B scripts/test-scheduled-release.py
+  python3 -B scripts/test-previous-release.py
   echo 'Static checks passed.'
 }
 

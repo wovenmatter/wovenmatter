@@ -4,9 +4,11 @@ full update with an assembled update continued from the previous release, a
 full-only release, and a fixture app that Sparkle updates across two releases
 through an assembled update, then relaunches."""
 from functools import partial
+import hashlib
 import http.server
 import importlib.util
 import json
+import lzma
 import os
 from pathlib import Path
 import plistlib
@@ -149,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     public = run('swift', '-e', 'import Foundation; import CryptoKit; let k = Curve25519.Signing.PrivateKey(); try k.rawRepresentation.base64EncodedString().write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8); print(k.publicKey.rawRepresentation.base64EncodedString())', keyfile)
     runtime = os.urandom(12 * 1024 * 1024)
 
-    def dmg(build, config, runtime, name):
+    def dmg(build, config, runtime, name, extra={}):
         stage = root / f'stage-{name}'
         app = stage / 'Woven Matter.app'
         (app / 'Contents/MacOS').mkdir(parents=True)
@@ -158,6 +160,8 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
         (app / 'Contents/MacOS/Probe').chmod(0o755)
         (app / 'Contents/Resources/runtime').write_bytes(runtime)
         (app / 'Contents/Resources/config').write_text(config)
+        for file, data in extra.items():
+            (app / 'Contents/Resources' / file).write_bytes(data)
         info = dict(CFBundleIdentifier='wovenmatter.tests.update', CFBundleName='Woven Matter',
                     CFBundleExecutable='Probe', CFBundlePackageType='APPL',
                     CFBundleShortVersionString='0.3.0', CFBundleVersion=str(build), LSMinimumSystemVersion='26.0',
@@ -170,20 +174,21 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
         run(ROOT / 'scripts/create-release-dmg.sh', stage, image)
         return image
 
-    def release(name, new):
+    def release(name, new, build=2):
         """The production generator flags and feed signature; returns the release folder."""
         archives, output = root / f'{name}-archives', root / name
         archives.mkdir()
         output.mkdir()
-        shutil.copyfile(new, archives / 'WovenMatter_0.3.0_2_arm64.dmg')
+        image = f'WovenMatter_0.3.0_{build}_arm64.dmg'
+        shutil.copyfile(new, archives / image)
         run(tools / 'bin/generate_appcast', '--ed-key-file', keyfile, '--download-url-prefix', PREFIX,
-            '--maximum-versions', '1', '--maximum-deltas', '0', '--versions', '2',
+            '--maximum-versions', '1', '--maximum-deltas', '0', '--versions', str(build),
             '-o', archives / 'appcast.xml', archives)
         run(tools / 'bin/sign_update', '--ed-key-file', keyfile, archives / 'appcast.xml')
         run(tools / 'bin/sign_update', '--verify', '--ed-key-file', keyfile, archives / 'appcast.xml')
-        for file in ['appcast.xml', 'WovenMatter_0.3.0_2_arm64.dmg']:
+        for file in ['appcast.xml', image]:
             shutil.copyfile(archives / file, output / file)
-        shutil.copyfile(output / 'WovenMatter_0.3.0_2_arm64.dmg', output / 'WovenMatter_0.3.0_arm64.dmg')
+        shutil.copyfile(output / image, output / 'WovenMatter_0.3.0_arm64.dmg')
         paths.verify(output, notarized=False)
         return output
 
@@ -217,6 +222,87 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
     stray.unlink()
     assets.verify(output, '0.3.0', 'a' * 40)
+
+    # The next release's case: the patch base (build 12) published no assembled
+    # update, so chains continue from, and unchanged files are copied out of,
+    # build 11's, whose own chains began at build 10. The runtime changes in
+    # every build, `b` only in 11 and 13, and `c` never.
+    def changed(data):
+        return data[:-8192] + os.urandom(8192)
+    a = [os.urandom(1 << 20)]
+    for _ in range(3):
+        a.append(changed(a[-1]))
+    b0, c = os.urandom(1 << 20), os.urandom(1 << 20)
+    b1 = changed(b0)
+    b3 = changed(b1)
+    images = {build: dmg(build, f'config {build}', a[build - 10], f'g{build}', {'b': bee, 'c': c})
+              for build, bee in [(10, b0), (11, b1), (12, b1), (13, b3)]}
+
+    def pack_of(build):
+        return f'WovenMatter_0.3.0_{build}_arm64.pack'
+
+    def chained(build, base, published):
+        """Build's assembled update, patched from base's image and continuing published's."""
+        output = release(f'r{build}', images[build], build)
+        previous = None
+        if base:
+            previous = root / f'p{build}'
+            (previous / 'assembly').mkdir(parents=True)
+            shutil.copyfile(images[base], previous / f'WovenMatter_0.3.0_{base}_arm64.dmg')
+            for name in ['assembly.json', pack_of(published)]:
+                shutil.copyfile(root / f'r{published}' / name, previous / 'assembly' / name)
+        assembly.build(output / f'WovenMatter_0.3.0_{build}_arm64.dmg', '0.3.0', build, output / 'appcast.xml',
+                       output, keyfile, tools, previous, prefix=PREFIX, notarized=False)
+        return output
+
+    def manifest(build):
+        folder = root / f'r{build}'
+        index = json.loads((folder / 'assembly.json').read_text().split('\n', 1)[1])
+        with (folder / pack_of(build)).open('rb') as pack:
+            pack.seek(index['manifest']['offset'])
+            data = pack.read(index['manifest']['length'])
+        return {e['path']: e for e in json.loads(lzma.decompress(data))['entries']}
+
+    chained(10, None, None)
+    chained(11, 10, 10)
+    logs = []
+    build_tool = assembly.tool
+
+    def logged(*args):
+        result = subprocess.run([str(assembly.TOOL), *map(str, args)], capture_output=True, text=True, check=True)
+        logs.append(result.stderr)
+        return result.stdout
+    assembly.tool = logged
+    try:
+        newest = chained(13, 12, 11)
+    finally:
+        assembly.tool = build_tool
+    copied = re.search(r'Copied (\d+) unchanged files', logs[0])
+    assert copied and int(copied[1]) >= 1, f'Nothing was copied from the published pack:\n{logs[0]}'
+    entries, before = manifest(13), manifest(11)
+    sha = lambda data: hashlib.sha256(data).hexdigest()
+    chain = lambda entry: [patch['from'] for patch in entry.get('patches') or []]
+    # Changed in 12 and 13: only the patch from the base.
+    assert chain(entries['Contents/Resources/runtime']) == [sha(a[2])], entries['Contents/Resources/runtime']
+    # Changed only in 13: build 11's chain, then the patch from the base.
+    assert chain(entries['Contents/Resources/b']) == [sha(b0), sha(b1)], entries['Contents/Resources/b']
+    # Build 11's patch, in build 11's pack, which its own index names implicitly.
+    inherited = json.loads(json.dumps(before['Contents/Resources/b']['patches'][0]))
+    inherited['piece']['url'] = inherited['piece'].get('url') or PREFIX + pack_of(11)
+    assert entries['Contents/Resources/b']['patches'][0] == inherited, entries['Contents/Resources/b']
+    assert not entries['Contents/Resources/c'].get('patches')
+    # Apps on builds 10, 11 and 12 each rebuild build 13 (assemble checks its signed hash).
+    packs = [arg for build in (10, 11, 13) for arg in ('--pack', f'{PREFIX}{pack_of(build)}={root / f"r{build}" / pack_of(build)}')]
+    for build in (10, 11, 12):
+        with paths.mounted_app(images[build]) as installed:
+            report = json.loads(run(ROOT / 'scripts/update-assembly.sh', 'assemble', '--index', newest / 'assembly.json',
+                                    '--public-key', public, '--installed', installed, *packs,
+                                    '--out', root / f'from-{build}'))
+        # The runtime's chain starts at build 12, so earlier apps fetch it whole;
+        # `b` comes through its chain and `c` from the app, so nothing else is whole.
+        limit = (256 << 10) + (0 if build == 12 else 1 << 20)
+        assert report['downloaded'] < limit, f'Build {build} downloaded {report["downloaded"]:,} bytes'
+        shutil.rmtree(root / f'from-{build}')
 
     # Full-only, as when the assembled update is left out.
     output = release('full', new)
@@ -287,7 +373,11 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
             for offset in range(index['manifest']['offset']):
                 corrupt[offset] ^= 0xFF
             (root / 'corrupt.pack').write_bytes(corrupt)
-            fails(lambda: build_probe(root / f'probe-{build}' / 'corrupt', root / 'corrupt.pack'))
+            try:
+                build_probe(root / f'probe-{build}' / 'corrupt', root / 'corrupt.pack')
+                raise AssertionError('A corrupt previous pack was accepted')
+            except subprocess.CalledProcessError as error:
+                assert 'does not match its signed index' in error.stderr, error.stderr
         log = build_probe(out)
         # Sparkle's framework is unchanged, so its files are copied from the previous pack.
         copied = re.search(r'Copied (\d+) unchanged files', log)

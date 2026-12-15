@@ -167,7 +167,8 @@ new and changed files are compressed, largest first. The step has `WOVENMATTER_A
 seconds (900) and its patches half of that; a file without a patch is fetched
 whole. The signed archive is then rebuilt as a client
 would, from nothing (every file from the new pack alone) and from the published
-release's app, and each must match its signed length and SHA-256; at the same
+release's app; each must match its signed length and SHA-256, and the rebuild
+from nothing must equal the signed file byte for byte. At the same
 time it is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the
 trust checks and match the signed app file for file. The archive itself is never
 uploaded. An assembled update that fails to build or verify, or passes the
