@@ -1,8 +1,8 @@
 import SwiftUI
 import WovenProtocol
 
-/// Settings → Channels: what every channel shares (your name, profiles, the channel list) and
-/// the sign-ins they use. New channels start from the sidebar. What channels may do through
+/// Settings → Channels: what every channel shares: your name, profiles, the channel list.
+/// The sign-ins channels use are linked from Profiles. New channels start from the sidebar. What channels may do through
 /// Woven MCP lives in Settings → Woven MCP.
 struct SettingsBotsView: View {
     @Bindable var model: ApplicationModel
@@ -12,7 +12,6 @@ struct SettingsBotsView: View {
     var onOpenWovenMCP: () -> Void = {}
     var onOpenUpdates: () -> Void = {}
     var onOpenSection: (String, PiBotSettingsSection) -> Void = { _, _ in }
-    var onOpenAccounts: (String) -> Void = { _ in }
 
     private var bots: BotsStore { model.bots }
 
@@ -38,9 +37,6 @@ struct SettingsBotsView: View {
                                         value: bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels") {
                         onOpenSection(machineID, .bots)
                     }
-                }
-                SettingsSummaryLink(title: "Subscriptions & API Keys", detail: "The sign-ins your channels use.") {
-                    onOpenAccounts("global")
                 }
             }
             if let error = bots.loadError { SettingsError(error) }

@@ -199,8 +199,8 @@ when an intentional design change is accepted.
   composer, and Settings sections and rows. A thread sits beside its channel's main chat
   at 760 points and wider. Message actions appear on hover. Each channel runs on one machine.
   **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
-  link, then summary links to Profiles, Channels, and Subscriptions & API Keys. Channels
-  start only from New channel.
+  link, then summary links to Profiles and Channels. Profiles ends with Available models,
+  whose last row links to Subscriptions & API Keys. Channels start only from New channel.
   Profiles and channels are summary rows that open for editing, and Back from them returns
   to Channels. Profiles and settings are the same on every machine. The channels update
   with the app.

@@ -213,8 +213,7 @@ struct SettingsView: View {
                     onBack: { back(from: .bots) },
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
-                    onOpenSection: { route = .botsSection(machineID: $0, $1) },
-                    onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
+                    onOpenSection: { route = .botsSection(machineID: $0, $1) }
                 )
             case .botsSection(_, let botSection):
                 SettingsBotsSectionPage(

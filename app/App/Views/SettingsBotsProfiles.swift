@@ -104,7 +104,6 @@ struct BotSettingsProfiles: View {
         SettingsSection(title: "Available models", detail: "From Settings → Subscriptions & API Keys.") {
             if providers.isEmpty {
                 SettingsEmpty("No providers are connected.")
-                if let machineID = state.bots.settingsMachineID { ManageAccountsLink(machineID: machineID) } else { ManageAccountsLink() }
             } else {
                 ForEach(providers) { provider in
                     SettingsSummaryRow(provider.name, value: provider.models.count == 1 ? "1 model" : "\(provider.models.count) models") {
@@ -113,6 +112,9 @@ struct BotSettingsProfiles: View {
                         }
                     }
                 }
+            }
+            SettingsSummaryLink(title: "Subscriptions & API Keys", detail: "The sign-ins your channels use.") {
+                NotificationCenter.default.post(name: .init("wovenmatter.open-connections"), object: "global")
             }
         }
     }

@@ -68,11 +68,11 @@ Settings → Channels lists these below **Woven MCP access**:
   models for subagents, and the memory extraction model and its reasoning level
   (Medium unless you pick another). The main model picks each subagent's model
   and reasoning level. Threads are named the way your chats are, with the
-  title setup in **Settings → General → Conversation titles**.
+  title setup in **Settings → General → Conversation titles**. Under
+  **Available models**, **Subscriptions & API Keys** opens the sign-ins your
+  channels use; a channel uses those of the machine it runs on.
 - **Channels**: each channel's name and profile, in the sidebar's order. This
   page also has each channel's memory, and deleted channels you can **Restore**.
-- **Subscriptions & API Keys**: the sign-ins your channels use. A channel uses
-  those of the machine it runs on.
 
 **Woven MCP access** on the main Channels page opens **Settings → Woven MCP**.
 There **Give channels Woven MCP** turns the Woven tools on or off for every
