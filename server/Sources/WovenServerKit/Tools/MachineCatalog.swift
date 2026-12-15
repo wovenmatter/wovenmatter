@@ -7,9 +7,89 @@ import WovenProtocol
 
 /// The whole catalog on a machine, in catalog order.
 func wovenToolCatalog() -> [WovenTool] {
-  coreTools + databaseTools + placeTools + botTools + simulatorTools + uiTools + scheduleTools + goalTools
+  secretTools + coreTools + databaseTools + placeTools + botTools + simulatorTools + uiTools + scheduleTools + goalTools
     + pullRequestTools
 }
+
+// MARK: Private credentials
+
+private let secretResult = Shape(["status": Field.string, "clientRequestId": Field.string, "secretRef": Field.string, "file": Field.string,
+                                  "files": Field.object], required: ["status"])
+
+private let secretTools: [WovenTool] = [
+  WovenTool(
+    name: "request_secret",
+    description: """
+      Ask the person privately for a password or credential. Never ask in chat or include a secret in arguments.
+      Default: specify certificatePath or gatewayServer to get a single-use secretRef for use_secret.
+      Only for commands without a supported destination, explicitly request file delivery. Read the file inside the
+      command via stdin, never print it or pass the value in arguments, and delete it when done. Expires in 24 hours.
+      On pending, call again with the same arguments and returned clientRequestId until resolved.
+      On a transport timeout, retry with the same clientRequestId. If declined, do not ask again.
+      """,
+    input: schema([
+      "label": text("Card title."), "reason": text("Why it is needed and where to find it."),
+      "url": text("Optional HTTPS setup page."), "placeholder": text("Input hint."),
+      "delivery": choice(["secretRef", "file"], "Default secretRef. File grants read access to commands."),
+      "certificatePath": text("Absolute path to the PKCS#12 file to import on this Mac."),
+      "gatewayServer": text("Existing MCP Gateway server. Requires local approval."),
+      "gatewayField": text("Existing secret header or environment variable. Omit for OAuth client secret."),
+      "bearer": flag("Prepend Bearer to the gateway header."),
+      "fields": Field.list(schema(["name": text("Unique identifier."), "label": text("Field label."),
+                                    "optional": flag("May be omitted.")], required: ["name", "label"])),
+      "clientRequestId": text("Optional retry key for this request within the running turn."),
+      "timeoutMs": integer("Wait from 1000 to 3600000 ms. Default ten minutes.")
+    ], required: ["label", "reason"]),
+    output: secretResult.schema, forBots: false,
+    run: { call in
+      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
+        throw ToolFailure("Only the running chat can ask for a secret.")
+      }
+      let session = try await call.tools.session(id)
+      let machine = await call.tools.library.deviceName(session.machineID)
+      let host = try await call.tools.sessions.host(for: id)
+      let input = call.arguments
+      let label = try input.string("label")
+      let reason = try input.string("reason")
+      let timeout = input.int("timeoutMs") ?? 600000
+      guard (1000...3600000).contains(timeout), label.count <= 160, reason.count <= 800,
+            (input.optionalString("url")?.utf8.count ?? 0) <= 2048,
+            (input.optionalString("placeholder")?.utf8.count ?? 0) <= 160,
+            (input.optionalString("clientRequestId")?.utf8.count ?? 1) > 0,
+            (input.optionalString("clientRequestId")?.utf8.count ?? 0) <= 128 else {
+        throw ToolFailure("Check the timeout and keep the label and reason brief.")
+      }
+      var url: URL?
+      if let raw = input.optionalString("url") {
+        guard let link = URL(string: raw), link.scheme == "https", link.host != nil,
+              link.user == nil, link.password == nil else { throw ToolFailure("Use an HTTPS setup URL.") }
+        url = link
+      }
+      var fields = [SecretCard.Field(name: "value", label: input.optionalString("placeholder") ?? "Enter secret")]
+      let destination = try await call.machine.secretDestination(input, fields: &fields)
+      let card = SecretCard(label: label, localOnly: destination.localOnly, machine: machine,
+                            reason: reason, url: url, fields: fields, disclosure: "On \(machine) · \(destination.disclosure)")
+      let result = try await host.requestSecret(card: card, destination: destination, timeout: timeout,
+                                            retryKey: input.optionalString("clientRequestId"))
+      return secretResult.result(result)
+    }),
+  WovenTool(
+    name: "use_secret",
+    description: "Consume a secretRef once for the exact operation approved in request_secret. Returns status only.",
+    input: schema(["secretRef": text("The reference, never the password.")], required: ["secretRef"]),
+    output: secretResult.schema, forBots: false,
+    run: { call in
+      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
+        throw ToolFailure("Only the requesting chat can use this reference.")
+      }
+      do {
+        try await call.tools.sessions.host(for: id).useSecret(call.arguments.string("secretRef"))
+      } catch is ToolFailure {
+        throw ToolFailure("The reference was unavailable or the approved operation failed. Check the destination.")
+      } catch { throw ToolFailure("Could not apply this credential.") }
+      return secretResult.result(["status": .string("applied")])
+    })
+]
 
 // MARK: Databases
 

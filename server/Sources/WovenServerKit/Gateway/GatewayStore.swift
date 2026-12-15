@@ -76,6 +76,18 @@ actor GatewayStore {
     try await writing.run { try await self.saveNow(request) }
   }
 
+  /// Only update the exact destination and slot the local user approved.
+  func applySecret(to server: GatewayServer, origin: String, field: String?, value: String) async throws {
+    try await writing.run {
+      guard await self.server(server.name) == server, Self.origin(of: server.transport) == origin else {
+        throw ToolFailure("The gateway destination changed. Request a new secret.")
+      }
+      let request = SaveGatewayServer(server: server, replacing: server.name,
+                                      secrets: field.map { [$0: value] } ?? [:], clientSecret: field == nil ? value : nil)
+      try await self.saveNow(request)
+    }
+  }
+
   private func saveNow(_ request: SaveGatewayServer) async throws {
     var server = request.server
     server.name = server.name.trimmingCharacters(in: .whitespaces)

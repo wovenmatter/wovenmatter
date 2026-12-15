@@ -10,6 +10,8 @@ struct MachineToolsHost: ToolsHost {
   let databaseList: Databases
   let bots: BotsHost
   let ui: UIToolBroker
+  let gateway: GatewayStore
+  let privateFiles: URL
   var pullRequests: PullRequestWatcher? = nil
 
   func callBot(_ request: JSONValue) async throws -> JSONValue {

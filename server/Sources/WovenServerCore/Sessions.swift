@@ -1386,6 +1386,10 @@ package actor SessionHost {
   private var assistantItemID: String?
   private var toolItemIDs: [String: String] = [:]
   private var prompts: [Prompt] = []
+  private var secretWaiters: [String: SecretWaiter] = [:]
+  private var tickets: [String: SecretTicket] = [:]
+
+  private var secretResults: [String: (identity: SecretIdentity, result: [String: JSONValue])] = [:]
   /// Prompts this server asks itself (`ask`), with who waits for the answer.
   private var ownPrompts: [String: CheckedContinuation<PromptAnswer, Never>] = [:]
   /// A move the agent asked for and the person agreed to, once the turn ends.
@@ -2022,6 +2026,7 @@ package actor SessionHost {
       return (moved, wasRunning)
     }
     closed = true
+    tickets.removeAll()
     board.set(SessionRunState(sessionID: sessionID, run: .idle))
     for continuation in subscribers.values { continuation.finish() }
     subscribers.removeAll()
@@ -2076,6 +2081,128 @@ package actor SessionHost {
       try? await finish(.notice(Notice(kind: .failure, text: "The agent did not go on by itself: \(reason)")),
                         id: UUID().uuidString.lowercased())
     }
+  }
+
+  /// Each tool invocation waits less than the transport timeout. The card
+  /// survives a pending result so a retry joins it without asking twice.
+  package func requestSecret(card: SecretCard, destination: any SecretDelivery, timeout: Int,
+                     retryKey: String?, wait: Duration = .seconds(40)) async throws -> [String: JSONValue] {
+    await enter()
+    guard run == .running, !stopAsked, !closed, !Task.isCancelled else {
+      leave()
+      return ["status": .string("cancelled")]
+    }
+    let key = retryKey ?? UUID().uuidString
+    let identity = SecretIdentity(card: card, target: destination.target)
+    let id: String
+    if let previous = secretResults[key] {
+      leave()
+      guard previous.identity == identity else { throw ToolFailure("Retry with the original request.") }
+      return previous.result
+    } else if let pending = secretWaiters.first(where: { $0.value.retryKey == key }) {
+      guard pending.value.identity == identity else {
+        leave()
+        throw ToolFailure("A different request already uses that retry key.")
+      }
+      id = pending.key
+    } else {
+      id = UUID().uuidString
+      var prompt = Prompt(id: id, kind: .approval,
+                          text: "Use the private card in this chat on an updated app. Never paste a credential into chat.")
+      prompt.secret = card
+      let timer = Task { [weak self] in
+        do { try await Task.sleep(for: .milliseconds(timeout)) } catch { return }
+        await self?.cancelSecret(id, status: "timed_out")
+      }
+      secretWaiters[id] = SecretWaiter(identity: identity, destination: destination, timer: timer, retryKey: key)
+      prompts.append(prompt)
+      broadcast(.awaiting(prompt))
+      post()
+      subagents?.promptOpened(sessionID, prompt)
+    }
+    let callID = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        let deadline = Task { [weak self] in
+          do { try await Task.sleep(for: wait) } catch { return }
+          await self?.detachSecretCall(id, callID: callID, cancelled: false)
+        }
+        secretWaiters[id]?.calls[callID] = SecretCall(continuation: continuation, deadline: deadline)
+        leave()
+      }
+    } onCancel: {
+      Task { await self.detachSecretCall(id, callID: callID, cancelled: true) }
+    }
+  }
+
+  private func detachSecretCall(_ id: String, callID: UUID, cancelled: Bool) async {
+    await enter()
+    defer { leave() }
+    guard let key = secretWaiters[id]?.retryKey,
+          let call = secretWaiters[id]?.calls.removeValue(forKey: callID) else { return }
+    call.finish(["status": .string(cancelled ? "cancelled" : "pending"), "clientRequestId": .string(key)])
+    if cancelled, secretWaiters[id]?.calls.isEmpty == true {
+      finishSecret(id, ["status": .string("cancelled")])
+    }
+  }
+
+  private func cancelSecret(_ id: String, status: String) async {
+    await enter()
+    defer { leave() }
+    finishSecret(id, ["status": .string(status)])
+  }
+
+  private func finishSecret(_ id: String, _ result: [String: JSONValue]) {
+    guard let waiter = secretWaiters.removeValue(forKey: id) else { return }
+    waiter.timer.cancel()
+    resolvePrompt(id)
+    secretResults[waiter.retryKey] = (waiter.identity, result)
+    for call in waiter.calls.values { call.finish(result) }
+  }
+
+  package func submitSecret(_ request: SubmitSecret, local: Bool) async throws {
+    await enter()
+    defer { leave() }
+    guard let waiter = secretWaiters[request.promptID], request.sessionID == sessionID else {
+      throw ProtocolError(.notFound, "This request has closed.")
+    }
+    let fields = waiter.identity.card.fields
+    let values = request.values.filter { !$0.value.isEmpty }
+    guard !values.isEmpty, Set(values.keys).isSubset(of: Set(fields.map(\.name))),
+          fields.allSatisfy({ $0.optional || values[$0.name] != nil }),
+          values.values.allSatisfy({ $0.utf8.count <= 65536 && !$0.contains("\0") }) else {
+      throw ProtocolError(.badRequest, "Check the requested fields.")
+    }
+    var result: [String: JSONValue] = ["status": .string("saved")]
+    if waiter.destination.localOnly && !local {
+      throw ProtocolError(.refused, "Approve gateway changes on the owning Mac.")
+    }
+    let delivery: [String: JSONValue]?
+    do { delivery = try waiter.destination.deliverFiles(values) }
+    catch { throw ProtocolError(.failed, "Could not save the private files.") }
+    if let delivery {
+      result.merge(delivery) { _, value in value }
+    } else {
+      guard let value = values["value"] else { throw ProtocolError(.badRequest, "Missing secret.") }
+      let ref = UUID().uuidString
+      let expires = ContinuousClock.now.advanced(by: .seconds(86400))
+      tickets[ref] = SecretTicket(destination: waiter.destination, value: value, expires: expires)
+      Task { [weak self] in
+        try? await Task.sleep(until: expires, clock: .continuous)
+        await self?.expireSecret(ref)
+      }
+      result["secretRef"] = .string(ref)
+    }
+    finishSecret(request.promptID, result)
+  }
+
+  private func expireSecret(_ ref: String) { tickets[ref] = nil }
+
+  package func useSecret(_ ref: String) async throws {
+    guard let ticket = tickets.removeValue(forKey: ref), ticket.expires > .now, !closed else {
+      throw ToolFailure("This secret is unavailable or already used.")
+    }
+    try await ticket.destination.apply(ticket.value)
   }
 
   /// Asks the person, in the running turn, as a runtime's own prompts do,
@@ -2423,6 +2550,11 @@ package actor SessionHost {
   package func answer(promptID: String, with answer: PromptAnswer) async throws {
     await enter()
     defer { leave() }
+    if secretWaiters[promptID] != nil {
+      guard case .declined = answer else { throw ProtocolError(.refused, "Use the private card.") }
+      finishSecret(promptID, ["status": .string("declined")])
+      return
+    }
     if let waiting = ownPrompts.removeValue(forKey: promptID) {
       resolvePrompt(promptID)
       waiting.resume(returning: answer)
@@ -2485,6 +2617,8 @@ package actor SessionHost {
     await enter()
     defer { leave() }
     closed = true
+    tickets.removeAll()
+    clearPrompts()
     pendingMove = nil
     await abandonOpening()
     let wasRunning = run == .running
@@ -2503,6 +2637,8 @@ package actor SessionHost {
     await enter()
     defer { leave() }
     closed = true
+    tickets.removeAll()
+    clearPrompts()
     pendingMove = nil
     await abandonOpening()
     await shutDown()
@@ -2590,12 +2726,13 @@ package actor SessionHost {
       guard let id = toolItemIDs[callID] else { return }
       appendOutput(delta, to: id)
     case .prompt(let prompt):
+      guard prompt.secret == nil, secretWaiters[prompt.id] == nil else { return }
       prompts.append(prompt)
       broadcast(.awaiting(prompt))
       post()
       subagents?.promptOpened(sessionID, prompt)
     case .promptResolved(let id):
-      resolvePrompt(id)
+      if secretWaiters[id] == nil { resolvePrompt(id) }
     case .configuration(let configuration):
       // A change can already have returned its final configuration while
       // reports of the individual settings are still in the stream.
@@ -3158,6 +3295,8 @@ package actor SessionHost {
   }
 
   private func clearPrompts() {
+    for id in Array(secretWaiters.keys) { finishSecret(id, ["status": .string("cancelled")]) }
+    secretResults.removeAll()
     for waiting in ownPrompts.values { waiting.resume(returning: .declined) }
     ownPrompts.removeAll()
     for prompt in prompts { broadcast(.answered(promptID: prompt.id)) }

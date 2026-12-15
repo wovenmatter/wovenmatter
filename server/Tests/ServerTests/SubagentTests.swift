@@ -1522,3 +1522,160 @@ func offlineStartsAndTreeDeletionConvergeInEitherOrder() async throws {
     #expect(survivor.parentID == nil && !survivor.archived)
   }
 }
+
+@Test(.timeLimit(.minutes(1)))
+func privateCardsKeepSecretsOutOfAnswersAndBindReferencesToTheirSession() async throws {
+  let runtime = Crew("crewA")
+  let node = try await Node.start([runtime])
+  defer { node.server.stopLater() }
+  let chat = try await node.chat(runtime, "Private")
+  let other = try await node.chat(runtime, "Other")
+  let server = GatewayServer(name: "example", transport: .http(url: "https://example.org",
+                                                             headers: [GatewayValue(name: "Authorization", isSecret: true)]))
+  _ = try await node.client.call(SaveGatewayServer(server: server))
+  _ = try await node.client.call(SendTurn(sessionID: chat.id, text: "hold:private"))
+  let host = try await node.server.sessions.host(for: chat.id)
+  let request = Task {
+    try await node.call("request_secret", as: chat.id, ["label": .string("Token"), "reason": .string("Test"),
+      "gatewayServer": .string("example"), "gatewayField": .string("Authorization"), "bearer": .bool(true)])
+  }
+  #expect(try await eventually { await !host.openPrompts.isEmpty })
+  let prompt = try #require(await host.openPrompts.first)
+  #expect(prompt.secret?.disclosure.contains("example.org") == true)
+  await #expect(throws: (any Error).self) { try await host.answer(promptID: prompt.id, with: .text("invalid")) }
+  let value = "  exact-credential-Ω  "
+  let submit = SubmitSecret(sessionID: chat.id, promptID: prompt.id, values: ["value": value])
+  await #expect(throws: (any Error).self) { try await host.submitSecret(submit, local: false) }
+  _ = try await node.client.call(submit)
+  await #expect(throws: (any Error).self) { try await node.client.call(submit) }
+  let result = try await request.value
+  #expect(!text(result).contains(value))
+  let ref = try #require(result.structuredContent?["secretRef"])
+  let args = ["secretRef": ref]
+  #expect(try await node.call("use_secret", as: other.id, args).isError)
+  let applied = try await node.call("use_secret", as: chat.id, args)
+  #expect(!applied.isError)
+  #expect(!text(applied).contains(value))
+  #expect(try await node.call("use_secret", as: chat.id, args).isError)
+  let store = GatewayStore(library: node.server.library, secrets: node.server.secretsForTests)
+  #expect(await store.saved(server.name, for: server.transport).values["Authorization"] == "Bearer " + value)
+  let items = try await node.items(chat.id)
+  #expect(!String(decoding: try JSONEncoder().encode(items), as: UTF8.self).contains(value))
+  await runtime.release("private")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func privateCardFileDeliveryIsExplicitAndOwnerOnly() async throws {
+  let runtime = Crew("crewA")
+  let node = try await Node.start([runtime])
+  defer { node.server.stopLater() }
+  let chat = try await node.chat(runtime, "Files")
+  _ = try await node.client.call(SendTurn(sessionID: chat.id, text: "hold:files"))
+  let host = try await node.server.sessions.host(for: chat.id)
+  let base: [String: JSONValue] = ["label": .string("Password"), "reason": .string("Test")]
+  #expect(try await node.call("request_secret", as: chat.id, base).isError)
+  let request = Task {
+    try await node.call("request_secret", as: chat.id, base.merging(["delivery": .string("file")]) { _, new in new })
+  }
+  #expect(try await eventually { await !host.openPrompts.isEmpty })
+  let prompt = try #require(await host.openPrompts.first)
+  #expect(prompt.secret?.disclosure.contains("24 hours") == true)
+  let value = " spaces intact "
+  _ = try await node.client.call(SubmitSecret(sessionID: chat.id, promptID: prompt.id, values: ["value": value]))
+  let result = try await request.value
+  #expect(!text(result).contains(value))
+  let path = try #require(result.structuredContent?["file"]?.string)
+  defer { try? FileManager.default.removeItem(atPath: path) }
+  #expect(try String(contentsOfFile: path, encoding: .utf8) == value)
+  #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
+  #expect(try FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: path).deletingLastPathComponent().path)[.posixPermissions] as? Int == 0o700)
+  await runtime.release("files")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func privateCardsCloseOnDeclineTimeoutAndStop() async throws {
+  let runtime = Crew("crewA")
+  let node = try await Node.start([runtime])
+  defer { node.server.stopLater() }
+  let chat = try await node.chat(runtime, "Cancel")
+  _ = try await node.client.call(SendTurn(sessionID: chat.id, text: "hold:private"))
+  let host = try await node.server.sessions.host(for: chat.id)
+  let base: [String: JSONValue] = ["label": .string("Password"), "reason": .string("Test"), "delivery": .string("file")]
+  let timed = try await node.call("request_secret", as: chat.id, base.merging(["timeoutMs": .integer(1000)]) { _, v in v })
+  #expect(timed.structuredContent?["status"] == .string("timed_out"))
+  #expect(await host.openPrompts.isEmpty)
+  let args = base.merging(["clientRequestId": .string("one")]) { _, v in v }
+  let first = Task { try await node.call("request_secret", as: chat.id, args) }
+  #expect(try await eventually { await !host.openPrompts.isEmpty })
+  let prompt = try #require(await host.openPrompts.first)
+  _ = try await node.client.call(AnswerPrompt(sessionID: chat.id, promptID: prompt.id, answer: .declined))
+  let declined = try await first.value
+  #expect(declined.structuredContent?["status"] == .string("declined"))
+  #expect(try await node.call("request_secret", as: chat.id, args) == declined)
+  let second = Task { try await node.call("request_secret", as: chat.id, base) }
+  #expect(try await eventually { await !host.openPrompts.isEmpty })
+  _ = try await node.client.call(InterruptTurn(sessionID: chat.id))
+  #expect(try await second.value.structuredContent?["status"] == .string("cancelled"))
+  #expect(await host.openPrompts.isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func privateCardRetriesRejoinOnlyTheSameDestination() async throws {
+  let runtime = Crew("crewA")
+  let node = try await Node.start([runtime])
+  defer { node.server.stopLater() }
+  let chat = try await node.chat(runtime, "Retry")
+  _ = try await node.client.call(SendTurn(sessionID: chat.id, text: "hold:retry"))
+  let host = try await node.server.sessions.host(for: chat.id)
+  let card = SecretCard(label: "Private label", localOnly: false, machine: "Studio", reason: "Test", url: nil,
+                        fields: [.init(name: "value", label: "Password")], disclosure: "One use")
+  let target = SecretDestination.certificate("/example.p12", Data([1]))
+  let pending = try await host.requestSecret(card: card, destination: target, timeout: 30000, retryKey: nil,
+                                             wait: .milliseconds(20))
+  #expect(pending["status"] == .string("pending"))
+  let key = try #require(pending["clientRequestId"]?.string)
+  let prompt = try #require(await host.openPrompts.first)
+  #expect(!prompt.text.contains(card.label))
+  #expect(!Subagents.question(prompt, mayApprove: true).contains(card.label))
+  await #expect(throws: ToolFailure.self) {
+    try await host.requestSecret(card: card, destination: SecretDestination.certificate("/example.p12", Data([2])),
+                                 timeout: 30000, retryKey: key)
+  }
+  let again = try await host.requestSecret(card: card, destination: target, timeout: 30000, retryKey: key,
+                                          wait: .milliseconds(20))
+  #expect(again == pending)
+  #expect(await host.openPrompts == [prompt])
+  try await host.answer(promptID: prompt.id, with: .declined)
+  let result = try await host.requestSecret(card: card, destination: target, timeout: 30000, retryKey: key)
+  #expect(result["status"] == .string("declined"))
+  await runtime.release("retry")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func privateCardMultipleFilesOnlyContainSubmittedFields() async throws {
+  let runtime = Crew("crewA")
+  let node = try await Node.start([runtime])
+  defer { node.server.stopLater() }
+  let chat = try await node.chat(runtime, "Fields")
+  _ = try await node.client.call(SendTurn(sessionID: chat.id, text: "hold:fields"))
+  let host = try await node.server.sessions.host(for: chat.id)
+  let args: [String: JSONValue] = [
+    "label": .string("Credentials"), "reason": .string("Test"), "delivery": .string("file"),
+    "fields": .array([.object(["name": .string("password"), "label": .string("Password")]),
+                      .object(["name": .string("code"), "label": .string("Code"), "optional": .bool(true)])])
+  ]
+  let task = Task { try await node.call("request_secret", as: chat.id, args) }
+  #expect(try await eventually { await !host.openPrompts.isEmpty })
+  let prompt = try #require(await host.openPrompts.first)
+  await #expect(throws: (any Error).self) {
+    try await host.submitSecret(SubmitSecret(sessionID: chat.id, promptID: prompt.id, values: ["code": "x"]), local: false)
+  }
+  try await host.submitSecret(SubmitSecret(sessionID: chat.id, promptID: prompt.id, values: ["password": "exact"]), local: false)
+  let result = try await task.value
+  let files = try #require(result.structuredContent?["files"]?.objectValue)
+  #expect(files.count == 1)
+  let path = try #require(files["password"]?.string)
+  defer { try? FileManager.default.removeItem(atPath: path) }
+  #expect(try String(contentsOfFile: path, encoding: .utf8) == "exact")
+  await runtime.release("fields")
+}
