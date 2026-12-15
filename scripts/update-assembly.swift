@@ -137,7 +137,8 @@ func build(_ arguments: Arguments) async throws {
     var previousPack: FileHandle?
     defer { try? previousPack?.close() }
     if let indexFile = arguments.optional("previous-index") {
-        let index = try UA.signedIndex(Data(contentsOf: URL(fileURLWithPath: indexFile)), publicKey: publicKey)
+        let index = try UA.signedIndex(Data(contentsOf: URL(fileURLWithPath: indexFile)),
+                                       publicKey: arguments.optional("previous-public-key") ?? publicKey)  // PROOF ONLY
         let packFile = arguments.optional("previous-pack").map { URL(fileURLWithPath: $0) }
         let (manifest, _, _) = try await UA.manifest(index, source: Mapped(packFile.map { [index.pack: $0] } ?? [:]))
         if let packFile {

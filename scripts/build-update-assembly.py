@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -54,6 +55,8 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         if odd:
             raise ValueError(f'Non-ASCII names cannot be assembled: {odd[:3]}')
         public = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['SUPublicEDKey']
+        # PROOF ONLY: the old index keeps the production key; the new one uses the temporary key.
+        production, public = public, os.environ.get('PROOF_PUBLIC_KEY', public)
         args = ['build', '--app', app, '--version', version, '--build', build_number, '--pack-url', pack_url,
                 '--full', dmg.stat().st_size, '--appcast', appcast, '--key', key,
                 '--sign-update', tools / 'bin/sign_update', '--public-key', public, '--out', work / 'out']
@@ -61,7 +64,8 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
             if previous:
                 args += ['--previous-app', previous]
                 if previous_index:
-                    args += ['--previous-index', previous_index, '--previous-pack', previous_pack]
+                    args += ['--previous-index', previous_index, '--previous-pack', previous_pack,
+                             '--previous-public-key', production]
             tool(*args)
             out = work / 'out'
             archive = next(out.glob('*.tar'))
@@ -140,4 +144,5 @@ if __name__ == '__main__':
                         help='folder holding the published release and, in assembly/, '
                              'the newest published assembled update (scripts/prepare-previous-release.py)')
     args = parser.parse_args()
-    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous)
+    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous,
+          notarized=not os.environ.get('PROOF_NOT_NOTARIZED'))  # PROOF ONLY

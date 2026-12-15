@@ -13,7 +13,7 @@ previous="${5:?The previous release folder is required}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
 # A guard against a hung build: the assembled update takes a few minutes, and
 # a release without one fails.
-assembly_limit=900
+assembly_limit="${PROOF_ASSEMBLY_LIMIT:-900}"  # PROOF ONLY
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
