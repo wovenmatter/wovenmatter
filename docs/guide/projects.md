@@ -12,6 +12,7 @@ That device must be online.
 
 - **Create New** makes an empty directory with the project's name in
   `~/Woven Matter` on that machine. A number is added when the name is taken.
+  `Channels` is kept for channels' folders.
 - **Link Existing** uses a directory that is already on that machine. Its
   files and project instructions are kept as they are. For another machine,
   you browse its directories through its own server.

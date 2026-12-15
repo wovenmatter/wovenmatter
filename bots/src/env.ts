@@ -36,7 +36,8 @@ function folderName(name: string): string {
 
 /**
  * Channels' tools run directly on this machine as the user, like a Pi Durable session's, each
- * channel in a folder of its own in `root`, where Woven Matter makes new projects' folders too.
+ * channel in a folder of its own in `root`: `Channels` in the place Woven Matter makes new
+ * projects' folders.
  * Nothing is isolated: tools see the user's files and programs and inherit this process's
  * environment.
  */
