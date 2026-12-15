@@ -152,7 +152,7 @@ struct WorkspaceView: View {
     @State private var attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]] = [:]
     /// Text cited from each chat's replies, waiting for its next message.
     @State private var citationsByConversation: [String: [ConversationCitation]] = [:]
-    @State private var submittingConversationIDs: Set<String> = []
+    @State private var pendingSends: [String: PendingSend] = [:]
     @State private var showsAttachmentImporter = false
     @State private var archivedLibrarySource: WorkspaceLibraryItem?
     @State private var attachmentPicker: AttachmentPickerKind?
@@ -180,7 +180,7 @@ struct WorkspaceView: View {
     /// and each another chat or a bot started, from the moment it exists.
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter { $0.hasMessages || $0.parentID != nil }
+        (overview?.conversations ?? []).filter { $0.hasMessages || $0.managerID != nil }
     }
 
     /// The notes the sidebar lists.
@@ -690,7 +690,7 @@ struct WorkspaceView: View {
                         draftsByConversationID: $draftsByConversationID,
                         attachmentDraftsByConversation: attachmentDraftsByConversation,
                         citationsByConversation: citationsByConversation,
-                        submittingConversationIDs: submittingConversationIDs,
+                        pendingSends: pendingSends,
                         compactPane: $compactWorkspacePane,
                         noteFocusMode: $noteFocusMode,
                         chatWidthPercent: $chatWidthPercent,
@@ -1344,6 +1344,11 @@ struct WorkspaceView: View {
     /// a git repository.
     private func newChatWorktree(_ draft: NewChatDraft) -> Bool? {
         guard let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == true else { return nil }
+        return prefersWorktree(draft)
+    }
+
+    private func prefersWorktree(_ draft: NewChatDraft) -> Bool {
+        guard let folderID = draft.folderID else { return false }
         return draft.worktree ?? model.settings.newChatWorktree(projectID: model.workspace.folder(id: folderID)?.projectID)
     }
 
@@ -1363,44 +1368,69 @@ struct WorkspaceView: View {
         model.navigation.pendingConnectionsScope = SettingsHarnessScope(runtimeKind: runtimeKind, machineID: machineID).scope
     }
 
+    /// Take the draft out of the editor immediately. The person can type
+    /// their next message while the owner prepares the first one.
+    private func beginSend(_ key: String, session: SessionStore? = nil) -> PendingSend? {
+        guard pendingSends[key] == nil else { return nil }
+        let pending = PendingSend(
+            text: draftsByConversationID[key] ?? "",
+            attachments: attachmentDraftsByConversation[key] ?? [],
+            citations: citationsByConversation[key] ?? [],
+            previousMessageID: session?.lastPersonalMessageID,
+            steering: session?.isRunning == true)
+        pendingSends[key] = pending
+        draftsByConversationID[key] = nil
+        attachmentDraftsByConversation[key] = nil
+        citationsByConversation[key] = nil
+        return pending
+    }
+
+    private func restore(_ pending: PendingSend, to key: String) {
+        draftsByConversationID[key] = [pending.text, draftsByConversationID[key] ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        attachmentDraftsByConversation[key, default: []].insert(contentsOf: pending.attachments, at: 0)
+        citationsByConversation[key, default: []].insert(contentsOf: pending.citations, at: 0)
+    }
+
     /// Starts a panel's new chat with its first message, then shows it there.
     /// One that cannot start keeps its text and attachments.
     private func sendNewChat(from panelID: ChatPanelID) {
         let key = NewChatDraft.draftKey(panelID)
-        guard submittingConversationIDs.insert(key).inserted else { return }
+        guard let pending = beginSend(key) else { return }
         let draft = newChatDraft(in: panelID)
-        let content = draftsByConversationID[key, default: ""]
-        let submittedAttachments = attachmentDraftsByConversation[key] ?? []
         let capturedWorkspace = panelID == .primary
             ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
             : nil
         Task { @MainActor in
             do {
                 // Sent before its folder was known to be in a git repository.
-                if let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
+                if prefersWorktree(draft), let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
                     await model.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
                 }
                 let worktree = newChatWorktree(draft) == true
+                if worktree { pendingSends[key]?.worktree = true }
                 let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
-                    text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
+                    text: pending.message, attachments: pending.attachments, visibleWorkspace: capturedWorkspace))
                 NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
-                if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }
-                let submittedIDs = Set(submittedAttachments.map(\.id))
-                attachmentDraftsByConversation[key, default: []].removeAll { submittedIDs.contains($0.id) }
+                // Keep whatever was typed during setup with the chat it was for.
+                draftsByConversationID[conversationID] = draftsByConversationID.removeValue(forKey: key)
+                attachmentDraftsByConversation[conversationID] = attachmentDraftsByConversation.removeValue(forKey: key)
                 // The next new chat starts from what this one started with.
                 newChatDrafts[panelID] = nil
                 if chatPanels.panel(id: panelID)?.conversationID == nil, chatPanels.panel(id: panelID)?.botTarget == nil {
                     // It shows at once, as the new chat it is, until its first view arrives.
-                    startingChats[conversationID] = model.workspace.agents
-                        .first { $0.machineID == draft.machineID && $0.runtimeKind.runtime == draft.runtime }
-                        .map { StartingChat(agent: $0, folderID: draft.folderID) }
+                    let agent = model.workspace.agents.first {
+                        $0.machineID == draft.machineID && $0.runtimeKind.runtime == draft.runtime
+                    }
+                    startingChats[conversationID] = StartingChat(agent: agent, folderID: draft.folderID, pending: pending)
                     _ = chatPanels.setConversation(conversationID, in: panelID)
                     if chatPanels.activePanelID == panelID { synchronizeSelectionToActivePanel() }
                 }
             } catch {
+                restore(pending, to: key)
                 showNotice("The message was not sent: \(error.localizedDescription) Your draft is preserved.")
             }
-            submittingConversationIDs.remove(key)
+            pendingSends[key] = nil
         }
     }
 
@@ -1484,38 +1514,22 @@ struct WorkspaceView: View {
     private func send(from panelID: ChatPanelID, shownConversationID: String?) {
         if let selectedConversation = overview?.conversations.first(where: { $0.id == shownConversationID }) {
             let conversationID = selectedConversation.id
-            guard submittingConversationIDs.insert(conversationID).inserted else {
-                return
-            }
-            let content = draftsByConversationID[conversationID, default: ""]
-            let submittedAttachments = attachmentDraftsByConversation[conversationID] ?? []
-            let submittedCitations = citationsByConversation[conversationID] ?? []
+            let session = model.sessions.session(for: conversationID)
+            guard let pending = beginSend(conversationID, session: session) else { return }
             let capturedWorkspace = panelID == .primary
                 ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
                 : nil
-            let session = model.sessions.session(for: selectedConversation.id)
             Task { @MainActor in
-                var sendError: String?
+                defer { pendingSends[conversationID] = nil }
                 do {
                     try await session.send(AgentMessageInput(
-                        text: ConversationCitation.message(content, citing: submittedCitations),
-                        attachments: submittedAttachments,
-                        visibleWorkspace: capturedWorkspace
-                    ))
-                } catch { sendError = error.localizedDescription }
-                let accepted = sendError == nil
-                let currentDraft = draftsByConversationID[conversationID, default: ""]
-                draftsByConversationID[conversationID] = accepted && currentDraft == content ? "" : currentDraft
-                if accepted {
-                    let submittedIDs = Set(submittedAttachments.map(\.id))
-                    attachmentDraftsByConversation[conversationID, default: []]
-                        .removeAll { submittedIDs.contains($0.id) }
-                    let citedIDs = Set(submittedCitations.map(\.id))
-                    citationsByConversation[conversationID, default: []].removeAll { citedIDs.contains($0.id) }
-                }
-                submittingConversationIDs.remove(conversationID)
-                if !accepted, chatPanels.activeConversationID == conversationID {
-                    showNotice(sendError ?? "The agent connection is unavailable. Your draft is preserved.")
+                        text: pending.message, attachments: pending.attachments, visibleWorkspace: capturedWorkspace))
+                    session.acceptedSend = pending.shouldShow(in: session) ? pending : nil
+                } catch {
+                    restore(pending, to: conversationID)
+                    if chatPanels.activeConversationID == conversationID {
+                        showNotice("\(error.localizedDescription) Your draft is preserved.")
+                    }
                 }
             }
             return
@@ -1644,8 +1658,9 @@ struct WorkspaceView: View {
 
 /// A chat being started: the agent it is started with and the folder it is started in.
 struct StartingChat {
-    let agent: WorkspaceAgent
+    let agent: WorkspaceAgent?
     let folderID: String?
+    let pending: PendingSend
 }
 
 enum WindowDestination: String, Equatable {
@@ -1672,7 +1687,7 @@ struct WorkspaceSurface: View {
     @Binding var draftsByConversationID: [String: String]
     let attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]]
     let citationsByConversation: [String: [ConversationCitation]]
-    let submittingConversationIDs: Set<String>
+    let pendingSends: [String: PendingSend]
     @Binding var compactPane: CompactWorkspacePane
     @Binding var noteFocusMode: Bool
     @Binding var chatWidthPercent: Double
@@ -1894,9 +1909,8 @@ struct WorkspaceSurface: View {
     ) -> some View {
         let chosenID = chatPanels.panel(id: panelID)?.conversationID
         let starting = chosenID.flatMap { startingChats[$0] }
-        let startingAgent = starting?.agent
         // A chat being started shows at once, as the new chat it is.
-        let conversation = startingAgent == nil
+        let conversation = starting == nil
             ? conversation(for: panelID)
             : conversations.first { $0.id == chosenID }
         let inputs = panelInputs(panelID, conversation: conversation, starting: starting,
@@ -1942,7 +1956,7 @@ struct WorkspaceSurface: View {
                     draft: ConversationDraft(text: inputs.draft, binding: actions.forwardedDraft),
                     attachments: inputs.attachments,
                     citations: inputs.citations,
-                    sendInProgress: inputs.sendInProgress,
+                    pendingSend: inputs.pendingSend,
                     startsComposerCollapsed: inputs.startsComposerCollapsed,
                     showsClosePanel: inputs.showsClosePanel,
                     showsAddPanel: inputs.showsAddPanel,
@@ -1973,8 +1987,8 @@ struct WorkspaceSurface: View {
             await model.sessions.follow(chosen)
         }
         .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs.ids[panelID] = .some(shown) }
-        .onChange(of: startingAgent != nil && conversation?.id == chosenID
-                  && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true) { _, started in
+        .onChange(of: starting != nil && conversation?.id == chosenID
+                  && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true, initial: true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
         }
     }
@@ -1989,12 +2003,12 @@ struct WorkspaceSurface: View {
             conversation: conversation?.asPanelReadsIt,
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
-            newChat: conversation == nil && starting?.agent == nil ? newChat(panelID) : nil,
+            newChat: conversation == nil && starting == nil ? newChat(panelID) : nil,
             attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
             citations: citationsByConversation[draftKey] ?? [],
-            sendInProgress: submittingConversationIDs.contains(draftKey),
+            pendingSend: starting?.pending ?? pendingSends[draftKey],
             startsComposerCollapsed: panelID != .primary,
             showsClosePanel: chatPanels.canClosePanel(panelID),
             showsAddPanel: chatPanels.canAddPanel(from: panelID),

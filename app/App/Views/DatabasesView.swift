@@ -473,7 +473,6 @@ private struct CreateDatabaseSheet: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(22)
         .frame(width: 420)
-        .formFocusDismissal { nameFocused = false }
         .onAppear { nameFocused = true }
     }
 }
@@ -538,7 +537,6 @@ private struct CopyDatabaseSheet: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(22)
         .frame(width: 440)
-        .formFocusDismissal { nameFocused = false }
         .onAppear {
             name = "\(database.name) copy"
             destinationSourceID = destinations.first { $0.id != database.machineID }?.id

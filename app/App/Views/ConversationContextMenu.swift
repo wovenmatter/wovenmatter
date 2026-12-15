@@ -168,6 +168,7 @@ struct RenameSheet: View {
             Text(heading).font(.headline)
             TextField(placeholder, text: $title)
                 .focused($titleFocused)
+                .quietTextInput()
                 .onSubmit(save)
                 .disabled(saving)
             if let error { Text(error).font(.callout).foregroundStyle(WovenPalette.danger) }

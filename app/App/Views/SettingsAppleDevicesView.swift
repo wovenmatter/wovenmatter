@@ -3,25 +3,36 @@ import CoreImage
 import SwiftUI
 import WovenProtocol
 
-/// Settings → Apple Devices: the code an iPhone or iPad connects with, and the
-/// devices in the library with Remove.
+/// The iOS section on the Devices page. Scanning and pasting use the same link.
 struct SettingsAppleDevicesView: View {
-    @Bindable var model: ApplicationModel
-    var reservesRailControlSpace = false
-    let onBack: () -> Void
+    let devices: DevicesStore
     @State private var pendingRemoval: DeviceStatus?
-
-    private var devices: DevicesStore { model.devices }
+    @State private var copiedLink: URL?
 
     var body: some View {
-        SettingsPage(title: "Apple Devices", reservesRailControlSpace: reservesRailControlSpace, onBack: onBack) {
-            if devices.hasLoaded {
-                connectSection
-                devicesSection
-            }
+        SettingsSection(
+            title: "iOS",
+            detail: "Woven Matter for iPhone and iPad is in beta and available only through TestFlight."
+        ) {
             if let error = devices.errorMessage { SettingsError(error) }
+            if let code = devices.connectionCode, devices.errorMessage == nil {
+                connection(code)
+            } else if devices.hasLoaded && devices.errorMessage == nil {
+                SettingsEmpty("Connect this Mac to Tailscale to show its QR code and connection link.")
+            }
+            ForEach(devices.devices, id: \.device.id) { status in
+                SettingsRow(title: status.device.name, detail: Self.detail(status)) {
+                    Button("Remove…") { pendingRemoval = status }
+                        .buttonStyle(SettingsQuietButtonStyle())
+                        .accessibilityLabel("Remove \(status.device.name)")
+                }
+            }
         }
-        // A device's last sync is not a library change, so the page reads it again while it is open.
+        .task(id: copiedLink) {
+            guard copiedLink != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)); copiedLink = nil } catch {}
+        }
+        // A device's last sync is not a library change, so the section reads it again while it is open.
         .task {
             while !Task.isCancelled {
                 await devices.reload()
@@ -44,49 +55,28 @@ struct SettingsAppleDevicesView: View {
         }
     }
 
-    @ViewBuilder private var connectSection: some View {
-        if let code = devices.connectionCode {
-            SettingsSection(
-                title: "Connect an iPhone or iPad",
-                detail: "Scan or type this code in Woven Matter on an iPhone or iPad on the same tailnet."
-            ) {
-                HStack(alignment: .center, spacing: 24) {
-                    ConnectionQRCode(link: code.link(scheme: Self.linkScheme))
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(code.code)
-                            .font(.system(.largeTitle, design: .monospaced).weight(.medium))
-                            .textSelection(.enabled)
-                            .accessibilityLabel("Code \(code.code.map(String.init).joined(separator: " "))")
-                        Button("Copy code") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(code.code, forType: .string)
-                        }
-                        .buttonStyle(SettingsQuietButtonStyle())
+    private func connection(_ code: ConnectionCode) -> some View {
+        let link = code.link(scheme: Self.linkScheme)
+        return HStack(alignment: .center, spacing: 20) {
+            ConnectionQRCode(link: link)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("On the same tailnet, open Settings → Devices on your iPhone or iPad and scan this QR code or paste the link.")
+                    .font(.settingsBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(copiedLink == link ? "Link copied" : "Copy connection link") {
+                    NSPasteboard.general.clearContents()
+                    if NSPasteboard.general.setString(link.absoluteString, forType: .string) {
+                        copiedLink = link
                     }
                 }
-                .padding(.top, 4)
-            }
-        } else {
-            SettingsSection(title: "Connect an iPhone or iPad") {
-                SettingsEmpty("This Mac is not on your tailnet.")
-            }
-        }
-    }
-
-    private var devicesSection: some View {
-        SettingsSection(title: "Your devices") {
-            if devices.devices.isEmpty {
-                SettingsEmpty("No devices yet.")
-            } else {
-                ForEach(devices.devices, id: \.device.id) { status in
-                    SettingsRow(title: status.device.name, detail: Self.detail(status)) {
-                        Button("Remove…") { pendingRemoval = status }
-                            .buttonStyle(SettingsQuietButtonStyle())
-                            .accessibilityLabel("Remove \(status.device.name)")
-                    }
-                }
+                .buttonStyle(SettingsQuietButtonStyle())
+                Text("Code  \(code.code)   ·   \(code.address)\(code.port == wovenPort ? "" : ":\(code.port)")")
+                    .font(.settingsSecondary.monospaced())
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .textSelection(.enabled)
             }
         }
+        .padding(.vertical, 6)
     }
 
     static func kind(_ device: WovenProtocol.Machine) -> String { device.platform == .iPad ? "iPad" : "iPhone" }

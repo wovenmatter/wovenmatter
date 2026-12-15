@@ -6,7 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)browserPageDidChange:(WMBrowserPage *)page;
 - (void)browserPageDidClose:(WMBrowserPage *)page;
 // Called synchronously on the main thread. Returning nil blocks at capacity.
-- (nullable WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url;
+- (nullable WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url inBackground:(BOOL)inBackground;
+- (void)browserPage:(WMBrowserPage *)page searchForText:(NSString *)text;
 - (void)browserPage:(WMBrowserPage *)page showMessage:(NSString *)message;
 // Native password UI/store remain outside website and agent interfaces.
 - (NSArray<NSDictionary<NSString *, NSString *> *> *)browserPage:(WMBrowserPage *)page passwordsForOrigin:(NSString *)origin;

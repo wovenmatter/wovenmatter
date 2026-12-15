@@ -91,18 +91,19 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
-  /// `parentID`: the chat session or bot chat whose subagent it is, woken
+  /// `parentID`: the chat session or bot chat that manages it, woken
   /// (or, for a bot chat, its bot told) when a turn it asked for ends if
   /// `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil, speed: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
-                            wakesParent: Bool = false) async throws -> Session {
+                            independent: Bool = false, wakesParent: Bool = false) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission, speed: speed,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
-                          parentID: parentID, wakesParent: parentID != nil && wakesParent)
+                          parentID: parentID, independent: parentID != nil && independent ? true : nil,
+                          wakesParent: parentID != nil && wakesParent)
     let toolsValue: SQLValue = try tools.map {
       .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
     } ?? .null
@@ -115,7 +116,11 @@ extension Library {
         "permission": permission.map(SQLValue.text) ?? .null, "speed": speed.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ]
       if let parentID {
+        if let manager = try writer.row("sessions", parentID), manager.bool("archived") || manager.bool("deleted") {
+          throw LibraryError(.invalid, "The managing chat is in Trash or has been deleted.")
+        }
         values["parent_id"] = .text(parentID)
+        values["independent"] = .integer(independent ? 1 : 0)
         values["parent_wakes"] = .integer(session.wakesParent ? 1 : 0)
       }
       try writer.put("sessions", id: session.id, values)
@@ -256,7 +261,17 @@ extension Library {
         }
       }
       changes = changes.filter { row[$0.key] != $0.value }
-      if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
+      if changes["archived"] != nil, let archived {
+        let time = Self.millis(Self.now())
+        changes["archived_by"] = .null
+        if archived {
+          changes["archived_at"] = .integer(time)
+        } else if !row.bool("independent"), let parent = row.text("parent_id"),
+                  try writer.row("sessions", parent)?.bool("archived") == true {
+          throw LibraryError(.invalid, "Restore the parent chat first.")
+        }
+        try writer.changeDescendants(of: id, archived: archived, at: time)
+      }
       if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
       if settled == true { try Self.endWatches(of: id, writer) }
     }
@@ -266,7 +281,7 @@ extension Library {
 
   /// Deletes a session and its transcript, in every library.
   public func deleteSession(_ id: String) async throws {
-    try await delete("sessions", id: id)
+    try await write { try $0.deleteSessionTree(id) }
   }
 
   /// Deletes a session in every library only while nothing was said in it,
@@ -274,6 +289,8 @@ extension Library {
   public func deleteSessionIfEmpty(_ id: String) async throws -> Bool {
     try await write { writer in
       guard try writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                [.text(id)]).isEmpty else { return false }
+      guard try writer.db.query("SELECT 1 FROM sessions WHERE parent_id = ? AND deleted = 0 LIMIT 1",
                                 [.text(id)]).isEmpty else { return false }
       try writer.delete("sessions", id: id)
       return true
@@ -845,28 +862,54 @@ extension Library {
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No session \(id).")
       }
-      let changes: [String: SQLValue] = [
-        "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
-      ].filter { row[$0.key] != $0.value }
-      if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
-      let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
-                                      [.text(id)]).isEmpty ? 1 : 0
-      if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
-         let handle = native.text("handle"), !handle.isEmpty {
-        try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
-      }
-      try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
-      try writer.db.run("""
-        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
-            handoff_pending, updated_at)
-          VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
-        ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
-          moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
-        """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
-              .integer(Writer.now())])
+      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer)
     }
     guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
     return session
+  }
+
+  /// This machine takes over a session whose owner is not reachable, as
+  /// `moveSession` takes one handed over, and in the same write takes the
+  /// session's timers, wake-ups and pull request links from that owner,
+  /// which cannot hand them over itself (`sessionMoved`).
+  public func takeOverSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
+        throw LibraryError(.notFound, "No session \(id).")
+      }
+      let owner = row.text("machine_id") ?? ""
+      if owner != machineID { try Self.handOver(id, from: owner, to: machineID, writer) }
+      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer)
+    }
+    guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
+    return session
+  }
+
+  /// Writes the session `row` as owned by `machineID`, in `folderID` there,
+  /// working in `directory`, with a new native session told of the move with
+  /// `note` when something was said in it (`moveSession`).
+  private static func place(_ id: String, _ row: Row, on machineID: String, folderID: String?, directory: String,
+                            note: String, _ writer: Writer) throws {
+    let changes: [String: SQLValue] = [
+      "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
+    ].filter { row[$0.key] != $0.value }
+    if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+    let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                    [.text(id)]).isEmpty ? 1 : 0
+    if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
+       let handle = native.text("handle"), !handle.isEmpty {
+      try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
+    }
+    try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
+    try writer.db.run("""
+      INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
+          handoff_pending, updated_at)
+        VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
+      ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
+        moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
+      """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
+            .integer(Writer.now())])
   }
 
   /// The machine a session moved to has taken it: this library says so at
@@ -878,14 +921,7 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       guard let row = try writer.row("sessions", moved.id), !row.bool("deleted") else { return }
-      let schedules = try writer.db.query("""
-        SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
-        """, [.text(machineID), .text(moved.id)])
-      for schedule in schedules {
-        guard let id = schedule.text("id") else { continue }
-        _ = try writer.put("schedules", id: id, ["machine_id": .text(moved.machineID)])
-      }
-      try Self.movePullRequests(of: moved.id, from: machineID, to: moved.machineID, writer)
+      try Self.handOver(moved.id, from: machineID, to: moved.machineID, writer)
       let changes: [String: SQLValue] = [
         "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
         "directory": .text(moved.directory),
@@ -895,6 +931,19 @@ extension Library {
                         [.integer(Writer.now()), .text(moved.id)])
       try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(moved.id)])
     }
+  }
+
+  /// The session's timers, wake-ups and pull request links, which fire and
+  /// are watched where it runs, go from `from` to `to`.
+  private static func handOver(_ sessionID: String, from: String, to: String, _ writer: Writer) throws {
+    let schedules = try writer.db.query("""
+      SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
+      """, [.text(from), .text(sessionID)])
+    for schedule in schedules {
+      guard let id = schedule.text("id") else { continue }
+      _ = try writer.put("schedules", id: id, ["machine_id": .text(to)])
+    }
+    try movePullRequests(of: sessionID, from: from, to: to, writer)
   }
 
   /// Keeps a native session the session had before among its earlier ones,
@@ -1068,7 +1117,8 @@ extension Library {
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
-                   parentID: row.text("parent_id"), wakesParent: row.bool("parent_wakes"))
+                   parentID: row.text("parent_id"), independent: row.bool("independent") ? true : nil,
+                   wakesParent: row.bool("parent_wakes"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

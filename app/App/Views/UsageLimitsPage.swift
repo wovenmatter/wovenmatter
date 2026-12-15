@@ -15,18 +15,14 @@ enum UsageLimitPace {
     }
 }
 
-/// Saved accounts as full-width rows. Signed-out providers collapse to one line.
+/// Every machine's signed-in accounts as full-width rows, one per account
+/// however many machines it is signed in on. A provider signed in nowhere is
+/// not shown. Machines that could not be read collapse to one line.
 struct UsageLimitsPage: View {
     let accounts: [UsageLimitAccount]
+    var unreached: [String] = []
 
-    private var active: [UsageLimitAccount] {
-        accounts.filter { !$0.isSignedOutPlaceholder }
-    }
-    private var signedOut: [UsageLimitAccount] {
-        accounts.filter(\.isSignedOutPlaceholder)
-    }
-
-    /// Every supported provider appears, so a missing account is never mistaken for no usage.
+    /// The signed-in accounts, and each provider still being checked or not checked for an error.
     static func accounts(
         from snapshot: UsageSnapshot,
         isRefreshingLimits: Bool,
@@ -34,18 +30,15 @@ struct UsageLimitsPage: View {
     ) -> [UsageLimitAccount] {
         ProviderKind.supportedAccounts.flatMap { provider -> [UsageLimitAccount] in
             let saved = snapshot.limits.filter { $0.provider == provider }
-            guard saved.isEmpty else { return saved }
-            let unchecked = isRefreshingLimits || error != nil
+            guard saved.isEmpty, isRefreshingLimits || error != nil else { return saved }
             return [UsageLimitAccount(
                 provider: provider,
                 accountLabel: provider.usageName,
-                status: unchecked ? .unavailable : .needsCredential,
-                source: "Saved accounts",
+                status: .unavailable,
+                source: "Your machines",
                 detail: error != nil
-                    ? "Saved accounts could not be checked. Review the error above."
-                    : isRefreshingLimits
-                        ? "Checking saved accounts…"
-                        : "Not signed in. Add an account in Settings → Subscriptions & API Keys.",
+                    ? "Accounts could not be checked. Review the error above."
+                    : "Checking your machines' accounts…",
                 dashboardURL: provider.usageDashboardURL
             )]
         }
@@ -55,14 +48,19 @@ struct UsageLimitsPage: View {
         // Reset times and pace marks move with the clock, not only with a refresh.
         TimelineView(.periodic(from: .now, by: 60)) { context in
             VStack(alignment: .leading, spacing: 24) {
-                ForEach(active) { account in
+                ForEach(accounts) { account in
                     UsageLimitAccountRows(account: account, now: context.date)
                 }
-                if !signedOut.isEmpty {
-                    Text("Not signed in: " + signedOut.map(\.provider.usageName).joined(separator: ", "))
+                if accounts.isEmpty {
+                    Text("No accounts are signed in on the machines reached. Add one in Settings → Subscriptions & API Keys.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(WovenPalette.mutedForeground)
-                        .accessibilityHint("Add an account in Settings → Subscriptions & API Keys.")
+                }
+                if !unreached.isEmpty {
+                    Text("Couldn't reach: " + unreached.joined(separator: ", "))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .help("Accounts signed in only on these machines are not shown until they are online.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,15 +105,15 @@ private struct UsageLimitAccountRows: View {
             Text(account.provider.usageName)
                 .font(.system(size: 13, weight: .semibold))
             HStack(spacing: 5) {
-                if account.accountLabel != account.provider.usageName,
-                   account.accountLabel != account.provider.displayName {
-                    Text(account.accountLabel).lineLimit(1)
-                    Text("·")
+                ForEach(Array(headerParts.enumerated()), id: \.offset) { index, part in
+                    if index > 0 { Text("·") }
+                    Text(part).lineLimit(1)
                 }
-                Text(account.isStale ? "Needs attention" : account.status.title)
-                    .foregroundStyle(
-                        account.isStale ? WovenPalette.warning : account.status.headerColor
-                    )
+                if account.isStale || account.status.isProblem {
+                    if !headerParts.isEmpty { Text("·") }
+                    Text(account.isStale ? "Needs attention" : account.status.title)
+                        .foregroundStyle(account.isStale ? WovenPalette.warning : account.status.headerColor)
+                }
             }
             .font(.system(size: 11))
             .foregroundStyle(WovenPalette.mutedForeground)
@@ -132,6 +130,18 @@ private struct UsageLimitAccountRows: View {
         }
         .help(hasLimits ? "\(account.source). \(account.detail)" : account.source)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Who the account is, its plan, and the machines it is signed in on.
+    private var headerParts: [String] {
+        var parts: [String] = []
+        if account.accountLabel != account.provider.usageName, account.accountLabel != account.provider.displayName {
+            parts.append(account.accountLabel)
+        }
+        if let plan = account.plan, !plan.isEmpty { parts.append(plan) }
+        if !account.machines.isEmpty { parts.append(account.machines.joined(separator: ", ")) }
+        if parts.isEmpty { parts.append(account.status.title) }
+        return parts
     }
 
     private var limitRows: some View {
@@ -308,15 +318,6 @@ private struct UsageLimitBar: View {
     }
 }
 
-private extension UsageLimitAccount {
-    var isSignedOutPlaceholder: Bool {
-        status == .needsCredential
-            && quotaWindows.isEmpty
-            && balance == nil
-            && providerBudget == nil
-    }
-}
-
 private extension UsageLimitStatus {
     var title: String {
         switch self {
@@ -324,6 +325,14 @@ private extension UsageLimitStatus {
         case .needsCredential: "Needs sign-in"
         case .unavailable: "Unavailable"
         case .failed: "Needs attention"
+        }
+    }
+
+    /// Whether the header names the status: only a problem is worth saying.
+    var isProblem: Bool {
+        switch self {
+        case .available, .signedIn: false
+        case .needsCredential, .unavailable, .failed: true
         }
     }
 

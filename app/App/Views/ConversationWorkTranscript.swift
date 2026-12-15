@@ -547,20 +547,27 @@ struct ConversationWorkTranscript: View {
             #endif
     }
 
+    /// The owner's clock starts when the runtime takes the turn. Before
+    /// then the composer shows the same header without a running clock.
+    @ViewBuilder
+    static func workingLabel(startedAt: Date?) -> some View {
+        if let startedAt {
+            // Each whole second since the start: the new text and its width
+            // reach the layout together, so the chevron after it never
+            // meets a label drawn wider than its frame.
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                Text("Working for \(Self.elapsed(context.date.timeIntervalSince(startedAt)))")
+            }
+        } else {
+            Text("Working")
+        }
+    }
+
     @ViewBuilder
     private var elapsedText: some View {
         switch run.status {
         case .running:
-            if let startedAt = presentation?.startedAt {
-                // Each whole second since the start: the new text and its width
-                // reach the layout together, so the chevron after it never
-                // meets a label drawn wider than its frame.
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text("Working for \(Self.elapsed(context.date.timeIntervalSince(startedAt)))")
-                }
-            } else {
-                Text("Working")
-            }
+            Self.workingLabel(startedAt: presentation?.startedAt)
         case .queued:
             Text("Queued")
         case .completed:

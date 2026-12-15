@@ -130,7 +130,7 @@ private struct SessionQuestionCard: View {
                     }
                     if question.acceptsOwnAnswer {
                         TextField("Other response", text: customAnswerBinding(for: question.id))
-                            .textFieldStyle(.roundedBorder)
+                            .quietTextInput()
                     }
                 }
             }
@@ -320,14 +320,19 @@ private struct SessionFormCard: View {
             }
             if field.acceptsOwnAnswer {
                 TextField(field.placeholder ?? "Other response", text: ownAnswerBinding(field))
-                    .textFieldStyle(.roundedBorder)
+                    .quietTextInput()
             }
         case .text, .number, .integer:
             if field.multiline {
-                TextEditor(text: textBinding(field.id)).frame(minHeight: 90, maxHeight: 200)
+                TextEditor(text: textBinding(field.id))
+                    .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
+                    .frame(minHeight: 90, maxHeight: 200)
+                    .quietTextInput()
+                    .accessibilityLabel(field.title)
             } else {
-                TextField(field.placeholder ?? "Answer", text: textBinding(field.id)).textFieldStyle(.roundedBorder)
+                TextField(field.placeholder ?? "Answer", text: textBinding(field.id))
+                    .quietTextInput()
             }
         }
     }

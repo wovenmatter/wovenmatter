@@ -866,8 +866,10 @@ struct NoteEditor: NSViewRepresentable {
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
         scrollView.borderType = .noBorder
+        scrollView.focusRingType = .none
 
         let textView = NoteTextView(usingTextLayoutManager: true)
+        textView.focusRingType = .none
         textView.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
         textView.formatting = controller
         controller.theme = theme
@@ -880,8 +882,7 @@ struct NoteEditor: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = true
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
-        // A link shows the arrow pointer, as links in replies do.
-        textView.linkTextAttributes?[.cursor] = NSCursor.arrow
+        textView.linkTextAttributes = [.foregroundColor: WovenColors.success, .underlineStyle: 0, .cursor: NSCursor.arrow]
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -1449,15 +1450,13 @@ struct NoteTableActions {
     }
 }
 
-private final class NoteTextView: NSTextView, NoteFindable {
+private final class NoteTextView: NotePasteTextView, NoteFindable {
     var onToggleChecked: ((String) -> Void)?
     private var checkboxes: [DrawnCheckbox] = []
     private var checkboxElements: [CheckboxAccessibilityElement] = []
     // Each note owns its editing history; the window's title fields and other
     // editors must not become targets of these toolbar actions.
     private let noteUndoManager = UndoManager()
-    private var standardLinkTextAttributes: [NSAttributedString.Key: Any]?
-    private var didCaptureStandardLinkTextAttributes = false
     override var undoManager: UndoManager? { noteUndoManager }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
@@ -1635,17 +1634,6 @@ private final class NoteTextView: NSTextView, NoteFindable {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         insertionPointColor = WovenColors.noteForeground()
-        if !didCaptureStandardLinkTextAttributes {
-            standardLinkTextAttributes = linkTextAttributes
-            didCaptureStandardLinkTextAttributes = true
-        }
-        if WovenColors.isDark(effectiveAppearance) {
-            var attributes = standardLinkTextAttributes ?? [:]
-            attributes[.foregroundColor] = WovenColors.success
-            linkTextAttributes = attributes
-        } else {
-            linkTextAttributes = standardLinkTextAttributes
-        }
         needsDisplay = true
     }
 
@@ -2026,32 +2014,9 @@ private enum NoteAttributedDocument {
                 changed = true
             }
         }
-        if clearLinkFormatting(storage) { changed = true }
+        if NoteLinkFormatting.normalize(storage) { changed = true }
         storage.endEditing()
         return changed
-    }
-
-    /// Takes the underline and color off links, as pasting from a web page or
-    /// Google Docs brings them. The link style draws every link the same, so
-    /// they never show on the link itself, but a list item's marker takes its
-    /// look from the first character: a list item starting with such a link
-    /// gets a colored marker underlined from the margin.
-    private static func clearLinkFormatting(_ storage: NSTextStorage) -> Bool {
-        var styled: [NSRange] = []
-        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard value != nil else { return }
-            storage.enumerateAttributes(in: range) { attributes, run, _ in
-                if (attributes[.underlineStyle] as? Int ?? 0) != 0
-                    || WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor) != defaultForegroundHex {
-                    styled.append(run)
-                }
-            }
-        }
-        for run in styled {
-            storage.removeAttribute(.underlineStyle, range: run)
-            storage.addAttribute(.foregroundColor, value: WovenColors.noteForeground(.labelColor), range: run)
-        }
-        return !styled.isEmpty
     }
 
     static func parse(_ attributed: NSAttributedString, basedOn source: NoteDocument) -> NoteDocument {
@@ -2348,7 +2313,7 @@ private enum NoteAttributedDocument {
         }
         if run.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
         let link = run.link.flatMap(URL.init(string:))
-        // A link is drawn in the link style; see `clearLinkFormatting`.
+        // A link is drawn in the link style; see `NoteLinkFormatting`.
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: WovenColors.noteForeground(link == nil ? color(from: run.foregroundHex) ?? .labelColor : .labelColor),

@@ -177,7 +177,8 @@ public final class WovenServer: Sendable {
     await sessions.handOff(SessionManager.HandOff(
       check: { check, machineID in _ = try await callPeer(check, on: machineID, timeout: .seconds(30)) },
       // Setting up its code there can take a while: cloning its repository, say.
-      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) }))
+      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) },
+      reaches: { machineID in await peers.client(for: machineID) != nil }))
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
@@ -193,7 +194,7 @@ public final class WovenServer: Sendable {
                               folder: options.dataFolder.appendingPathComponent("databases", isDirectory: true))
     registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
-    registerUsage(&routes, library: library, secrets: secrets)
+    registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
                         instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)

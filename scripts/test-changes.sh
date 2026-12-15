@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the test suite: static checks, the Swift packages (protocol, library and
-# server, through the server package), on a Mac the server's core built for
-# iOS and the iPhone and iPad app's package tests, and the two Node children. No test calls
-# a provider. Runs the same on this Mac and on Linux; pull request CI runs
-# `--ci` on Linux.
+# server, through the server package) and the two Node children. No test calls
+# a provider. Macs also build the server core for iOS, run iOS package tests
+# and exercise keyboard focus in an offscreen AppKit window.
+# Pull request CI runs the parts of --ci separately on Linux.
 #
-#   scripts/test-changes.sh [--all|--ci]
+#   scripts/test-changes.sh [--all|--ci|--static|--swift|--node]
 #
 # WOVEN_SWIFT_SCRATCH_PATH puts the Swift build somewhere of your own, so
 # parallel worktrees and agents never wait on one another's build lock.
@@ -27,6 +27,7 @@ for path in sys.argv[1:]:
 '
   check_app_imports
   python3 -B scripts/test-release-check.py
+  python3 -B scripts/test-scheduled-release.py
   echo 'Static checks passed.'
 }
 
@@ -70,11 +71,23 @@ check_app_imports() {
 # Sync, sessions and server-to-server tests for protocol/, library/ and
 # server/. They use a stand-in runtime and a stand-in tailnet. The committed
 # Package.resolved is used as it is.
-run_swift_tests() {
-  local scratch=()
-  [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || scratch=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
-  swift test --package-path server --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
-}
+run_swift_tests() (
+  local args=(--package-path server --force-resolved-versions)
+  [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || args+=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
+  # Only the runtime under test should supply a model to the fake ACP agent.
+  unset CODEX_CONFIG
+  if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
+    # Several Swift tests silently skip when the Node runtime is missing.
+    if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then
+      echo 'Swift CI requires the pinned Node release.' >&2
+      return 1
+    fi
+    swift build --build-tests "${args[@]}"
+    python3 -B scripts/test-swift-ci.py "${args[@]}"
+  else
+    swift test "${args[@]}"
+  fi
+)
 
 # On a Mac, builds the server's core, with the library and the protocol, for
 # the iOS Simulator, so a change that breaks the device is caught here.
@@ -105,18 +118,36 @@ run_node_tests() {
   } && "$repo_root/scripts/with-pinned-node.sh" npm test)
 }
 
+run_children() {
+  run_node_tests default-agent
+  run_node_tests bots
+}
+
 case "${1:---all}" in
+  --static) run_static_checks ;;
+  --swift) run_swift_tests --swift ;;
+  --node) run_children ;;
   --all|--ci)
     run_static_checks
-    python3 -B scripts/test-scheduled-release.py
-    run_swift_tests
+    if [ "$(uname -s)" = Darwin ]; then
+      (
+        scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
+          app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
+        "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
+          scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
+        "$scratch/check-note-paste"
+      )
+    fi
+    run_swift_tests "${1:---all}"
     run_ios_core_build
     run_ios_package_tests
-    run_node_tests default-agent
-    run_node_tests bots
+    run_children
     ;;
   *)
-    echo 'usage: scripts/test-changes.sh [--all|--ci]' >&2
+    echo 'usage: scripts/test-changes.sh [--all|--ci|--static|--swift|--node]' >&2
     exit 64
     ;;
 esac

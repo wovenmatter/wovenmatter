@@ -125,43 +125,51 @@ private final class StandInBotsRuntime: Sendable {
   }
 }
 
-/// A point a transfer step stops at until the test lets it pass.
-private final class Gate: Sendable {
-  private let state = Mutex<(open: Bool, arrived: Bool, passing: [CheckedContinuation<Void, Never>],
-                             watching: [CheckedContinuation<Void, Never>])>((false, false, [], []))
+/// The test's time limit reports an overrun but does not stop the wait.
+/// Bound server calls at the client and give local waits the same deadline.
+private let testLimit = Duration.seconds(60)
+private struct WaitedTooLong: Error {}
 
-  /// Waits here until `open`.
-  func pass() async {
-    await withCheckedContinuation { continuation in
-      let (open, watchers) = state.withLock { state in
-        state.arrived = true
-        defer { state.watching = [] }
-        if !state.open { state.passing.append(continuation) }
-        return (state.open, state.watching)
-      }
-      for watcher in watchers { watcher.resume() }
-      if open { continuation.resume() }
+private func bounded(_ work: @escaping @Sendable () async throws -> Void) async throws {
+  // Whichever finishes first closes the stream. A task group would still
+  // wait for an unresponsive operation before returning from its scope.
+  let (done, result) = AsyncThrowingStream<Void, any Error>.makeStream()
+  let task = Task {
+    do {
+      try await work()
+      result.finish()
+    } catch {
+      result.finish(throwing: error)
     }
   }
+  let timer = Task {
+    try await Task.sleep(for: testLimit)
+    result.finish(throwing: WaitedTooLong())
+  }
+  defer { timer.cancel(); task.cancel() }
+  for try await _ in done {}
+  try Task.checkCancellation()
+}
 
-  /// Returns once a step has reached the gate.
-  func reached() async {
-    await withCheckedContinuation { continuation in
-      let arrived = state.withLock { state in
-        if !state.arrived { state.watching.append(continuation) }
-        return state.arrived
-      }
-      if arrived { continuation.resume() }
+/// A point a transfer step stops at until the test lets it pass.
+/// Closing each stream also releases a waiter that arrives later.
+private final class Gate: Sendable {
+  private let arrival = AsyncStream<Void>.makeStream()
+  private let release = AsyncStream<Void>.makeStream()
+
+  func pass() async {
+    arrival.continuation.finish()
+    for await _ in release.stream {}
+  }
+
+  func reached() async throws {
+    try await bounded { [self] in
+      for await _ in arrival.stream {}
     }
   }
 
   func open() {
-    let waiting = state.withLock { state in
-      state.open = true
-      defer { state.passing = [] }
-      return state.passing
-    }
-    for continuation in waiting { continuation.resume() }
+    release.continuation.finish()
   }
 }
 
@@ -540,6 +548,11 @@ private func hostSetting(_ client: Client) async throws -> String? {
   try await client.call(ListSettings()).first { $0.key == botsHostSetting }?.value.string
 }
 
+/// Moves the bots to `target` through `client`, and returns once they run there.
+private func transfer(_ client: Client, to target: TestServer) async throws {
+  _ = try await client.call(TransferBots(targetMachineID: target.server.machineID), timeout: testLimit)
+}
+
 @Test(.timeLimit(.minutes(1)))
 func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   let setup = try await TransferSetup.start()
@@ -562,7 +575,7 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
     #expect(!FileManager.default.fileExists(atPath: storeFile))
     installed.withLock { $0.append(place) }
   }))
-  _ = try await setup.onA.call(TransferBots(targetMachineID: b.server.machineID))
+  try await transfer(setup.onA, to: b)
   #expect(installed.withLock { $0 } == ["counted to here"])
   #expect(released.withLock { $0 }.sorted() == ["a", "b"])
 
@@ -610,7 +623,7 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   #expect(try await b.server.library.content(digest)?.data == TransferSetup.visualReplyHTML)
 
   // And back: the first host saves them again under new sessions, though it deleted its old ones.
-  _ = try await setup.onB.call(TransferBots(targetMachineID: a.server.machineID))
+  try await transfer(setup.onB, to: a)
   #expect(setup.filesA.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
   for client in [setup.onA, setup.onB] {
     while true {
@@ -631,7 +644,7 @@ func aFailedTransferLeavesTheBotsRunningOnTheOldHost() async throws {
   let (a, b) = (setup.a, setup.b)
 
   await #expect(throws: ProtocolError.self) {
-    _ = try await setup.onA.call(TransferBots(targetMachineID: b.server.machineID))
+    try await transfer(setup.onA, to: b)
   }
   let status = try await setup.onA.subscribe(SubscribeBots())
   if status.reply.status.state != .ready {
@@ -666,20 +679,26 @@ func aTransferGivenBackDuringTheInstallNeverStartsTheBotsOnTheTarget() async thr
   defer { setup.finishLater() }
   let (a, b) = (setup.a, setup.b)
 
-  let transfer = Task { try await setup.onA.call(TransferBots(targetMachineID: b.server.machineID)) }
-  await importing.reached()
+  defer { importing.open() }
+  let moving = Task { try await transfer(setup.onA, to: b) }
+  try await importing.reached()
   let id = try #require(await b.server.bots.incoming?.id)
   // Given back while the files are being read in: it returns only once the
   // install has ended and everything it put in place is gone.
   let abort = Task { try await b.server.bots.abortReceived(id) }
-  importing.open()
-  try await abort.value
+  try await bounded {
+    // Starting a task doesn't mean it has run. Keep the import paused
+    // until the target has actually given up the transfer.
+    while await b.server.bots.incoming?.id == id { try await Task.sleep(for: .milliseconds(10)) }
+    importing.open()
+    try await abort.value
+  }
   #expect(setup.runtimeB.launches == 0)
   #expect(setup.filesB.volumes.withLock { $0.isEmpty })
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots").path))
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
 
-  await #expect(throws: ProtocolError.self) { _ = try await transfer.value }
+  await #expect(throws: ProtocolError.self) { try await moving.value }
   try await ready(setup.onA)
   #expect(try await hostSetting(setup.onA) == a.server.machineID)
   #expect(setup.filesA.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
@@ -693,12 +712,13 @@ func onceTheTargetBeginsToCommitNothingGivesTheTransferBack() async throws {
   defer { setup.finishLater() }
   let (a, b) = (setup.a, setup.b)
 
-  let transfer = Task { try await setup.onA.call(TransferBots(targetMachineID: b.server.machineID)) }
-  await committing.reached()
+  defer { committing.open() }
+  let moving = Task { try await transfer(setup.onA, to: b) }
+  try await committing.reached()
   let id = try #require(await b.server.bots.incoming?.id)
   await #expect(throws: ProtocolError.self) { try await b.server.bots.abortReceived(id) }
   committing.open()
-  _ = try await transfer.value
+  try await moving.value
 
   #expect(try await hostSetting(setup.onB) == b.server.machineID)
   #expect(setup.filesB.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
@@ -1054,13 +1074,14 @@ func engineWorkRefusesASecondChangeAndATransfer() async throws {
   let engine = StandInRootEngine(installed: false, needsPassword: false, working: working)
   let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
   defer { host.finishLater() }
+  defer { working.open() }
   let client = try await host.connect()
   _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
   _ = try await status(client) { $0.state == .failed }
-  let install = Task { try await client.call(SetUpBotsEngine(action: .install)) }
-  await working.reached()
-  for request in [{ _ = try await client.call(SetUpBotsEngine(action: .update)) },
-                  { _ = try await client.call(TransferBots(targetMachineID: "elsewhere")) }] as [() async throws -> Void] {
+  let install = Task { try await client.call(SetUpBotsEngine(action: .install), timeout: testLimit) }
+  try await working.reached()
+  for request in [{ _ = try await client.call(SetUpBotsEngine(action: .update), timeout: testLimit) },
+                  { _ = try await client.call(TransferBots(targetMachineID: "elsewhere"), timeout: testLimit) }] as [() async throws -> Void] {
     do {
       try await request()
       Issue.record("ran beside the install")
@@ -1097,7 +1118,7 @@ func theOldHostRemovesItsEngineAfterTheBotsMoveAway() async throws {
   let engine = StandInRootEngine(installed: true, needsPassword: false)
   let setup = try await TransferSetup.start(engineA: engine)
   defer { setup.finishLater() }
-  _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
+  try await transfer(setup.onA, to: setup.b)
   #expect(engine.performed == [.remove])
   // Gone: only installing it again, for the bots to move back, is offered.
   #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
@@ -1111,7 +1132,7 @@ func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
   let engine = StandInRootEngine(installed: true, needsPassword: true)
   let setup = try await TransferSetup.start(engineA: engine)
   defer { setup.finishLater() }
-  _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
+  try await transfer(setup.onA, to: setup.b)
   #expect(engine.performed.isEmpty)
   #expect(try await setup.onA.call(ReadBotsEngine()) == BotsEngineSetup(action: .remove))
   await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove)) }

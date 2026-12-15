@@ -28,9 +28,9 @@ when an intentional design change is accepted.
   hierarchy. Use monospaced text for code and monospaced digits for aligned
   numeric displays.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
-  Markdown links and SwiftUI external-link labels so they stand out against the
-  body text. The shared token supplies lighter green in dark themes. Links in text
-  show the arrow pointer, not the text I-beam.
+  Markdown links, note links, and SwiftUI external-link labels. The shared token
+  supplies lighter green in dark themes. Links in notes and replies have no
+  underline. Links in text show the arrow pointer, not the text I-beam.
 - **Composer selectors:** use title-case popout headings, such as `Thinking Level`,
   without all-caps styling or expanded letter spacing. Keep saved-default actions
   out of the conversation selector popouts. Composer model buttons show only the
@@ -176,7 +176,7 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  Set up bots row. A bot's row shows its icon and name with the last
   message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main channel or, while its threads are hidden, in any
   of them. It
@@ -227,8 +227,7 @@ when an intentional design change is accepted.
   it, and one note under the row saying what that does). The bots themselves
   update from Settings → Updates.
   Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
-  shows it as one summary link. Apple Devices
-  shows no versions. Bots use Subscriptions & API Keys on the
+  shows it as one summary link. Bots use Subscriptions & API Keys on the
   machine they run on; there is no separate bot sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
   both harness installation and Pi Durable setup, with the same typography,
@@ -402,7 +401,7 @@ when an intentional design change is accepted.
   - **Device:** a machine as the person works with it: what a project has a
     folder on, what a chat runs on, and Settings → Devices. Add device picks and inspects
     a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
-    devices** (Settings → Apple Devices).
+    devices** (Settings → Devices → iOS).
   - **Project:** one name in the sidebar, with a folder on each of its devices
     and one device its default.
   - **Folder:** a directory on one device, in one project. Change folder… picks
@@ -419,15 +418,14 @@ when an intentional design change is accepted.
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
-- **Apple Devices:** Connect an iPhone or iPad has one sentence (scan or type the code;
-  both on the same tailnet), then this Mac's QR code on a plain white tile beside the
-  typed code in large monospace with Copy code. A development build's code opens the
-  development iPhone and iPad app. Without a tailnet address the section shows only
-  "This Mac is not on your tailnet." Your devices has one row per device: its name, then
-  iPhone or iPad and when it last synced with this Mac, and Remove…, which asks first
-  and says its Quick Chats and folders are deleted from every machine and the device
-  starts again empty. It is "Connect" and a "code", never pairing. The landing row
-  shows how many devices there are. On a Mac a device's Quick Chat appears in All
+- **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
+  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  Copy connection link, and the selectable short code and tailnet address.
+  The QR code and button use the same link, with the development app scheme
+  for development builds. Without a tailnet address, explain how to get one.
+  List each connected device by name with its kind, last sync and Remove…,
+  which asks before deleting its Quick Chats and folders from every machine.
+  On a Mac a device's Quick Chat appears in All
   projects and Recents under the device's name with its saved items, and its
   composer is off under "Continue this Quick Chat on NAME."
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
@@ -446,7 +444,8 @@ when an intentional design change is accepted.
   the first message it can be changed to another of the project's devices. In a git
   repository, Local or New worktree follows the device. It starts as Settings → GitHub
   says for the project, and changing it changes only that chat. Recents
-  remains global; its rows show the unread dot chat rows show. Never add an
+  remains global and leaves out quiet subagents. A subagent waiting for approval
+  still appears. Recents rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
@@ -477,8 +476,12 @@ when an intentional design change is accepted.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
-  has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. A row's time, like every time
+  has 8 points above and below. Chat rows in projects and the Inbox show the project or
+  channel and linked pull request beside it, with the time at the far right. In the Inbox
+  the settle action takes the time's place on hover. The title has the middle line to itself.
+  The bottom line shows the device at the left and harness logo at the right. Bot list,
+  note and app rows are 54 points tall with 12 points inside. Empty and status rows are
+  at least a row tall. A row's time, like every time
   something happened, is the time of day today and the weekday for the six days before; older
   ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
   the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
@@ -522,9 +525,10 @@ when an intentional design change is accepted.
   Adaptive keep the one sidebar on the left; the back arrow points left.
 - **Switches:** settings pages use `SettingsSwitchToggleStyle`, with the switch on the right edge of its row like every other control. Elsewhere, use `CompactSwitchToggleStyle` for boolean controls and multi-select toggles. It supplies compact native switches in a 28 × 16-point control frame before their labels on the left, in the shared forest-green action color and is the default at the app root. iPhone Tools popouts keep native switches at 65% scale inside 44 × 44-point touch frames, with labels on the left and padding around the scroll content. Markdown task-list markers remain document content.
 - **Interaction:** keep controls compact, selection fills restrained, and focus
-  styling quiet. Popover and sheet text inputs use `quietTextInput()`
-  for a neutral border without a colored focus ring. Clicking noninteractive
-  content inside a form releases text focus without closing it.
+  styling quiet. Question cards, popovers and sheets use `quietTextInput()`
+  for a neutral border. Clicking outside an input releases its caret and lets
+  the clicked control act on the first click. Clicking within the input keeps
+  native selection and editing.
   Shared controls distinguish enabled hover, press, selection,
   and disabled states without making quiet or icon actions look primary. Do not
   add persistent colored focus rings. Preserve keyboard navigation and accessible
@@ -532,6 +536,7 @@ when an intentional design change is accepted.
 - **Text inputs:** use `WovenSearchField` for search and `.wovenInput()` for
   new text/secure fields, including desktop settings. These use
   plain native editing on the theme-whisper surface, matching sidebar chat search.
+  Use `.plainTextInput()` for fields and editors with their own surface.
   Never use `.textFieldStyle(.roundedBorder)`, native blue focus outlines, or a
   custom bright focus border on app forms. Do not disable focus or keyboard
   navigation to hide a ring. Inspect both focused and unfocused states in every
@@ -586,7 +591,10 @@ when an intentional design change is accepted.
   switches. A row offers Open for a link, Preview and Download for an image or
   file, and Show in conversation.
 - **Conversation progress:** use the shared elapsed work header and static semantic
-  icons with meaningful live text. Do not show busy spinners in tool-call rows,
+  icons with meaningful live text. On Send, a new or idle chat shows the message
+  and Working with the running dots immediately. A new worktree gets a setup
+  row under Working. The timer starts with the live turn.
+  Do not show busy spinners in tool-call rows,
   work-group headers, reasoning indicators, or tool-detail loading. A turn's
   thinking, commentary and tool calls start folded behind its elapsed header
   (with a chevron), while it runs and once it ends, leaving the reply, an
@@ -651,13 +659,25 @@ when an intentional design change is accepted.
   message"), the same summary as its footer, and "No subagents yet" once
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
   input" in warning's ink while a subagent of the chat, however deep, waits
-  (approval first), else show the branch glyph and how many of them are working.
-- **Pull requests:** a chat's linked pull request shows on its sidebar and
-  Inbox rows as the pull-request glyph and its number, in success's ink when
-  checks pass or it merged, danger's when checks fail or it conflicts, muted
-  when closed, else ink; "Waiting on #n" replaces it while the chat is idle
-  and watches it. Over the composer, one quiet line per linked pull request or
-  run that is open or watched, else the newest: the glyph in the same ink, "#n" in medium weight, its title, then how
+  (approval first). The bot glyph and count show how many are working.
+  In projects, the count and chevron fold the branch. They sit just left of the
+  harness logo, which stays at the far right, or of a subagent's status. The branch is
+  open while the chat or any subagent below it works and folds once all are done.
+  The person can open or fold it until it next starts or finishes.
+  Each subagent gets one connected line with its harness logo, title and status.
+  A search or read filter reveals matching paths. A pinned chat or one without its
+  parent on the page gets a full row with a branch glyph for a subagent.
+  All use the same chat hover card, with
+  “Subagent of” and the parent title or “Managed by” and the manager title for
+  an independent chat. The count has no separate hover card.
+- **Pull requests:** a chat's linked pull request shows at the right of its
+  Recents row and on the top line of its project and Inbox rows as the
+  pull-request glyph and its number, in
+  success's ink when checks pass, GitHub's merged purple when it merged,
+  danger's when checks fail or it conflicts, muted when closed, else ink. Over
+  the composer, one quiet line per linked pull request or run that is open or
+  watched, else the newest: the glyph in success's ink when checks pass or it
+  merged, else the same ink as on the row, "#n" in medium weight, its title, then how
   it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
   News from GitHub is one quiet row with the glyph, what changed and Open.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm

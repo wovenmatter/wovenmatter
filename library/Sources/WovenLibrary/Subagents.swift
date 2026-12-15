@@ -62,8 +62,8 @@ public struct FinishedTurn: Sendable, Hashable {
 extension Library {
   /// The subagents of `parentID`, each with where it stands. `waking` only
   /// those that wake it.
-  public func subagents(of parentID: String, waking: Bool = false) async throws -> [SubagentProgress] {
-    let ids = try await read { db in try Self.children(of: parentID, waking: waking, db) }
+  public func subagents(of parentID: String, waking: Bool = false, includingIndependent: Bool = false) async throws -> [SubagentProgress] {
+    let ids = try await read { db in try Self.children(of: parentID, waking: waking, db, includingIndependent: includingIndependent) }
     return try await progress(of: ids, parent: parentID, bot: nil, reportsIn: parentID)
   }
 
@@ -126,8 +126,9 @@ extension Library {
       AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.stoppedByParent.rawValue)') AS parent_stop
     """
 
-  private static func children(of parentID: String, waking: Bool, _ db: Connection) throws -> [String] {
-    try db.query("SELECT id FROM sessions WHERE parent_id = ? AND deleted = 0" + (waking ? " AND parent_wakes = 1" : "")
+  private static func children(of parentID: String, waking: Bool, _ db: Connection, includingIndependent: Bool = false) throws -> [String] {
+    try db.query("SELECT id FROM sessions WHERE parent_id = ? AND deleted = 0"
+                 + (includingIndependent ? "" : " AND independent = 0") + (waking ? " AND parent_wakes = 1" : "")
                  + " ORDER BY created_at", [.text(parentID)]).compactMap { $0.text("id") }
   }
 
@@ -155,7 +156,7 @@ extension Library {
       """, [.text(reportsIn ?? parentID)]) {
       if let child = row.text("child"), let through = row.integer("through") { reported[child] = Int(through) }
     }
-    // A bot chat's asks are its bot's messages, from whichever of its chats.
+    // Legacy bot messages predate the distinction between chats.
     let bot = SQLValue.text(try bot ?? db.query("SELECT bot_id FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id != ''",
                                                 [parent]).first?.text("bot_id") ?? "")
     return try children.map { child in
@@ -164,7 +165,8 @@ extension Library {
         SELECT
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
             AND (json_extract(author, '$.sessionID') = ? OR json_extract(author, '$.botID') = ?)
-            AND json_extract(author, '$.source') IS NULL) AS last_ask,
+            AND json_extract(author, '$.source') IS NULL
+            AND IFNULL(json_extract(author, '$.otherBotChat'), 0) = 0) AS last_ask,
           \(settledColumns)
         """, [id, parent, bot, id, id, id, id, id]).first
       let lastEnd = row?.integer("last_end").map(Int.init)
@@ -193,7 +195,7 @@ extension Library {
           || ':' || IFNULL((SELECT GROUP_CONCAT(child.id || '=' || IFNULL((SELECT MAX(sequence) FROM session_items WHERE session_id = child.id), 0)
                       || '+' || IFNULL((SELECT SUM(IFNULL((SELECT MAX(sequence) FROM session_items WHERE session_id = grandchild.id), 0))
                                 FROM sessions AS grandchild
-                                WHERE grandchild.parent_id = child.id AND grandchild.parent_wakes = 1 AND grandchild.deleted = 0), 0), ',')
+                                WHERE grandchild.parent_id = child.id AND grandchild.independent = 0 AND grandchild.parent_wakes = 1 AND grandchild.deleted = 0), 0), ',')
                     FROM sessions AS child WHERE child.parent_id = parent.id AND child.parent_wakes = 1 AND child.deleted = 0), '')
             AS mark
         FROM sessions AS parent
@@ -206,25 +208,21 @@ extension Library {
     }
   }
 
-  /// `botID` started the session, which reports to it: its parent is that
-  /// bot's chat, or, with its parent not here (the thread deleted, the bots
-  /// moved to another host, or not synced yet), the bot wrote its first
-  /// message, or nothing is said in it yet, so a message to it now is its
-  /// starter's first.
-  public func reportsToBot(_ botID: String, sessionID: String) async throws -> Bool {
+  /// After a host transfer the same conversation has a new session id.
+  /// Require a retired bot mirror and the original bot and conversation.
+  public func transferredManager(_ chatID: String, botID: String, of sessionID: String) async throws -> Bool {
     try await read { db in
-      guard let row = try db.query("SELECT parent_id FROM sessions WHERE id = ? AND deleted = 0", [.text(sessionID)]).first,
-            let parentID = row.text("parent_id") else { return false }
-      if try !db.query("SELECT 1 FROM sessions WHERE id = ? AND deleted = 0", [.text(parentID)]).isEmpty {
-        return try !db.query("SELECT 1 FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id = ?",
-                             [.text(parentID), .text(botID)]).isEmpty
-      }
-      let first = try db.query("""
-        SELECT json_extract(author, '$.botID') AS bot FROM session_items
-        WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
-        ORDER BY sequence LIMIT 1
-        """, [.text(sessionID)]).first
-      return first == nil || first?.text("bot") == botID
+      try !db.query("""
+        SELECT 1 FROM sessions child JOIN sessions old ON old.id = child.parent_id
+        JOIN bot_chats chat ON chat.session_id = ? AND chat.bot_id = ? AND chat.deleted = 0
+        JOIN session_items first ON first.id = (
+          SELECT id FROM session_items WHERE session_id = child.id AND deleted = 0
+            AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL ORDER BY sequence LIMIT 1)
+        WHERE child.id = ? AND child.deleted = 0 AND old.deleted = 1 AND old.id LIKE 'bot:%'
+          AND json_extract(first.author, '$.botID') = chat.bot_id
+          AND (json_extract(first.author, '$.botConversation.id') = chat.conversation_id
+               OR (json_extract(first.author, '$.botConversation.id') IS NULL AND chat.kind = 'main'))
+        """, [.text(chatID), .text(botID), .text(sessionID)]).isEmpty
     }
   }
 
@@ -262,7 +260,7 @@ extension Library {
               WHERE session_id = child.id AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
               ORDER BY sequence LIMIT 1) AS conversation
           FROM sessions AS child JOIN sessions AS parent ON parent.id = child.parent_id AND parent.deleted = 1
-          WHERE child.deleted = 0 AND child.parent_wakes = 1
+          WHERE child.deleted = 0
         ) WHERE bot IN (SELECT id FROM bots WHERE machine_id = ? AND deleted = 0)
         """, [.text(machineID)]).compactMap { row in
         guard let id = row.text("id"), let botID = row.text("bot"),
@@ -278,7 +276,7 @@ extension Library {
     try await read { db in
       var level = [sessionID]
       var seen = Set(level)
-      while !level.isEmpty, seen.count < 256 {
+      while !level.isEmpty {
         level = try level.flatMap { try Self.children(of: $0, waking: false, db) }.filter { seen.insert($0).inserted }
         for child in level where try !Self.isSettled(child, db) { return true }
       }
@@ -328,7 +326,7 @@ extension Library {
   /// A subagent with where it stands (`Session.subagent`), as `read_session`
   /// tells its parent; another session as it is.
   static func standing(_ session: Session, _ db: Connection) throws -> Session {
-    guard session.parentID != nil else { return session }
+    guard session.subagentParentID != nil else { return session }
     var session = session
     let id = SQLValue.text(session.id)
     // A turn starts at a turn item after an end, or the first, and ends at
@@ -476,13 +474,56 @@ extension Library {
     try await read { db in
       var chain: [String] = []
       var current = sessionID
-      while chain.count < 16, let parent = try db.query("SELECT parent_id FROM sessions WHERE id = ? AND deleted = 0",
+      while let parent = try db.query("SELECT parent_id FROM sessions WHERE id = ? AND deleted = 0",
                                                          [.text(current)]).first?.text("parent_id") {
         guard !chain.contains(parent) else { break }
         chain.append(parent)
         current = parent
       }
       return chain
+    }
+  }
+}
+
+extension Writer {
+  /// Only explicit deletion removes the tree. Retiring a bot mirror during
+  /// host transfer, for example, must leave the work on other machines alone.
+  func deleteSessionTree(_ id: String) throws {
+    guard let root = try row("sessions", id), !root.bool("deleted") else { return }
+    try changeDescendants(of: id, archived: nil, at: 0)
+    try delete("sessions", id: id, sessionTree: true)
+  }
+
+  /// One transaction of ordinary synced writes, including remote sessions.
+  /// A nil archive choice means permanent deletion. Never cross an
+  /// independent link, even if the independent session is itself in Trash.
+  func changeDescendants(of root: String, archived: Bool?, at time: Int64) throws {
+    var pending = [root]
+    var seen: Set<String> = [root]
+    while let parent = pending.popLast() {
+      let children = try db.query("""
+        SELECT id, independent, archived, archived_by FROM sessions
+        WHERE parent_id = ? AND deleted = 0
+        """, [.text(parent)])
+      for child in children {
+        guard let id = child.text("id"), seen.insert(id).inserted else { continue }
+        if child.bool("independent") {
+          if archived != false {
+            try put("sessions", id: id, ["parent_id": .null, "parent_wakes": .integer(0), "independent": .integer(0)])
+          }
+          continue
+        }
+        if let archived {
+          guard child.bool("archived") != archived,
+                archived || child.text("archived_by") == parent else { continue }
+          try put("sessions", id: id, ["archived": .integer(archived ? 1 : 0),
+                                      "archived_at": .integer(archived ? time : 0),
+                                      "archived_by": archived ? .text(parent) : .null])
+        } else {
+          try delete("sessions", id: id, sessionTree: true)
+        }
+        pending.append(id)
+      }
     }
   }
 }

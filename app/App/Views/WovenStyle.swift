@@ -234,16 +234,59 @@ struct HarnessLogoIcon: View {
     }
 
     var body: some View {
-        Image(assetName)
-            .renderingMode(usesTemplateRendering ? .template : .original)
-            .interpolation(.high)
-            .resizable()
-            .scaledToFit()
+        logoImage
             .frame(width: size, height: size)
             .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
     }
+
+    @ViewBuilder private var logoImage: some View {
+        let renderingMode: Image.TemplateRenderingMode = usesTemplateRendering ? .template : .original
+        #if os(macOS)
+        // A whole number of points lands on whole pixels; 11.5 would blur.
+        if let image = HarnessLogoImages.image(named: assetName, side: size.rounded()) {
+            Image(nsImage: image).renderingMode(renderingMode)
+        }
+        #else
+        Image(assetName).renderingMode(renderingMode).interpolation(.high).resizable().scaledToFit()
+        #endif
+    }
 }
+
+#if os(macOS)
+/// Harness logos drawn by AppKit at the size they show, for the scale of
+/// each screen they land on, from the logo's vector. As a resizable asset
+/// image, the Codex Cloud bitmap was shrunk on the GPU, which samples instead
+/// of averaging, and the Pi badges' edges came out harder: both looked jagged
+/// at row sizes, worst on 1x displays.
+@MainActor
+enum HarnessLogoImages {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(named name: String, side: CGFloat) -> NSImage? {
+        let key = "\(name) \(side)"
+        if let image = cache[key] { return image }
+        guard let source = NSImage(named: name) else { return nil }
+        // The catalog also keeps bitmaps of each SVG at its own size. Drawn
+        // from those, a small mark shifts and smears; the vector does not.
+        let vector = source.representations.first { $0.pixelsWide == NSImageRepMatchesDevice }
+        let natural = vector?.size ?? source.size
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+            // Fit the logo in the square, as scaledToFit does.
+            let scale = min(bounds.width / natural.width, bounds.height / natural.height)
+            let size = NSSize(width: natural.width * scale, height: natural.height * scale)
+            let frame = NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                               width: size.width, height: size.height)
+            NSGraphicsContext.current?.imageInterpolation = .high
+            if let vector { vector.draw(in: frame) } else { source.draw(in: frame) }
+            return true
+        }
+        cache[key] = image
+        return image
+    }
+}
+#endif
 
 enum WovenTheme: String, CaseIterable, Identifiable {
     case light
@@ -368,6 +411,8 @@ struct WovenPalette {
     static let success = Color(wovenColor: WovenColors.success)
     static let warning = Color(wovenColor: WovenColors.warning)
     static let danger = Color(wovenColor: WovenColors.danger)
+    /// A merged pull request, as GitHub colors one.
+    static let merged = Color.adaptiveHex(0x8250DF, dark: 0xA371F7)
     // Fixed provider series for Usage. These were checked for separation against each
     // theme's workspace surface; rows and tooltips also name each provider.
     static let usageGreen = Color.adaptiveHex(0x0D8F5A, dark: 0x45AB7F)
@@ -456,13 +501,33 @@ extension Color {
     }
 }
 
+private struct QuietTextInputModifier: ViewModifier {
+    @Environment(\.wovenTheme) private var theme
+    let font: Font
+
+    func body(content: Content) -> some View {
+        content
+            .plainTextInput()
+            .font(font)
+            .foregroundStyle(WovenPalette.foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(theme.palette.input, in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: WovenMetrics.controlRadius)
+                    .stroke(theme.palette.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 /// Quiet single-line inputs use the same surface as sidebar search. Keep native
 /// editing/keyboard behavior without the platform's rounded-border focus ring.
 struct WovenInputModifier: ViewModifier {
     @Environment(\.wovenTheme) private var theme
     func body(content: Content) -> some View {
         content
-            .textFieldStyle(.plain)
+            .plainTextInput()
             .font(WovenControlMetrics.inputFont)
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, 12)
@@ -474,6 +539,17 @@ struct WovenInputModifier: ViewModifier {
 }
 
 extension View {
+    /// Apply only to the input, so nearby buttons keep keyboard focus feedback.
+    func plainTextInput() -> some View {
+        textFieldStyle(.plain)
+            .textEditorStyle(.plain)
+            .focusEffectDisabled()
+    }
+
+    func quietTextInput(font: Font = .system(size: 13)) -> some View {
+        modifier(QuietTextInputModifier(font: font))
+    }
+
     func wovenInput() -> some View { modifier(WovenInputModifier()) }
 }
 
@@ -509,7 +585,7 @@ struct WovenSearchField: View {
             LucideIcon(glyph: .searchControl, size: compact ? 12 : 14)
                 .foregroundStyle(sidebarForeground ?? WovenPalette.mutedForeground)
             let field = TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
-                .textFieldStyle(.plain)
+                .plainTextInput()
                 .font(compact ? .system(size: 12) : WovenControlMetrics.inputFont)
                 .foregroundStyle(WovenPalette.foreground)
             if let focus { field.focused(focus) } else { field }
@@ -535,7 +611,6 @@ struct WovenSearchField: View {
 }
 
 struct WovenPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.wovenTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
@@ -552,12 +627,6 @@ struct WovenPrimaryButtonStyle: ButtonStyle {
                 )
             )
             .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .overlay {
-                if theme.colorScheme == .dark {
-                    RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
-                        .stroke(theme.palette.themeRing, lineWidth: 1)
-                }
-            }
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { isHovering = $0 }

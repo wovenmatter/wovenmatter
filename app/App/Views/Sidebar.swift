@@ -807,7 +807,7 @@ struct SidebarNavigationPage: View {
 
     /// The newest chats and notes.
     private var recentItems: [RecentItem] {
-        let items = conversations.map(RecentItem.conversation) + notes.map(RecentItem.note)
+        let items = conversations.filter { !$0.isQuiet }.map(RecentItem.conversation) + notes.map(RecentItem.note)
         return Array(items.sorted { $0.ranksBefore($1) }.prefix(50))
     }
 }
@@ -903,7 +903,6 @@ struct NewFolderPopover: View {
         .foregroundStyle(WovenPalette.foreground)
         .padding(16)
         .frame(width: 340)
-        .formFocusDismissal { nameFocused = false }
     }
 
     private var form: some View {
@@ -983,7 +982,6 @@ struct FolderReferencesPopover: View {
     let onChange: ([String]) -> Void
     @State private var paths: [String]
     @State private var newPath = ""
-    @FocusState private var pathFocused: Bool
 
     init(folder: WorkspaceFolderRecord, isOnThisMac: Bool, onClose: @escaping () -> Void,
          onChange: @escaping ([String]) -> Void) {
@@ -1024,7 +1022,6 @@ struct FolderReferencesPopover: View {
                 HStack {
                     TextField("Absolute path on this device", text: $newPath)
                         .quietTextInput()
-                        .focused($pathFocused)
                         .onSubmit(addPath)
                     Button("Link", action: addPath)
                         .disabled(!newPath.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"))
@@ -1039,7 +1036,6 @@ struct FolderReferencesPopover: View {
         }
         .padding(16)
         .frame(width: 380)
-        .formFocusDismissal { pathFocused = false }
     }
 
     private func addPath() {
@@ -1163,6 +1159,7 @@ struct SidebarProjectPage: View {
     @State private var readFilter: ReadFilter?
     @State private var pinnedOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
+    @AppStorage(AgentDisclosureStore.storageKey) private var disclosureRaw = "[]"
     @State private var content = RightRailContent.empty
     @State private var conversationDetailCardState = ConversationDetailCardState()
     /// The note or app whose hover card shows.
@@ -1231,6 +1228,7 @@ struct SidebarProjectPage: View {
             let folders = folders
             let query = query
             let readFilter = readFilter
+            let disclosure = disclosureRaw
             let previous = content
             let buildTask = Task.detached(priority: .userInitiated) {
                 let next = RightRailContent(
@@ -1240,7 +1238,8 @@ struct SidebarProjectPage: View {
                     devices: devices,
                     folders: folders,
                     query: query,
-                    readFilter: readFilter
+                    readFilter: readFilter,
+                    changed: AgentDisclosureStore.decode(disclosure)
                 )
                 return next == previous ? nil : next
             }
@@ -1251,6 +1250,10 @@ struct SidebarProjectPage: View {
             }
             guard !Task.isCancelled, let update else { return }
             content = update
+            if !update.staleDisclosures.isEmpty {
+                disclosureRaw = AgentDisclosureStore.encode(
+                    AgentDisclosureStore.decode(disclosureRaw).subtracting(update.staleDisclosures))
+            }
         }
     }
 
@@ -1284,13 +1287,13 @@ struct SidebarProjectPage: View {
                 pinnedOpen.toggle()
             }
             if pinnedOpen {
-                let ids = content.pinnedChats.map(\.id)
-                ForEach(content.pinnedChats) { presentation in
-                    conversationRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids),
-                                    target: pinnedDropTarget(presentation.id, in: ids, as: MovableItem.conversation) { id, neighbor in
+                let ids = content.pinnedChats.filter(\.root).map(\.id)
+                ForEach(content.pinnedChats) { row in
+                    conversationRow(row, pinnedNeighbors: row.root ? PinnedNeighbors(row.id, in: ids) : nil,
+                                    target: row.root ? pinnedDropTarget(row.id, in: ids, as: MovableItem.conversation) { id, neighbor in
                                         guard let conversation = conversations.first(where: { $0.id == id }) else { return }
                                         actions.onConversationAction(conversation, .movePin(neighbor))
-                                    })
+                                    } : nil)
                 }
             }
             PinnedSeparator()
@@ -1300,8 +1303,8 @@ struct SidebarProjectPage: View {
                 EmptyListRow(text: query.isEmpty ? "No chats" : "No chats match")
             }
         } else {
-            ForEach(content.recentChats) { presentation in
-                conversationRow(presentation)
+            ForEach(content.recentChats) { row in
+                conversationRow(row)
             }
         }
     }
@@ -1373,7 +1376,8 @@ struct SidebarProjectPage: View {
             folderRevisions: folders.map { "\($0.id):\($0.projectName)" }.joined(separator: ","),
             timeContext: ListTimeContext.current,
             query: query,
-            readFilter: readFilter
+            readFilter: readFilter,
+            disclosure: disclosureRaw
         )
     }
 
@@ -1393,22 +1397,28 @@ struct SidebarProjectPage: View {
         .disabled(mode != .chats)
     }
 
-    private func conversationRow(_ presentation: ConversationRowPresentation,
+    private func conversationRow(_ row: ProjectChatRow,
                                  pinnedNeighbors: PinnedNeighbors? = nil, target: DropTarget? = nil) -> some View {
-        SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
+        SidebarSelectedRow(selection: selection, conversationID: row.id) { selected in
             ConversationRow(
-                presentation: presentation,
+                presentation: row.presentation,
                 selected: selected,
-                isRunning: runningConversationIDs.contains(presentation.id),
+                isRunning: runningConversationIDs.contains(row.id),
                 detailCardState: $conversationDetailCardState,
                 onConversationAction: actions.onConversationAction,
                 pinnedNeighbors: pinnedNeighbors,
-                onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
+                guide: row.guide,
+                disclosure: row.expanded.map { expanded in
+                    SubagentDisclosure(expanded: expanded) {
+                        AgentDisclosureStore.toggle(row.disclosureKey, in: &disclosureRaw)
+                    }
+                },
+                onPress: { actions.onPrepareConversation($0 ? row.id : nil) }
             ) {
-                actions.onSelectConversation(presentation.id)
+                actions.onSelectConversation(row.id)
             }
         }
-        .movable(.conversation(presentation.id), target: target)
+        .movable(.conversation(row.id), target: target)
     }
 }
 
@@ -1635,6 +1645,7 @@ struct RightRailContentTaskID: Equatable {
     let timeContext: String
     let query: String
     let readFilter: ReadFilter?
+    let disclosure: String
 }
 
 enum ReadFilter: String, Hashable, Sendable {
@@ -1678,7 +1689,7 @@ struct ConversationListMeta: Equatable, Sendable {
             let name = folder.projectName.trimmingCharacters(in: .whitespacesAndNewlines)
             projectLabel = name.isEmpty ? "Untitled project" : name
         } else {
-            projectLabel = "All projects"
+            projectLabel = "No project"
         }
 
         return ConversationListMeta(
@@ -1728,12 +1739,18 @@ struct ConversationRowAccessibility: Equatable, Sendable {
         if conversation.unread {
             details.append("Unread")
         }
+        if conversation.managerID != nil {
+            details.append(conversation.parentID == nil ? "Managed chat" : "Subagent")
+        }
         details.append("Project \(meta.projectLabel)")
         details.append("Agent \(meta.agentLabel)")
         if let runtime = meta.runtimeLabel {
             details.append("Runtime \(runtime)")
         }
         details.append("Location \(meta.locationLabel)")
+        if let link = PullRequestStanding.shown(conversation.pullRequests), link.kind == .pullRequest {
+            details.append("Pull request #\(link.number)")
+        }
         if !preview.isEmpty {
             details.append("Last message \(preview)")
         }
@@ -1857,14 +1874,17 @@ final class ListPresentationCache: @unchecked Sendable {
 }
 
 struct RightRailContent: Equatable, Sendable {
-    static let empty = RightRailContent(pinnedChats: [], recentChats: [])
+    static let empty = RightRailContent(pinnedChats: [], recentChats: [], staleDisclosures: [])
 
-    let pinnedChats: [ConversationRowPresentation]
-    let recentChats: [ConversationRowPresentation]
+    let pinnedChats: [ProjectChatRow]
+    let recentChats: [ProjectChatRow]
+    /// Subagent disclosures the person set before their family last changed.
+    let staleDisclosures: Set<String>
 
-    private init(pinnedChats: [ConversationRowPresentation], recentChats: [ConversationRowPresentation]) {
+    private init(pinnedChats: [ProjectChatRow], recentChats: [ProjectChatRow], staleDisclosures: Set<String>) {
         self.pinnedChats = pinnedChats
         self.recentChats = recentChats
+        self.staleDisclosures = staleDisclosures
     }
 
     init(
@@ -1874,7 +1894,8 @@ struct RightRailContent: Equatable, Sendable {
         devices: [String: String] = [:],
         folders: [WorkspaceFolderRecord] = [],
         query: String,
-        readFilter: ReadFilter?
+        readFilter: ReadFilter?,
+        changed: Set<String>
     ) {
         let presentationCache = ListPresentationCache.shared
         let timeContext = ListTimeContext.current
@@ -1884,50 +1905,32 @@ struct RightRailContent: Equatable, Sendable {
             uniqueKeysWithValues: folders.map { ($0.id, $0) }
         )
 
-        var pinnedChats: [ConversationRowPresentation] = []
-        var recentChats: [ConversationRowPresentation] = []
-
+        var chats: [ConversationRowPresentation] = []
+        var matches: Set<String>? = query.isEmpty && readFilter == nil ? nil : []
         for conversation in conversations {
             if Task.isCancelled { break }
-            guard readFilter?.includes(unread: conversation.unread) != false else { continue }
-
-            let agent = conversation.agentID.flatMap { agentsByID[$0] }
-            let machine = machinesByID[conversation.machineID]
-            let deviceName = machine == nil ? devices[conversation.machineID] : nil
-            let meta = ConversationListMeta.resolve(
-                conversation: conversation,
-                agent: agent,
-                machine: machine,
-                deviceName: deviceName,
-                foldersByID: foldersByID
-            )
-            guard query.isEmpty
-                    || conversation.title.localizedCaseInsensitiveContains(query)
-                    || (conversation.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
-                    || meta.agentLabel.localizedCaseInsensitiveContains(query)
-                    || meta.projectLabel.localizedCaseInsensitiveContains(query)
-            else { continue }
-
             let presentation = presentationCache.presentation(
                 for: conversation,
-                agent: agent,
-                machine: machine,
-                deviceName: deviceName,
+                agent: conversation.agentID.flatMap { agentsByID[$0] },
+                machine: machinesByID[conversation.machineID],
+                deviceName: machinesByID[conversation.machineID] == nil ? devices[conversation.machineID] : nil,
                 foldersByID: foldersByID,
                 timeContext: timeContext
             )
-            if conversation.isPinned {
-                pinnedChats.append(presentation)
-            } else {
-                recentChats.append(presentation)
+            chats.append(presentation)
+            guard matches != nil, readFilter?.includes(unread: conversation.unread) != false else { continue }
+            if query.isEmpty
+                || conversation.title.localizedCaseInsensitiveContains(query)
+                || (conversation.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
+                || presentation.meta.agentLabel.localizedCaseInsensitiveContains(query)
+                || presentation.meta.projectLabel.localizedCaseInsensitiveContains(query) {
+                matches?.insert(conversation.id)
             }
         }
-
-        // In the order the person gave them, not by activity.
-        self.pinnedChats = pinnedChats.sorted {
-            PinnedOrder.precedes(($0.conversation.pinOrder, $0.id), ($1.conversation.pinOrder, $1.id))
-        }
-        self.recentChats = recentChats
+        let rows = ProjectChatRow.rows(chats, matches: matches, changed: changed)
+        pinnedChats = rows.pinned
+        recentChats = rows.recent
+        staleDisclosures = rows.stale
     }
 }
 
