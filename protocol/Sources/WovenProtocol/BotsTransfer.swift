@@ -21,11 +21,11 @@ public struct TransferBots: Request {
 public enum BotsTransferPhase: String, Codable, Sendable, Hashable {
   /// Stopping the bots on the old host.
   case stopping
-  /// Writing each bot's files out of the container engine.
+  /// Writing each bot's folder out as an archive.
   case exporting
   /// Sending the bots folder and the files.
   case copying
-  /// The target reads them in, starts its engine and the bots, and checks it has every bot and chat.
+  /// The target reads them in, starts the bots, and checks it has every bot and chat.
   case starting
   /// The old host removes its copy.
   case removing

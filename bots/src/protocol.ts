@@ -58,7 +58,7 @@ export const requestSchema = z.discriminatedUnion("type", [
   // User-only, from Settings → Bots → Deleted bots. Never exposed to agent tools.
   z.object({ id: requestId, type: z.literal("bots.listDeleted") }),
   z.object({ id: requestId, type: z.literal("bots.restore"), botId }),
-  // User-only "Delete permanently": a soft-deleted bot's data, container and workspace volume.
+  // User-only "Delete permanently": a soft-deleted bot's data and files.
   // Live bots are refused. Never exposed to agent tools.
   z.strictObject({ id: requestId, type: z.literal("bots.purge"), botId }),
   z.strictObject({
@@ -247,19 +247,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("models.setContextWindow"),
     model: modelRefText,
     contextWindow: z.number().int().positive(),
-  }),
-  // A bot's container: state, idle status and restart list.
-  z.strictObject({ id: requestId, type: z.literal("bots.environment"), botId }),
-  // Recreate a bot's container from a clean image, keeping its storage.
-  z.strictObject({ id: requestId, type: z.literal("bots.rebuild"), botId }),
-  // Stop a bot's container now (it starts again on the next tool call).
-  z.strictObject({ id: requestId, type: z.literal("bots.stop"), botId }),
-  // Update bots in place (all, or the listed ones): stop running work, snapshot, update,
-  // health-check, roll back on failure. Progress arrives as `runtime.update` pushes.
-  z.strictObject({
-    id: requestId,
-    type: z.literal("runtime.update"),
-    botIds: z.array(botId).max(1000).optional(),
   }),
   z.strictObject({ id: requestId, type: z.literal("runtime.status") }),
   // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
@@ -562,15 +549,6 @@ export type ServerMessage =
   | { type: "forum.changed" }
   /** The user's name changed: clients refetch `user.get`. */
   | { type: "user.changed" }
-  /** A bot's container changed state (started, stopped, updated, rebuilt). */
-  | { type: "bots.environment.changed"; botId: string; state: EnvironmentState }
-  /** Progress of `runtime.update`, per bot, then `phase: "done"` once for the whole run. */
-  | {
-      type: "runtime.update";
-      botId?: string;
-      phase: "stopping" | "updating" | "updated" | "rolledBack" | "skipped" | "done";
-      error?: string;
-    }
   /** A bot's chats with a turn running changed; `main: false, threads: []` when none is. */
   | ({ type: "runs.changed" } & BotRun)
   /**
@@ -579,32 +557,6 @@ export type ServerMessage =
    */
   | { type: "runs.forumChanged"; roomIds: number[] }
   | HostRequest;
-
-export type EnvironmentState = "missing" | "running" | "stopped" | "unavailable";
-
-export type EnvironmentSummary = {
-  botId: string;
-  state: EnvironmentState;
-  /** Why the bot is not idle now (shown while running), if known. */
-  busy?: string;
-  /** Epoch ms of the last activity the runtime saw. */
-  lastActivity?: number;
-  /** Its restart list (helper/supervisor.mjs), while it runs. */
-  services?: ServiceSummary[];
-};
-
-/** One entry of a bot's restart list (`keep_running`). */
-export type ServiceSummary = {
-  name: string;
-  command: string;
-  cwd: string;
-  running: boolean;
-  pid?: number;
-  /** ISO 8601: when the running process started. */
-  since?: string;
-  restarts: number;
-  lastExit?: { code: number | null; signal: string | null; at: string };
-};
 
 // --- Replies -------------------------------------------------------------------------------------
 
@@ -663,21 +615,7 @@ export type Roles = { titles: string; titlesReasoning: string };
 export type ModelCatalog = { providers: ProviderModels[]; roles: Roles; reasoningLevels: string[] };
 
 export type RuntimeStatus = {
-  /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */
-  environment: string;
   bots: number;
-  /**
-   * The tools every bot container gets, the bots an update moves to a new base image
-   * (`staleBots`), and the bots an update changes at all (`outdatedBots`).
-   */
-  image?: {
-    tag: string;
-    base?: string;
-    node?: string;
-    playwright?: string;
-    staleBots: number;
-    outdatedBots: number;
-  };
 };
 
 /** What each request returns in its `result`. */
@@ -698,7 +636,7 @@ export type Replies = {
     purged: true;
     /** Tables of the bot's Pi Durable session that were dropped. */
     tables: number;
-    /** Whether its container and files were removed (absent without a container engine). */
+    /** Whether its files were removed (absent when bots have no tools). */
     environment?: { removed: boolean; error?: string };
   };
   "bots.rename": { bot: BotSummary };
@@ -732,10 +670,6 @@ export type Replies = {
   "models.catalog": ModelCatalog;
   "models.setRoles": { roles: Roles; restartRequired: false };
   "models.setContextWindow": { saved: true };
-  "bots.environment": { environment: EnvironmentSummary };
-  "bots.rebuild": { rebuilt: true };
-  "bots.stop": { stopped: true };
-  "runtime.update": { started: true };
   "runtime.status": RuntimeStatus;
   "tools.refresh": { refreshing: true };
   "forum.get": ForumState;
@@ -772,13 +706,6 @@ export type HostCredential =
   | { type: "native" };
 
 export type SearchProviderId = "exa" | "brave" | "firecrawl";
-
-/** Settings → GitHub for one bot, without secret values. */
-export type GitSetup = {
-  readonly publicKey: string | null;
-  readonly hasToken: boolean;
-  readonly identity: { readonly name: string; readonly email: string } | null;
-};
 
 export type MirrorConversation = {
   conversationId: number;
@@ -876,9 +803,6 @@ export type HostMethods = {
     data: { credential: HostCredential | null; searchProvider?: SearchProviderId };
   };
   "credentials.update": { params: { provider: string; credential: HostCredential }; data: Empty };
-  "git.setup": { params: { botId: string }; data: GitSetup };
-  /** One SSH agent request from the bot's container, answered by the machine's signing agent. */
-  "git.agent": { params: { botId: string; message: string }; data: { message: string } };
   /** Whether the bot may use Woven tools (`bots.wovenTools`). */
   "tools.access": { params: { botId: string }; data: { allowed: boolean } };
   /**

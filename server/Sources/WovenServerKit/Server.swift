@@ -196,10 +196,9 @@ public final class WovenServer: Sendable {
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
-                        instance: options.instance, hosting: options.botsHosting)
+                        hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)
-    registerBotsEngine(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
                            pullRequests: pullRequests)
     registerTools(&routes, tools: tools)
@@ -391,8 +390,7 @@ public final class WovenServer: Sendable {
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
-      // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
-      // where sudo asks for no password.
+      // The bots stop once any transfer has ended.
       await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true

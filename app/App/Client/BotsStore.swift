@@ -10,8 +10,8 @@ struct BotsCallError: LocalizedError, Equatable {
     static let notConnected = BotsCallError(message: "Bots are not connected.")
 }
 
-/// The bots and the Forum, on the bots' host: bots, groups, threads, the Forum, onboarding
-/// and resources. There is one set of bots, on one machine chosen from the Woven machines. The UI
+/// The bots and the Forum, on the bots' host: bots, groups, threads, the Forum and
+/// onboarding. There is one set of bots, on one machine chosen from the Woven machines. The UI
 /// connects to the host's server directly for the bots and the Forum; while that machine
 /// is away, the bots and their chats show what this Mac's library holds.
 @MainActor
@@ -109,19 +109,10 @@ final class BotsStore {
         } catch {
             transferError = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
-        // The old host removes its engine last, by itself unless sudo there asks for a password.
-        await loadLeftEngines()
     }
 
     /// Why the runtime is in its state, when the server says.
     var message: String? { status?.message }
-    /// The host's memory and disk, once its server has reported them.
-    var capacity: BotMachineCapacity? {
-        status?.capacity.map {
-            BotMachineCapacity(memoryBytes: $0.memoryBytes, diskTotalBytes: $0.diskTotalBytes, diskFreeBytes: $0.diskFreeBytes,
-                               diskUsedByBotsBytes: $0.diskUsedByBotsBytes)
-        }
-    }
 
     /// "This Mac", or the host's name.
     var displayName: String {
@@ -140,87 +131,6 @@ final class BotsStore {
         } catch {
             loadError = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
-    }
-
-    // MARK: Container engine
-
-    /// What the host's container engine needs: installing before the bots can start, or
-    /// updating while they run.
-    var engineSetup: BotsEngineSetup? { hostMachineID == nil ? nil : status?.engineSetup }
-    /// Why the last install, update or removal failed.
-    private(set) var engineError: String?
-    /// Machines the bots moved away from whose engine is still there, with what removing it needs.
-    private(set) var leftEngines: [String: BotsEngineSetup] = [:]
-    /// Machines whose engine is being removed from here.
-    private(set) var removingEngines: Set<String> = []
-
-    /// Installs or updates the engine on `machineID` with that machine's own server, which
-    /// replies once that is done: the host, or a machine the bots are about to move to. A
-    /// password sudo asks for or refuses is thrown for the password sheet; any other failure
-    /// is also kept to show on the page.
-    func setUpEngine(_ action: BotsEngineSetup.Action, password: String?, on machineID: String) async throws {
-        engineError = nil
-        do {
-            _ = try await engineConnection(machineID).call(SetUpBotsEngine(action: action, password: password))
-        } catch let error as ProtocolError where error.code == .passwordNeeded || error.code == .wrongPassword {
-            throw error
-        } catch {
-            engineError = (error as? ProtocolError)?.message ?? error.localizedDescription
-            throw error
-        }
-    }
-
-    /// What the engine on `machineID` needs, from its own server; nil when nothing. Fails
-    /// when that server cannot be asked, which is never taken for ready.
-    func engineSetup(on machineID: String) async throws -> BotsEngineSetup? {
-        try await engineConnection(machineID).call(ReadBotsEngine())
-    }
-
-    /// Asks every other connected machine whether the bots left their engine there.
-    func loadLeftEngines() async {
-        guard let machines else { return }
-        var found: [String: BotsEngineSetup] = [:]
-        for machine in machines.machines where machine.id != hostMachineID {
-            guard let setup = (try? await engineSetup(on: machine.id)) ?? nil, setup.action == .remove else { continue }
-            found[machine.id] = setup
-        }
-        leftEngines = found
-    }
-
-    /// Removes the engine the bots left on `machineID`, with its server.
-    func removeLeftEngine(on machineID: String, password: String?) async throws {
-        removingEngines.insert(machineID)
-        defer { removingEngines.remove(machineID) }
-        _ = try await engineConnection(machineID).call(SetUpBotsEngine(action: .remove, password: password))
-        leftEngines[machineID] = nil
-    }
-
-    /// The connection to `machineID`'s own server, and to no other: a password goes only
-    /// to the machine it was typed for.
-    private func engineConnection(_ machineID: String) throws -> ServerConnection {
-        guard let connection = machines?.connection(for: machineID), connection.remote?.machine.id == machineID else {
-            throw ClientError.notConnected
-        }
-        return connection
-    }
-
-    // MARK: Resources
-
-    private static let resourcesSetting = "bots.resources"
-
-    /// The limits set for bots there; nil means the defaults.
-    var resources: BotResourceSettings? {
-        guard let fields = settings?.values[Self.resourcesSetting]?.objectValue else { return nil }
-        func bytes(_ key: String) -> Int64? { fields[key]?.int.map(Int64.init) }
-        return BotResourceSettings(poolBytes: bytes("poolBytes"), perBotBytes: bytes("perBotBytes"), diskBytes: bytes("diskBytes"))
-    }
-
-    func setResources(_ resources: BotResourceSettings) async throws {
-        guard let settings else { throw ClientError.notConnected }
-        func bytes(_ value: Int64?) -> JSONValue { value.map { .integer($0) } ?? .null }
-        try await settings.set(Self.resourcesSetting, to: .object([
-            "poolBytes": bytes(resources.poolBytes), "perBotBytes": bytes(resources.perBotBytes), "diskBytes": bytes(resources.diskBytes),
-        ]))
     }
 
     // MARK: Bot access
@@ -287,25 +197,9 @@ final class BotsStore {
     private(set) var onboarding: PiBotOnboardingStatus?
     /// What the bots call the user.
     private(set) var userName = ""
-    /// A bots update is running.
-    private(set) var updating = false
-    private(set) var progress: BotsUpdateProgress?
-    /// Bots still on an older container image; Update bots moves them.
-    private(set) var botsOnOlderImage = 0
-    /// Bots an update would change: those, and the ones on an older toolchain or helper. Nil
-    /// until `runtime.status` is read, and where the bots have no containers to update.
-    private(set) var botsToUpdate: Int?
-    /// Whether `runtime.status` has been read since the runtime was last reached.
-    private(set) var updateStatusRead = false
-    /// What went wrong in the last bots update, one line each.
-    private(set) var updateFailures: [String] = []
-    /// A bot has a chat or Forum turn running, which an update stops.
-    var hasRunningWork: Bool { !runs.isEmpty || !forumRuns.isEmpty }
     private(set) var loadError: String?
     /// Bumped when profiles, roles or bots change, so settings pages read again.
     private(set) var settingsRevision = 0
-    /// Bumped when a bot's container changes.
-    private(set) var environmentRevision = 0
     /// Bumped when a bot's memory changes.
     private(set) var memoryRevision = 0
     /// A one-line message the window shows once, then clears.
@@ -353,13 +247,6 @@ final class BotsStore {
         // A runtime that stopped or cannot be reached runs nothing that shows.
         if !live, !runs.isEmpty { runs = [:] }
         if !live, !forumRuns.isEmpty { forumRuns = [] }
-        // Nor does it say how its update went: what it reports once reached again counts.
-        if !live {
-            updating = false
-            botsOnOlderImage = 0
-            botsToUpdate = nil
-            updateStatusRead = false
-        }
         if changed {
             for chat in chats.values { chat.reopen() }
             for room in rooms.values { room.reopen() }
@@ -381,20 +268,13 @@ final class BotsStore {
         switch message {
         case .botsChanged:
             settingsRevision += 1
-            Task {
-                await loadBots()
-                if !updating { await loadRuntimeStatus() }
-            }
+            Task { await loadBots() }
         case .groupsChanged: Task { await loadGroups() }
         case .threadsChanged(let botID):
             if loadedThreads.contains(botID) { Task { await loadThreads(botID: botID) } }
         case .memoryChanged: memoryRevision += 1
         case .forumChanged: Task { await loadForum() }
         case .userChanged: Task { await loadUserName() }
-        case .environmentChanged:
-            environmentRevision += 1
-            // A rebuilt or recreated container can change what an update would do.
-            if !updating { Task { await loadRuntimeStatus() } }
         case .runsChanged(let botID, let main, let threads):
             for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(botID) }
             if main || !threads.isEmpty {
@@ -405,24 +285,6 @@ final class BotsStore {
         case .runsForumChanged(let roomIDs):
             for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(BotTarget.forumBotID) }
             forumRuns = Set(roomIDs)
-        case .runtimeUpdate(let botID, let phase, let error):
-            // The run's last word stays on screen; a later run replaces it.
-            let update = BotsUpdateProgress(botID: botID, phase: phase, error: error)
-            progress = update
-            // An update another window or Mac started shows here too, and a new run starts afresh.
-            if phase != "done", !updating {
-                updating = true
-                updateFailures = []
-            }
-            // What failed stays after the run's last word, until the next run.
-            if update.failed {
-                let bot = botID.flatMap { id in bots.first { $0.id == id }?.name }
-                updateFailures.append([bot, update.text].compactMap { $0 }.joined(separator: ": "))
-            }
-            if phase == "done" {
-                updating = false
-                Task { await loadRuntimeStatus(); await loadBots() }
-            }
         case .event, .forumPost, .forumThinking: break
         }
     }
@@ -433,9 +295,8 @@ final class BotsStore {
         async let forum: Void = loadForum()
         async let user: Void = loadUserName()
         async let onboarding: Void = refreshOnboarding()
-        async let runtime: Void = loadRuntimeStatus()
         async let runs: Void = loadRuns()
-        _ = await (bots, groups, forum, user, onboarding, runtime, runs)
+        _ = await (bots, groups, forum, user, onboarding, runs)
         for botID in loadedThreads { await loadThreads(botID: botID) }
     }
 
@@ -488,15 +349,6 @@ final class BotsStore {
             for botID in pushed where botID != BotTarget.forumBotID { listed[botID] = runs[botID] }
             runs = listed
             if !pushed.contains(BotTarget.forumBotID) { forumRuns = Set(list.forumRoomIds) }
-        }
-    }
-
-    private func loadRuntimeStatus() async {
-        await load { [self] in
-            let image = try await call("runtime.status", as: BotsWire.RuntimeStatus.self).image
-            botsOnOlderImage = image?.staleBots ?? 0
-            botsToUpdate = image?.outdatedBots
-            updateStatusRead = true
         }
     }
 
@@ -960,30 +812,6 @@ final class BotsStore {
         _ = try await call("onboarding.setMainModel", ["model": .string(model)])
         settingsRevision += 1
         await refreshOnboarding()
-    }
-
-    // MARK: Updates
-
-    /// Reads again which bots an update would change, for Check for updates.
-    func refreshUpdateStatus() async {
-        guard isConnected, !updating else { return }
-        await loadRuntimeStatus()
-    }
-
-    /// Stops running work, snapshots each bot, moves it to the current image, and rolls back on
-    /// failure. Progress arrives as `runtime.update` pushes. Settings → Updates starts it.
-    func updateBots() async {
-        guard !updating else { return }
-        updating = true
-        updateFailures = []
-        progress = BotsUpdateProgress(botID: nil, phase: "stopping", error: nil)
-        do {
-            _ = try await call("runtime.update")
-        } catch {
-            updating = false
-            progress = nil
-            updateFailures = [error.localizedDescription]
-        }
     }
 
     // MARK: Open chats and rooms

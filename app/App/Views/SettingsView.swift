@@ -65,7 +65,6 @@ private enum SettingsRoute: Equatable {
     case bots
     case botsMachine(String)
     case botsSection(machineID: String, PiBotSettingsSection)
-    case botsResources(machineID: String)
 }
 
 struct SettingsView: View {
@@ -217,7 +216,6 @@ struct SettingsView: View {
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
                     onOpenSection: { route = .botsSection(machineID: $0, $1) },
-                    onOpenResources: { route = .botsResources(machineID: $0) },
                     onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
                 )
             case .botsMachine(let machineID):
@@ -231,13 +229,6 @@ struct SettingsView: View {
                 SettingsBotsSectionPage(
                     bots: model.bots,
                     section: botSection,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
-                    onBack: { route = .bots }
-                )
-            case .botsResources(let machineID):
-                SettingsBotsResourcesView(
-                    bots: model.bots, machineID: machineID,
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: "Bots",
                     onBack: { route = .bots }
@@ -354,7 +345,6 @@ struct SettingsView: View {
         case .bots: "Bots"
         case .botsMachine(let id): machineTitle(id)
         case .botsSection(_, let section): section.title
-        case .botsResources: "Resources"
         }
     }
 
@@ -432,7 +422,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "Bots",
-                    detail: "Where your bots run, their models, and their resources.",
+                    detail: "Where your bots run and their models.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
                     action: { open(.bots, .bots, from: .landing) }
                 )

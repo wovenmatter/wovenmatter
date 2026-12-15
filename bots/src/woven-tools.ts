@@ -164,7 +164,7 @@ function extension(
             // Refused before the server stores anything, so no visual reply or file is left unposted.
             if (forum && (tool.name === "render_html" || sends)) await seats.check(conversationId);
             const conversation = forum ? undefined : await seats.chat(conversationId);
-            // The bot's files are in its container: the file goes with the call.
+            // The file is read from the bot's environment and goes with the call.
             const file = sends ? await botFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await seats.sendingMachine(conversationId, forum);
             const result = await host.call("tools.call", {

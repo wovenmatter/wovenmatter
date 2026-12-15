@@ -96,7 +96,7 @@ final class ApplicationModel {
         usage.attach(server, machines: machines)
         workspace.attach(server, machines: machines)
         machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
-        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
+        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)

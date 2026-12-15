@@ -7,11 +7,11 @@ const USAGE = `Usage: node bots/src/cli.ts serve --config <file>
        node bots/src/cli.ts files export|import|remove --config <file> [--dir <folder>]
 
 serve runs the Woven Matter bots runtime: every bot in one process, a WebSocket on the configured
-Unix socket for the server, tools in each bot's container on the configured Docker Engine. The
-server writes the JSON config and supervises this process.
+Unix socket for the server, each bot's tools on this machine in its own folder. The server writes
+the JSON config and supervises this process.
 
-files, while the runtime is stopped, writes each bot's files out of the engine as archives in
-<folder>, reads such archives into the engine, or removes every bot's container and files.`;
+files, while the runtime is stopped, writes each bot's files as archives in <folder>, reads such
+archives back into the bots' folders, or removes every bot's files.`;
 
 async function main(argv: string[]): Promise<void> {
   const { positionals, values } = parseArgs({
@@ -59,7 +59,6 @@ async function main(argv: string[]): Promise<void> {
   // to the supervisor. Never force an update after a timeout.
   const location = config.piDurable;
   if (location) {
-    await runtime.reconciled;
     while (!stopping) {
       await new Promise((resolve) => setTimeout(resolve, 5000));
       try {

@@ -293,28 +293,6 @@
     "signedIn": true,
     "needed": false
   },
-  "EnvironmentSummary": {
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "state": "running",
-    "busy": "a turn is running",
-    "lastActivity": 1795080600000,
-    "services": [
-      {
-        "name": "dev-server",
-        "command": "npm run dev",
-        "cwd": "/workspace/app",
-        "running": true,
-        "pid": 412,
-        "since": "2026-11-19T09:30:00.000Z",
-        "restarts": 1,
-        "lastExit": {
-          "code": 1,
-          "signal": null,
-          "at": "2026-11-19T09:30:00.000Z"
-        }
-      }
-    ]
-  },
   "ModelCatalog": {
     "providers": [
       {
@@ -427,16 +405,7 @@
     }
   },
   "RuntimeStatus": {
-    "environment": "mac-vm",
-    "bots": 3,
-    "image": {
-      "tag": "wovenmatter-bots:0123456789abcdef",
-      "base": "ubuntu:26.10",
-      "node": "26.15.0",
-      "playwright": "1.66.0",
-      "staleBots": 1,
-      "outdatedBots": 2
-    }
+    "bots": 3
   },
   "SidebarGroup": {
     "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -566,17 +535,6 @@
   },
   "message.user.changed": {
     "type": "user.changed"
-  },
-  "message.bots.environment.changed": {
-    "type": "bots.environment.changed",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "state": "stopped"
-  },
-  "message.runtime.update": {
-    "type": "runtime.update",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-    "phase": "rolledBack",
-    "error": "health check failed"
   },
   "message.runs.changed": {
     "type": "runs.changed",
@@ -829,7 +787,7 @@
     "tables": 9,
     "environment": {
       "removed": false,
-      "error": "the engine is unavailable"
+      "error": "permission denied"
     }
   },
   "reply.bots.rename": {
@@ -1319,50 +1277,8 @@
   "reply.models.setContextWindow": {
     "saved": true
   },
-  "reply.bots.environment": {
-    "environment": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "state": "running",
-      "busy": "a turn is running",
-      "lastActivity": 1795080600000,
-      "services": [
-        {
-          "name": "dev-server",
-          "command": "npm run dev",
-          "cwd": "/workspace/app",
-          "running": true,
-          "pid": 412,
-          "since": "2026-11-19T09:30:00.000Z",
-          "restarts": 1,
-          "lastExit": {
-            "code": 1,
-            "signal": null,
-            "at": "2026-11-19T09:30:00.000Z"
-          }
-        }
-      ]
-    }
-  },
-  "reply.bots.rebuild": {
-    "rebuilt": true
-  },
-  "reply.bots.stop": {
-    "stopped": true
-  },
-  "reply.runtime.update": {
-    "started": true
-  },
   "reply.runtime.status": {
-    "environment": "mac-vm",
-    "bots": 3,
-    "image": {
-      "tag": "wovenmatter-bots:0123456789abcdef",
-      "base": "ubuntu:26.10",
-      "node": "26.15.0",
-      "playwright": "1.66.0",
-      "staleBots": 1,
-      "outdatedBots": 2
-    }
+    "bots": 3
   },
   "reply.tools.refresh": {
     "refreshing": true
@@ -1740,42 +1656,6 @@
     "id": "h-credentials.update",
     "data": {}
   },
-  "host.git.setup": {
-    "type": "host",
-    "id": "h-git.setup",
-    "method": "git.setup",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
-    }
-  },
-  "host.git.setup.result": {
-    "type": "host.result",
-    "id": "h-git.setup",
-    "data": {
-      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada",
-      "hasToken": true,
-      "identity": {
-        "name": "Sam",
-        "email": "sam@example.com"
-      }
-    }
-  },
-  "host.git.agent": {
-    "type": "host",
-    "id": "h-git.agent",
-    "method": "git.agent",
-    "params": {
-      "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "message": "AAAAAQs="
-    }
-  },
-  "host.git.agent.result": {
-    "type": "host.result",
-    "id": "h-git.agent",
-    "data": {
-      "message": "AAAAAQw="
-    }
-  },
   "host.tools.access": {
     "type": "host",
     "id": "h-tools.access",
@@ -2002,7 +1882,7 @@
   },
   "host.error": {
     "type": "host.error",
-    "id": "h-git.setup",
+    "id": "h-tools.access",
     "message": "No machine runs the bots."
   }
 }

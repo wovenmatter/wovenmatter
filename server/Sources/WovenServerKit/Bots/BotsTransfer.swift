@@ -12,7 +12,7 @@ import WovenProtocol
 // The old host (`OutgoingStep`):
 //  sending     The runtime is stopped (running turns are interrupted; Pi
 //              Durable picks its work up again wherever the bots start next).
-//              Each bot's files are written out of the engine as archives into
+//              Each bot's folder is written out as an archive into
 //              `D/bots-transfer/files`; the target is told every file (the bots
 //              folder and the archives) with its size and digest, and what its
 //              library must hold; the files are sent in pieces.
@@ -21,15 +21,13 @@ import WovenProtocol
 //  committing  The target was asked to become the host. Only its answer (or
 //              its setting arriving by sync) decides what follows; the old host
 //              waits for it however long that takes.
-//  removing    The target is the host. The old host removes every container
-//              and volume of the bots in its engine, the bots folder, and the
-//              bot chats it owned, retrying until it has; then the engine
-//              itself (`BotsEngineSetup.swift`).
+//  removing    The target is the host. The old host removes the bots folder
+//              (each bot's own folder with it) and the bot chats it owned.
 //
 // The target (`IncomingTransfer.Phase`):
 //  receiving   Files arrive in `D/bots-incoming`.
 //  installing  Every digest checked, the bots folder is in place, the archives
-//              are read into the engine, the runtime starts, and the library
+//              are read back into the bots' folders, the runtime starts, and the library
 //              is filled until it holds every bot and chat.
 //  confirmed   It holds everything and waits for the commit.
 //  committing  It writes `bots.host` as itself. From here nothing gives the
@@ -43,16 +41,14 @@ import WovenProtocol
 // plus `stopMargin` have passed since it last asked the target anything other
 // than to give back: by then the target has stopped by its own rule.
 
-/// How a transfer writes each bot's files out of the engine and back:
-/// `node bots/src/cli.ts files export|import|remove`. Tests give a stand-in.
+/// How a transfer writes each bot's folder out as an archive and back:
+/// `node bots/src/cli.ts files export|import`. Tests give a stand-in.
 struct BotsFiles: Sendable {
   enum Action: String, Sendable {
     /// Writes `<folder>/<botId>.tar` for each bot that has files.
     case export
-    /// Reads those archives into this engine.
+    /// Reads those archives back into the bots' folders.
     case `import`
-    /// Removes every container and volume of the bots from this engine.
-    case remove
   }
 
   var run: @Sendable (_ action: Action, _ config: URL, _ folder: URL?) async throws -> Void
@@ -65,7 +61,7 @@ struct BotsFiles: Sendable {
     let (status, errors) = try await runNode(node, arguments, in: config.deletingLastPathComponent())
     guard status == 0 else {
       let last = errors.split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit \(status)"
-      throw RuntimeError.failed("The bots' files could not be \(action == .export ? "written out" : action == .import ? "read in" : "removed"): \(last)")
+      throw RuntimeError.failed("The bots' files could not be \(action == .export ? "written out" : "read in"): \(last)")
     }
   }
 
@@ -198,8 +194,8 @@ extension BotsHost {
       if setting == thisMachine { throw ProtocolError(.busy, "The bots are already moving.") }
       throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: setting)
     }
-    guard engineWork == nil, !machineGone else {
-      throw ProtocolError(.busy, "The bots' container engine is being changed. Move the bots once that is done.")
+    guard !machineGone else {
+      throw ProtocolError(.busy, "This machine is being removed.")
     }
     guard target != thisMachine, let machine = try await library.machine(target) else {
       throw ProtocolError(.badRequest, "Choose another of your machines.")
@@ -208,8 +204,8 @@ extension BotsHost {
       throw ProtocolError(.ownerUnreachable, "\(machine.name) is not reachable.", machineID: target)
     }
     // Checked again with nothing waited on until `outgoing` is set.
-    guard engineWork == nil, !machineGone, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
-      throw ProtocolError(.busy, "The bots or their container engine are being changed. Try again shortly.")
+    guard !machineGone, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
+      throw ProtocolError(.busy, "The bots are being changed. Try again shortly.")
     }
     let id = UUID().uuidString.lowercased()
     let work = Task { try await self.sendBots(id, to: target, client: client) }
@@ -245,14 +241,15 @@ extension BotsHost {
       progress(target, .exporting)
       try freshFolder(outgoingFolder)
       let archives = outgoingFolder.appendingPathComponent("files", isDirectory: true)
-      try await prepareEngine()
+      try prepareConfig()
       try await hosting.files.run(.export, configURL, archives)
       let expected = try await library.botsTransferExpected()
       // The bots are stopped: their store is read to its end where it can be,
       // then not read here again while they move; the new host counts what
       // lies after the place handed over.
       let place = await usage.hold()
-      let files = try Self.listFiles(in: botsFolder, as: "bots") + Self.listFiles(in: archives, as: "files")
+      // Each bot's own folder goes as its archive.
+      let files = try Self.listFiles(in: botsFolder, as: "bots", skipping: "files") + Self.listFiles(in: archives, as: "files")
       let total = files.reduce(0) { $0 + $1.size }
       progress(target, .copying, sent: 0, total: total)
       asking()
@@ -326,8 +323,9 @@ extension BotsHost {
 
   static let pieceSize = 4 << 20
 
-  /// Every regular file under `folder`, as `<prefix>/<relative path>`, with its size and digest.
-  static func listFiles(in folder: URL, as prefix: String) throws -> [BotsTransferFile] {
+  /// Every regular file under `folder`, as `<prefix>/<relative path>`, with
+  /// its size and digest, leaving out the top-level folder `skipping`.
+  static func listFiles(in folder: URL, as prefix: String, skipping: String? = nil) throws -> [BotsTransferFile] {
     let manager = FileManager.default
     guard let walker = manager.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else {
       return []
@@ -335,6 +333,10 @@ extension BotsHost {
     var files: [BotsTransferFile] = []
     let base = folder.resolvingSymlinksInPath().path
     for case let url as URL in walker {
+      if let skipping, walker.level == 1, url.lastPathComponent == skipping {
+        walker.skipDescendants()
+        continue
+      }
       let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
       guard values.isRegularFile == true else { continue }
       let path = url.resolvingSymlinksInPath().path
@@ -406,24 +408,8 @@ extension BotsHost {
     // The value the target wrote, written here too so a restart reads it at once.
     _ = try? await library.setSetting(botsHostSetting, to: .string(target))
     setting = target
-    await reconcileHost(keepEngine: true)
+    await reconcileHost()
     progress(target, .removing)
-    do {
-      try await prepareEngine()
-      try await hosting.files.run(.remove, configURL, nil)
-      // Recorded before the transfer's own record goes, so a restart still offers it.
-      try await markEngineLeft()
-    } catch {
-      // Tried again in a minute, and at the next start.
-      FileHandle.standardError.write(Data("woven-server: the bots' old copy was not removed yet: \(ProtocolError(error).message)\n".utf8))
-      await releaseEngine()
-      Task {
-        try? await Task.sleep(for: .seconds(60))
-        if hold == .moved(target: target) { await removeCopy(id, target: target) }
-      }
-      return
-    }
-    await releaseEngine()
     remove(botsFolder)
     remove(outgoingFolder)
     try? await library.removeBotChats()
@@ -431,8 +417,6 @@ extension BotsHost {
     remove(outgoingMarker)
     hold = nil
     await reconcileHost()
-    // Last, once nothing would start it again: the engine they ran in.
-    await removeEngineLeftBehind()
   }
 
   // MARK: The target
@@ -459,8 +443,8 @@ extension BotsHost {
           readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
       throw ProtocolError(.busy, "This machine is still removing its old copy of the bots. Try again shortly.")
     }
-    guard engineWork == nil, !machineGone else {
-      throw ProtocolError(.busy, "\(await name(of: thisMachine))'s container engine for the bots is being changed. Try again once that is done.")
+    guard !machineGone else {
+      throw ProtocolError(.busy, "\(await name(of: thisMachine)) is being removed.")
     }
     for file in request.files {
       guard Self.safe(file.path) else { throw ProtocolError(.badRequest, "Not a transfer path: \(file.path)") }
@@ -558,13 +542,7 @@ extension BotsHost {
     // No bot has files when none was sent.
     let archives = incomingFolder.appendingPathComponent("files", isDirectory: true)
     try FileManager.default.createDirectory(at: archives, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    do {
-      try await prepareEngine()
-    } catch {
-      guard await engine.needs() == .install else { throw error }
-      let here = await name(of: thisMachine)
-      throw ProtocolError(.failed, "\(here) has no container engine for the bots yet. Install it there, then move the bots again.")
-    }
+    try prepareConfig()
     try stillCurrent(id)
     try await hosting.files.run(.import, configURL, archives)
     try stillCurrent(id)
@@ -624,8 +602,6 @@ extension BotsHost {
     remove(incomingFolder)
     remove(incomingMarker)
     hold = nil
-    // The committed host: its engine is the bots', not left for removal.
-    engineInUse()
     await usage.release()
     await reconcileHost()
   }
@@ -681,18 +657,16 @@ extension BotsHost {
   private func giveBack(_ transfer: IncomingTransfer) async {
     _ = try? await transfer.work?.value
     if case .receiving? = hold { hold = nil }
-    await reconcileHost(keepEngine: true)
-    if transfer.work != nil { await removeReceived() } else { await releaseEngine() }
+    await reconcileHost()
+    if transfer.work != nil { await removeReceived() }
     remove(incomingFolder)
     remove(incomingMarker)
     await usage.release()
   }
 
-  /// The received bots folder, anything read into this engine, and any chat
-  /// the bots saved here meanwhile.
+  /// The received bots folder (with the bots' own folders) and any chat the
+  /// bots saved here meanwhile.
   private func removeReceived() async {
-    if (try? await prepareEngine()) != nil { try? await hosting.files.run(.remove, configURL, nil) }
-    await releaseEngine()
     remove(botsFolder)
     try? await library.removeBotChats()
     tenure.end()

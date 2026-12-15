@@ -10,15 +10,6 @@ import Glibc
 
 private let appVersion = "test"
 
-/// A container engine that is always there.
-private struct StandInEngine: BotsEngine {
-  var kind: String { "linux-dockerd" }
-  func prepare(_ resources: BotsResources) async throws -> String { "/tmp/no-docker.sock" }
-  func apply(_ resources: BotsResources) async throws {}
-  func capacity() async -> BotsCapacity? { nil }
-  func stop() async {}
-}
-
 /// The bots runtime as the server sees it: a WebSocket server on the socket
 /// its config names, answering requests, pushing messages and asking the
 /// host interface, written in Swift so no Node runs.
@@ -36,8 +27,8 @@ private final class StandInBotsRuntime: Sendable {
 
   var hosting: BotsHosting { hosting(files: StandInFiles()) }
 
-  func hosting(files: StandInFiles, committing: Gate? = nil, engine: (any BotsEngine)? = nil) -> BotsHosting {
-    BotsHosting(engine: { _, _ in engine ?? StandInEngine() }, launch: { config, _ in try self.launch(config) }, files: files.files,
+  func hosting(files: StandInFiles, committing: Gate? = nil) -> BotsHosting {
+    BotsHosting(launch: { config, _ in try self.launch(config) }, files: files.files,
                 committing: { await committing?.pass() })
   }
 
@@ -173,9 +164,9 @@ private final class Gate: Sendable {
   }
 }
 
-/// A container engine's bot files, as a transfer writes them out and reads them in.
+/// Each bot's folder, as a transfer writes it out and reads it in: one
+/// file in it stands for the folder, copied as the archive.
 private final class StandInFiles: Sendable {
-  let volumes = Mutex<[String: Data]>([:])
   let failImport: Bool
   /// Reading files in stops here.
   let importing: Gate?
@@ -185,24 +176,43 @@ private final class StandInFiles: Sendable {
     self.importing = importing
   }
 
+  static func folders(_ config: URL) throws -> URL {
+    let values = try Wire.decoder.decode(JSONValue.self, from: Data(contentsOf: config))
+    return URL(fileURLWithPath: values["dataDir"]?.string ?? "").appendingPathComponent("files", isDirectory: true)
+  }
+
   var files: BotsFiles {
-    BotsFiles { action, _, folder in
+    BotsFiles { action, config, archives in
+      let manager = FileManager.default
+      let folders = try Self.folders(config)
       switch action {
       case .export:
-        try FileManager.default.createDirectory(at: folder!, withIntermediateDirectories: true)
-        for (bot, data) in self.volumes.withLock({ $0 }) { try data.write(to: folder!.appendingPathComponent(bot + ".tar")) }
+        try manager.createDirectory(at: archives!, withIntermediateDirectories: true)
+        for bot in (try? manager.contentsOfDirectory(atPath: folders.path)) ?? [] {
+          let data = try Data(contentsOf: folders.appendingPathComponent(bot).appendingPathComponent("notes.txt"))
+          try data.write(to: archives!.appendingPathComponent(bot + ".tar"))
+        }
       case .import:
         await self.importing?.pass()
-        if self.failImport { throw RuntimeError.failed("The engine refused the files.") }
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder!.path) where name.hasSuffix(".tar") {
-          let data = try Data(contentsOf: folder!.appendingPathComponent(name))
-          self.volumes.withLock { $0[String(name.dropLast(4))] = data }
+        if self.failImport { throw RuntimeError.failed("The files could not be read in.") }
+        for name in try manager.contentsOfDirectory(atPath: archives!.path) where name.hasSuffix(".tar") {
+          let folder = folders.appendingPathComponent(String(name.dropLast(4)), isDirectory: true)
+          try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+          try Data(contentsOf: archives!.appendingPathComponent(name)).write(to: folder.appendingPathComponent("notes.txt"))
         }
-      case .remove:
-        self.volumes.withLock { $0.removeAll() }
       }
     }
   }
+}
+
+/// What each bot's folder holds on `server`.
+private func botFiles(_ server: TestServer) -> [String: Data] {
+  let folders = server.folder.appendingPathComponent("bots/files", isDirectory: true)
+  var files: [String: Data] = [:]
+  for bot in (try? FileManager.default.contentsOfDirectory(atPath: folders.path)) ?? [] {
+    files[bot] = try? Data(contentsOf: folders.appendingPathComponent(bot).appendingPathComponent("notes.txt"))
+  }
+  return files
 }
 
 private final class StandInProcess: BotsRuntimeProcess {
@@ -244,7 +254,7 @@ private struct TestServer {
 
   static func start(name: String, runtime: StandInBotsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, files: StandInFiles = StandInFiles(),
-                    committing: Gate? = nil, engine: (any BotsEngine)? = nil) async throws -> TestServer {
+                    committing: Gate? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)", isDirectory: true)
@@ -253,7 +263,7 @@ private struct TestServer {
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
-    options.botsHosting = runtime.hosting(files: files, committing: committing, engine: engine)
+    options.botsHosting = runtime.hosting(files: files, committing: committing)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -491,13 +501,11 @@ private struct TransferSetup {
   let filesA: StandInFiles, filesB: StandInFiles
   let onA: Client, onB: Client
 
-  static func start(failImport: Bool = false, importing: Gate? = nil, committing: Gate? = nil,
-                    engineA: (any BotsEngine)? = nil) async throws -> TransferSetup {
+  static func start(failImport: Bool = false, importing: Gate? = nil, committing: Gate? = nil) async throws -> TransferSetup {
     let runtimeA = StandInBotsRuntime(), runtimeB = StandInBotsRuntime()
     let filesA = StandInFiles(), filesB = StandInFiles(failImport: failImport, importing: importing)
     let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-    let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, files: filesA,
-                                       engine: engineA)
+    let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, files: filesA)
     let b = try await TestServer.start(name: "Laptop", runtime: runtimeB, tailnet: tailnetB, listen: true, files: filesB,
                                        committing: committing)
     tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
@@ -527,7 +535,9 @@ private struct TransferSetup {
          "upTo": 8}}]
       """.utf8).write(to: bots.appendingPathComponent("bots.json"))
     try Data("{}".utf8).write(to: bots.appendingPathComponent("settings.json"))
-    filesA.volumes.withLock { $0["b1"] = Data("Ada's files".utf8) }
+    let ada = bots.appendingPathComponent("files/b1", isDirectory: true)
+    try FileManager.default.createDirectory(at: ada, withIntermediateDirectories: true)
+    try Data("Ada's files".utf8).write(to: ada.appendingPathComponent("notes.txt"))
     let onA = try await a.connect(), onB = try await b.connect()
     try await a.makeHost(onA, runtimeA)
     while try await onA.call(ListSavedBots()).chats.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
@@ -582,8 +592,8 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   // The folder and the files moved, the host switched, and the old copy is gone.
   #expect(FileManager.default.contents(atPath: b.folder.appendingPathComponent("bots/bots.json").path) != nil)
   #expect(FileManager.default.contents(atPath: b.folder.appendingPathComponent("bots/settings.json").path) == Data("{}".utf8))
-  #expect(setup.filesB.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
-  #expect(setup.filesA.volumes.withLock { $0.isEmpty })
+  #expect(botFiles(setup.b) == ["b1": Data("Ada's files".utf8)])
+  #expect(botFiles(setup.a).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: a.folder.appendingPathComponent("bots").path))
   #expect(try await hostSetting(setup.onB) == b.server.machineID)
   #expect(setup.runtimeB.connected)
@@ -624,7 +634,7 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
 
   // And back: the first host saves them again under new sessions, though it deleted its old ones.
   try await transfer(setup.onB, to: a)
-  #expect(setup.filesA.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
+  #expect(botFiles(setup.a) == ["b1": Data("Ada's files".utf8)])
   for client in [setup.onA, setup.onB] {
     while true {
       let saved = try await client.call(ListSavedBots())
@@ -653,10 +663,10 @@ func aFailedTransferLeavesTheBotsRunningOnTheOldHost() async throws {
     }
   }
   #expect(try await hostSetting(setup.onA) == a.server.machineID)
-  #expect(setup.filesA.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
+  #expect(botFiles(setup.a) == ["b1": Data("Ada's files".utf8)])
   #expect(FileManager.default.fileExists(atPath: a.folder.appendingPathComponent("bots/bots.json").path))
   // The target removed what it received.
-  #expect(setup.filesB.volumes.withLock { $0.isEmpty })
+  #expect(botFiles(setup.b).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots").path))
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
 }
@@ -694,14 +704,14 @@ func aTransferGivenBackDuringTheInstallNeverStartsTheBotsOnTheTarget() async thr
     try await abort.value
   }
   #expect(setup.runtimeB.launches == 0)
-  #expect(setup.filesB.volumes.withLock { $0.isEmpty })
+  #expect(botFiles(setup.b).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots").path))
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
 
   await #expect(throws: ProtocolError.self) { try await moving.value }
   try await ready(setup.onA)
   #expect(try await hostSetting(setup.onA) == a.server.machineID)
-  #expect(setup.filesA.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
+  #expect(botFiles(setup.a) == ["b1": Data("Ada's files".utf8)])
   #expect(setup.runtimeB.launches == 0)
 }
 
@@ -721,10 +731,10 @@ func onceTheTargetBeginsToCommitNothingGivesTheTransferBack() async throws {
   try await moving.value
 
   #expect(try await hostSetting(setup.onB) == b.server.machineID)
-  #expect(setup.filesB.volumes.withLock { $0 } == ["b1": Data("Ada's files".utf8)])
+  #expect(botFiles(setup.b) == ["b1": Data("Ada's files".utf8)])
   #expect(FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots/bots.json").path))
   #expect(setup.runtimeB.connected)
-  #expect(setup.filesA.volumes.withLock { $0.isEmpty })
+  #expect(botFiles(setup.a).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: a.folder.appendingPathComponent("bots").path))
 }
 
@@ -966,194 +976,15 @@ func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
   #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
 }
 
-// MARK: The container engine
+// MARK: Removing a machine
 
-/// An engine installed with sudo, as the server sees it: missing until
-/// installed, and asking for `password` when `needsPassword`.
-private final class StandInRootEngine: BotsEngine, Sendable {
-  static let password = "correct horse"
-  private let state: Mutex<(installed: Bool, needsPassword: Bool, performed: [BotsEngineSetup.Action])>
-  /// The work stops here until the test lets it pass.
-  let working: Gate?
-
-  init(installed: Bool, needsPassword: Bool, working: Gate? = nil) {
-    state = Mutex((installed, needsPassword, []))
-    self.working = working
-  }
-
-  var kind: String { "linux-dockerd" }
-  var performed: [BotsEngineSetup.Action] { state.withLock { $0.performed } }
-  var installed: Bool { state.withLock { $0.installed } }
-
-  func prepare(_ resources: BotsResources) async throws -> String {
-    guard installed else { throw RuntimeError.failed("The bots' container engine is not installed on this machine.") }
-    return "/tmp/no-docker.sock"
-  }
-  func apply(_ resources: BotsResources) async throws {}
-  func capacity() async -> BotsCapacity? { nil }
-  func stop() async {}
-  func needs() async -> BotsEngineSetup.Action? { installed ? nil : .install }
-  func isInstalled() async -> Bool { installed }
-  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
-    if action == .remove, !installed { return }
-    if state.withLock({ $0.needsPassword }) {
-      guard let password else { throw ProtocolError(.passwordNeeded, "sudo asks for a password.") }
-      guard password == Self.password else { throw ProtocolError(.wrongPassword, "sudo did not accept that password.") }
-    }
-    await working?.pass()
-    state.withLock {
-      $0.performed.append(action)
-      $0.installed = action != .remove
-    }
-  }
-}
-
-/// Waits for the bots' status that `matches`.
-private func status(_ client: Client, _ matches: (BotsStatus) -> Bool) async throws -> BotsStatus {
-  let subscription = try await client.subscribe(SubscribeBots())
-  defer { Task { try? await client.unsubscribe(subscription.id) } }
-  if matches(subscription.reply.status) { return subscription.reply.status }
-  for try await event in subscription.events {
-    if case .status(let status) = event, matches(status) { return status }
-  }
-  throw CancellationError()
-}
-
-/// A host without its engine says so, asks for the password only when sudo
-/// does, and starts the bots once the engine is installed.
+/// The bots' host removed from Woven leaves no host, so a new one can be
+/// chosen, and no device name.
 @Test(.timeLimit(.minutes(1)))
-func theHostInstallsItsMissingEngineWithThePassword() async throws {
-  let runtime = StandInBotsRuntime()
-  let engine = StandInRootEngine(installed: false, needsPassword: true)
-  let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
-  defer { host.finishLater() }
-  let client = try await host.connect()
-  _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
-  let missing = try await status(client) { $0.state == .failed }
-  #expect(missing.engineSetup == BotsEngineSetup(action: .install))
-  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
-
-  for (password, code) in [(nil, ProtocolError.Code.passwordNeeded), ("wrong", .wrongPassword)] {
-    do {
-      _ = try await client.call(SetUpBotsEngine(action: .install, password: password))
-      Issue.record("installed without the password")
-    } catch let error as ProtocolError {
-      #expect(error.code == code)
-    }
-  }
-  #expect(engine.performed.isEmpty)
-  _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
-  #expect(engine.performed == [.install])
-  let ready = try await status(client) { $0.state == .ready }
-  #expect(ready.engineSetup == nil)
-  #expect(runtime.launches == 1)
-
-  // The engine the bots run on goes only with the machine.
-  do {
-    _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
-    Issue.record("removed the host's engine")
-  } catch let error as ProtocolError {
-    #expect(error.code == .refused)
-  }
-  #expect(engine.installed)
-  // Nor while the host is not known yet, as after a restart: the library names it.
-  await host.server.bots.stop()
-  await #expect(throws: ProtocolError.self) {
-    try await host.server.bots.setUpEngine(.remove, password: StandInRootEngine.password, removingMachine: false)
-  }
-  #expect(engine.installed)
-  _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password, removingMachine: true))
-  #expect(engine.performed == [.install, .remove])
-}
-
-/// One change to the engine at a time, and no transfer beside it.
-@Test(.timeLimit(.minutes(1)))
-func engineWorkRefusesASecondChangeAndATransfer() async throws {
-  let runtime = StandInBotsRuntime()
-  let working = Gate()
-  let engine = StandInRootEngine(installed: false, needsPassword: false, working: working)
-  let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
-  defer { host.finishLater() }
-  defer { working.open() }
-  let client = try await host.connect()
-  _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
-  _ = try await status(client) { $0.state == .failed }
-  let install = Task { try await client.call(SetUpBotsEngine(action: .install), timeout: testLimit) }
-  try await working.reached()
-  for request in [{ _ = try await client.call(SetUpBotsEngine(action: .update), timeout: testLimit) },
-                  { _ = try await client.call(TransferBots(targetMachineID: "elsewhere"), timeout: testLimit) }] as [() async throws -> Void] {
-    do {
-      try await request()
-      Issue.record("ran beside the install")
-    } catch let error as ProtocolError {
-      #expect(error.code == .busy)
-    }
-  }
-  working.open()
-  _ = try await install.value
-  _ = try await status(client) { $0.state == .ready }
-  #expect(engine.performed == [.install])
-}
-
-/// A machine that is not the host installs its engine for the bots to move
-/// there, and removing an engine it never had asks for no password.
-@Test(.timeLimit(.minutes(1)))
-func aMachineThatIsNotTheHostInstallsItsEngineAndRemovesNothingItNeverHad() async throws {
-  let engine = StandInRootEngine(installed: false, needsPassword: true)
-  let other = try await TestServer.start(name: "Box", runtime: StandInBotsRuntime(), engine: engine)
-  defer { other.finishLater() }
-  let client = try await other.connect()
-  _ = try await client.call(SetUpBotsEngine(action: .remove))
-  #expect(engine.performed.isEmpty)
-  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
-  _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
-  #expect(engine.performed == [.install])
-  #expect(try await client.call(ReadBotsEngine()) == nil)
-}
-
-/// The old host removes its engine after the bots moved away, by itself
-/// when sudo asks for no password.
-@Test(.timeLimit(.minutes(1)))
-func theOldHostRemovesItsEngineAfterTheBotsMoveAway() async throws {
-  let engine = StandInRootEngine(installed: true, needsPassword: false)
-  let setup = try await TransferSetup.start(engineA: engine)
-  defer { setup.finishLater() }
-  try await transfer(setup.onA, to: setup.b)
-  #expect(engine.performed == [.remove])
-  // Gone: only installing it again, for the bots to move back, is offered.
-  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
-  #expect(!FileManager.default.fileExists(atPath: setup.a.folder.appendingPathComponent("bots-runtime/engine-left").path))
-}
-
-/// When sudo asks for a password, the engine stays, and the old host offers
-/// its removal until the person gives it.
-@Test(.timeLimit(.minutes(1)))
-func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
-  let engine = StandInRootEngine(installed: true, needsPassword: true)
-  let setup = try await TransferSetup.start(engineA: engine)
-  defer { setup.finishLater() }
-  try await transfer(setup.onA, to: setup.b)
-  #expect(engine.performed.isEmpty)
-  #expect(try await setup.onA.call(ReadBotsEngine()) == BotsEngineSetup(action: .remove))
-  await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove)) }
-  await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: "wrong")) }
-  _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
-  #expect(engine.performed == [.remove])
-  // Gone: only installing it again, for the bots to move back, is offered.
-  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
-  // The new host installs nothing: it is not asked to remove what it runs on.
-  #expect(try await setup.onB.call(ReadBotsEngine()) == nil)
-}
-
-/// The bots' host removed from Woven removes its engine where sudo asks for
-/// no password, and leaves no host, so a new one can be chosen, and no
-/// device name.
-@Test(.timeLimit(.minutes(1)))
-func aRemovedHostRemovesItsEngineAndLeavesNoHostOrDeviceName() async throws {
-  let engine = StandInRootEngine(installed: true, needsPassword: false)
+func aRemovedHostLeavesNoHostOrDeviceName() async throws {
   let runtimeA = StandInBotsRuntime()
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-  let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, engine: engine)
+  let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true)
   let b = try await TestServer.start(name: "Laptop", runtime: StandInBotsRuntime(), tailnet: tailnetB, listen: true)
   defer { a.finishLater(); b.finishLater() }
   tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
@@ -1167,28 +998,8 @@ func aRemovedHostRemovesItsEngineAndLeavesNoHostOrDeviceName() async throws {
   _ = try await onB.call(SetSetting(key: deviceNameSetting(a.server.machineID), value: .string("Desk")))
   _ = try await onB.call(RemoveMachine(machineID: a.server.machineID))
   await a.server.waitUntilRemoved()
-  #expect(engine.performed == [.remove])
   #expect(try await hostSetting(onB) == nil)
   #expect(try await onB.call(ListSettings()).allSatisfy { $0.key != deviceNameSetting(a.server.machineID) })
   _ = try await onB.call(ChooseBotsHost(machineID: b.server.machineID))
   #expect(try await hostSetting(onB) == b.server.machineID)
 }
-
-/// The bots' VM on a Mac: removing it deletes its folder and job file.
-#if os(macOS)
-@Test(.timeLimit(.minutes(1)))
-func removingTheMacVMDeletesItsFiles() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-vm-\(UUID().uuidString)", isDirectory: true)
-  defer { try? FileManager.default.removeItem(at: folder) }
-  let vm = WovenVMController(root: folder.appendingPathComponent("vm"), sockets: folder.appendingPathComponent("sockets/s"),
-                             bundleIdentifier: "test.wovenmatter.\(UUID().uuidString)", helper: URL(fileURLWithPath: "/nonexistent"),
-                             jobFile: folder.appendingPathComponent("job.vm.plist"))
-  try FileManager.default.createDirectory(at: vm.paths.root, withIntermediateDirectories: true)
-  try Data("disk".utf8).write(to: vm.paths.dataDisk)
-  try Data().write(to: vm.jobFile)
-  #expect(vm.isInstalled)
-  try await vm.remove()
-  #expect(!vm.isInstalled)
-  #expect(!FileManager.default.fileExists(atPath: vm.paths.root.path))
-}
-#endif

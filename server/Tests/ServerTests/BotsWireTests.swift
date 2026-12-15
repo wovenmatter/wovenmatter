@@ -17,10 +17,6 @@ func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
     if name.hasPrefix("host.") || unread.contains(name) { continue }
     do {
       let data = try JSONEncoder().encode(value)
-      if let type = partial[name] {
-        _ = try JSONDecoder().decode(type, from: data)
-        continue
-      }
       guard let type = shape(name) else {
         Issue.record("No BotsWire type for the fixture \(name)")
         continue
@@ -38,20 +34,15 @@ func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
 /// server or other clients use.
 private let unread: Set<String> = [
   "AccountsSummary", "reply.settings.accounts", "reply.account.notes", "reply.account.setNotes",
-  "reply.bots.delete", "reply.bots.rename", "reply.bots.restore", "reply.bots.rebuild", "reply.bots.stop",
+  "reply.bots.delete", "reply.bots.rename", "reply.bots.restore",
   "reply.bots.setGroup", "reply.bots.setTeam", "reply.bots.replaceManager",
   "reply.bots.setOrchestrator", "reply.bots.setProfile",
   "reply.groups.rename", "reply.groups.delete", "reply.groups.reorder",
   "reply.thread.setPinned", "reply.forum.thread.setPinned", "reply.thread.delete", "reply.forum.thread.delete", "reply.thread.setTitle", "reply.forum.thread.setTitle", "reply.onboarding.setMainModel",
   "reply.conversation.abort", "reply.forum.abort", "reply.conversation.close", "reply.forum.close",
   "reply.message.send", "reply.message.send.duplicate", "reply.forum.post.duplicate", "reply.runtime.update",
+  "RuntimeStatus", "reply.runtime.status",
   "reply.tools.refresh", "reply.models.setContextWindow",
-]
-
-/// Read only in part (see `BotsWire.RuntimeStatus`): decoded, not compared.
-private let partial: [String: any Decodable.Type] = [
-  "RuntimeStatus": BotsWire.RuntimeStatus.self,
-  "reply.runtime.status": BotsWire.RuntimeStatus.self,
 ]
 
 /// The Swift type the UI decodes a fixture with: a named shape, a push
@@ -71,7 +62,6 @@ private func shape(_ name: String) -> (any Codable.Type)? {
     "ForumScheduleSummary": BotsWire.ForumScheduleSummary.self,
     "ProfilesList": BotsWire.ProfilesList.self,
     "OnboardingStatus": BotsWire.OnboardingStatus.self,
-    "EnvironmentSummary": BotsWire.EnvironmentSummary.self,
     "ModelCatalog": BotsWire.ModelCatalog.self,
     "SidebarGroup": BotsWire.Group.self,
     "reply.bots.list": BotsWire.BotsList.self,
@@ -79,7 +69,6 @@ private func shape(_ name: String) -> (any Codable.Type)? {
     "reply.bots.listDeleted": BotsWire.DeletedBotsList.self,
     "reply.bots.create": BotsWire.BotResult.self,
     "reply.bots.purge": BotsWire.PurgeResult.self,
-    "reply.bots.environment": BotsWire.EnvironmentResult.self,
     "reply.groups.list": BotsWire.GroupsList.self,
     "reply.groups.create": BotsWire.GroupResult.self,
     "reply.threads.list": BotsWire.ThreadsList.self,

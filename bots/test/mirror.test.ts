@@ -373,7 +373,7 @@ describe("library items", () => {
   it("saves a file send_file handed back as the bot's message with it, after the call, in the copy and in the chat", () => {
     const attachment = { name: "sales.pdf", mimeType: "application/pdf", digest: "c".repeat(64), size: 2048 };
     const call = entry(2, [
-      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/workspace/sales.pdf" } }]),
+      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/Users/sam/files/sales.pdf" } }]),
     ]);
     const result = entry(3, [
       { role: "toolResult", toolCallId: "f1", toolName: "woven_send_file", content: [{ type: "text", text: "Sent." }], details: { wovenAttachment: attachment, wovenCaption: "Q3" }, isError: false, timestamp: 2500 },

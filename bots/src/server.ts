@@ -27,7 +27,6 @@ import {
   type StreamEvent,
   type ThreadSummary,
 } from "./protocol.ts";
-import type { RuntimeOperations } from "./operations.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { BotRecord, ThreadRecord } from "./storage/registry.ts";
 import { ACCOUNT_NOTES } from "./tools.ts";
@@ -37,15 +36,10 @@ const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
 
 export type BotServerOptions = {
-  /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */
-  readonly environment?: string;
   /** The Unix socket to listen on; its directory keeps others out. */
   readonly socket: string;
   /** The host interface, carried on the server's connection. */
   readonly host: HostChannel;
-  readonly operations?: RuntimeOperations;
-  /** A client used a bot (opened its chat, sent a message): restart its idle clock. */
-  readonly onActivity?: (botId: string) => void;
   readonly manager: BotManager;
   readonly log?: (message: string) => void;
   /** Settings backend; without it the settings requests fail. */
@@ -73,8 +67,6 @@ export type BotServer = {
   forumPost(post: ForumPost): void;
   /** Tell the clients that have a Forum room open which bots are working there. */
   forumThinking(roomId: number, botIds: string[]): void;
-  /** Whether any client has one of the bot's conversations open now. */
-  viewing(botId: string): boolean;
   close(): Promise<void>;
 };
 
@@ -209,12 +201,6 @@ class Connection {
     await Promise.all(streams.map(({ stream }) => stream.stop().catch(() => {})));
   }
 
-  /** Whether this connection has one of the bot's conversations open. */
-  watching(botId: string): boolean {
-    for (const key of this.#subscriptions.keys()) if (key.startsWith(`${botId}:`)) return true;
-    return false;
-  }
-
   /** Whether this client has the Forum room open. */
   inForumRoom(roomId: number): boolean {
     return this.#forumRooms.has(roomId);
@@ -254,12 +240,6 @@ class Connection {
         error instanceof NotFoundError || error instanceof Error ? error.message : String(error);
       this.send({ type: "error", ...(id === undefined ? {} : { id }), message });
     }
-  }
-
-  #operations(): RuntimeOperations {
-    const operations = this.#server.operations;
-    if (!operations) throw new Error("bot environments are not available on this server");
-    return operations;
   }
 
   #settings(): SettingsService {
@@ -458,48 +438,11 @@ class Connection {
       case "models.setContextWindow":
         await this.#settings().setContextWindow(request.model, request.contextWindow);
         return { saved: true };
-      case "bots.environment":
-        return { environment: await this.#operations().environment(request.botId) };
-      case "bots.rebuild":
-        await this.#operations().rebuild(request.botId);
-        return { rebuilt: true };
-      case "bots.stop":
-        await this.#operations().stop(request.botId);
-        return { stopped: true };
-      case "runtime.update": {
-        const operations = this.#operations();
-        // The update runs past this reply; progress arrives as `runtime.update` pushes.
-        afterReply.push(() => {
-          void operations.update(request.botIds).catch((error: unknown) =>
-            this.#server.broadcast({
-              type: "runtime.update",
-              phase: "done",
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        });
-        return { started: true };
-      }
       case "tools.refresh":
         this.#server.host.toolsChanged();
         return { refreshing: true };
-      case "runtime.status": {
-        const image = await this.#operations().imageStatus();
-        return {
-          environment: this.#server.environment,
-          bots: (await manager.list()).length,
-          ...(image
-            ? {
-                image: {
-                  tag: image.tag,
-                  ...image.tools,
-                  staleBots: image.staleBots.length,
-                  outdatedBots: image.outdatedBots.length,
-                },
-              }
-            : {}),
-        };
-      }
+      case "runtime.status":
+        return { bots: (await manager.list()).length };
       case "threads.list": {
         const target = await manager.get(request.botId);
         return { threads: (await target.threads(request.query)).map(thread) };
@@ -539,7 +482,6 @@ class Connection {
       }
       case "message.send": {
         const target = await manager.get(request.botId);
-        this.#server.onActivity?.(request.botId);
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
         }
@@ -684,7 +626,6 @@ class Connection {
     subscriptionId: string | number,
   ): Promise<ConversationSnapshot> {
     const target = await this.#server.manager.get(botId);
-    this.#server.onActivity?.(botId);
     const main = await target.main();
     const conversation = await target.conversation(requested);
     const key = `${botId}:${conversation.id}`;
@@ -835,9 +776,6 @@ class Server {
   readonly manager: BotManager;
   readonly host: HostChannel;
   readonly settings: SettingsService | undefined;
-  readonly operations: RuntimeOperations | undefined;
-  readonly onActivity: ((botId: string) => void) | undefined;
-  readonly environment: string;
   requests = 0;
   received = 0;
   readonly connections = new Set<Connection>();
@@ -851,9 +789,6 @@ class Server {
     this.manager = options.manager;
     this.host = options.host;
     this.settings = options.settings;
-    this.operations = options.operations;
-    this.onActivity = options.onActivity;
-    this.environment = options.environment ?? "none";
     this.forum = options.forum;
     this.user = options.user;
     this.runs = options.runs;
@@ -862,11 +797,6 @@ class Server {
 
   broadcast(message: ServerMessage): void {
     for (const connection of this.connections) connection.send(message);
-  }
-
-  viewing(botId: string): boolean {
-    for (const connection of this.connections) if (connection.watching(botId)) return true;
-    return false;
   }
 
   threadsChanged(botId: string): void {
@@ -932,7 +862,6 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
         if (connection.inForumRoom(roomId)) connection.send({ type: "forum.thinking", roomId, botIds });
       }
     },
-    viewing: (botId) => state.viewing(botId),
     async close() {
       await Promise.all([...state.connections].map((connection) => connection.dispose()));
       for (const client of wss.clients) client.terminate();

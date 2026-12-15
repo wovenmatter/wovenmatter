@@ -79,20 +79,6 @@ extension BotsStore {
         return PiBotPurgeResult(environmentError: result.environment?.error)
     }
 
-    // MARK: Containers
-
-    func environment(botID: String) async throws -> PiBotEnvironment {
-        PiBotEnvironment(try await call("bots.environment", ["botId": .string(botID)], as: BotsWire.EnvironmentResult.self).environment)
-    }
-
-    func stopBot(id: String) async throws {
-        _ = try await call("bots.stop", ["botId": .string(id)])
-    }
-
-    func rebuildBot(id: String) async throws {
-        _ = try await call("bots.rebuild", ["botId": .string(id)])
-    }
-
     // MARK: Memory
 
     /// Each call returns the bot's facts after it.

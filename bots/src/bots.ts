@@ -560,14 +560,14 @@ export type BotManagerOptions = {
   readonly onBotClosed?: (bot: BotRecord, reason: string) => void;
   /** A bot's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onBotOpened?: (bot: Bot) => void;
-  /** After a soft delete: release runtime resources (containers). Never delete bot data. */
+  /** After a soft delete: release runtime resources. Never delete bot data. */
   readonly onBotDeleted?: (bot: BotRecord) => Promise<void>;
   /**
-   * After a purge: forget the bot elsewhere and remove its runtime environment and data (container,
-   * workspace volume). Returns undefined without an environment; a throw is reported as not removed.
+   * After a purge: forget the bot elsewhere and remove its files. Returns undefined without an
+   * environment; a throw is reported as not removed.
    */
   readonly onBotPurged?: (botId: string) => Promise<EnvironmentPurge | undefined>;
-  /** After a restore: bring the bot's runtime environment (container) back up. */
+  /** After a restore: bring the bot's runtime environment back up. */
   readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
   /** Thread title generation (`[models.titles]`); threads stay untitled without it. */
   readonly titles?: TitleGenerator;
@@ -614,7 +614,7 @@ export type ModelStatus = {
   readonly limits: readonly LimitEntry[];
 };
 
-/** Whether a purge removed the bot's environment (container and workspace volume). */
+/** Whether a purge removed the bot's files. */
 export type EnvironmentPurge = { readonly removed: boolean; readonly error?: string };
 
 export type PurgeResult = {
@@ -1069,8 +1069,8 @@ export class BotManager {
    * Permanently remove a soft-deleted bot: the user's explicit "Delete permanently" in Settings →
    * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots are
    * refused. The database part (registry row, threads, every table of its Pi
-   * Durable session) is one transaction; then `onBotPurged` removes its container and workspace
-   * volume. An environment failure does not undo the data purge; it is reported in the result.
+   * Durable session) is one transaction; then `onBotPurged` removes its files. An
+   * environment failure does not undo the data purge; it is reported in the result.
    */
   async purge(id: string): Promise<PurgeResult> {
     if (this.#closed) throw new Error("bot manager is closed");

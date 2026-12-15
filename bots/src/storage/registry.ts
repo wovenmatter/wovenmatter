@@ -396,18 +396,6 @@ export class BotRegistry {
     );
   }
 
-  /** This runtime's own identifier (container and volume labels); it moves with the bots folder. */
-  async installationId(): Promise<string> {
-    await this.#db.run(
-      `INSERT OR IGNORE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES ('installationId', ?, ?)`,
-      randomUUID(),
-      new Date().toISOString(),
-    );
-    const stored = await this.note("installationId");
-    if (!stored) throw new Error("installation identity was not persisted");
-    return stored.text;
-  }
-
   /**
    * False once a delivery id has been accepted. A crash before `acceptDelivery` lets the server's
    * retry through: repeating a message is better than losing it.

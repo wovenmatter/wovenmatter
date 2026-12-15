@@ -35,22 +35,6 @@ struct BotsHostInterface: Sendable {
       }
       try await secrets.setSubscription(provider, credential)
       return .object([:])
-    case "git.setup":
-      guard let botID = params["botId"]?.string else { throw RuntimeError.failed("git.setup needs a botId.") }
-      return try await gitSetup(botID)
-    case "git.agent":
-      guard let botID = params["botId"]?.string, let message = params["message"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
-        throw RuntimeError.failed("git.agent needs a botId and a base64 message.")
-      }
-      let allowed = await gitAllowed(for: botID)
-      let reply: Data
-      if message == SSHAgent.tokenRequest {
-        let token = allowed ? try? await secrets.secret(Secrets.gitHubToken) : nil
-        reply = SSHAgent.tokenReply(token)
-      } else {
-        reply = SSHAgent.reply(to: message, key: allowed ? await gitKey() : nil)
-      }
-      return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
       return .object(["allowed": .bool(await library.botsWovenToolsOrRefused().allows(botID))])
@@ -153,30 +137,6 @@ struct BotsHostInterface: Sendable {
       return .object(["credential": .null])
     }
     return .object(["credential": all[chosen] ?? .null, "searchProvider": .string(chosen)])
-  }
-
-  /// Settings → GitHub for one bot, without secret values.
-  private func gitSetup(_ botID: String) async throws -> JSONValue {
-    let identity = (try? await library.setting(GitHub.identityKey)?.value.decode(GitHubIdentity.self)) ?? GitHubIdentity()
-    let allowed = await gitAllowed(for: botID)
-    let key = allowed ? await gitKey() : nil
-    let token = allowed ? try? await secrets.secret(Secrets.gitHubToken) : nil
-    return .object([
-      "publicKey": key.map { .string($0.summary.publicKey) } ?? .null,
-      "hasToken": .bool(token != nil),
-      "identity": identity.name.isEmpty && identity.email.isEmpty
-        ? .null : .object(["name": .string(identity.name), "email": .string(identity.email)]),
-    ])
-  }
-
-  private func gitAllowed(for botID: String) async -> Bool {
-    let access = (try? await library.setting(GitHub.accessKey)?.value.decode(GitHubPlaces.self)) ?? GitHubPlaces()
-    return access.allows(host) && access.allows(botID)
-  }
-
-  private func gitKey() async -> OpenSSHKey? {
-    guard let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
-    return try? OpenSSHKey(text: String(decoding: stored, as: UTF8.self))
   }
 }
 

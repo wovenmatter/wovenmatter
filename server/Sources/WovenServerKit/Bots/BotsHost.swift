@@ -9,8 +9,7 @@ import Glibc
 
 /// The bots on this server, one per server. Watches the setting `bots.host`:
 ///
-/// - When it names this machine, prepares the container engine, writes
-///   `D/bots-runtime/config.json`, starts the runtime and keeps it running
+/// - When it names this machine, writes `D/bots-runtime/config.json`, starts the runtime and keeps it running
 ///   (restarting with backoff up to 30 s), and is the runtime's only client
 ///   over its Unix socket: requests pass through, pushes fan out to
 ///   subscribers, and the runtime's `host` requests are answered here.
@@ -63,7 +62,6 @@ actor BotsHost {
   private let interface: BotsHostInterface
   let tenure: BotsTenure
   let hosting: BotsHosting
-  let engine: any BotsEngine
   let dataFolder: URL
   var thisMachine: String { library.machineID }
 
@@ -72,7 +70,6 @@ actor BotsHost {
   /// The setting `bots.host`. A transfer sets it as soon as it writes it.
   var setting: String?
   var hold: Hold?
-  private(set) var resources = BotsResources.defaults
   /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
   private var wovenTools: BotsWovenTools?
   /// The MCP gateway's setting as last read.
@@ -81,14 +78,7 @@ actor BotsHost {
   private var watcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
   private var relay: Task<Void, Never>?
-  private var capacity: BotsCapacity?
-  /// The container engine was started here and not stopped since.
-  var engineStarted = false
-  /// What the engine needs here, as last read.
-  var engineNeed: BotsEngineSetup.Action?
-  /// What is being done to the engine now (`BotsEngineSetup.swift`).
-  var engineWork: BotsEngineSetup.Action?
-  /// This machine is being removed from Woven: no engine work or bots start again.
+  /// This machine is being removed from Woven: no bots start again.
   var machineGone = false
   // A transfer this server runs, sends or receives (`BotsTransfer.swift`).
   var outgoing: Task<Void, any Error>?
@@ -106,7 +96,6 @@ actor BotsHost {
   private var nextID = 0
   private var pending: [String: Pending] = [:]
   private var restartRequested = false
-  private var runningConfig: BotsRuntimeConfig?
 
   // Subscribers on this server.
   private var everyone: [UUID: Events.Continuation] = [:]
@@ -114,14 +103,12 @@ actor BotsHost {
   private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
   private var opened: [String: Opened] = [:]
 
-  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, instance: String? = nil,
-       hosting: BotsHosting = .standard) {
+  init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, hosting: BotsHosting = .standard) {
     self.library = library
     self.peers = peers
     self.tenure = BotsTenure(file: dataFolder.appendingPathComponent("bots-runtime/tenure"))
     self.interface = BotsHostInterface(library: library, secrets: secrets, tenure: tenure, peers: peers)
     self.hosting = hosting
-    self.engine = hosting.engine(dataFolder, instance)
     self.dataFolder = dataFolder
   }
 
@@ -169,14 +156,11 @@ actor BotsHost {
     watchdog = nil
     hostID = nil
     await detachFromHost()
-    await releaseEngine()
     for continuation in everyone.values { continuation.finish() }
     everyone.removeAll()
   }
 
   private func settingsChanged() async {
-    let newResources = ((try? await library.setting(BotsResources.setting)) ?? nil)
-      .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
     // One that cannot be read now is compared at the next change.
     let newTools = try? await library.botsWovenTools()
     let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
@@ -200,12 +184,7 @@ actor BotsHost {
       // A runtime that connects later asks then.
       if changed, connection != nil { _ = try? send(.object(["type": .string("tools.refresh")]), .ignored) }
     }
-    let moved = desiredHostID != hostID
-    if moved || newResources != resources {
-      let changed = newResources != resources
-      resources = newResources
-      if moved { await reconcileHost() } else if changed, hostID == thisMachine { await resourcesChanged() }
-    }
+    if desiredHostID != hostID { await reconcileHost() }
   }
 
   /// Where the bots should run now: the setting, unless a transfer holds them.
@@ -225,14 +204,13 @@ actor BotsHost {
 
   /// Moves to the host the setting and any transfer name, starting or
   /// stopping this machine's runtime to match.
-  func reconcileHost(keepEngine: Bool? = nil) async {
+  func reconcileHost() async {
     let desired = desiredHostID
     if desired == hostID, (hostID != thisMachine) || (runsHere == (supervisor != nil)) {
       if hostID == thisMachine, !runsHere, status.state != .transferring { setStatus(localStatus(.transferring)) }
       return
     }
-    // The engine stays up while the bots stay here: a transfer still needs it.
-    await detachFromHost(keepEngine: keepEngine ?? (desired == thisMachine))
+    await detachFromHost()
     hostID = desired
     attachToHost()
   }
@@ -259,9 +237,8 @@ actor BotsHost {
     }
   }
 
-  /// Stops following another host, or this machine's runtime. The engine is
-  /// stopped too unless `keepEngine`.
-  func detachFromHost(keepEngine: Bool = false) async {
+  /// Stops following another host, or this machine's runtime.
+  func detachFromHost() async {
     if let relay {
       relay.cancel()
       await relay.value
@@ -274,29 +251,24 @@ actor BotsHost {
     }
     // Command servers started for the bots stop with them.
     await interface.gateway.current?.closeAll()
-    if !keepEngine { await releaseEngine() }
   }
 
-  /// Starts the engine (or finds it running) and writes the runtime's config, for a transfer.
-  func prepareEngine() async throws {
-    let socket = try await engine.prepare(resources)
-    engineStarted = true
-    _ = try prepareConfig(engineSocket: socket)
+  /// Writes the runtime's config, for a transfer.
+  func prepareConfig() throws {
+    _ = try writeConfig()
   }
 
-  func releaseEngine() async {
-    guard engineStarted else { return }
-    engineStarted = false
-    await engine.stop()
-  }
-
-  /// New limits: the engine takes them now; a changed per-bot limit restarts the runtime.
-  private func resourcesChanged() async {
-    try? await engine.apply(resources)
-    if let runningConfig, runningConfig.limits.botMemoryBytes != resources.perBotBytes, let connection {
-      restartRequested = true
-      connection.transport.close()
+  /// This machine was removed from Woven: nothing new starts, and once any
+  /// transfer has ended (or after two minutes) the bots stop.
+  func machineRemoved() async {
+    machineGone = true
+    let deadline = ContinuousClock.now + .seconds(120)
+    // A transfer recovered after a restart holds the bots without a task of its own.
+    var moving: Bool { outgoing != nil || incoming != nil || ending != nil || hold != nil }
+    while moving, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(200))
     }
+    await stop()
   }
 
   // MARK: Supervision (this machine is the host)
@@ -308,23 +280,16 @@ actor BotsHost {
       let message: String
       do {
         setStatus(localStatus(.starting))
-        await checkEngine()
-        let engineSocket = try await engine.prepare(resources)
-        engineStarted = true
-        // Not while a transfer brings the bots here: only once it has committed.
-        if hold == nil { engineInUse() }
         try Task.checkCancellation()
-        let config = try prepareConfig(engineSocket: engineSocket)
+        let config = try writeConfig()
         unlink(config.socket)
         let process = try hosting.launch(configURL, logURL)
-        runningConfig = config
         message = await run(process, socket: config.socket)
       } catch is CancellationError {
         break
       } catch {
         message = ProtocolError(error).message
       }
-      runningConfig = nil
       if Task.isCancelled { break }
       if restartRequested {
         restartRequested = false
@@ -336,10 +301,9 @@ actor BotsHost {
       setStatus(localStatus(.failed, message: message))
       try? await Task.sleep(for: .seconds(min(1 << min(failures - 1, 5), 30)))
     }
-    runningConfig = nil
   }
 
-  private func prepareConfig(engineSocket: String) throws -> BotsRuntimeConfig {
+  private func writeConfig() throws -> BotsRuntimeConfig {
     let manager = FileManager.default
     try manager.createDirectory(at: runtimeFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runtimeFolder.path)
@@ -349,8 +313,7 @@ actor BotsHost {
     try manager.createDirectory(at: pi, withIntermediateDirectories: true)
     let socketPath = try SocketFolder.path("runtime.sock", for: dataFolder)
     let config = BotsRuntimeConfig(
-      dataDir: bots.path, socket: socketPath, engine: .init(socket: engineSocket, kind: engine.kind),
-      image: .init(tag: "wovenmatter-bots"), limits: .init(botMemoryBytes: resources.perBotBytes),
+      dataDir: bots.path, socket: socketPath,
       piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path))
     try config.write(to: configURL)
     return config
@@ -384,7 +347,6 @@ actor BotsHost {
     generation += 1
     let current = generation
     connection = (transport, current)
-    capacity = await engine.capacity()
     setStatus(localStatus(.ready))
     await withTaskGroup(of: Void.self) { group in
       group.addTask { await process.exited() }
@@ -424,9 +386,7 @@ actor BotsHost {
   }
 
   func localStatus(_ state: BotsState, message: String? = nil, transfer: BotsTransferProgress? = nil) -> BotsStatus {
-    BotsStatus(hostMachineID: thisMachine, state: state, message: message, engine: engine.kind,
-               capacity: state == .ready ? capacity : nil, transfer: transfer,
-               engineSetup: state == .transferring ? nil : engineSetup)
+    BotsStatus(hostMachineID: thisMachine, state: state, message: message, transfer: transfer)
   }
 
   func setStatus(_ new: BotsStatus) {

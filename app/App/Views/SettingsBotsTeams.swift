@@ -8,14 +8,12 @@ struct BotSettingsBots: View {
     @State private var restoring: String?
     @State private var purging: String?
     @State private var refreshes = 0
-    @State private var environments: [String: PiBotEnvironment] = [:]
 
     var body: some View {
         Group {
             if let live, let profiles {
                 botsSection(live, profiles: profiles)
                 BotSettingsMemory(state: state, bots: live)
-                containersSection(live)
                 if let deleted, !deleted.isEmpty { deletedSection(deleted) }
             } else { SettingsEmpty("Loading…") }
         }
@@ -117,35 +115,6 @@ struct BotSettingsBots: View {
         }
     }
 
-    /// Each bot's container: its state, Stop, and Rebuild, which recreates it
-    /// from a clean image, keeps its storage and carries over what it installed.
-    private func containersSection(_ live: [PiBotSummary]) -> some View {
-        SettingsSection(title: "Containers", detail: "A stopped bot starts again on its next tool call.") {
-            ForEach(live) { bot in
-                SettingsRow(title: bot.name, detail: environments[bot.id]?.stateText) {
-                    if environments[bot.id]?.state == .running {
-                        Button { act { try await bots.stopBot(id: bot.id) } } label: { BotSettingsActionLabel(title: "Stop", glyph: .close) }
-                            .accessibilityLabel("Stop \(bot.name)")
-                    }
-                    Button { rebuild(bot) } label: { BotSettingsActionLabel(title: "Rebuild", glyph: .rotate) }
-                        .accessibilityLabel("Rebuild \(bot.name)")
-                }
-            }
-        }
-        .task(id: "\(state.bots.isConnected):\(state.bots.environmentRevision):\(refreshes)") {
-            guard state.bots.isConnected else { return }
-            for bot in live {
-                await state.load { environments[bot.id] = try await bots.environment(botID: bot.id) }
-            }
-        }
-    }
-
-    private func rebuild(_ bot: PiBotSummary) {
-        state.confirm("Rebuild \(bot.name) from a clean image?\n\nRunning work stops. Its files, home folder, and sign-ins stay, and the packages it installed are reinstalled.", action: "Rebuild", destructive: false) {
-            act { try await bots.rebuildBot(id: bot.id) }
-        }
-    }
-
     private func deletedSection(_ deleted: [PiBotDeletedBot]) -> some View {
         SettingsSection(title: "Deleted bots", detail: "Deleted bots keep their conversations and threads until you delete them permanently.") {
             ForEach(deleted) { bot in
@@ -178,7 +147,7 @@ struct BotSettingsBots: View {
     }
 
     private func purge(_ bot: PiBotDeletedBot) {
-        state.confirm("Delete \(bot.name) permanently?\n\nThis removes its conversations, threads, memory and notes, its settings, and its files and container.\n\nThis can't be undone.", action: "Delete permanently") {
+        state.confirm("Delete \(bot.name) permanently?\n\nThis removes its conversations, threads, memory and notes, its settings, and its folder.\n\nThis can't be undone.", action: "Delete permanently") {
             purging = bot.id
             Task {
                 defer { purging = nil }

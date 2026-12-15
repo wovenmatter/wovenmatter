@@ -137,9 +137,6 @@ def check(app):
     }
     for suffix in ('', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)'):
         expected[app / f'Contents/Frameworks/{product} Helper{suffix}.app'] = 'app/Browser/Helper.entitlements'
-    vm_helper = app / 'Contents/Helpers/WovenMatterVMHelper'
-    if vm_helper.exists():
-        expected[vm_helper] = 'app/VMHelper/WovenMatterVMHelper.entitlements'
     failures = []
     for path, source in expected.items():
         declared = plistlib.loads((ROOT / source).read_bytes())

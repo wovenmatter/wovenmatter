@@ -609,7 +609,7 @@ struct PiBotModelStatusText: Equatable, Sendable {
     }
 }
 
-// MARK: - Bots, containers, setup
+// MARK: - Bots and setup
 
 struct PiBotDeletedBot: Equatable, Identifiable, Sendable {
     let id: String
@@ -618,7 +618,7 @@ struct PiBotDeletedBot: Equatable, Identifiable, Sendable {
 }
 
 struct PiBotPurgeResult: Equatable, Sendable {
-    /// Why the bot's files and container were not removed, when they were not.
+    /// Why the bot's folder was not removed, when it was not.
     let environmentError: String?
 }
 
@@ -629,127 +629,3 @@ struct PiBotOnboardingStatus: Equatable, Sendable {
     let needed: Bool
 }
 
-/// A bot's container.
-struct PiBotEnvironment: Equatable, Sendable {
-    enum State: Equatable, Sendable { case missing, running, stopped, unavailable }
-    let state: State
-    /// Why a running bot is not idle now.
-    let busy: String?
-
-    var stateText: String {
-        switch state {
-        case .running: busy.map { "Running · \($0)" } ?? "Running"
-        case .stopped: "Stopped · starts on its next tool call"
-        case .missing: "Not created yet"
-        case .unavailable: "Unavailable"
-        }
-    }
-}
-
-/// A bots update running on the host: which bot it is on, and how far.
-struct BotsUpdateProgress: Equatable, Sendable {
-    let botID: String?
-    let text: String
-    /// The runtime reported an error with it.
-    var failed = false
-}
-
-// MARK: - Resources
-
-/// Byte counts for the bots' host. nil means no cap.
-struct BotResourceSettings: Equatable, Sendable {
-    static let gib: Int64 = 1 << 30
-    static let defaults = BotResourceSettings(poolBytes: 8 * gib, perBotBytes: 4 * gib, diskBytes: 50 * gib)
-
-    /// The memory every bot shares: the VM on a Mac, the engine's slice on Linux.
-    var poolBytes: Int64?
-    /// Each bot's container memory limit.
-    var perBotBytes: Int64?
-    /// One total cap on bot storage.
-    var diskBytes: Int64?
-}
-
-struct BotMachineCapacity: Equatable, Sendable {
-    var memoryBytes: Int64
-    var diskTotalBytes: Int64
-    var diskFreeBytes: Int64
-    /// What bots already store; lowering the disk cap stops here.
-    var diskUsedByBotsBytes: Int64?
-}
-
-/// The rules in Settings → Bots → Resources, without any view.
-enum BotResourcePolicy {
-    static let gib = BotResourceSettings.gib
-    /// Below this much memory left over, the machine itself suffers.
-    static let machineReserveBytes: Int64 = 4 * gib
-
-    enum Warning: Equatable, Sendable {
-        case poolLeavesLittleMemory(leftBytes: Int64)
-        case diskCapExceedsFree(freeBytes: Int64)
-    }
-
-    /// Whole gigabytes from 1 GB to the machine's memory.
-    static func poolChoices(_ capacity: BotMachineCapacity) -> [Int64] {
-        stride(from: gib, through: max(gib, capacity.memoryBytes / gib * gib), by: Int(gib)).map { $0 }
-    }
-
-    /// Whole gigabytes up to the pool, or up to the machine's memory with no pool cap.
-    static func perBotChoices(pool: Int64?, _ capacity: BotMachineCapacity) -> [Int64] {
-        let ceiling = pool ?? max(gib, capacity.memoryBytes / gib * gib)
-        return stride(from: gib, through: max(gib, ceiling), by: Int(gib)).map { $0 }
-    }
-
-    static func diskChoices(_ capacity: BotMachineCapacity) -> [Int64] {
-        let total = max(gib, capacity.diskTotalBytes / gib * gib)
-        var values: [Int64] = [5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 4_000].map { $0 * gib }.filter { $0 <= total }
-        if values.last != total { values.append(total) }
-        return values
-    }
-
-    /// The defaults, fitted to a machine smaller than they assume.
-    static func defaults(for capacity: BotMachineCapacity) -> BotResourceSettings {
-        validated(.defaults, capacity)
-    }
-
-    /// Brings every value inside its range: the pool within 1 GB…machine memory, per-bot within
-    /// the pool, and disk within the disk's size and at least what bots already use.
-    static func validated(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> BotResourceSettings {
-        var result = settings
-        let memory = max(gib, capacity.memoryBytes)
-        if let pool = result.poolBytes { result.poolBytes = min(max(gib, pool), memory) }
-        if let perBot = result.perBotBytes { result.perBotBytes = min(max(gib, perBot), result.poolBytes ?? memory) }
-        if let disk = result.diskBytes {
-            let floor = max(gib, capacity.diskUsedByBotsBytes ?? 0)
-            result.diskBytes = min(max(floor, disk), max(floor, capacity.diskTotalBytes))
-        }
-        return result
-    }
-
-    static func warnings(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> [Warning] {
-        var result: [Warning] = []
-        // No cap can take everything, so it leaves the machine nothing it can count on.
-        let left = capacity.memoryBytes - (settings.poolBytes ?? capacity.memoryBytes)
-        if left < machineReserveBytes { result.append(.poolLeavesLittleMemory(leftBytes: max(0, left))) }
-        if (settings.diskBytes ?? Int64.max) > capacity.diskFreeBytes + (capacity.diskUsedByBotsBytes ?? 0) {
-            result.append(.diskCapExceedsFree(freeBytes: capacity.diskFreeBytes))
-        }
-        return result
-    }
-
-    static func text(_ warning: Warning) -> String {
-        switch warning {
-        case .poolLeavesLittleMemory(let left):
-            "This leaves \(format(left)) for everything else on this machine. Keep at least 4 GB free."
-        case .diskCapExceedsFree(let free):
-            "This is more than the \(format(free)) free on this disk. Bots stop saving files when the disk fills."
-        }
-    }
-
-    static func format(_ bytes: Int64?) -> String {
-        guard let bytes else { return "No cap" }
-        let gigabytes = Double(bytes) / Double(gib)
-        if gigabytes >= 1_000 { return String(format: gigabytes.truncatingRemainder(dividingBy: 1_000) == 0 ? "%.0f TB" : "%.1f TB", gigabytes / 1_000) }
-        if gigabytes >= 10 || gigabytes.rounded() == gigabytes { return String(format: "%.0f GB", gigabytes.rounded()) }
-        return String(format: "%.1f GB", gigabytes)
-    }
-}

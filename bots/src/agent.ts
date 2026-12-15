@@ -26,7 +26,6 @@ import {
   type RawSettings,
   type Reasoning,
 } from "./config.ts";
-import { containerTools } from "./container-tools.ts";
 import { forumTools } from "./forum-tools.ts";
 import type { BotEnvironmentAdapter } from "./env.ts";
 import {
@@ -201,9 +200,9 @@ export function defaultAgent(main: ModelRef, reasoning: Reasoning): AgentChange 
   };
 }
 
-const CONTAINER =
-  " Your tools run in your own Linux container (Ubuntu, user bot with passwordless sudo) with your files in /workspace, which persists; git, Node, Python, build tools and Chromium are installed. The container stops after 15 idle minutes and starts again on your next tool call: register long-running services with keep_running so they come back on every start, use the browser tool for websites (its tabs and sign-ins persist). For a page the user has open in their Woven browser, or when they mean their browser, use woven_browser when you have it, not this browser, fetch_url or web_search: many sites block those." +
-  " Your home folder (dotfiles, ~/.ssh, CLI sign-ins, ~/.local with your `npm install -g` and `pip install --user` packages) lives in your storage too. Woven updates your container now and then: tool updates keep it as it is, and a move to a new image or a rebuild reinstalls the apt packages, system npm and pip packages and files under /etc, /usr/local and /opt you added. For anything else outside /workspace and your home (say, something built from source), keep an idempotent /workspace/.woven/setup.sh, which runs as root after each move or rebuild. After one, /workspace/.woven/system/update-report.md says what came across and what to check.";
+/** Where the bot's tools run: this machine, as the user, in the bot's own folder. */
+const local = (folder: string) =>
+  ` Your tools (bash, read, write, edit) run directly on this machine as the user, with your own folder ${folder} as their working directory; keep your files there. This machine is not isolated: your tools share the user's files, programs and sign-ins, so take care with anything outside your folder.`;
 
 /** Every bot's setup instructions: accounts, model profiles and organizing bots for the user. */
 export const SETUP_PROMPT = `
@@ -239,12 +238,12 @@ async function preamble(options: BotAgentOptions): Promise<string> {
 }
 
 async function roles(options: BotAgentOptions): Promise<string> {
-  const container = options.env ? CONTAINER : "";
+  const tools = options.env ? local(options.env.folder(options.bot.id)) : "";
   const platform = options.platform;
   const bots = platform ? await platform.manager().list() : [];
   const self = bots.find((bot) => bot.id === options.bot.id);
   // The current name: the user may rename a bot at any time.
-  let text = `You are ${self?.name ?? options.bot.name}, a personal assistant bot in Woven Matter. Be concise and helpful.${container}`;
+  let text = `You are ${self?.name ?? options.bot.name}, a personal assistant bot in Woven Matter. Be concise and helpful.${tools}`;
   if (!platform) return text;
   text +=
     "\nYou can create bots when the user asks (create_bot) and message any bot (message_bot)." + SETUP_PROMPT;
@@ -278,7 +277,7 @@ async function roles(options: BotAgentOptions): Promise<string> {
  * Harness options for one bot, following the pi-durable-chat composition: one registry and
  * extension, `conversationCreated` configures only the root (main channel) conversation; forks
  * keep the copies they were forked with. With an environment adapter the bot also gets Pi Durable's
- * coding tools (bash, read, write, edit), which run in that environment (the bot's container);
+ * coding tools (bash, read, write, edit), which run in that environment (the bot's folder);
  * without one it has no tools.
  */
 export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOptions {
@@ -332,12 +331,11 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
   const forum = platform?.forum
     ? forumTools(options.bot, platform.forum, () => platform.manager().registry)
     : undefined;
-  const container = options.env ? containerTools(options.bot.id, options.env) : undefined;
   const woven = options.wovenTools ? wovenToolsSlot : undefined;
   const gateway = options.gatewayTools ? gatewayToolsSlot : undefined;
   const web = options.web ? webTools(options.web) : undefined;
   const coding = options.images ? createCodingTools({ images: options.images }) : CodingTools;
-  // What a subagent keeps: coding tools (with a container) and web tools; nothing bot-specific.
+  // What a subagent keeps: coding tools (with an environment) and web tools; nothing bot-specific.
   const childTools = [...(options.env ? [coding] : []), ...(web ? [web] : [])].flatMap(
     (installed) => (installed.tools ?? []).map((tool) => tool.name),
   );
@@ -352,7 +350,6 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       identity,
       ...(tools ? [tools] : []),
       ...(forum ? [forum] : []),
-      ...(container ? [container] : []),
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
     ],
@@ -362,7 +359,6 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     identity,
     extension,
     ...(options.env ? [coding] : []),
-    ...(container ? [container] : []),
     ...(tools ? [tools] : []),
     ...(forum ? [forum] : []),
     ...(woven ? [woven] : []),

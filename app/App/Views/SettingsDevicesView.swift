@@ -19,8 +19,6 @@ struct SettingsDevicesView: View {
     @State private var userName = ""
     @State private var acknowledgedMachineAccess = false
     @State private var pendingRemoval: Machine?
-    /// The password sheet, while sudo on a machine being removed asks for one.
-    @State private var enginePassword: BotsEnginePasswordRequest?
     @State private var logsMachine: Machine?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -105,7 +103,6 @@ struct SettingsDevicesView: View {
             if let selectedMachineID, !machineIDs.contains(selectedMachineID) {
                 self.selectedMachineID = nil
             }
-            if let request = enginePassword, !machineIDs.contains(request.machineID) { enginePassword = nil }
         }
         // Add device stays open while the install runs, then opens the new machine.
         .onChange(of: model.finishedInstalls) { _, finished in
@@ -146,25 +143,12 @@ struct SettingsDevicesView: View {
             }
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
         } message: {
-            Text("This removes the bots' container engine there, stops and uninstalls the server, then removes the machine, its chats and its folders from every machine.")
-        }
-        .sheet(item: $enginePassword) { request in
-            BotsEnginePasswordSheet(request: request, perform: { password in
-                try await model.remove(request.machineID, enginePassword: password)
-            }, onClose: { enginePassword = nil })
+            Text("This stops and uninstalls the server there, then removes the machine, its chats and its folders from every machine.")
         }
     }
 
-    /// Asks for the password when sudo there wants one to remove the bots' engine first.
     private func removeMachine(_ machine: Machine) {
-        Task {
-            do {
-                try await model.remove(machine.id)
-            } catch let error as ProtocolError where error.code == .passwordNeeded {
-                enginePassword = BotsEnginePasswordRequest(machineID: machine.id, machineName: machine.name, action: .remove,
-                                                           removingMachine: true)
-            } catch {}
-        }
+        Task { try? await model.remove(machine.id) }
     }
 
     var body: some View {

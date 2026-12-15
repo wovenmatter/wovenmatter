@@ -312,28 +312,19 @@ struct SettingsGitHubView: View {
     // MARK: Where credentials go
 
     private func accessSection(_ snapshot: GitHubSettings) -> some View {
-        let places = GitHubPlace.list(model.machines.machines, bots: model.bots)
-        let listed = places.flatMap { [$0.id] + $0.bots.map(\.id) }
+        let places = GitHubPlace.list(model.machines.machines)
+        let listed = places.map(\.id)
         return SettingsSection(title: "Where credentials go",
-                               detail: "Agents and bots can use your GitHub credentials where access is on. Your name and email apply everywhere.") {
-            SettingsToggleRow(title: "New places get credentials", detail: "Machines and bots you add later.",
+                               detail: "Agents and bots can use your GitHub credentials on machines where access is on. Your name and email apply everywhere.") {
+            SettingsToggleRow(title: "New places get credentials", detail: "Machines you add later.",
                               isOn: Binding(get: { snapshot.access.newPlaces }, set: { value in
                                   Task { await store.runGitHub(.setNewPlaces(value, listed: listed)) }
                               }))
             ForEach(places) { place in
-                let machineOn = snapshot.access.allows(place.id)
                 GitHubPlaceRow(glyph: place.glyph, title: place.name, detail: place.detail,
-                               isOn: Binding(get: { machineOn }, set: { value in
+                               isOn: Binding(get: { snapshot.access.allows(place.id) }, set: { value in
                                    Task { await store.runGitHub(.setPlace(place.id, allowed: value)) }
                                }))
-                ForEach(place.bots) { bot in
-                    GitHubPlaceRow(glyph: .bot, title: bot.name, detail: "Bot on " + place.name,
-                                   isOn: Binding(get: { machineOn && snapshot.access.allows(bot.id) }, set: { value in
-                                       Task { await store.runGitHub(.setPlace(bot.id, allowed: value)) }
-                                   }))
-                        .disabled(!machineOn)
-                        .padding(.leading, 26)
-                }
             }
             SettingsNote("Turning access off stops new credential requests. Offline machines receive the change when they sync.")
         }
@@ -341,24 +332,18 @@ struct SettingsGitHubView: View {
     }
 }
 
-/// A Mac or Linux machine on the GitHub page, with the bots nested under their host.
+/// A Mac or Linux machine on the GitHub page. Agents and bots there follow its switch.
 private struct GitHubPlace: Identifiable {
-    struct Bot: Identifiable { let id: String; let name: String }
     let id: String
     let name: String
     let detail: String
     let glyph: LucideGlyph
-    let bots: [Bot]
 
-    @MainActor static func list(_ machines: [Machine], bots: BotsStore) -> [GitHubPlace] {
+    @MainActor static func list(_ machines: [Machine]) -> [GitHubPlace] {
         machines.map { machine in
             let detail = machine.isThisMachine ? "Mac you're using" : machine.platform == .mac ? "Mac" : "Linux machine"
-            let botsHere = machine.id == bots.hostMachineID
-                ? bots.bots.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-                    .map { Bot(id: $0.id, name: $0.name) }
-                : []
             return GitHubPlace(id: machine.id, name: machine.name, detail: detail,
-                               glyph: machine.platform == .linux ? .terminal : .monitor, bots: botsHere)
+                               glyph: machine.platform == .linux ? .terminal : .monitor)
         }
     }
 }

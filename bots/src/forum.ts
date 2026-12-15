@@ -220,8 +220,6 @@ export class Forum {
   readonly #seatMachines = new Map<string, string>();
   /** Each room's title being made, awaited at close. */
   readonly #titling = new Map<number, Promise<void>>();
-  /** Bots whose seats are held while their environment updates, with the rooms that were stopped. */
-  readonly #held = new Map<string, Set<number>>();
   readonly #abort = new AbortController();
   #timer: NodeJS.Timeout | undefined;
   #ticking = false;
@@ -1024,41 +1022,6 @@ export class Forum {
     return working;
   }
 
-  /**
-   * A bot's environment is about to be updated: stop its Forum turns and hold its seats, so
-   * nothing runs in its container meanwhile. `release()` ends the hold.
-   */
-  async hold(botId: string): Promise<void> {
-    const stopped = this.#held.get(botId) ?? new Set<number>();
-    this.#held.set(botId, stopped);
-    await Promise.all(
-      (await this.store.seatsOf(botId)).map((seat) =>
-        this.#enqueue(seat.roomId, botId, async () => {
-          if (await this.#stop(seat)) stopped.add(seat.roomId);
-        }),
-      ),
-    );
-  }
-
-  /**
-   * The update is over: the bot's seats hear again. A seat whose turn was stopped is told so
-   * (`note`), with what it missed and the replies it still owes.
-   */
-  async release(botId: string, note: string): Promise<void> {
-    const stopped = this.#held.get(botId);
-    if (!stopped) return;
-    this.#held.delete(botId);
-    for (const seat of await this.store.seatsOf(botId)) {
-      if (stopped.has(seat.roomId)) {
-        void this.#deliver(seat.roomId, botId, { note });
-        continue;
-      }
-      // A turn that ended just as the hold began was not settled then.
-      void this.#enqueue(seat.roomId, botId, () => this.#settleIdle(seat.roomId, botId));
-      void this.#deliver(seat.roomId, botId);
-    }
-  }
-
   // MARK: Seats and delivery
 
   #key(roomId: number, botId: string): string {
@@ -1174,16 +1137,16 @@ export class Forum {
 
   /**
    * Hand a bot the posts of a room it has not seen, as one input to its seat: a new turn when it
-   * is idle, a steer when it is working. After a pause (`missed`) or a stopped turn (`note`, which
-   * is always delivered) it is also reminded of mentions it had been shown and still owes a reply.
+   * is idle, a steer when it is working. After a pause (`missed`) it is also reminded of mentions
+   * it had been shown and still owes a reply.
    */
   #deliver(
     roomId: number,
     botId: string,
-    options: { readonly missed?: boolean; readonly note?: string } = {},
+    options: { readonly missed?: boolean } = {},
   ): Promise<void> {
     return this.#enqueue(roomId, botId, async () => {
-      if (this.#closed || this.#held.has(botId) || (await this.paused())) return;
+      if (this.#closed || (await this.paused())) return;
       const record = await this.#registry.get(botId);
       const room = await this.store.room(roomId);
       const seated = await this.store.seat(roomId, botId);
@@ -1196,10 +1159,9 @@ export class Forum {
         (post) => !(post.botId === botId && post.origin === conversation.id),
       );
       const owed = await this.store.owed(roomId, botId);
-      const reminders =
-        options.missed || options.note ? owed.filter((id) => id <= seat.cursor) : [];
+      const reminders = options.missed ? owed.filter((id) => id <= seat.cursor) : [];
       // The bot's own posts from another conversation ride along; they never start a turn.
-      if (!unseen.some((post) => post.botId !== botId) && !reminders.length && !options.note) {
+      if (!unseen.some((post) => post.botId !== botId) && !reminders.length) {
         return;
       }
       const agent = await conversation.agent(ctx);
@@ -1230,7 +1192,6 @@ export class Forum {
             owed,
             reminders,
             missed: options.missed === true,
-            ...(options.note ? { note: options.note } : {}),
           });
       // The turn's Woven browser calls use the window the person's newest post here came from.
       const person = unseen.findLast((post) => post.author === "user");
@@ -1277,8 +1238,6 @@ export class Forum {
     readonly owed: readonly number[];
     readonly reminders: readonly number[];
     readonly missed: boolean;
-    /** Said first: why the seat's last turn was stopped. */
-    readonly note?: string;
   }): Promise<{ readonly text: string; readonly attachments: readonly MessageAttachment[] }> {
     const { room, seat, botId, user, unseen, owed, reminders, missed } = input;
     const User = user === "the user" ? "The user" : user;
@@ -1299,7 +1258,6 @@ export class Forum {
     const tag = thread ? `[Forum thread ${room.id}]` : "[Forum]";
     /** The first part says which room this is. */
     const lead = (text: string) => (parts.length ? text : `${tag} ${text}`);
-    if (input.note) parts.push(lead(input.note));
     const starting = thread && seat.cursor === 0;
     if (starting) {
       // A thread seat starts with the post the thread came from and what led up to it.
@@ -1372,7 +1330,7 @@ export class Forum {
     record: SettledSubmissionRecord | undefined,
   ): Promise<void> {
     // Paused or held, the stop already took queued inputs back, and resuming reminds the bot.
-    if (this.#closed || this.#held.has(botId) || (await this.paused())) return;
+    if (this.#closed || (await this.paused())) return;
     const seat = await this.store.seat(roomId, botId);
     const bot = await this.#manager()
       .get(botId)
@@ -1523,12 +1481,12 @@ export class Forum {
   }
 
   /**
-   * Settle from the transcript alone, for a turn that ended while nothing followed it (a restart,
-   * an update's hold): once the seat is idle, the bot's newest message since its newest input is
+   * Settle from the transcript alone, for a turn that ended while nothing followed it (a restart):
+   * once the seat is idle, the bot's newest message since its newest input is
    * its reply to what that input and the ones before it asked.
    */
   async #settleIdle(roomId: number, botId: string): Promise<void> {
-    if (this.#closed || this.#held.has(botId) || (await this.paused())) return;
+    if (this.#closed || (await this.paused())) return;
     const owed = await this.store.owed(roomId, botId);
     if (!owed.length) return;
     const seat = await this.store.seat(roomId, botId);

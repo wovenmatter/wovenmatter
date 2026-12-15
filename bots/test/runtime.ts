@@ -9,9 +9,6 @@ export function testConfig(dataDir: string, socket: string): RuntimeConfig {
   return validateRuntimeConfig({
     dataDir,
     socket,
-    engine: { socket: "/nonexistent/docker.sock", kind: "linux-dockerd" },
-    image: { tag: "woven-bots-test" },
-    limits: { botMemoryBytes: null },
   });
 }
 
@@ -26,7 +23,7 @@ export function testSettings(main = "faux/faux-1", extra: Record<string, unknown
 
 export type TestRuntime = BotsRuntime & { readonly socket: string };
 
-/** The runtime on a socket in `dir`, with no container environment. */
+/** The runtime on a socket in `dir`, with no tools. */
 export async function startTestRuntime(
   dir: string,
   options: Omit<StartOptions, "models"> & { readonly models: Models },

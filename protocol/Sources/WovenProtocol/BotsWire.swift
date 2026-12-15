@@ -110,6 +110,7 @@ public enum BotsWire {
 
   /// `bots.purge`.
   public struct PurgeResult: Codable, Sendable, Hashable {
+    /// Whether the bot's folder was removed.
     public struct Environment: Codable, Sendable, Hashable {
       public var removed: Bool
       public var error: String?
@@ -250,35 +251,6 @@ public enum BotsWire {
   public struct RolesResult: Codable, Sendable, Hashable {
     public var roles: Roles
     public var restartRequired: Bool
-  }
-
-  /// `runtime.status`, only what the UI reads: its `image` also carries a key per tool in the
-  /// bots' image, so it has no fixed shape to copy.
-  public struct RuntimeStatus: Decodable, Sendable, Hashable {
-    public struct Image: Decodable, Sendable, Hashable {
-      /// Bots an update moves to a new base image.
-      public var staleBots: Int
-      /// Bots an update changes at all: those, and the ones on an older toolchain or helper.
-      public var outdatedBots: Int
-    }
-    public var image: Image?
-  }
-
-  // MARK: Containers
-
-  public struct EnvironmentSummary: Codable, Sendable, Hashable {
-    public var botId: String
-    /// "missing", "running", "stopped" or "unavailable".
-    public var state: String
-    public var busy: String?
-    public var lastActivity: Double?
-    /// The bot's restart list; the UI does not show it.
-    public var services: [JSONValue]?
-  }
-
-  /// `bots.environment`.
-  public struct EnvironmentResult: Codable, Sendable, Hashable {
-    public var environment: EnvironmentSummary
   }
 
   // MARK: Conversations
@@ -478,16 +450,12 @@ public enum BotsWire {
     case forumThinking(roomId: Int, botIds: [String])
     case forumChanged
     case userChanged
-    /// `state`: "missing", "running", "stopped" or "unavailable".
-    case environmentChanged(botId: String, state: String)
-    /// `phase`: "stopping", "updating", "updated", "rolledBack", "skipped" or "done".
-    case runtimeUpdate(botId: String?, phase: String, error: String?)
     /// The bot's chats with a turn running changed; empty when none is.
     case runsChanged(botId: String, main: Bool, threads: [Int])
     /// The Forum rooms where a bot has a turn running changed; empty when none is.
     case runsForumChanged(roomIds: [Int])
 
-    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error, main, threads, roomIds }
+    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, main, threads, roomIds }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -506,13 +474,6 @@ public enum BotsWire {
                               botIds: try container.decode([String].self, forKey: .botIds))
       case "forum.changed": self = .forumChanged
       case "user.changed": self = .userChanged
-      case "bots.environment.changed":
-        self = .environmentChanged(botId: try container.decode(String.self, forKey: .botId),
-                                   state: try container.decode(String.self, forKey: .state))
-      case "runtime.update":
-        self = .runtimeUpdate(botId: try container.decodeIfPresent(String.self, forKey: .botId),
-                              phase: try container.decode(String.self, forKey: .phase),
-                              error: try container.decodeIfPresent(String.self, forKey: .error))
       case "runs.changed":
         self = .runsChanged(botId: try container.decode(String.self, forKey: .botId),
                             main: try container.decode(Bool.self, forKey: .main),
@@ -549,15 +510,6 @@ public enum BotsWire {
         try container.encode(botIds, forKey: .botIds)
       case .forumChanged: try container.encode("forum.changed", forKey: .type)
       case .userChanged: try container.encode("user.changed", forKey: .type)
-      case .environmentChanged(let botId, let state):
-        try container.encode("bots.environment.changed", forKey: .type)
-        try container.encode(botId, forKey: .botId)
-        try container.encode(state, forKey: .state)
-      case .runtimeUpdate(let botId, let phase, let error):
-        try container.encode("runtime.update", forKey: .type)
-        try container.encodeIfPresent(botId, forKey: .botId)
-        try container.encode(phase, forKey: .phase)
-        try container.encodeIfPresent(error, forKey: .error)
       case .runsChanged(let botId, let main, let threads):
         try container.encode("runs.changed", forKey: .type)
         try container.encode(botId, forKey: .botId)

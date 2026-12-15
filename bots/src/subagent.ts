@@ -47,7 +47,7 @@ export type SubagentOptions = {
   /** Extensions the child must not have, besides this one (bot tools, the bot's own preamble). */
   readonly removeFromChild?: readonly Extension[];
   /**
-   * Names of the tools a subagent keeps (the bot's coding tools when its container is on, and its
+   * Names of the tools a subagent keeps (the bot's coding tools when it has an environment, and its
    * web tools), for the prompt and tool description. Omitted: described without names.
    */
   readonly childTools?: readonly string[];

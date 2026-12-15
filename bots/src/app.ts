@@ -2,7 +2,6 @@ import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createBotHarnessOptions } from "./agent.ts";
 import { BotManager } from "./bots.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
@@ -13,22 +12,18 @@ import {
   profilesToRaw,
   type RuntimeConfig,
 } from "./config.ts";
-import type { BotEnvironmentAdapter } from "./env.ts";
-import { BotEnvironment } from "./environment/container.ts";
-import { DockerEngineAPI } from "./environment/engine-api.ts";
+import { type BotEnvironmentAdapter, LocalBotEnvironment } from "./env.ts";
 import { hostImages } from "./attachments.ts";
 import { type Forum, openForum, USER_NAME } from "./forum.ts";
 import { gatewayTools } from "./gateway-tools.ts";
 import { HostChannel } from "./host/channel.ts";
 import { ServerCredentials } from "./host/credentials.ts";
-import { HostGitSource } from "./host/git.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
 import { LibraryMirror } from "./mirror.ts";
 import { FileModelsStore } from "./model-catalog.ts";
 import { checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
 import { wovenTools } from "./woven-tools.ts";
-import { RuntimeOperations } from "./operations.ts";
 import { ProfileStore } from "./profiles.ts";
 import { BotRuns } from "./runs.ts";
 import { type BotServer, startServer } from "./server.ts";
@@ -48,13 +43,10 @@ export type BotsRuntime = {
   readonly host: HostChannel;
   readonly availability: ModelAvailability;
   readonly server: BotServer;
-  readonly operations: RuntimeOperations;
   readonly env?: BotEnvironmentAdapter;
   readonly mirror: LibraryMirror;
   readonly forum: Forum;
   readonly settings: SettingsStore;
-  /** Startup environment reconcile (in the background; never rejects). */
-  readonly reconciled: Promise<void>;
   idleForUpdate(): Promise<boolean>;
   close(): Promise<void>;
 };
@@ -62,7 +54,7 @@ export type BotsRuntime = {
 export type StartOptions = {
   /** Override the pi-ai models (tests use the faux provider). */
   readonly models?: Models;
-  /** Where bots' tools run; defaults to containers on the configured engine. `null`: no tools. */
+  /** Where bots' tools run; defaults to each bot's folder on this machine. `null`: no tools. */
   readonly env?: BotEnvironmentAdapter | null;
   /** Settings store override (tests keep settings in memory). */
   readonly settings?: SettingsStore;
@@ -73,27 +65,7 @@ export type StartOptions = {
   /** Library copy timing (tests shorten it). */
   readonly mirror?: { readonly debounceMs?: number; readonly sweepMs?: number };
   readonly log?: (message: string) => void;
-  /** Options for the default container environment (tests shorten the idle period). */
-  readonly environment?: Partial<ConstructorParameters<typeof BotEnvironment>[0]>;
 };
-
-async function reconcileWithRetry(
-  env: BotEnvironmentAdapter,
-  bots: () => Promise<{ active: string[]; deleted: string[] }>,
-  log: (message: string) => void,
-  attempts = 6,
-): Promise<void> {
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      const { active, deleted } = await bots();
-      await env.reconcile?.(active, deleted);
-      return;
-    } catch (error) {
-      log(`environment reconcile (attempt ${attempt}/${attempts}): ${String(error)}`);
-      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-    }
-  }
-}
 
 /** Open the database, settings, models and every bot, then listen. */
 export async function startRuntime(
@@ -117,7 +89,6 @@ export async function startRuntime(
   // A new key or sign-in ends what the old one's usage limits said.
   let limits: ModelAvailability | undefined;
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
-  const git = new HostGitSource((botId) => host.call("git.setup", { botId }));
   const searchProvider = async (): Promise<SearchProviderId | undefined> =>
     (await host.call("credentials", { provider: "web-search" }).catch(() => undefined))?.searchProvider;
   const platform: BotPlatform = {
@@ -144,36 +115,9 @@ export async function startRuntime(
   const db = await openSharedDatabase(config.paths.database);
   const registry = new BotRegistry(db);
   await registry.createTables();
-  const installationId = await registry.installationId();
   const forumStore = new ForumStore(db);
-  let env: BotEnvironmentAdapter | undefined;
-  // The runtime-side half of the idle rule (the container side is checked inside it).
-  const probe = async (botId: string) => {
-    const bot = await manager?.get(botId).catch(() => undefined);
-    if (bot) {
-      const live = await bot.harness.inspect(BACKGROUND_CONTEXT);
-      if (live.tasks.length || live.submissions.length) return { busy: "a turn is running" };
-    }
-    if (server?.viewing(botId)) return { busy: "someone has its chat open" };
-    return {};
-  };
-  if (options.env !== null) {
-    env =
-      options.env ??
-      new BotEnvironment({
-        engine: new DockerEngineAPI(config.engine.socket),
-        kind: config.engine.kind,
-        imageName: config.image.tag,
-        memoryBytes: config.limits.botMemoryBytes,
-        installationId,
-        probe,
-        log,
-        git: (botId: string) => git.current(botId),
-        sshAgent: async (botId: string, message: Buffer) =>
-          Buffer.from((await host.call("git.agent", { botId, message: message.toString("base64") })).message, "base64"),
-        ...options.environment,
-      });
-  }
+  const env: BotEnvironmentAdapter | undefined =
+    options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.files));
   try {
     const live = options.models
       ? undefined
@@ -355,7 +299,6 @@ export async function startRuntime(
         await room.botPurged(botId).catch((error: unknown) => log(`forum: ${String(error)}`));
         await mirror?.purged(botId);
         if (!env) return undefined;
-        if (!env.purge) return { removed: false, error: `the ${env.kind} environment can't remove storage` };
         await env.purge(botId);
         return { removed: true };
       },
@@ -398,21 +341,11 @@ export async function startRuntime(
       // four hours old); a slow catalog never holds the list up long.
       refreshModels: () => refreshModels(),
     });
-    const operations = new RuntimeOperations({
-      manager: opened,
-      ...(env ? { env } : {}),
-      notify: (message) => server?.broadcast(message),
-      forum: room,
-      log,
-    });
     server = await startServer({
       manager: opened,
       settings: settingsService,
-      operations,
       socket: config.socket,
       host,
-      environment: env?.kind ?? "none",
-      onActivity: (botId) => env?.touch?.(botId),
       forum: room,
       runs,
       user: {
@@ -423,11 +356,6 @@ export async function startRuntime(
     });
     await room.start();
     memory?.start();
-    const activeIds = async () => ({
-      active: (await opened.list()).map((bot) => bot.id),
-      deleted: (await opened.listDeleted()).map((bot) => bot.id),
-    });
-    const reconciled = env?.reconcile ? reconcileWithRetry(env, activeIds, log) : Promise.resolve();
     return {
       db,
       models,
@@ -435,12 +363,10 @@ export async function startRuntime(
       host,
       availability,
       server,
-      operations,
       ...(env ? { env } : {}),
       mirror,
       forum: room,
       settings,
-      reconciled,
       async idleForUpdate() {
         const stillIdle = server!.idleCheckpoint();
         await room.idle();
@@ -459,8 +385,6 @@ export async function startRuntime(
         await registry.usageSaved();
         availability.close();
         await availability.flushed();
-        if (env?.shutdown) await env.shutdown();
-        else env?.close?.();
         await db.close();
       },
     };
@@ -471,7 +395,6 @@ export async function startRuntime(
     runs.close();
     await memory?.close().catch(() => {});
     await manager?.close().catch(() => {});
-    env?.close?.();
     await db.close().catch(() => {});
     throw error;
   }

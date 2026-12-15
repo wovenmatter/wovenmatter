@@ -32,31 +32,14 @@ const absolute = z.string().min(1).max(4096).refine(isAbsolute, "must be absolut
 
 /**
  * The runtime configuration the server writes at each start (`D/bots-runtime/config.json`): the
- * bots folder, the socket it listens on, the container engine, the bot image and limits. No
- * secrets, tokens or machine identifiers.
+ * bots folder, the socket it listens on and this machine's Pi Durable. No secrets, tokens or
+ * machine identifiers.
  */
 export const runtimeConfigSchema = z.strictObject({
   /** The bots folder: everything a bot is, with nothing tied to this machine. */
   dataDir: absolute,
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
-  engine: z.strictObject({
-    socket: absolute,
-    kind: z.enum(["linux-dockerd", "mac-vm"]),
-  }),
-  /**
-   * The bot image. A name without a tag (`wovenmatter-bots`) gets a content-hash tag of
-   * bots/image and is built through the Engine API when missing; a name with a tag is used as is.
-   */
-  image: z.strictObject({ tag: z.string().min(1).max(256) }),
-  limits: z.strictObject({
-    /** Container memory limit per bot; null: no cap. */
-    botMemoryBytes: z
-      .number()
-      .int()
-      .min(64 * 1024 * 1024)
-      .nullable(),
-  }),
   /**
    * This machine's Pi Durable (absolute paths): bots load the SDK copy it runs
    * (`pi-durable-sdk.ts`). The server always sends it.
@@ -69,6 +52,8 @@ export type RuntimeConfig = z.infer<typeof runtimeConfigSchema> & {
     readonly dataDir: string;
     readonly database: string;
     readonly settings: string;
+    /** Each bot's own folder is `<files>/<botId>`: its tools' working directory. */
+    readonly files: string;
     /** Claude Code's private directory for API-key requests: this machine's, beside the socket. */
     readonly claude: string;
   };
@@ -87,6 +72,7 @@ export function validateRuntimeConfig(input: unknown, source = "config"): Runtim
       dataDir,
       database: resolve(dataDir, "bots.sqlite"),
       settings: resolve(dataDir, "settings.json"),
+      files: resolve(dataDir, "files"),
       claude: resolve(dirname(raw.socket), "claude-agent"),
     },
   };

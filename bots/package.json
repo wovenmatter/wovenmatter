@@ -2,7 +2,7 @@
   "name": "wovenmatter-bots",
   "version": "0.1.0",
   "private": true,
-  "description": "Woven Matter bots runtime: every bot in one Node process on Pi Durable, tools in per-bot containers",
+  "description": "Woven Matter bots runtime: every bot in one Node process on Pi Durable, its tools on this machine in its own folder",
   "license": "MIT",
   "type": "module",
   "engines": {

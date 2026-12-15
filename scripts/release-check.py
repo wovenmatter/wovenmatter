@@ -5,9 +5,8 @@
 Lists every top-level package the Mac app ships or builds with that is behind
 its upstream stable release: the direct npm dependencies of each project, the
 directly declared Swift packages, and the runtime records (Node, npm, CEF,
-Sparkle, Cua Driver, Docker Engine, the bot images' Ubuntu, Node and
-Playwright, the Mac VM guest, the Swift toolchain and SQLite the Linux server
-is built with, Lucide, and the exact-pinned GitHub Actions). Packages are
+Sparkle, Cua Driver, the Swift toolchain and SQLite the Linux server is built
+with, Lucide, and the exact-pinned GitHub Actions). Packages are
 taken as upstream ships them, so what they pin themselves is not listed.
 Also lists known vulnerabilities in what ships (npm audit of production
 dependencies, OSV for resolved Swift packages, newer Node security releases), and
@@ -219,21 +218,6 @@ def desktop_section(outdated, vulnerable):
     if numeric(cua) < numeric(newest):
         outdated.append(f'Cua Driver (bundled): {cua} → {newest}')
 
-def vm_guest_section(outdated, vulnerable):
-    guest = record('app/VMHelper/guest-version.json')
-    image = guest['image']
-    suite_url = image['url'].rsplit('/release-', 1)[0] + '/'
-    serials = re.findall(r'href="release-(\d{8})/"', text(suite_url))
-    if max(serials) > image['serial']:
-        outdated.append(f'VM guest Ubuntu cloud image: {image["serial"]} → {max(serials)}')
-    docker = guest['docker']
-    packages = text(f'{docker["repository"]}/dists/{docker["suite"]}/stable/binary-arm64/Packages')
-    for package, key in (('docker-ce', 'dockerCE'), ('containerd.io', 'containerd')):
-        versions = re.findall(rf'^Package: {re.escape(package)}\n(?:[^\n]+\n)*?Version: (\S+)', packages, re.M)
-        newest = max(versions, key=every_number)
-        if every_number(docker[key]) < every_number(newest):
-            outdated.append(f'VM guest `{package}`: {docker[key]} → {newest}')
-
 def linux_server_section(outdated, vulnerable):
     build = record('server/linux-build.json')
     swift = build['swiftVersion']
@@ -262,37 +246,6 @@ def latest_release(repo):
     return newest, found[newest]
 
 def records_section(outdated, vulnerable):
-    engine = (ROOT / 'bots/engine/bots-engine.py').read_text()
-    docker = re.search(r"DOCKER_VERSION = '([^']+)'", engine)[1]
-    published = re.findall(r'docker-(\d+\.\d+\.\d+)\.tgz', text('https://download.docker.com/linux/static/stable/x86_64/'))
-    newest = max(published, key=numeric)
-    if numeric(docker) < numeric(newest):
-        outdated.append(f'Docker Engine (Linux bot engines, `bots/engine/bots-engine.py`): {docker} → {newest}')
-    guest = record('app/VMHelper/guest-version.json')['docker']['dockerCE']
-    if not guest.split(':')[-1].startswith(docker + '-'):
-        outdated.append(f'Mac VM `docker-ce` {guest} does not match the Docker Engine release {docker}')
-
-    images = {path: (ROOT / path).read_text() for path in ('bots/image/Dockerfile', 'bots/image/toolchain/Dockerfile')}
-    ubuntu = {re.search(r'^FROM ubuntu:(\S+)', body, re.M)[1] for body in images.values()}
-    releases = re.findall(r'^Version: (\d+\.\d+)', text('https://changelogs.ubuntu.com/meta-release'), re.M)
-    newest = max(releases, key=numeric)
-    for current in sorted(ubuntu):
-        if numeric(current) < numeric(newest):
-            outdated.append(f'Ubuntu (bot images): {current} → {newest}')
-    toolchain = images['bots/image/toolchain/Dockerfile']
-    node = (ROOT / 'default-agent/.node-version').read_text().strip()
-    image_node = re.search(r'ARG NODE_VERSION=(\S+)', toolchain)[1]
-    if image_node != node:
-        outdated.append(f'Node (bot toolchain image): {image_node} → {node} (`default-agent/.node-version`)')
-    playwright = record('default-agent/package-lock.json')['packages']['node_modules/playwright-core']['version']
-    image_playwright = re.search(r'ARG PLAYWRIGHT_VERSION=(\S+)', toolchain)[1]
-    if image_playwright != playwright:
-        outdated.append(f'Playwright (bot toolchain image): {image_playwright} → {playwright} (`default-agent` lockfile)')
-
-    newest = fetch('https://registry.npmjs.org/playwright/latest')['version']
-    if numeric(image_playwright) < numeric(newest):
-        outdated.append(f'Playwright (bot toolchain image): {image_playwright} → {newest}')
-
     lucide = record('docs/assets/lucide-provenance.json')['version']
     newest = fetch('https://registry.npmjs.org/lucide-static/latest')['version']
     if numeric(lucide) < numeric(newest):
@@ -320,7 +273,7 @@ def main():
     sections = [npm_security, swift_security, node_section]
     if not args.security_only:
         sections.extend([mac_section, npm_section, swift_section, npm_runtime_section, desktop_section,
-                         vm_guest_section, linux_server_section, records_section])
+                         linux_server_section, records_section])
     for section in sections:
         try:
             section(outdated, vulnerable)

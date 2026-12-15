@@ -375,7 +375,7 @@ describe("the host interface", () => {
     channel.attach((request) =>
       queueMicrotask(() => channel.deliver({ type: "host.error", id: request.id, message: "No such bot." })),
     );
-    await expect(channel.call("git.setup", { botId: "x" })).rejects.toThrow("No such bot.");
+    await expect(channel.call("tools.access", { botId: "x" })).rejects.toThrow("No such bot.");
   });
 
   it("fails plainly with no server, without an answer in time, and when the server goes away", async () => {

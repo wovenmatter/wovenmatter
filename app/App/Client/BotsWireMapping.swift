@@ -359,31 +359,3 @@ extension PiBotProfileDraft {
         return .object(fields)
     }
 }
-
-extension PiBotEnvironment {
-    init(_ environment: BotsWire.EnvironmentSummary) {
-        let state: State = switch environment.state {
-        case "running": .running
-        case "stopped": .stopped
-        case "missing": .missing
-        default: .unavailable
-        }
-        self.init(state: state, busy: environment.busy)
-    }
-}
-
-extension BotsUpdateProgress {
-    /// The words for one `runtime.update` push.
-    init(botID: String?, phase: String, error: String?) {
-        let what: String = switch phase {
-        case "stopping": "Stopping running work"
-        case "updating": "Updating"
-        case "updated": "Updated"
-        case "rolledBack": "Rolled back to the previous version"
-        case "skipped": "Already up to date"
-        case "done": error == nil ? "Update finished" : "Update failed"
-        default: phase
-        }
-        self.init(botID: botID, text: [what, error].compactMap { $0 }.joined(separator: ": "), failed: error != nil)
-    }
-}

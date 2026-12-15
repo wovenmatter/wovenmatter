@@ -10,7 +10,6 @@ import type {
   BotSummary,
   ConversationSnapshot,
   DeletedBotSummary,
-  EnvironmentSummary,
   ForumPost,
   ForumRoomSnapshot,
   ForumScheduleSummary,
@@ -202,25 +201,6 @@ const onboarding = {
   needed: false,
 } satisfies OnboardingStatus;
 
-const environment = {
-  botId: ADA,
-  state: "running",
-  busy: "a turn is running",
-  lastActivity: MS,
-  services: [
-    {
-      name: "dev-server",
-      command: "npm run dev",
-      cwd: "/workspace/app",
-      running: true,
-      pid: 412,
-      since: AT,
-      restarts: 1,
-      lastExit: { code: 1, signal: null, at: AT },
-    },
-  ],
-} satisfies EnvironmentSummary;
-
 const catalog = {
   providers: [
     {
@@ -265,11 +245,7 @@ const accounts = {
   search: { provider: "exa", providers: [{ id: "exa", label: "Exa", group: "Search", method: "api_key", configured: false }] },
 } satisfies AccountsSummary;
 
-const runtimeStatus = {
-  environment: "mac-vm",
-  bots: 3,
-  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.10", node: "26.15.0", playwright: "1.66.0", staleBots: 1, outdatedBots: 2 },
-} satisfies RuntimeStatus;
+const runtimeStatus = { bots: 3 } satisfies RuntimeStatus;
 
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
 
@@ -287,8 +263,6 @@ const pushes = {
   "message.forum.thinking": { type: "forum.thinking", roomId: 1, botIds: [ADA] },
   "message.forum.changed": { type: "forum.changed" },
   "message.user.changed": { type: "user.changed" },
-  "message.bots.environment.changed": { type: "bots.environment.changed", botId: ADA, state: "stopped" },
-  "message.runtime.update": { type: "runtime.update", botId: ADA, phase: "rolledBack", error: "health check failed" },
   "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
   "message.runs.forumChanged": { type: "runs.forumChanged", roomIds: [1, 7] },
 } satisfies Record<string, ServerMessage>;
@@ -306,7 +280,7 @@ const replies = {
   "bots.delete": { deleted: true },
   "bots.listDeleted": { bots: [deleted] },
   "bots.restore": { restored: true, bot },
-  "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "the engine is unavailable" } },
+  "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
   "bots.rename": { bot },
   "bots.setTeam": { bot },
   "bots.replaceManager": { bot },
@@ -337,10 +311,6 @@ const replies = {
   "models.catalog": catalog,
   "models.setRoles": { roles: catalog.roles, restartRequired: false },
   "models.setContextWindow": { saved: true },
-  "bots.environment": { environment },
-  "bots.rebuild": { rebuilt: true },
-  "bots.stop": { stopped: true },
-  "runtime.update": { started: true },
   "runtime.status": runtimeStatus,
   "tools.refresh": { refreshing: true },
   "forum.get": forumState,
@@ -381,8 +351,6 @@ const hostCalls = {
     { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
     {},
   ),
-  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", hasToken: true, identity: { name: "Sam", email: "sam@example.com" } }),
-  ...host("git.agent", { botId: ADA, message: "AAAAAQs=" }, { message: "AAAAAQw=" }),
   ...host("tools.access", { botId: ADA }, { allowed: false }),
   ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 }, forum: 7, seats: { [ADA]: 20 } }),
   ...host(
@@ -465,7 +433,7 @@ const hostCalls = {
     {},
   ),
   ...host("mirror.purge", { botId: MAX }, {}),
-  "host.error": { type: "host.error", id: "h-git.setup", message: "No machine runs the bots." } satisfies HostReply,
+  "host.error": { type: "host.error", id: "h-tools.access", message: "No machine runs the bots." } satisfies HostReply,
 };
 
 /** Every fixture, keyed by shape name. */
@@ -483,7 +451,6 @@ export function wireFixtures(): Record<string, unknown> {
     ForumScheduleSummary: schedule,
     ProfilesList: profiles,
     OnboardingStatus: onboarding,
-    EnvironmentSummary: environment,
     ModelCatalog: catalog,
     AccountsSummary: accounts,
     RuntimeStatus: runtimeStatus,
