@@ -114,6 +114,7 @@ struct ConversationComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.conversationTaskProgress) private var taskProgress
     @Environment(\.conversationTranscriptState) private var transcriptState
+    @Environment(\.openImageViewer) private var openImageViewer
     @State private var localTasksExpanded = false
     @State private var selectedSlashCommandID: String?
     @State private var slashCommandsDismissed = false
@@ -132,6 +133,21 @@ struct ConversationComposer: View {
     }
 
     static func worktreeLabel(_ worktree: Bool) -> String { worktree ? "New worktree" : "Local" }
+
+    /// A picture opens over the window with the composer's other pictures;
+    /// any other file opens as the composer's owner opens it.
+    private func openAttachment(_ file: AgentFileAttachmentDraft) {
+        let pictures = attachments.compactMap { attachment -> ImageViewerItem? in
+            guard case .file(let draft) = attachment, draft.kind == .image else { return nil }
+            return ImageViewerItem(file: draft.localURL, name: draft.fileName)
+        }
+        if file.kind == .image, let openImageViewer,
+           let request = ImageViewerRequest(items: pictures, selected: ImageViewerItem(file: file.localURL).id) {
+            openImageViewer(request)
+        } else {
+            onOpenAttachment(file)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -234,7 +250,7 @@ struct ConversationComposer: View {
                                 attachment: attachment,
                                 onRemove: { onRemoveAttachment(attachment.id) },
                                 onOpen: {
-                                    if case .file(let file) = attachment { onOpenAttachment(file) }
+                                    if case .file(let file) = attachment { openAttachment(file) }
                                 }
                             )
                         }

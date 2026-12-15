@@ -15,6 +15,7 @@ extension EnvironmentValues {
 /// and a panel must not be rebuilt for that.
 @MainActor final class ChatPanelWindowActions {
     var openDocumentPreview: (@MainActor (URL, String?) -> Void)?
+    var openImageViewer: (@MainActor (ImageViewerRequest) -> Void)?
     var openWorkspaceConversation: (String) -> Void = { _ in }
     /// Where the window opens a link clicked in the panel.
     var openURL: OpenURLAction?
@@ -35,6 +36,10 @@ extension EnvironmentValues {
     /// pass would change the environment of everything in the panel.
     private(set) lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
         self?.openDocumentPreview?(url, identity)
+    }
+    /// One closure for the panel's life that calls the newest `openImageViewer`.
+    private(set) lazy var forwardedOpenImageViewer: @MainActor (ImageViewerRequest) -> Void = { [weak self] request in
+        self?.openImageViewer?(request)
     }
     /// One closure for the panel's life that calls the newest `openWorkspaceConversation`.
     /// SwiftUI calls it on the main thread.
@@ -130,6 +135,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     @Environment(\.wovenTheme) private var theme
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openDocumentPreview) private var openDocumentPreview
+    @Environment(\.openImageViewer) private var openImageViewer
     @Environment(\.openWorkspaceConversation) private var openWorkspaceConversation
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
@@ -139,6 +145,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         let inputs: Inputs
         let theme: WovenTheme
         let previewsDocuments: Bool
+        let showsImages: Bool
         let isEnabled: Bool
     }
 
@@ -159,6 +166,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     func updateNSView(_ container: Container, context: Context) {
         let window = context.coordinator.window
         window.openDocumentPreview = openDocumentPreview
+        window.openImageViewer = openImageViewer
         window.openWorkspaceConversation = openWorkspaceConversation
         window.openURL = openURL
         window.navigate = navigate
@@ -185,14 +193,16 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     private var shown: Shown { shown(inputs) }
 
     private func shown(_ inputs: Inputs) -> Shown {
-        Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil, isEnabled: isEnabled)
+        Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil,
+              showsImages: openImageViewer != nil, isEnabled: isEnabled)
     }
 
     private func root(_ inputs: Inputs, _ actions: Actions, presence: ChatPanelPresence,
                       window: ChatPanelWindowActions) -> ChatPanelRoot<Content> {
         let shown = shown(inputs)
         return ChatPanelRoot(content: content(inputs, actions), theme: shown.theme, model: model,
-                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled, window: window,
+                             previewsDocuments: shown.previewsDocuments, showsImages: shown.showsImages,
+                             isEnabled: shown.isEnabled, window: window,
                              presence: presence)
     }
 }
@@ -207,6 +217,7 @@ struct ChatPanelRoot<Content: View>: View {
     let theme: WovenTheme
     let model: ApplicationModel?
     let previewsDocuments: Bool
+    let showsImages: Bool
     let isEnabled: Bool
     let window: ChatPanelWindowActions
     let presence: ChatPanelPresence
@@ -217,6 +228,7 @@ struct ChatPanelRoot<Content: View>: View {
             // Command and an arrow key move between panels from inside one, as from the window.
             .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down, action: window.navigationKeyAction)
             .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
+            .environment(\.openImageViewer, showsImages ? window.forwardedOpenImageViewer : nil)
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
             // Links open where the window opens them, beside the panel they came from.
             .environment(\.openURL, window.forwardedOpenURL)
