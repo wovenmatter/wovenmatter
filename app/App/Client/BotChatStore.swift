@@ -81,8 +81,9 @@ final class BotChatStore {
     private func open() {
         close()
         loading = true
-        guard let bots, let server = bots.server(for: key.botID) else { return }
-        if bots.isLive(key.botID) {
+        guard let bots else { return }
+        // The library's copy needs no server of the channel's machine: on a device there is none while it is away.
+        if bots.isLive(key.botID), let server = bots.server(for: key.botID) {
             var request: [String: JSONValue] = ["type": .string("conversation.open"), "botId": .string(key.botID)]
             if let conversationID = key.conversationID { request["conversationId"] = .integer(Int64(conversationID)) }
             following = Task { [weak self] in

@@ -76,32 +76,36 @@ when an intentional design change is accepted.
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
-  quiet action above the input. Use regular-weight secondary text, allow wrapping,
-  and open Pi Durable settings in the relevant device scope.
+  quiet action above the input. Use regular-weight secondary text at footnote
+  size, allow wrapping, and open Pi Durable settings in the relevant device
+  scope (on an Apple device, Quick Chat's Subscriptions & API Keys).
 - **Components:** reuse the shared cards, selectors, search fields, and button
   styles in `WovenStyle.swift` and `DesktopDesign.swift`, and the page/row
   patterns in
   [SettingsComponents.swift](../app/App/Views/SettingsComponents.swift).
   Preserve intentional differences such as borderless Usage sections.
 - **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
-  with **Powered by Pi Durable** in its setup explanation. Mac/Linux agents retain
-  their harness names. On the mobile home page and in the New Chat menu Quick
-  Chat comes first and the devices follow it, each once under its own name.
-  A message sent to a Mac or Linux session shows at once with quiet caption
-  progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
-  Mac and Linux devices that are reachable now; Settings → Devices keeps
-  every saved device with its connection state. Each device's page, this Mac's
-  included, shows its status, then **Appears as**: its name everywhere, which
-  leaves the machine's own name as it is and goes back to it when emptied. Never add an "Unavailable
-  device" group: chats whose device is not listed stay in All projects.
-  Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
-  the model providers. Do not add data-sharing prompts:
-  connecting a provider is the user's choice to use it.
-  With no Mac reachable the app must still feel complete: no blocking screens, error banners or
-  "not reachable" wording. Home shows one "Connect your Mac" row with a
-  single caption saying what a Mac adds; Mac-only pages stay hidden until one is reachable. The
-  Quick Chat composer notice reads "Sign in to a model provider to use Quick Chat", then
-  "Add a web search key for answers from the web" until a key is saved.
+  with **Powered by Pi Durable** in its setup explanation, on the Apple device and
+  on a Mac that shows its chats. Mac/Linux agents retain their harness names.
+  Quick Chat comes first in the New Chat menu, and the devices follow it, each
+  once under its own name. Every Mac and Linux device is listed, online or
+  offline; an offline device's agents are off and its saved chats stay readable.
+  On a Mac, Settings → Devices keeps every saved device with its connection
+  state; each device's page, this Mac's included, shows its status, then
+  **Appears as**: its name everywhere, which leaves the machine's own name as it
+  is and goes back to it when emptied. Never add an "Unavailable device" group: chats whose
+  device is not listed stay in All projects. A message sent to a Mac or Linux
+  session shows at once with quiet caption progress ("Sending to …",
+  "Starting on …"), never a spinner. A chat starts with its first message,
+  wherever it is begun; a chat not started yet already offers its model and
+  thinking level. Quick Chat uses only the Apple device's own sign-ins, in
+  Settings → Quick Chat → Subscriptions & API Keys: model providers, web search
+  keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
+  prompts: connecting a provider is the user's choice to use it. Its composer
+  notice reads "Sign in to a model provider to use Quick Chat", then "Add a web
+  search key for answers from the web" until a key is saved. With no Mac the app
+  is complete: Quick Chat, the phone's own projects, notes and apps, Settings,
+  and no blocking screens, error banners or "not reachable" wording.
 - **Agent naming:** use **Pi Durable** for the agent in navigation, settings,
   conversation labels, and actions. Use **Pi Durable SDK** for the underlying SDK
   in technical descriptions and version/update controls. Keep the agent name
@@ -150,7 +154,8 @@ when an intentional design change is accepted.
   - **No update counts:** each row says "Update available" itself.
   Work an update would stop is named in one alert before anything starts; Linux
   harness downloads are reviewed in one confirmation per update. Other pages
-  show only a "Versions don't match" link here.
+  show only a "Can't sync right now" link here, while a machine runs a release
+  whose library has another shape.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
   there. Then Appearance and Conversation titles. Other settings live on the page
@@ -197,7 +202,9 @@ when an intentional design change is accepted.
   that is unavailable. Everything about channels is native and uses the
   components regular chats and Settings use: the shared transcript text, user bubble and
   composer, and Settings sections and rows. A thread sits beside its channel's main chat
-  at 760 points and wider. Message actions appear on hover. Each channel runs on one machine.
+  at 760 points and wider. Message actions appear on hover. On iPhone and iPad they stay in
+  view under each channel's reply (copy, and Start thread or Reply in thread), a thread opens as
+  its own page, and the Channels tab lists the channels in the sidebar's order. Each channel runs on one machine.
   **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
@@ -815,11 +822,123 @@ Code cleanup alone should not alter appearance or interaction.
 Both Xcode targets compile `app/App/Views/WovenStyle.swift` and bundle
 `app/App/SharedAssets.xcassets`. These are the canonical Lucide glyphs, harness
 logos, Green/Cognac/Dark palettes, radii, search field, segmented selectors, and
-primary/quiet/icon buttons.
+primary/quiet/icon buttons. On a phone a segmented selector is as tall as the
+search field, 44 points, as on the Mac it matches its search field.
 Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
+The app draws chats, replies, work, notes and apps with the Mac's shared views.
 
-The iOS app keeps Dynamic Type and a 44-point minimum for shared touch controls;
-desktop sizing is unchanged. Dark uses the same shared palette on both platforms. Native sheets, pickers, switches, QR scanning and share controls retain
-iOS behavior. SF Symbols used by desktop for HTML/file kinds, text
-formatting, and status controls remain deliberate exceptions to Lucide.
+- **Frame:** five destinations, Settings, Usage, Home, Library and Inbox, from
+  left to right. The app opens on Home in the centre. On iPhone the icon-only
+  bottom bar sits on the page itself, with no plate or divider. The five
+  21-point icons share the available width evenly, up to 80 points apart,
+  with touch targets at least 44 points square. The selected icon sits on a
+  soft 58 by 34 point capsule centred 42 points above the bottom of the screen.
+  The others are muted. Content ends 8 points above the capsule and fades
+  beneath the bar over 12 points. The bar floats over the pages, hides while
+  the keyboard is up, and leaves with the push of a chat, a bot's page, a note
+  or an app, coming back on the way out. At regular width a leading rail lists
+  the five by name in the same order and stays on every page. Each destination
+  keeps its own stack, scroll position and drafts. A chat, bot, note or app
+  opens on the stack of the tab the person is
+  on, so back returns to where they were, and choosing the tab showing returns
+  it to its root. Every root page starts with the same header: the title, and
+  its actions at the trailing edge.
+- **Open pages:** a chat, a bot's channel or thread, the Forum, a note and an app
+  fill the screen with one header, as an open session looks: a round glass back
+  button in the top-left corner, the title in a strong weight with a muted line
+  under it beside the back button, and the page's actions in one glass group at
+  the trailing edge. The edge swipe goes back. A page whose chat, note or app is
+  trashed anywhere closes.
+- **Home:** the mark and "Woven Matter", with New Chat and New Note at the
+  trailing edge as the Mac sidebar's icons; then Bots; then Projects as the
+  Mac's sidebar has it: one heading holding All projects, New project, every
+  project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
+  level; then Recents, the newest chats and notes, in a 760-point column.
+  Headings fold. With no machine yet, one "Connect a device" row and one
+  caption saying what a Mac adds follow the projects. A project's page has the
+  Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
+  their own heading, its devices and their folders in its "…" menu, and one
+  New in its header: a chat, note or app, as the switch shows.
+- **New Chat and New Note:** native pop-out menus, never sheets. New Chat
+  lists Quick Chat, then No project and every project; New Note lists No
+  project and every project. A chat opens at once with the harness last used.
+- **Chat:** the open chat, or a new one. The subtitle says where an open chat
+  runs ("Claude Code · Mac name", "Quick Chat"). A new chat has its project and
+  device above the composer, as menus until its first message, and the model
+  popout has the device's harnesses under the models, as the Mac's does; an
+  open chat's harness is fixed. The "…" menu starts another new chat in the
+  same project and holds the chat's own actions. The composer sits at the
+  bottom with only the safe area under it.
+- **Bots:** opened from Home: New bot, the Forum and the bots in the Mac's
+  order, under "Bots" and how many there are and where; a row opens its channel
+  and its chevron its threads. At regular width the list sits beside the open
+  channel. With no machine running bots it says what bots are and that they are
+  set up on a Mac, with Connect a device while no machine is connected.
+- **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
+  under "Inbox" and how many, with New Chat at the trailing edge of its header,
+  a search field and one filter button. Its menu holds check rows in flat
+  sections: Show; Device and Project; Bot, Group and Team. Don't use submenus or
+  toggles.
+  Rows: agent logo or bot glyph; the title (semibold while unread) with a short
+  time ("<1m", "12m", "3h"); then where it lives, with pin, running and unread
+  marks; on hairlines that start under the text. Swipe from the trailing edge
+  to Settle (a full swipe settles), from the leading edge to Pin. The context
+  menu has Settle, Pin and the chat's actions as words only. Those pinned in
+  the Inbox lead under a Pinned heading with a line below, with Move up and Move
+  down in their menus; a pin in a project is another and doesn't show here, and
+  settling unpins. The others with a turn running sit below under "Working · n",
+  those waiting on the person first. "Settled · n" is a shelf
+  folded at the bottom: ten rows, then Show more, and Un-settle by swipe or
+  menu. Empty states: No chats yet, All settled, No chats match, Nothing to
+  settle here (with Clear filters). The Inbox's icon in the bar and its row in
+  the rail show the unread count only when there is one.
+- **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
+  its header in the Notes order; renaming is in its "…" menu.
+- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Bots row,
+  above the Library itself; each opens its page on the tab's stack.
+- **Scheduled Tasks:** every task from the phone's library, as the Mac lists
+  them: name, "Agent · Project", when it starts, how it repeats and
+  how its last run went, and a switch. A task opens its details with Edit and
+  Delete, which asks first; New task opens the Mac sheet's fields as a form.
+  Tasks can be added and changed at any time, since they are in the phone's own
+  library. With no Mac or Linux device connected, it says tasks run on one and offers
+  Connect a device.
+- **Library:** the Mac's one stream under Search Library. The top-right menu
+  holds order, sender, project, agent, item type and time span. All types
+  clears the selection of Links, Images and Files, which can be combined.
+  Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or
+  file symbol, the site or the file's type and size, and its chat and time.
+  Tapping opens a link in the browser and an image or file in a preview with
+  the share button; its menu adds Open chat and Copy link.
+- **Databases:** every database under the machine that holds it, each heading
+  folding and showing how many it holds or "Offline", each row with its name
+  and when its data last changed. A database opens its tables with their rows
+  and columns; a table opens its rows read-only, fifty a page, in a grid that
+  scrolls both ways under the column names, and a row opens with each value in
+  full. The device holds none of its own and reads them from a connected
+  machine. With no machine connected it says databases live on your machines
+  and offers Connect a device.
+- **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
+  with its provider rows as the legend, token breakdown, then By machine and
+  device, By agent and By model. A tap on a provider or machine hides or shows
+  it, keeping its place with a hollow swatch. A tap on the graph shows a
+  period's values. This device is "This iPhone" and its Pi Durable is "Quick
+  Chat". API estimates use the price list an online machine downloads. Limits
+  stay in Usage on the Mac, and the page says so.
+- **Settings:** the first tab holds a list with an icon, a title and one
+  line each: General (name, theme and version), Subscriptions & API Keys,
+  Quick Chat, Devices and Dictation. A link from another page opens its
+  Settings page on the tab showing, so back returns. Devices is the connect screen until a
+  machine is connected. Offer Scan QR code, Link or code, and Name or IP.
+  Once connected, list every machine with its status, Connect another device,
+  and Disconnect, which asks first. Use "Connect", never pairing. Machines on any releases connect;
+  one whose library has another shape reads "Can't sync right now", as on a Mac,
+  and the Devices row says so.
+
+The iOS app keeps Dynamic Type, including the shared transcript and user bubble,
+and a 44-point minimum for shared touch controls; desktop sizing is unchanged.
+Dark uses the same shared palette on both platforms. Native sheets, pickers,
+switches, QR scanning and share controls retain iOS behavior. SF Symbols used by
+desktop for HTML/file kinds, text formatting, and status controls
+remain deliberate exceptions to Lucide.
