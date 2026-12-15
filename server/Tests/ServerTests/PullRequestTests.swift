@@ -233,6 +233,7 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   let automatic = try #require(try await machine.server.library.session(theirs)?.settledOrder)
   let after = try #require(try await machine.server.library.updateSession(manual, settled: true).settledOrder)
   #expect(before < automatic && automatic < after)
+  #expect(try await machine.server.library.row("sessions", id: theirs)?.values["settled_order"] == .text(automatic))
   #expect(try await machine.rows(theirs).first?.watching == false)
 
   // A pull request the agent merged itself ends its watch in silence.
