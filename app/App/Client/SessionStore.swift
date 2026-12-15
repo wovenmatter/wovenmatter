@@ -2,6 +2,24 @@ import Foundation
 import Observation
 import WovenProtocol
 
+/// Local presentation only. The owner's transcript is the sole saved copy.
+struct PendingSend: Equatable {
+    let text: String
+    let attachments: [AgentMessageAttachmentDraft]
+    let citations: [ConversationCitation]
+    let previousMessageID: String?
+    let steering: Bool
+    var worktree = false
+    let started = Date()
+
+    var message: String { ConversationCitation.message(text, citing: citations) }
+
+    @MainActor func shouldShow(in session: SessionStore?) -> Bool {
+        !steering && session?.isRunning != true && session?.lastPersonalMessageID == previousMessageID
+            && AgentMessageInput(text: message, attachments: attachments).goal == nil
+    }
+}
+
 /// One open chat, fed by the owning machine's server: its finished items, the
 /// item in progress, run state, questions and approvals, settings, goal and
 /// task progress. Commands send, stop, answer, change settings and page back.
@@ -13,6 +31,14 @@ final class SessionStore {
 
     /// Messages in order, the item in progress last while it streams.
     private(set) var messages: [WorkspaceMessageRecord] = []
+    var lastPersonalMessageID: String? {
+        messages.last { $0.role == .user && $0.senderKind == nil }?.id
+    }
+
+    /// Send can finish before the live subscription delivers its item.
+    /// Keep showing it without holding up the next send.
+    var acceptedSend: PendingSend?
+
     private(set) var runs: [WorkspaceRunRecord] = []
     private(set) var runActivities: [WorkspaceRunActivityRecord] = []
     /// `runActivities` by run, and each reply's run, grouped once for each
@@ -362,10 +388,9 @@ final class SessionStore {
         if let refused { throw refused }
         guard let owner, isOwnerReachable else { throw ClientError.notConnected }
         // `/goal OBJECTIVE` sets the session's goal, which the owner works toward on every runtime.
-        let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if input.attachments.isEmpty, text.lowercased().hasPrefix("/goal ") {
+        if let goal = input.goal {
             error = nil
-            applyGoal(try await owner.call(SetGoal(sessionID: sessionID, goal: String(text.dropFirst(6)))).goal)
+            applyGoal(try await owner.call(SetGoal(sessionID: sessionID, goal: goal)).goal)
             return
         }
         guard let workspace else { throw ClientError.notConnected }
@@ -550,14 +575,6 @@ final class SessionStore {
     private func applyGoal(_ objective: String?) {
         let value = objective.map { WorkspaceGoal(id: sessionID, objective: $0) }
         if value != goal { goal = value }
-    }
-
-    /// Moves a chat with no messages yet to another folder of its machine.
-    func chooseFolder(_ folderID: String?) async throws {
-        guard let workspace, let machineID = workspace.conversation(id: sessionID)?.machineID else {
-            throw ClientError.notConnected
-        }
-        moved(to: try await workspace.moveConversation(id: sessionID, to: machineID, folderID: folderID).machineID)
     }
 
     /// The chat moved to `machineID`: its live view follows that machine's server from now on.
@@ -1223,6 +1240,7 @@ final class SessionStore {
         // Set only what changed: a live view that brings nothing new, such as
         // a kept chat's coming back, draws nothing again.
         if messages != self.messages { self.messages = messages }
+        if let acceptedSend, !acceptedSend.shouldShow(in: self) { self.acceptedSend = nil }
         if runs != self.runs {
             self.runs = runs
             runsByAssistantMessageID = runs.reduce(into: [:]) {

@@ -4,7 +4,8 @@ import WovenProtocol
 
 /// Usage records, analytics, provider limits, per-machine usage and the price table.
 /// This Mac's server sums every machine's synced records, which cover every harness on
-/// that machine, inside Woven Matter or not; limits are this Mac's own sign-ins.
+/// that machine, inside Woven Matter or not. Limits are read from every machine this Mac
+/// reaches, and an account signed in on several of them is one account.
 @MainActor
 @Observable
 final class UsageStore {
@@ -21,6 +22,7 @@ final class UsageStore {
     @ObservationIgnored private weak var machineStore: MachinesStore?
     @ObservationIgnored private weak var deviceStore: DevicesStore?
     @ObservationIgnored private var limits: [UsageLimitAccount] = []
+    @ObservationIgnored private var limitsUnreached: [String] = []
     @ObservationIgnored private var limitsRead = false
     /// Usage reads started, so a reply can tell whether a later one began.
     @ObservationIgnored private var refreshes = 0
@@ -88,12 +90,15 @@ final class UsageStore {
         // Only the latest refresh the page asked for reads limits.
         guard let limitsOwner, limitsOwner == limitRequests, flagsOwner == generation else { return }
         do {
-            let read = try await server.call(ReadUsageLimits()).map(Self.account)
+            let (read, unreached) = try await readLimits(local: server)
             guard limitsOwner == limitRequests else { return }
             limits = read
+            limitsUnreached = unreached
             limitsRead = true
             limitsOwed = false
-            if let current = snapshot { snapshot = UsageSnapshot(analytics: current.analytics, limits: read) }
+            if let current = snapshot {
+                snapshot = UsageSnapshot(analytics: current.analytics, limits: read, limitsUnreached: unreached)
+            }
         } catch {
             guard limitsOwner == limitRequests else { return }
             limitsOwed = false
@@ -146,7 +151,7 @@ final class UsageStore {
             }.sorted { $0.sourceName < $1.sourceName }
             snapshot = UsageSnapshot(
                 analytics: UsageAnalyticsSnapshot(range: range, generatedAt: now, samples: samples, sources: sources),
-                limits: limits)
+                limits: limits, limitsUnreached: limitsUnreached)
             machines = summaries(report)
             if reportsErrors { error = nil }
         } catch {
@@ -245,10 +250,40 @@ final class UsageStore {
         }
     }
 
-    private static func account(_ limit: UsageLimit) -> UsageLimitAccount {
-        let provider: ProviderKind = limit.provider == "openrouter" ? .openRouter : .codex
-        let windows = limit.windows.enumerated().map { index, window in
-            ProviderQuotaWindow(id: "\(index)", label: window.label, remainingPercent: max(0, 100 - window.usedPercent),
+    /// The limits of every machine this Mac reaches now, as one list: an account
+    /// signed in on several machines is one, read where it was read last. This
+    /// Mac's server must answer; another machine that cannot is named.
+    private func readLimits(local: ServerConnection) async throws -> (accounts: [UsageLimitAccount], unreached: [String]) {
+        let machines = machineStore?.machines ?? []
+        let thisID = machines.first(where: \.isThisMachine)?.id ?? ""
+        let names = Dictionary(machines.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let others = machines.filter { !$0.isThisMachine }
+        var targets: [(id: String, connection: ServerConnection?)] = [(thisID, local)]
+        targets += others.map { ($0.id, machineStore?.connection(for: $0.id)) }
+        // Every machine is asked at once; each answers in its own time.
+        let asks = targets.map { target in
+            (target.id, Task { () -> Result<[UsageLimit], any Error>? in
+                guard let connection = target.connection else { return nil }
+                do { return .success(try await connection.call(ReadUsageLimits())) } catch { return .failure(error) }
+            })
+        }
+        var read: [String: Result<[UsageLimit], any Error>] = [:]
+        for (id, ask) in asks { read[id] = await ask.value }
+        if case .failure(let error)? = read[thisID] { throw error }
+        let readings = targets.compactMap { target in
+            (try? read[target.id]?.get()).map { (machineID: target.id, limits: $0) }
+        }
+        let unreached = others.filter { (try? read[$0.id]?.get()) == nil }.map(\.name)
+        let accounts = UsageLimit.merged(readings).compactMap { Self.account($0, names: names) }
+        return (accounts, unreached)
+    }
+
+    private static func account(_ merged: UsageLimit.Merged, names: [String: String]) -> UsageLimitAccount? {
+        let limit = merged.limit
+        // A provider a newer machine reads and this release does not know is left out.
+        guard let provider = ProviderKind(rawValue: limit.provider), provider != .unknown else { return nil }
+        let windows = limit.windows.map { window in
+            ProviderQuotaWindow(id: window.id, label: window.label, remainingPercent: max(0, 100 - window.usedPercent),
                                 usageKnown: true, windowMinutes: window.windowMinutes, resetsAt: window.resetsAt,
                                 resetDescription: nil)
         }
@@ -257,9 +292,11 @@ final class UsageStore {
                                    remainingMicros: Int64(max(0, cap - spent) * 1_000_000),
                                    usedPercent: min(100, spent / cap * 100), currency: "USD", period: nil)
         } else { nil }
-        return UsageLimitAccount(provider: provider, accountLabel: limit.accountLabel,
-                                 status: limit.error == nil ? .available : .failed, quotaWindows: windows,
-                                 providerBudget: budget, source: "This Mac", detail: limit.error ?? "",
+        let machines = merged.machineIDs.map { names[$0] ?? "Removed machine" }
+        let scope = limit.account.isEmpty ? "\(merged.machineIDs.first ?? ""):\(limit.accountLabel)" : limit.account
+        return UsageLimitAccount(provider: provider, accountScopeID: scope, accountLabel: limit.accountLabel, plan: limit.plan,
+                                 machines: machines, status: limit.error == nil ? .available : .failed, quotaWindows: windows,
+                                 providerBudget: budget, source: machines.joined(separator: ", "), detail: limit.error ?? "",
                                  refreshError: limit.error, dashboardURL: provider.usageDashboardURL)
     }
 }

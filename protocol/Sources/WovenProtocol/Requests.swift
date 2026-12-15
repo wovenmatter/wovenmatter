@@ -437,6 +437,24 @@ public struct MoveSession: Request {
   }
 }
 
+/// Moves a chat whose owner is not reachable to the machine this is sent to,
+/// into its folder `folderID` there or into no project, so the person can go
+/// on with it there. That machine takes the chat as its library holds it and
+/// owns it from then on; nothing of the chat's working directory comes along,
+/// and the owner, back, finds it gone (`closeTaken`). Refused with `notOwner`,
+/// naming the owner, while that machine reaches the owner, who moves it then.
+public struct TakeOverSession: Request {
+  public static let method = "session.takeOver"
+  public typealias Reply = Session
+  public var sessionID: String
+  /// Nil moves it into no project.
+  public var folderID: String?
+  public init(sessionID: String, folderID: String?) {
+    self.sessionID = sessionID
+    self.folderID = folderID
+  }
+}
+
 /// From the server that owns a chat to the server of the machine it would move
 /// to, before anything of the move happens: whether that machine can take a
 /// chat of `runtime` into `folderID`, or into no project. `repository` names

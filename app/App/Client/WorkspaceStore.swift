@@ -136,6 +136,11 @@ final class WorkspaceStore {
         return owner
     }
 
+    /// This Mac's server, or the server of the machine `machineID`, is connected now.
+    func isReachable(_ machineID: String) -> Bool {
+        (try? server(for: machineID)) != nil
+    }
+
     /// The connection to the server that owns the session, connected or not;
     /// nil while the session's owner is not known or has no address yet.
     func ownerConnection(ofSession sessionID: String, ownerID: String? = nil) -> ServerConnection? {
@@ -376,7 +381,7 @@ final class WorkspaceStore {
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
-            parentID: session.parentID,
+            parentID: session.subagentParentID, managerID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
             subagent: session.subagent, pullRequests: session.pullRequests ?? [])
     }
@@ -395,12 +400,20 @@ final class WorkspaceStore {
     /// machine's server last said: where a new chat may start in a new worktree.
     private(set) var folderRepositories: [String: Bool] = [:]
 
-    /// Asks a folder's machine whether it is in a git repository.
+    // A quick first Send shares the composer’s in-flight Git check.
+    @ObservationIgnored private var repositoryChecks: [String: Task<Void, Never>] = [:]
+
     func loadFolderRepository(_ folderID: String, machineID: String) async {
-        guard let owner = try? server(for: machineID),
-              let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
-              folderRepositories[folderID] != reply.isRepository else { return }
-        folderRepositories[folderID] = reply.isRepository
+        if let check = repositoryChecks[folderID] { return await check.value }
+        guard let owner = try? server(for: machineID) else { return }
+        let check = Task {
+            defer { repositoryChecks[folderID] = nil }
+            guard let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
+                  folderRepositories[folderID] != reply.isRepository else { return }
+            folderRepositories[folderID] = reply.isRepository
+        }
+        repositoryChecks[folderID] = check
+        await check.value
     }
 
     /// Starts a new chat with its first message on its machine, with what
@@ -607,10 +620,17 @@ final class WorkspaceStore {
     /// through the server of the machine that owns it, which hands it over when the
     /// device is another. One that moved since this Mac last heard is asked of the
     /// owner the refusal names. `clone` and `keepGoing` answer the server's questions
-    /// (`cloneNeeded`, `keepGoingNeeded`).
+    /// (`cloneNeeded`, `keepGoingNeeded`). While the owner is not connected, the
+    /// device it moves to takes it over (`TakeOverSession`), so the person can
+    /// go on with it there.
     func moveConversation(id: String, to machineID: String, folderID: String?, clone: Bool = false,
                           keepGoing: Bool? = nil) async throws -> Session {
         guard let owner = conversation(id: id)?.machineID else { throw ClientError.notConnected }
+        if owner != machineID, !isReachable(owner) {
+            let moved = try await server(for: machineID).call(TakeOverSession(sessionID: id, folderID: folderID))
+            await refresh()
+            return moved
+        }
         let request = MoveSession(sessionID: id, machineID: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing)
         let moved: Session
         do {

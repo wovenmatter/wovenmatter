@@ -78,7 +78,6 @@ struct BotsEnginePasswordSheet: View {
         .frame(width: 440)
         .background(theme.palette.surface)
         .interactiveDismissDisabled(busy)
-        .formFocusDismissal { focused = false }
         .onAppear { focused = true }
     }
 

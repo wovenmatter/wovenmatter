@@ -1,44 +1,138 @@
 name: CI
 
-# One portable Linux check: static checks, the server package's tests (which
-# build protocol/ and library/ too) and the Node children's tests. No
-# provider, release, deployment or signing credentials.
 on:
   pull_request:
     branches: [main]
+  # Seed the shared build when its inputs change on main. Dispatch can
+  # repopulate an evicted cache. PRs only ever restore it.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ci.yml
+      - server/linux-build.json
+      - server/Package.resolved
+      - server/Package.swift
+      - library/Package.resolved
+      - library/Package.swift
+      - protocol/Package.swift
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-pr-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  ci:
-    name: CI
+  checks:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.scope.outputs.suites }}
+    steps:
+      - uses: actions/checkout@main
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: scripts/test-changes.sh --static
+      - name: Select suites
+        id: scope
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Compare the actual merge to its base, including both sides of a
+          # rename. An unexpected checkout or diff error runs everything.
+          suites=full
+          if [ -n "$HEAD_SHA" ] && base=$(git rev-parse --verify HEAD^1) &&
+             [ "$(git show -s --format=%P HEAD)" = "$base $HEAD_SHA" ] &&
+             [ "$(git rev-parse HEAD^{tree})" != "$(git rev-parse "$base^{tree}")" ] &&
+             git diff --quiet --no-renames "$base" HEAD -- . \
+               ':(exclude,glob)app/App/**/*.swift' ':(exclude,glob)docs/**/*.md' ':(exclude,glob)*.md'; then
+            echo 'Only Mac app Swift or documentation changed. Static checks suffice.'
+            suites=static
+          fi
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
+  swift:
+    name: Swift
+    needs: checks
+    if: needs.checks.outputs.suites == 'full'
     runs-on: ubuntu-latest
     # The Swift release recorded in server/linux-build.json.
     container: swift:6.4.3-noble
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@main
-      - name: Install SQLite headers
-        run: apt-get update -qq && apt-get install -y -qq libsqlite3-dev python3 >/dev/null
+        with:
+          persist-credentials: false
+      - name: Install test prerequisites
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          apt-get update -qq
+          apt-get install -y -qq libsqlite3-dev python3 zstd >/dev/null
+      # Harness and sign-in tests require Node even in the Swift job.
       - uses: actions/setup-node@main
+        if: github.event_name == 'pull_request'
         with:
           node-version-file: default-agent/.node-version
       - name: Reuse the Swift build
-        uses: actions/cache@main
+        id: cache
+        uses: actions/cache/restore@main
         with:
           path: server/.build
-          key: swift-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-${{ github.sha }}
-          restore-keys: swift-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-
-      - name: Test
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml', 'server/linux-build.json', 'server/Package.resolved', 'server/Package.swift', 'library/Package.resolved', 'library/Package.swift', 'protocol/Package.swift') }}
+          lookup-only: ${{ github.event_name != 'pull_request' }}
+      - name: Test Swift
+        if: github.event_name == 'pull_request'
         env:
-          # Limit the open descriptors during the Linux suite until the toolchain
-          # includes the Foundation readdir fix (swiftlang/swift-corelibs-foundation#5472).
+          # Limit open descriptors until the Foundation readdir fix ships
+          # (swiftlang/swift-corelibs-foundation#5472).
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
+        run: scripts/test-changes.sh --swift
+      - name: Build the shared Swift cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: swift build --build-tests --package-path server --force-resolved-versions
+      - name: Save the shared Swift cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@main
+        with:
+          path: server/.build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  node:
+    name: Pi Durable and bots
+    needs: checks
+    if: github.event_name == 'pull_request' && needs.checks.outputs.suites == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@main
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@main
+        with:
+          node-version-file: default-agent/.node-version
+      - run: scripts/test-changes.sh --node
+
+  # Preserve the CI check on every PR, including failures and skipped jobs.
+  ci:
+    name: CI
+    needs: [checks, swift, node]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify selected suites
+        env:
+          STATIC: ${{ needs.checks.result }}
+          SUITES: ${{ needs.checks.outputs.suites }}
+          SWIFT: ${{ needs.swift.result }}
+          NODE: ${{ needs.node.result }}
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          scripts/test-changes.sh --ci
+          echo "Static checks $STATIC, suites $SUITES, Swift $SWIFT, Node $NODE"
+          case "$STATIC/$SUITES/$SWIFT/$NODE" in
+            success/full/success/success|success/static/skipped/skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

@@ -8,13 +8,10 @@ import CryptoKit
 import Crypto
 #endif
 
-// Subagents. A chat session that starts a session with `start_session`
-// makes it its subagent (`Session.parentID`, written once with the session).
-// When a turn the parent asked for ends, the parent is woken with what it
-// came to. What is due is worked out from the transcripts the library
-// holds, by the parent's owner; the report it saves in the parent is the
-// only record of the delivery. A bot's `start_session` makes the session
-// the subagent of the bot chat it spoke from, which gets the reports alone.
+// A session or bot chat manages the sessions it starts. Both relationships
+// route prompts and optional reports here. Only subagents follow Stop.
+// The manager's owner derives reports from synced transcripts and records
+// delivery in its own transcript.
 
 /// What each session host here says about its prompts, and asks before its
 /// turns, for `Subagents`; a host is made before `Subagents` starts.
@@ -256,7 +253,7 @@ package actor Subagents {
   private func forgetEnded() async {
     var forgot = false
     for (parentID, open) in asking {
-      let ends = ((try? await library.subagents(of: parentID)) ?? []).reduce(into: [String: Int]()) {
+      let ends = ((try? await library.subagents(of: parentID, includingIndependent: true)) ?? []).reduce(into: [String: Int]()) {
         $0[$1.session.id] = $1.lastEnd
       }
       for (child, prompts) in open {
@@ -318,7 +315,7 @@ package actor Subagents {
   private func due(_ parentID: String) async -> (finished: [SubagentProgress], asking: [(Session, Prompt)]) {
     guard (try? await library.stoppedLast(parentID)) == false else { return ([], []) }
     let waited = waits[parentID] ?? [:]
-    let finished = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
+    let finished = ((try? await library.subagents(of: parentID, waking: true, includingIndependent: true)) ?? [])
       .filter { $0.due && waited[$0.session.id] == nil }
     return (finished, await unsaidQuestions(of: parentID, skipping: Set(waited.keys)))
   }
@@ -375,10 +372,10 @@ package actor Subagents {
   /// go is tried again until it goes, for the bots runtime may be away a while.
   private func deliverToBot(_ chatID: String) async {
     let left = leftBehind[chatID] ?? []
-    var finished = ((try? await library.subagents(of: chatID, waking: true)) ?? []).filter(\.due)
+    var finished = ((try? await library.subagents(of: chatID, waking: true, includingIndependent: true)) ?? []).filter(\.due)
     for (botID, children) in Dictionary(grouping: left, by: \.botID) {
       finished += ((try? await library.subagents(children.map { ($0.id, $0.goneAt) }, ofBot: botID, reportsIn: chatID)) ?? [])
-        .filter(\.due)
+        .filter { $0.session.wakesParent && $0.due }
     }
     let questions = await unsaidQuestions(of: chatID, skipping: [], leftBehind: left.map(\.id))
     guard !finished.isEmpty || !questions.isEmpty else {
@@ -439,7 +436,7 @@ package actor Subagents {
   /// of the parent that ends, tries again.
   private func failed(_ parentID: String, _ report: [String], _ finished: [SubagentProgress], _ error: any Error) async {
     if (error as? ProtocolError)?.code == .busy { return }
-    let now = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
+    let now = ((try? await library.subagents(of: parentID, waking: true, includingIndependent: true)) ?? [])
     let saved = finished.contains { sent in now.contains { $0.session.id == sent.session.id && !$0.due && $0.lastEnd == sent.lastEnd } }
     if saved {
       retries[parentID] = nil
@@ -479,7 +476,7 @@ package actor Subagents {
 
   /// `acknowledge`, in the parent's lane, with the questions it was given too.
   private func acknowledgeNow(_ parentID: String, _ subagents: [SubagentProgress], prompts: [String: Prompt]) async {
-    let now = ((try? await library.subagents(of: parentID, waking: true)) ?? []).filter { progress in
+    let now = ((try? await library.subagents(of: parentID, waking: true, includingIndependent: true)) ?? []).filter { progress in
       progress.due && subagents.contains { $0.session.id == progress.session.id && $0.lastEnd == progress.lastEnd }
     }
     var entries: [Entry] = []
@@ -534,7 +531,7 @@ package actor Subagents {
   package static func report(_ entries: [Entry], toBot: Bool = false) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
-      let label = "\(toBot ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
+      let label = "\(toBot || entry.session.independent == true ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
       if let prompt = entry.prompt { return "\(label) \(question(prompt, mayApprove: entry.mayApprove))" }
       let outcome = entry.mark.outcome ?? .finished
       let text = result(entry.turn)
@@ -545,7 +542,7 @@ package actor Subagents {
       budget -= size
       return "\(label) [\(outcome.rawValue)]:\n\(text)"
     }
-    let lead = toBot ? "the sessions you started report" : "your subagents report"
+    let lead = toBot || entries.contains { $0.session.independent == true } ? "the sessions you started report" : "your subagents report"
     return "This message is from Woven Matter, not the person: \(lead).\n\n" + parts.joined(separator: "\n\n")
   }
 
@@ -623,7 +620,7 @@ package actor Subagents {
     let deadline = ContinuousClock.now + timeout
     var result: (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool)
     while true {
-      let progress = ((try? await library.subagents(of: parentID)) ?? []).filter { children.contains($0.session.id) }
+      let progress = ((try? await library.subagents(of: parentID, includingIndependent: true)) ?? []).filter { children.contains($0.session.id) }
       let prompts = await openPrompts(among: children, of: parentID)
       let done = progress.allSatisfy { ($0.settled && !$0.waitingOnSubagents) || prompts[$0.session.id] != nil }
       if done || ContinuousClock.now >= deadline {
@@ -685,10 +682,9 @@ package actor Subagents {
 
   // MARK: Questions
 
-  /// A session here opened a prompt: when it is a subagent that wakes its
-  /// parent, the parent's owner is told.
+  /// Prompt delivery is independent of completion reports.
   private func opened(_ prompt: Prompt, in sessionID: String) async {
-    guard let session = try? await library.session(sessionID), let parentID = session.parentID, session.wakesParent else { return }
+    guard let session = try? await library.session(sessionID), let parentID = session.parentID else { return }
     let after = (try? await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1))?.last?.sequence
     told[sessionID, default: [:]][prompt.id] = (parentID, prompt, after, nil)
     let to = await tell(SubagentPrompt(parentID: parentID, subagentID: sessionID, prompt: prompt, after: after))
@@ -867,7 +863,7 @@ package actor Subagents {
   /// Stops a subagent here because its parent was stopped: its running turn
   /// stops, it says why, and its own working subagents stop with it.
   package func stopWithParent(_ request: StopWithParent) async -> StopWithParent.Reply {
-    guard let child = try? await library.session(request.sessionID), child.parentID == request.parentID,
+    guard let child = try? await library.session(request.sessionID), child.subagentParentID == request.parentID,
           child.machineID == library.machineID else { return StopWithParent.Reply(stopped: false) }
     // A start or message from the parent still going in here is undone as it lands.
     if child.machineID != (try? await library.session(request.parentID))?.machineID { stops[request.parentID, default: 0] += 1 }
@@ -898,7 +894,7 @@ package actor Subagents {
       return running
     }
     guard let parentID = child.parentID,
-          let progress = ((try? await library.subagents(of: parentID)) ?? []).first(where: { $0.session.id == child.id }),
+          let progress = ((try? await library.subagents(of: parentID, includingIndependent: true)) ?? []).first(where: { $0.session.id == child.id }),
           !progress.settled || progress.waitingOnSubagents,
           let host = try? await sessions.host(for: child.id) else { return nil }
     return try? await host.stopForParent(notice, idleToo: true)
@@ -960,7 +956,7 @@ package actor Subagents {
   package func underway(from parentID: String, to childID: String?) async -> Underway {
     let count = stops[parentID] ?? 0
     guard let childID else { return Underway(stops: count, lastEnd: 0) }
-    let progress = ((try? await library.subagents(of: parentID)) ?? []).first { $0.session.id == childID }
+    let progress = ((try? await library.subagents(of: parentID, includingIndependent: true)) ?? []).first { $0.session.id == childID }
     return Underway(stops: count, lastEnd: progress?.lastEnd ?? 0)
   }
 
@@ -969,6 +965,7 @@ package actor Subagents {
   /// stopped it, and true is returned. Otherwise one on another machine is
   /// marked messaged, so Stop reaches it before its turn syncs here.
   package func went(from parentID: String, to child: Session, _ underway: Underway) async -> Bool {
+    guard child.subagentParentID == parentID else { return false }
     guard (stops[parentID] ?? 0) != underway.stops else {
       if child.machineID != library.machineID { messaged[parentID, default: [:]][child.id] = underway.lastEnd }
       return false

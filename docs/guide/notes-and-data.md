@@ -76,8 +76,17 @@ the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
 A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
 machine that chat runs on, so a dev server on another machine opens as if it
-ran here. The address field and the tab name that machine, and **Localhost on**
-in the browser menu moves a tab to another of your machines.
+ran here. The browser runs on this Mac. Open **Localhost on** in the browser
+menu to see or change which machine this tab reaches for localhost.
+
+Right-click a link to open it in a background tab, copy its address or save it.
+Right-click an image to copy the image itself or its address. If the image
+is also a link, the menu offers both sets of actions. Select text on a page
+and right-click to search Google for it in a new tab.
+
+PDFs open in the tab. Use the viewer toolbar to change pages, zoom or rotate
+the document. If the site sends a PDF as an attachment, you choose where to
+save it.
 
 Your browser tabs are the same on every Mac. A tab opened on another Mac, by
 you or an agent, shows in the tab strip here too; choose it and it opens here

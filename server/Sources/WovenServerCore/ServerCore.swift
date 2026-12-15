@@ -376,6 +376,9 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     try await sessions.move(request.sessionID, to: request.machineID, folderID: request.folderID, clone: request.clone,
                             keepGoing: request.keepGoing)
   }
+  router.on(TakeOverSession.self) { request, _ in
+    try await sessions.takeOver(request.sessionID, folderID: request.folderID)
+  }
   router.on(CheckTakeSession.self) { request, caller in
     guard caller.hello.role == .server else {
       throw ProtocolError(.badRequest, "Only the server that owns a chat asks whether another machine can take it.")

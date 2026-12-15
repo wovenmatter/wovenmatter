@@ -86,7 +86,7 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 - **Mac npm** is selected independently of the Node archive, whose bundled npm
   may lag. `harnesses/prepare-npm.mjs` verifies the recorded npm archive
   integrity and applies the locked vendor repairs in `harnesses/npm-runtime`
-  (undici, ip-address and minimatch; npm ignores overrides for its bundled
+  (minimatch; npm ignores overrides for its bundled
   dependencies, so the replacement is explicit). Maintenance reviews npm's
   vendored selections on every refresh and removes a repair once npm ships a
   secure version. No global npm or active Node tree changes.
@@ -204,8 +204,14 @@ Read-only CI and analytics helpers follow their upstream default branch
 (`@main`). Workflows holding write tokens or signing material pin the exact
 current release commit, with a comment naming the reason: `release.yml` and
 `pr-author.yml`. Maintenance reviews those SHAs against current releases.
-PR CI runs in the official `swift` container image of the release recorded in
-`server/linux-build.json`. Desktop jobs (release signing, desktop validation)
+The Swift job runs in the official `swift` container image of the release
+recorded in `server/linux-build.json`. Only main seeds the shared build cache,
+keyed by workflow, toolchain record, Swift manifests and lockfiles. PRs
+restore it when available and always rebuild the selected tests with frozen
+resolution. Static checks and Node suites use the Ubuntu runner directly.
+Both test jobs use the recorded Node release.
+
+Desktop jobs (release signing, desktop validation)
 use the `xcode-27` image with `DEVELOPER_DIR` set to Xcode 27.2, the
 toolchain the app is developed with. Review newer stable Xcode releases and
 runner labels during maintenance.

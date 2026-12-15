@@ -4,8 +4,10 @@ import SwiftUI
 @MainActor
 struct ComposerTextEditor: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.chatPanelPresence) private var panelPresence
     @Binding var text: String
     @Binding var isFocused: Bool
+    let focus: ComposerFocus
     let placeholder: String
     let maximumVisibleLines: Int
     let onSubmit: () -> Void
@@ -27,11 +29,12 @@ struct ComposerTextEditor: NSViewRepresentable {
         let scrollView = ComposerScrollView()
         scrollView.maximumVisibleLines = maximumVisibleLines
         let textView = scrollView.composerTextView
+        focus.bind(textView) { [panelPresence] in panelPresence?.isShown != false }
         textView.delegate = context.coordinator
         textView.registerForDraggedTypes(ComposerPasteboardAttachments.types)
         textView.onPrepareInput = { [weak coordinator = context.coordinator, weak textView] in
             guard let coordinator, let textView else { return }
-            coordinator.reconcilePendingCompletion(for: textView)
+            coordinator.prepareInput(for: textView)
         }
         textView.placeholderString = placeholder
         textView.setAccessibilityLabel(placeholder)
@@ -88,8 +91,10 @@ struct ComposerTextEditor: NSViewRepresentable {
         context.coordinator.reconcileText(for: textView)
         context.coordinator.scheduleCaretReport(for: textView)
         scrollView.updateDocumentLayout()
+    }
 
-        context.coordinator.reconcileFocus(for: textView)
+    static func dismantleNSView(_ view: ComposerScrollView, coordinator: Coordinator) {
+        coordinator.parent.focus.unbind(view.composerTextView)
     }
 
     func sizeThatFits(
@@ -115,10 +120,12 @@ struct ComposerTextEditor: NSViewRepresentable {
             self.appliedCompletionRequest = parent.completionRequest.wrappedValue
         }
 
-        func reconcilePendingCompletion(for textView: ComposerNativeTextView) {
+        func prepareInput(for textView: ComposerNativeTextView) {
             // A key can arrive before SwiftUI delivers updateNSView. Read the
-            // live binding and settle completion before AppKit edits the draft.
-            guard appliedCompletionRequest != parent.completionRequest.wrappedValue else { return }
+            // live binding so typing immediately after Send starts a fresh
+            // draft, even before the editor has drawn the cleared text.
+            guard appliedCompletionRequest != parent.completionRequest.wrappedValue
+                    || (!textView.string.isEmpty && parent.text.isEmpty) else { return }
             reconcileText(for: textView)
         }
 
@@ -165,45 +172,6 @@ struct ComposerTextEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? ComposerNativeTextView else { return }
             scheduleCaretReport(for: textView)
-        }
-
-        func reconcileFocus(for textView: ComposerNativeTextView) {
-            guard let window = textView.window else { return }
-            if parent.isFocused, window.firstResponder !== textView {
-                DispatchQueue.main.async { [weak self, weak textView] in
-                    guard let self, let textView else { return }
-                    self.applyFocusReconciliation(
-                        expectedFocused: true,
-                        for: textView
-                    )
-                }
-            } else if !parent.isFocused, window.firstResponder === textView {
-                // AppKit can make the native editor first responder before the
-                // SwiftUI focus binding has observed textDidBeginEditing. Wait
-                // one turn and recheck the live binding so a manual click is
-                // not immediately undone by a stale updateNSView pass.
-                DispatchQueue.main.async { [weak self, weak textView] in
-                    guard let self, let textView else { return }
-                    self.applyFocusReconciliation(
-                        expectedFocused: false,
-                        for: textView
-                    )
-                }
-            }
-        }
-
-        func applyFocusReconciliation(
-            expectedFocused: Bool,
-            for textView: ComposerNativeTextView
-        ) {
-            guard parent.isFocused == expectedFocused,
-                  let window = textView.window
-            else { return }
-            if expectedFocused, window.firstResponder !== textView {
-                window.makeFirstResponder(textView)
-            } else if !expectedFocused, window.firstResponder === textView {
-                window.makeFirstResponder(nil)
-            }
         }
 
         func textDidBeginEditing(_ notification: Notification) {
@@ -386,6 +354,8 @@ final class ComposerScrollView: NSScrollView {
         hasHorizontalScroller = false
         automaticallyAdjustsContentInsets = false
         contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        focusRingType = .none
+        composerTextView.focusRingType = .none
         documentView = composerTextView
     }
 }

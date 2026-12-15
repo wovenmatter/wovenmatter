@@ -33,26 +33,17 @@ struct BrowserPane: View {
                 control(page.loading ? "Stop loading" : "Reload", symbol: page.loading ? "xmark" : "arrow.clockwise") {
                     if page.loading { page.stop() } else { page.reload() }
                 }
-                HStack(spacing: 6) {
-                    TextField("Search or enter address", text: $address)
-                        .textFieldStyle(.plain)
-                        .focused($addressFocused)
-                        .onSubmit(navigate)
-                        .accessibilityLabel("Browser address")
-                        .help(page.url)
-                    // Whose localhost this tab reaches, when it is not this Mac's.
-                    if let machine = page.machine {
-                        Text(machines.first { $0.id == machine }?.name ?? "Another machine")
-                            .lineLimit(1)
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                            .accessibilityLabel("Localhost on \(machines.first { $0.id == machine }?.name ?? "another machine")")
-                    }
-                }
-                .font(.system(size: 12.5))
-                .padding(.horizontal, 10)
-                .frame(height: WovenMetrics.assetToolbarControlHeight)
-                .background(theme.palette.workspace)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                TextField("Search or enter address", text: $address)
+                    .plainTextInput()
+                    .focused($addressFocused)
+                    .onSubmit(navigate)
+                    .accessibilityLabel("Browser address")
+                    .help(page.url)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .frame(height: WovenMetrics.assetToolbarControlHeight)
+                    .background(theme.palette.workspace)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
                 Menu {
                     Button("Find in Page…") { showsFind = true; findFocused = true }
                     Button("Copy Page URL") {
@@ -115,7 +106,7 @@ struct BrowserPane: View {
             if showsFind {
                 HStack(spacing: 6) {
                     TextField("Find in page", text: $findText)
-                        .textFieldStyle(.plain).focused($findFocused)
+                        .plainTextInput().focused($findFocused)
                         .onSubmit { page.find(findText, forward: true, next: true) }
                     control("Previous match", symbol: "chevron.up") { page.find(findText, forward: false, next: true) }
                     control("Next match", symbol: "chevron.down") { page.find(findText, forward: true, next: true) }

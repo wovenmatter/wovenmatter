@@ -339,6 +339,10 @@ struct UsageLimitAccount: Identifiable, Hashable, Sendable {
     let provider: ProviderKind
     let accountScopeID: String?
     let accountLabel: String
+    /// The plan, as the provider names it.
+    let plan: String?
+    /// The machines it is signed in on, by name.
+    let machines: [String]
     let status: UsageLimitStatus
     let quotaWindows: [ProviderQuotaWindow]
     let balance: ProviderMoney?
@@ -353,7 +357,8 @@ struct UsageLimitAccount: Identifiable, Hashable, Sendable {
 
     var id: String { accountScopeID.map { provider.rawValue + ":" + $0 } ?? provider.rawValue }
 
-    init(provider: ProviderKind, accountScopeID: String? = nil, accountLabel: String, status: UsageLimitStatus,
+    init(provider: ProviderKind, accountScopeID: String? = nil, accountLabel: String, plan: String? = nil,
+         machines: [String] = [], status: UsageLimitStatus,
          quotaWindows: [ProviderQuotaWindow] = [], balance: ProviderMoney? = nil,
          providerBudget: ProviderReportedBudget? = nil, details: [ProviderUsageDetail] = [],
          history: [ProviderUsageHistoryPoint] = [], source: String, detail: String,
@@ -361,6 +366,8 @@ struct UsageLimitAccount: Identifiable, Hashable, Sendable {
         self.provider = provider
         self.accountScopeID = accountScopeID
         self.accountLabel = accountLabel
+        self.plan = plan
+        self.machines = machines
         self.status = status
         self.quotaWindows = quotaWindows
         self.balance = balance
@@ -379,6 +386,8 @@ struct UsageLimitAccount: Identifiable, Hashable, Sendable {
 struct UsageSnapshot: Hashable, Sendable {
     let analytics: UsageAnalyticsSnapshot
     let limits: [UsageLimitAccount]
+    /// Machines whose limits could not be read, by name.
+    var limitsUnreached: [String] = []
 }
 
 // MARK: - Machines

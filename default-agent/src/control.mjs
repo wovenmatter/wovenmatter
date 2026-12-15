@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { claudeStatus } from './claude.mjs';
 import { ServerCredentials, toWire } from './credentials.mjs';
 import { catalog, createModels, probeLocalServer, providerList, registerLocalServers, subscriptions } from './models.mjs';
+import { readLimits } from './limits.mjs';
 import { humanMessage } from './rpc.mjs';
 import { updateSDK } from './sdk.mjs';
 import { dataDirectory } from './data.mjs';
@@ -52,10 +53,14 @@ async function perform(request, { data, write, ask, closed }) {
       probeLocalServer(url, key, { catalogOnly: true }).catch(() => null)));
   }
   if (request.action === 'probe-local-server') return probeLocalServer(request.url, request.key);
-  // Only the catalog needs credentials and model servers; the server passes them in with the request.
-  const credentials = new ServerCredentials({ fetch: async () => ({ credentials: request.credentials ?? {} }), report: async () => {} });
+  // Only the catalog and the limits need credentials and model servers; the server passes them in
+  // with the request. A credential renewed meanwhile goes back in the result, for the server to keep.
+  const renewed = {};
+  const credentials = new ServerCredentials({ fetch: async () => ({ credentials: request.credentials ?? {} }),
+    report: async (provider, credential) => { renewed[provider] = credential; } });
   const models = await createModels({ dataDirectory: data, credentials });
   const { runtime } = models;
+  if (request.action === 'limits') return { ...await readLimits(models, { dataDirectory: data }), renewed };
   registerLocalServers(runtime, request.localServers);
   // With the providers, whether Claude Code is signed in here (null when it gave no answer) and
   // as whom, so the server's Claude sign-in follows Claude Code's own.
