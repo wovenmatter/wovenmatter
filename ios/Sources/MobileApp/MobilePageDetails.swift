@@ -90,7 +90,7 @@ struct MobilePageComponentDetails: View {
           }), axis: .vertical).lineLimit(2...6)
             .accessibilityLabel("Task instructions").accessibilityIdentifier("page-details-details")
           ForEach(task.assignees) { assignee in Text(assignee.mobileSummary).font(.callout) }
-          caption("Assign agents and bots to this task on your Mac. They write their results back here.")
+          caption("Assign agents and channels to this task on your Mac. They write their results back here.")
           TextField("Outcome, findings, or next steps", text: Binding(get: { item.task?.outcome ?? "" }, set: { value in
             update("Outcome") { $0.task?.outcome = value }
           }), axis: .vertical).lineLimit(3...7)
