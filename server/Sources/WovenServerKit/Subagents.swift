@@ -570,6 +570,9 @@ actor Subagents {
   /// answers it itself and asks the person, in its own chat, only when it
   /// must. `mayApprove`: an approval the manager may give (`mayApprove`).
   static func question(_ prompt: Prompt, mayApprove: Bool) -> String {
+    if prompt.secret != nil {
+      return "needs the person to use the private card in that chat. Never request the credential in chat or answer for them."
+    }
     let ownChat = "Answer it yourself. Only if you truly need the person, ask them here, in your own chat, then answer it "
       + "with what they say; never guess. If it no longer waits, it was answered or dismissed."
     switch prompt.kind {

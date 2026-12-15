@@ -590,6 +590,12 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     await host.chosenByPerson(chosen, as: shown)
     return shown
   }
+  router.on(SubmitSecret.self) { request, caller in
+    let local: Bool
+    if case .local = caller.origin { local = true } else { local = false }
+    try await sessions.host(for: request.sessionID).submitSecret(request, local: local)
+    return Done()
+  }
   router.on(AnswerPrompt.self) { request, _ in
     try await sessions.host(for: request.sessionID).answer(promptID: request.promptID, with: request.answer)
     return Done()
