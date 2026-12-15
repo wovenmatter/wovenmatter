@@ -31,7 +31,7 @@ actor BackgroundBrowsers {
     let owner: Owner
     if let bot = caller.botID { owner = .bot(bot) }
     else if let session = caller.sessionID { owner = .session(session) }
-    else { throw ToolFailure("A background browser needs a session or bot.") }
+    else { throw ToolFailure("A background browser needs a session or channel.") }
     if workers[owner] == nil {
       if input["action"]?.string == "tabs" { return .text("[]") }
       guard input["action"]?.string == "open" else { throw ToolFailure("The background tab is gone. Open a new one.") }

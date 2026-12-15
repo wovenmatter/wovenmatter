@@ -294,7 +294,23 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       throw ProtocolError(.failed, "The chat was not started. \(failure.reason)")
     }
   }
+  /// A channel's chat is renamed and deleted in its runtime, on the channel's
+  /// machine (`registerBots` replaces these handlers on every machine), so
+  /// these are sent on there; nil for any other session.
+  @Sendable func channelMachine(_ sessionID: String) async throws -> Client? {
+    guard let chat = try await library.botChat(sessionID), let host = try await library.botHost(chat.botID) else { return nil }
+    guard let client = await peers.client(for: host) else {
+      let name = (try? await library.machine(host))?.name ?? "Its machine"
+      throw ProtocolError(.ownerUnreachable, "\(name) runs this channel and is not reachable.",
+                          machineID: host)
+    }
+    return client
+  }
   router.on(UpdateSession.self) { request, _ in
+    if request.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+       let client = try await channelMachine(request.sessionID) {
+      return try await client.call(request)
+    }
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
                                            pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
@@ -302,6 +318,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
   router.on(DeleteSession.self) { request, _ in
+    if let client = try await channelMachine(request.sessionID) { return try await client.call(request) }
     await sessions.close(request.sessionID)
     try await library.deleteSession(request.sessionID)
     return Done()
