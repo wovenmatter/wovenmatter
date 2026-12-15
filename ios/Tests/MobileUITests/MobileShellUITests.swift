@@ -28,6 +28,32 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertFalse(any["connect-submit"].isEnabled)
     }
 
+    func testLibraryTypesShareTheFilterMenu() {
+        let app = XCUIApplication()
+        app.launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(app.buttons["tab-library"].waitForExistence(timeout: 10))
+        app.buttons["tab-library"].tap()
+        let filters = any["library-filters"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 5))
+        XCTAssertFalse(any["library-kind"].exists)
+
+        func choose(_ choice: String, under title: String) {
+            filters.tap()
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5))
+            app.buttons[title].tap()
+            XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 5))
+            app.buttons[choice].tap()
+        }
+
+        choose("Links", under: "All types")
+        let clear = any["library-clear-filters"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        choose("Images", under: "Links")
+        choose("All types", under: "2 types")
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+    }
+
     func testFreshInstallShowsHomeTabsAndChatPage() {
         let app = XCUIApplication()
         app.launch()
@@ -37,6 +63,10 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab-home"].isSelected)
         XCTAssertTrue(any["home-connect-mac"].exists)
 
+        let home = app.buttons["tab-home"].frame
+        XCTAssertGreaterThanOrEqual(home.height, 44)
+        XCTAssertGreaterThanOrEqual(home.minY - any["home-settings"].frame.maxY, 12,
+                                    "The entire Settings button clears the bar's fade")
         let order = ["home", "library", "usage", "inbox"].map { app.buttons["tab-\($0)"].frame.midX }
         XCTAssertEqual(order, order.sorted(), "Home, Library, Usage, Inbox")
         let pages = ["library": "library-databases", "usage": "usage-refresh", "inbox": "inbox-new-chat", "home": "home-new-chat"]

@@ -4,9 +4,9 @@ import WovenProtocol
 
 /// The Mac's Library page on a device: one stream of the links, images and
 /// files exchanged in chats, read from the device's own library (its core
-/// keeps the index as a Mac's server does). Under Search Library sits the
-/// type selector; the order and the sender, project, agent and time filters
-/// are in one menu in the bar. 25 items a page, newest first, with the Mac's
+/// keeps the index as a Mac's server does). Order and the sender, project,
+/// agent, type and time filters share one menu in the bar.
+/// 25 items a page, newest first, with the Mac's
 /// pager. A link opens in the browser, an image or file in a preview with its
 /// share button, and each item's menu opens the chat it came from. As the
 /// Library tab, Scheduled Tasks and Databases sit above it.
@@ -67,10 +67,6 @@ struct LibraryPage: View {
                     WovenSearchField(text: Bindable(library).query.search, prompt: "Search Library")
                         .submitLabel(.search)
                         .accessibilityIdentifier("library-search")
-                    WovenSegmentedSelector(options: [nil] + LibraryItemKind.allCases.map(Optional.some), selection: kind) {
-                        $0?.title ?? "All"
-                    }
-                    .accessibilityIdentifier("library-kind")
                     HStack {
                         if !library.items.isEmpty {
                             Text(itemCount).font(.footnote).foregroundStyle(WovenPalette.mutedForeground)
@@ -141,12 +137,6 @@ struct LibraryPage: View {
         }
     }
 
-    /// One type, or all of them: the Mac's Type menu as one selector.
-    private var kind: Binding<LibraryItemKind?> {
-        Binding(get: { query.kinds.count == 1 ? query.kinds.first : nil },
-                set: { library.query.kinds = $0.map { [$0] } ?? [] })
-    }
-
     /// The pages, as the Mac's Library moves through them.
     private var pager: some View {
         HStack(spacing: 8) {
@@ -208,7 +198,7 @@ struct LibraryPage: View {
     }
 }
 
-/// The order and every filter but the type, in one menu: each starts with
+/// The order and every filter in one menu: each starts with
 /// its All choice, then the choices, with a checkmark on each in effect.
 private struct LibraryFilterMenu: View {
     let model: MobileModel
@@ -216,9 +206,9 @@ private struct LibraryFilterMenu: View {
     private var library: LibraryItemsStore { model.app.library }
     private var query: LibraryQuery { library.query }
 
-    /// Whether anything but the type and words narrows the list.
+    /// Whether a menu filter narrows the list.
     private var narrows: Bool {
-        query.sender != nil || !query.places.isEmpty || !query.runtimes.isEmpty || query.dateRange != .all
+        query.sender != nil || !query.places.isEmpty || !query.runtimes.isEmpty || !query.kinds.isEmpty || query.dateRange != .all
     }
 
     var body: some View {
@@ -234,22 +224,25 @@ private struct LibraryFilterMenu: View {
                     choice(sender.title, on: query.sender == sender) { library.query.sender = sender }
                 }
             }
-            Menu(projectLabel) {
+            Menu(label(query.places, all: "All projects", plural: "places", name: library.placeName)) {
                 choice("All projects", on: query.places.isEmpty) { library.query.places = [] }
                 Divider()
                 ForEach(places, id: \.self) { place in
-                    Toggle(library.placeName(place), isOn: Binding(get: { query.places.contains(place) }, set: { on in
-                        if on { library.query.places.insert(place) } else { library.query.places.remove(place) }
-                    }))
+                    Toggle(library.placeName(place), isOn: toggle(\.places, place))
                 }
             }
-            Menu(agentLabel) {
+            Menu(label(query.runtimes, all: "All agents", plural: "agent types", name: LibraryAgentType.name)) {
                 choice("All agents", on: query.runtimes.isEmpty) { library.query.runtimes = [] }
                 Divider()
                 ForEach(LibraryAgentType.all, id: \.self) { runtime in
-                    Toggle(LibraryAgentType.name(runtime), isOn: Binding(get: { query.runtimes.contains(runtime) }, set: { on in
-                        if on { library.query.runtimes.insert(runtime) } else { library.query.runtimes.remove(runtime) }
-                    }))
+                    Toggle(LibraryAgentType.name(runtime), isOn: toggle(\.runtimes, runtime))
+                }
+            }
+            Menu(label(query.kinds, all: "All types", plural: "types", name: \.title)) {
+                choice("All types", on: query.kinds.isEmpty) { library.query.kinds = [] }
+                Divider()
+                ForEach(LibraryItemKind.allCases, id: \.self) { kind in
+                    Toggle(kind.title, isOn: toggle(\.kinds, kind))
                 }
             }
             Menu(query.dateRange.title) {
@@ -264,6 +257,8 @@ private struct LibraryFilterMenu: View {
                 .foregroundStyle(narrows ? WovenPalette.primary : WovenPalette.foreground)
                 .frame(minWidth: 44, minHeight: 44)
         }
+        // The app-wide switch style disables menu rows. Use native checkmarks here.
+        .toggleStyle(.automatic)
         .accessibilityLabel("Filters")
         .accessibilityValue(narrows ? "Filtered" : "")
         .accessibilityIdentifier("library-filters")
@@ -273,21 +268,19 @@ private struct LibraryFilterMenu: View {
         Toggle(title, isOn: Binding(get: { on }, set: { _ in select() }))
     }
 
-    private var agentLabel: String {
-        switch query.runtimes.count {
-        case 0: "All agents"
-        case 1: LibraryAgentType.name(query.runtimes.first!)
-        default: "\(query.runtimes.count) agent types"
+    private func label<Value: Hashable>(_ chosen: Set<Value>, all: String, plural: String,
+                                        name: (Value) -> String) -> String {
+        switch chosen.count {
+        case 0: all
+        case 1: name(chosen.first!)
+        default: "\(chosen.count) \(plural)"
         }
     }
 
-    /// One place, or a count.
-    private var projectLabel: String {
-        switch query.places.count {
-        case 0: "All projects"
-        case 1: library.placeName(query.places.first!)
-        default: "\(query.places.count) places"
-        }
+    private func toggle<Value: Hashable>(_ path: WritableKeyPath<LibraryQuery, Set<Value>>, _ value: Value) -> Binding<Bool> {
+        Binding(get: { library.query[keyPath: path].contains(value) }, set: { on in
+            if on { library.query[keyPath: path].insert(value) } else { library.query[keyPath: path].remove(value) }
+        })
     }
 
     /// Places with items, and any chosen that no longer have them, so a filter can always be

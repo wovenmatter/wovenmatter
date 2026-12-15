@@ -8,11 +8,11 @@ import SwiftUI
 struct MobileTabBar: View {
     /// From one icon's centre to the next.
     static let spacing: CGFloat = 80
-    static let capsule = CGSize(width: 62, height: 39)
+    static let capsule = CGSize(width: 58, height: 34)
     /// The capsule's centre, above the bottom edge of the screen.
-    static let centreAboveBottom: CGFloat = 48
+    static let centreAboveBottom: CGFloat = 42
     /// Between the end of a page's content and the capsule's top.
-    static let contentGap: CGFloat = 10
+    static let contentGap: CGFloat = 8
     /// The fade above the bar, over the end of the content.
     static let fade: CGFloat = 12
 

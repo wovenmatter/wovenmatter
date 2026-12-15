@@ -9,6 +9,7 @@ import WovenProtocol
 struct HomeTab: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
+    @Environment(\.mobileBarInset) private var barInset
     @State private var actions = HomeItemActions()
     @State private var makingProject = false
     /// Headings folded away, kept between launches.
@@ -32,10 +33,9 @@ struct HomeTab: View {
                 recents
             }
             .homeList()
-            // The last row scrolls clear of the Settings button.
-            .contentMargins(.bottom, 56, for: .scrollContent)
             .refreshable { await app.workspace.refresh() }
-            .overlay(alignment: .bottom) { settingsStrip }
+            // Reserve the strip for the last row while letting the list scroll behind it.
+            .safeAreaInset(edge: .bottom, spacing: 6) { settingsStrip }
         }
         .sheet(isPresented: $makingProject) {
             NewProjectSheet(model: model, purpose: .newProject).sheetTheme(theme)
@@ -162,7 +162,8 @@ struct HomeTab: View {
         .accessibilityLabel("Settings")
         .accessibilityIdentifier("home-settings")
         .padding(.leading, 16)
-        .padding(.bottom, 4)
+        // The bar's gradient extends above its content inset.
+        .padding(.bottom, 4 + (barInset > 0 ? MobileTabBar.fade : 0))
     }
 
     private func row(glyph: LucideGlyph, title: String, identifier: String, action: @escaping () -> Void) -> some View {

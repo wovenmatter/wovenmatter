@@ -845,11 +845,11 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
 - **Frame:** four destinations, Home, Library, Usage and Inbox, from left to
   right; the app opens on Home, and Settings opens from Home.
   On iPhone they are an icon-only bottom bar on the page itself, with no plate
-  or divider, sized as the Claude app's: the four 21-point icons cluster in the
-  middle, 80 points apart, and the selected one sits full-strength on a soft 62
-  by 39 point capsule whose centre is 48 points above the bottom of the screen;
-  the others are muted. Content ends 10 points above the capsule and fades
-  beneath it over 12 points. The bar floats over the
+  or divider. The four 21-point icons cluster in the middle, 80 points apart,
+  with 44-point touch targets. The selected icon sits on a soft 58 by 34 point
+  capsule centred 42 points above the bottom of the screen. The others are
+  muted. Content ends 8 points above the capsule and fades beneath the bar
+  over 12 points. The bar floats over the
   pages, hides while the keyboard is up, and leaves with the push of a chat, a
   bot's page, a note or an app, coming back on the way out. At regular width a
   leading rail lists the four by name and stays on every page. Each destination keeps its own stack, scroll position and
@@ -869,7 +869,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
   Headings fold. Settings is a round 46-point button at the bottom-left corner,
-  above the bar, with the list fading out behind it. With no machine yet, one "Connect a device" row and one
+  clear of the bar's fade, with the list fading out behind it. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
   their own heading, its devices and their folders in its "…" menu, and one
@@ -918,10 +918,10 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Mac's one stream under Search Library, with the type
-  selector (All, Links, Images, Files) beneath it and the order, sender,
-  project, agent type and time span in one filter menu in the bar. 25 items a
-  page with the Mac's pager. A row shows an image's thumbnail or the link or
+- **Library:** the Mac's one stream under Search Library. The top-right menu
+  holds order, sender, project, agent, item type and time span. All types
+  clears the selection of Links, Images and Files, which can be combined.
+  Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or
   file symbol, the site or the file's type and size, and its chat and time.
   Tapping opens a link in the browser and an image or file in a preview with
   the share button; its menu adds Open chat and Copy link.
