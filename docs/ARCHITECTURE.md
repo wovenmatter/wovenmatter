@@ -118,8 +118,10 @@ On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
 the bots runtime and the harness files in one archive. The Linux machine
-downloads the official Node for Linux from nodejs.org and checks it against
-the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
+downloads the official Node for Linux from nodejs.org and the Chrome Headless
+Shell for its architecture from Playwright's CDN, and checks each against the
+SHA-256 the Mac app carries; an update downloads either only when its version
+changes. The Mac app carries only its own Chromium. It needs `tar`, `gzip`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to

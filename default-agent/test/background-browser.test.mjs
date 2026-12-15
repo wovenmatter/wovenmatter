@@ -1,6 +1,10 @@
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -12,6 +16,46 @@ test('the packaged Chromium selection matches the locked Playwright runtime', as
   assert.equal(record.version, browsers.find(b => b.name === 'chromium-headless-shell').browserVersion);
   for (const platform of ['mac-arm64', 'mac-x64', 'linux64', 'linux-arm64'])
     assert.match(record.sha256[platform], /^[a-f0-9]{64}$/);
+});
+
+// A Linux install unpacks its Chromium download with this, so it needs no unzip.
+// It is not a documented Playwright API, so check it keeps the executable.
+test('the bundled Playwright unpacks a zip and keeps its executable bit', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'woven-zip-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  // One stored file with Unix mode 0755 in a folder, as Chrome for Testing archives have it.
+  const name = Buffer.from('chrome-headless-shell-linux64/chrome-headless-shell');
+  const data = Buffer.from('#!/bin/sh\n');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc32(data), 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(3 << 8 | 20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc32(data), 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt32LE((0o100755 << 16) >>> 0, 38);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(local.length + name.length + data.length, 16);
+  const zip = join(folder, 'browser.zip');
+  await writeFile(zip, Buffer.concat([local, name, data, central, name, end]));
+  const require = createRequire(import.meta.url);
+  const { utils } = require('../node_modules/playwright-core/lib/coreBundle.js');
+  await utils.extractZip(zip, { dir: join(folder, 'out') });
+  const shell = join(folder, 'out', name.toString());
+  assert.equal(await readFile(shell, 'utf8'), '#!/bin/sh\n');
+  assert.equal((await stat(shell)).mode & 0o777, 0o755);
 });
 
 // Opt in with a verified headless shell. Never downloads or touches real profiles.
