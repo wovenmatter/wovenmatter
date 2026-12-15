@@ -14,6 +14,7 @@ public struct Caller: Sendable {
 
   public var origin: Origin
   public var hello: Hello
+  let upload = DeviceUpload()
 
   package init(origin: Origin, hello: Hello) {
     self.origin = origin

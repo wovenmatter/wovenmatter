@@ -63,10 +63,23 @@ private final class Counter: Sendable {
 }
 
 /// When the other side last sent anything.
-private final class LastHeard: Sendable {
+final class LastHeard: Sendable {
   private let value = Mutex(ContinuousClock.now)
   func now() { value.withLock { $0 = .now } }
   var silence: Duration { ContinuousClock.now - value.withLock { $0 } }
+}
+
+/// A slow upload is active before NIO has decoded its first complete frame.
+private final class ReadActivity: ChannelInboundHandler {
+  typealias InboundIn = ByteBuffer
+  typealias InboundOut = ByteBuffer
+  let heard: LastHeard
+  init(_ heard: LastHeard) { self.heard = heard }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    if unwrapInboundIn(data).readableBytes > 0 { heard.now() }
+    context.fireChannelRead(data)
+  }
 }
 
 /// How often each side pings, and how long a silent connection is kept.
@@ -85,7 +98,7 @@ final class WebSocketTransport: MessageTransport {
   private let queued = Counter()
   private let waiters = Waiters()
 
-  init(channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, isClient: Bool) {
+  init(channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, isClient: Bool, heard: LastHeard = LastHeard()) {
     let (incoming, received) = AsyncThrowingStream<String, any Error>.makeStream()
     let (frames, outbound) = AsyncStream<Outgoing>.makeStream()
     self.incoming = incoming
@@ -94,7 +107,6 @@ final class WebSocketTransport: MessageTransport {
     let masked = isClient
     let queued = queued
     let waiters = waiters
-    let heard = LastHeard()
     Task {
       do {
         try await channel.executeThenClose { inbound, writer in
@@ -194,7 +206,7 @@ final class WebSocketTransport: MessageTransport {
 }
 
 private enum Upgrade: Sendable {
-  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, caller: String?)
+  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, heard: LastHeard, caller: String?)
   case notUpgraded
 }
 
@@ -381,8 +393,10 @@ final class Listener: Sendable {
               finished()
               let limit = try channel.pipeline.syncOperations.context(handlerType: HandshakeSizeLimit.self)
               channel.pipeline.syncOperations.removeHandler(context: limit, promise: nil)
+              let heard = LastHeard()
+              try channel.pipeline.syncOperations.addHandler(ReadActivity(heard), position: .first)
               try addAggregator(channel)
-              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), caller: caller.value)
+              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), heard: heard, caller: caller.value)
             }
           })
         let upgrade = try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
@@ -412,8 +426,8 @@ final class Listener: Sendable {
         try await withThrowingDiscardingTaskGroup { group in
           for try await upgrade in inbound {
             group.addTask {
-              guard case .websocket(let channel, let caller) = try? await upgrade.get() else { return }
-              await accept(WebSocketTransport(channel: channel, isClient: false), caller)
+              guard case .websocket(let channel, let heard, let caller) = try? await upgrade.get() else { return }
+              await accept(WebSocketTransport(channel: channel, isClient: false, heard: heard), caller)
             }
           }
         }

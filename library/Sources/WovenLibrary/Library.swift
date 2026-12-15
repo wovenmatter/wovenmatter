@@ -37,13 +37,16 @@ public final class Library: Sendable {
   /// `platform` describe this machine the first time only; on a device the
   /// in-app writer opens it with the device's platform. A library whose
   /// machine was removed is erased here, with its content store, and begins
-  /// again empty under a new identifier.
-  public static func open(folder: URL, machineName: String, platform: MachinePlatform = .current) async throws -> Library {
+  /// again empty under a new identifier. The host can clear related state
+  /// before the removal marker disappears, even after an interrupted reset.
+  public static func open(folder: URL, machineName: String, platform: MachinePlatform = .current,
+                          beforeReset: @escaping @Sendable () throws -> Void = {}) async throws -> Library {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let path = folder.appendingPathComponent("library.sqlite").path
     let lane = WriteLane()
     let (machineID, changed) = try await lane.open(path: path, machineName: machineName, platform: platform, erase: {
-      for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm", "files"] {
+      try beforeReset()
+      for name in ["files", "library.sqlite", "library.sqlite-wal", "library.sqlite-shm"] {
         let url = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
       }
@@ -74,12 +77,10 @@ public final class Library: Sendable {
   public func changes() -> AsyncStream<Int64> {
     let (stream, continuation) = AsyncStream<Int64>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let id = UUID()
-    if isRemoved {
-      continuation.finish()
-      return stream
-    }
     watchers.withLock { $0[id] = continuation }
     continuation.onTermination = { [weak self] _ in _ = self?.watchers.withLock { $0.removeValue(forKey: id) } }
+    // Register first so a concurrent removal cannot miss this stream.
+    if isRemoved { continuation.finish() }
     return stream
   }
 

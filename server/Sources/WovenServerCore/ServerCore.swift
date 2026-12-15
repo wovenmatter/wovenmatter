@@ -446,7 +446,32 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   }
   router.on(SyncPull.self) { request, caller in
     try checkShape(caller)
+    if let keys = request.known {
+      guard keys.count <= 500 else { throw ProtocolError(.badRequest, "Too many rows.") }
+      let known = Set(keys)
+      var page = try await library.pull(after: request.after, byteBudget: 1 << 20)
+      page.rows.removeAll { known.contains(SyncKey($0)) }
+      return page
+    }
     return try await library.pull(after: request.after, limit: min(max(request.limit, 1), 2000))
+  }
+  router.on(SyncIndex.self) { request, caller in
+    // A removed device still needs to pull its own tombstone.
+    try checkShape(caller)
+    return SyncSummary(try await library.pull(after: request.after, byteBudget: 1 << 20))
+  }
+  router.on(SyncOffer.self) { request, caller in
+    let id = try await device(caller)
+    let summary = request.summary
+    guard (1...500).contains(summary.keys.count), summary.next >= Int64(summary.keys.count) else {
+      throw ProtocolError(.refused, "That page's cursor does not match its rows.")
+    }
+    let missing = try await library.missing(summary.keys)
+    if missing.isEmpty {
+      try await library.apply(SyncPage(rows: [], next: summary.next, more: summary.more), from: id)
+      if !summary.more { try await library.settleProjects() }
+    }
+    return missing
   }
   // A device cannot be dialed, so it hands its rows over its own connection.
   // The server keeps the cursor, as it does for what it pulls, and announces
@@ -467,6 +492,11 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     }
     try await library.apply(page, from: id)
     if !page.more { try await library.settleProjects() }
+    return Done()
+  }
+  router.on(PutContentPart.self) { request, caller in
+    _ = try await device(caller)
+    try await caller.upload.receive(request, in: library)
     return Done()
   }
   router.on(PutContent.self) { request, _ in

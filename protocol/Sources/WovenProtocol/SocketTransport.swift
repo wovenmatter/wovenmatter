@@ -1,6 +1,9 @@
 #if canImport(Network)
 import Foundation
 import Network
+#if os(iOS)
+import Darwin
+#endif
 import Synchronization
 
 /// Where a server is: this Mac's over its Unix socket, another machine's at
@@ -50,6 +53,36 @@ public final class SocketTransport: MessageTransport, Sendable {
         state.withLock { $0.buffer = leftover }
     }
 
+    #if os(iOS)
+    /// A 100.x destination alone can also be reached over ordinary Wi-Fi.
+    /// Use only a live point-to-point tunnel with its own tailnet address.
+    /// Scoping the address supplies the NWInterface, even for a split VPN
+    /// absent from the default path monitor's available interfaces.
+    private static func tunnel() throws -> (NWInterface, IPv4Address) {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let first else { throw ConnectionClosed() }
+        defer { freeifaddrs(first) }
+        var match: (NWInterface, IPv4Address)?
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let item = pointer.pointee
+            guard let address = item.ifa_addr, address.pointee.sa_family == AF_INET,
+                  item.ifa_flags & UInt32(IFF_UP) != 0, item.ifa_flags & UInt32(IFF_POINTOPOINT) != 0 else { continue }
+            let name = String(cString: item.ifa_name)
+            guard name.hasPrefix("utun") else { continue }
+            var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            guard ConnectionCode(address: ip) != nil, let local = IPv4Address(ip),
+                  let interface = IPv4Address("\(ip)%\(name)")?.interface, interface.name == name else { continue }
+            guard match == nil else { throw ConnectionClosed() }
+            match = (interface, local)
+        }
+        guard let match else { throw ConnectionClosed() }
+        return match
+    }
+    #endif
+
     /// Connects, upgrades to WebSocket and starts reading. Fails within
     /// `timeout` when nothing answers.
     public static func connect(_ endpoint: ServerEndpoint, timeout: Duration = .seconds(5)) async throws -> SocketTransport {
@@ -58,7 +91,16 @@ public final class SocketTransport: MessageTransport, Sendable {
         case .tcp(let host, let port): .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: UInt16(port)))
         }
         let queue = DispatchQueue(label: "woven.socket")
-        let connection = NWConnection(to: target, using: .tcp)
+        let parameters = NWParameters.tcp
+        #if os(iOS)
+        if case .tcp(let host, let port) = endpoint {
+            guard ConnectionCode(address: host, port: port)?.address == host else { throw ConnectionClosed() }
+            let (interface, local) = try tunnel()
+            parameters.requiredInterface = interface
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(local), port: .any)
+        }
+        #endif
+        let connection = NWConnection(to: target, using: parameters)
         do {
             try await ready(connection, queue: queue, timeout: timeout)
             let key = Data((0..<16).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
@@ -109,6 +151,14 @@ public final class SocketTransport: MessageTransport, Sendable {
             default: break
             }
         }
+        #if os(iOS)
+        connection.pathUpdateHandler = { [weak self] path in
+            guard let self, let required = connection.parameters.requiredInterface else { return }
+            guard path.status == .satisfied, (try? Self.tunnel().0) == required else {
+                return fail()
+            }
+        }
+        #endif
         queue.async { [weak self] in self?.parse() }
         receive()
         keepAlive()

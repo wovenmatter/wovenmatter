@@ -84,11 +84,39 @@ extension Library {
 
   // MARK: Over a connection
 
+  /// Compare in one read, without loading either side's message bodies.
+  public func missing(_ keys: [SyncKey]) async throws -> [Int] {
+    try await read { db in
+      try keys.indices.filter { index in
+        let key = keys[index]
+        guard let table = Schema.byName[key.table], table.synced else {
+          throw LibraryError(.invalid, "Unknown synced table.")
+        }
+        let columns = table.allColumns.contains { $0.name == "seen" } ? "stamp, deleted, seen" : "stamp, deleted"
+        guard let row = try db.query("SELECT \(columns) FROM \(table.name) WHERE id = ?", [.text(key.id)]).first else {
+          return true
+        }
+        return row.text("stamp") != key.stamp || row.bool("deleted") != key.deleted || row["seen"] != (key.seen ?? .null)
+      }
+    }
+  }
+
   /// Pulls everything past this library's cursor for `machineID` from that
   /// machine's server, a page at a time, until nothing is left.
   public func pull(from client: Client, machineID: String) async throws {
     while true {
-      let page = try await client.call(SyncPull(after: try await cursor(for: machineID)))
+      try Task.checkCancellation()
+      let after = try await cursor(for: machineID)
+      let summary = try await client.call(SyncIndex(after: after), timeout: .seconds(60))
+      let needed = Set(try await missing(summary.keys))
+      let page: SyncPage
+      if needed.isEmpty {
+        page = SyncPage(rows: [], next: summary.next, more: summary.more)
+      } else {
+        let known = summary.keys.indices.compactMap { needed.contains($0) ? nil : summary.keys[$0] }
+        page = try await client.call(SyncPull(after: after, known: known), timeout: .seconds(180))
+      }
+      try Task.checkCancellation()
       try await apply(page, from: machineID)
       if !page.more { return }
     }
@@ -101,15 +129,25 @@ extension Library {
   /// last received from it, such as one restored from a backup) means the
   /// server has not seen this state: everything is handed over again, which
   /// changes nothing the server already holds, and the cursor comes back in step.
-  public func push(to client: Client) async throws {
+  @discardableResult
+  public func push(to client: Client) async throws -> Int {
+    var sent = 0
     var cursor = try await client.call(SyncCursor())
     if cursor > changed { cursor = 0 }
     while true {
-      let page = try await pull(after: cursor)
-      if page.rows.isEmpty { return }
-      _ = try await client.call(SyncPush(page: page))
+      try Task.checkCancellation()
+      var page = try await pull(after: cursor, byteBudget: 1 << 20)
+      if page.rows.isEmpty { return sent }
+      let needed = Set(try await client.call(SyncOffer(summary: SyncSummary(page))))
+      guard needed.allSatisfy(page.rows.indices.contains) else { throw ConnectionClosed() }
+      if !needed.isEmpty {
+        page.rows = page.rows.indices.compactMap { needed.contains($0) ? page.rows[$0] : nil }
+        try Task.checkCancellation()
+        _ = try await client.call(SyncPush(page: page))
+        sent += page.rows.count
+      }
       cursor = page.next
-      if !page.more { return }
+      if !page.more { return sent }
     }
   }
 
