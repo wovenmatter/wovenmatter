@@ -27,6 +27,7 @@ for every package update. Three separate mechanisms do that:
 | `default-agent/.node-version` and the Node checksums in `scripts/prepare-default-agent.sh` | One current stable Node release and its official macOS archive SHA-256 values | Maintenance PR, all copies together |
 | `harnesses/npm-version.json` | The private Mac npm archive and its registry integrity | Maintenance PR |
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
+| `default-agent/browser-build.json` | Chrome Headless Shell matched to the locked Playwright runtime for Mac and Linux on Intel and ARM. The build verifies each archive before extraction and keeps its license. | Refresh all four SHA-256 values from Playwright’s corresponding Chrome for Testing archives with each browser change. The Node test and build check the selected release. Validate the signed Mac helper and the Linux install payload for each architecture. |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
 | `app/Browser/cef-version.json` | Exact CEF build and archive SHA-1 values per architecture | Maintenance PR |
 | `app/Updater/sparkle-version.json` and the Xcode Sparkle revision | Release, exact commit, and tools archive SHA-256 for the updater | Maintenance PR, both together |
@@ -90,7 +91,8 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   always proposed: Chromium ships security fixes only on its current major.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
-- **Cua Driver** is the sole native Computer Use engine. This exact selection
+- **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin
+  comes from the person's installation and is never bundled. This exact Cua selection
   is required because it executes desktop input under the app's macOS
   permissions. `scripts/prepare-cua.py` verifies the download and executable,
   preserves the upstream signature, and bundles only the self-contained

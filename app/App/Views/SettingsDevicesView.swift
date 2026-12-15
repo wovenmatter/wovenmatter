@@ -62,6 +62,7 @@ struct SettingsDevicesView: View {
             } else {
                 machineList
                 if let error = model.listError { SettingsError(error) }
+                SettingsAppleDevicesView(devices: application.devices)
             }
         }
         .id(selectedMachineID)

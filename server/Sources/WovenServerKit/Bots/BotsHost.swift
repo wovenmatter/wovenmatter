@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenLibrary
 import WovenProtocol
 #if canImport(Darwin)
@@ -687,9 +688,6 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
   router.subscription(SubscribeBots.self) { request, caller in
     try await bots.subscribe(open: request.open, caller: caller)
   }
-  router.on(ListSavedBots.self) { _, _ in
-    try await library.savedBots()
-  }
   // A channel chat's title is the runtime's (the channel's name, a thread's title),
   // so renaming one goes to the runtime, and its next push brings the title
   // here. Other changes are the library's alone. Replaces the general handler.
@@ -727,4 +725,26 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     try await library.deleteSession(request.sessionID)
     return Done()
   }
+}
+
+/// How a machine keeps its channels' usage counted across a purge and a move:
+/// it reads its store first, hands a moving channel's place over with it,
+/// and takes over the place of a channel that arrives before its tables do.
+final class BotsUsageHook: Sendable {
+  struct Actions: Sendable {
+    /// Reads the store to its end; whether it could.
+    var read: @Sendable () async -> Bool
+    /// A channel's place, by its table prefix, after reading the store to its end; nil when it could not.
+    var channelPlace: @Sendable (String) async -> String?
+    /// Takes over a channel's place that came with it, by its table prefix.
+    var installChannel: @Sendable (String, String) async throws -> Void
+  }
+
+  private let actions = Mutex<Actions?>(nil)
+
+  func set(_ value: Actions) { actions.withLock { $0 = value } }
+  /// With nothing counting usage on this machine there is nothing to read.
+  func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
+  func channelPlace(prefix: String) async -> String? { await actions.withLock { $0 }?.channelPlace(prefix) }
+  func installChannel(prefix: String, _ place: String) async throws { try await actions.withLock { $0 }?.installChannel(prefix, place) }
 }

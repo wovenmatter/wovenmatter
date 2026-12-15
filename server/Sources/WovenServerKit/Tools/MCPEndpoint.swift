@@ -8,59 +8,12 @@ import Darwin
 import Glibc
 #endif
 
-/// How a runtime reaches the Woven MCP: a stdio MCP server it starts, which is
-/// a bridge to this server's tool socket, and Woven's instructions for its
-/// own instruction mechanism. `servers` are the MCP gateway's servers, each
-/// the same bridge with a key of its own, which this server relays.
-public struct ToolAccess: Sendable, Hashable {
-  public var command: String
-  public var arguments: [String]
-  public var environment: [String: String]
-  public var instructions: String
-  public var servers: [GatewayLaunch] = []
-
-  /// As ACP's `mcpServers` lists the Woven MCP, then the gateway's servers.
-  var acpServers: [JSONValue] {
-    [Self.acpServer(name: "woven", command: command, arguments: arguments, environment: environment)]
-      + servers.map { Self.acpServer(name: $0.name, command: $0.command, arguments: $0.arguments, environment: $0.environment) }
-  }
-
-  private static func acpServer(name: String, command: String, arguments: [String], environment: [String: String]) -> JSONValue {
-    .object(["name": .string(name), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
-             "env": .array(environment.sorted { $0.key < $1.key }.map {
-               .object(["name": .string($0.key), "value": .string($0.value)])
-             })])
-  }
-}
-
-/// One MCP gateway server as a runtime starts it: the bridge, under the
-/// server's own name.
-public struct GatewayLaunch: Sendable, Hashable {
-  public var name: String
-  public var command: String
-  public var arguments: [String]
-  public var environment: [String: String]
-}
-
-/// Who a connection to the tool socket speaks for. A bridge says its key
-/// first; the key was given only to that runtime, in memory, by this server.
-enum ToolGrant: Sendable, Hashable {
-  /// One session.
-  case session(String)
-  /// A runtime that serves several sessions through one bridge (OpenCode),
-  /// naming the native session in each call.
-  case runtime(RuntimeKind)
-  /// An agent outside Woven Matter on this machine; its bridge says no key.
-  /// It is answered only while outside agents are turned on.
-  case outside
-  /// An MCP gateway server, relayed for the runtime `owner` speaks for.
-  indirect case upstream(owner: ToolGrant, server: String)
-}
-
 /// The keys of this server's tool socket.
 final class ToolKeys: Sendable {
   let socketPath: String
   private let grants = Mutex<[String: ToolGrant]>([:])
+  /// What OpenCode is told: the one text, with every tool's call from a script.
+  private static let codeModeInstructions = WovenInstructions.forCodeMode(wovenToolCatalog())
 
   init(socketPath: String) { self.socketPath = socketPath }
 
@@ -70,7 +23,7 @@ final class ToolKeys: Sendable {
   func access(_ grant: ToolGrant, servers: [String] = []) -> ToolAccess? {
     let bridge = bridge
     // OpenCode offers MCP tools only in its Code Mode, to scripts.
-    let instructions = grant == .runtime(.openCode) ? WovenInstructions.forCodeMode : WovenInstructions.text
+    let instructions = grant == .runtime(.openCode) ? Self.codeModeInstructions : WovenInstructions.text
     let launches = servers.map {
       GatewayLaunch(name: $0, command: bridge[0], arguments: Array(bridge.dropFirst()),
                     environment: ["WOVEN_MCP_KEY": key(.upstream(owner: grant, server: $0))])
@@ -328,17 +281,6 @@ private final class MCPConnection: @unchecked Sendable {
 }
 
 // MARK: Outside agents
-
-/// The setting for one machine's outside agents: `{"enabled": Bool, "groups": [name]}`.
-private func outsideAgentsKey(_ machineID: String) -> String { "tools.outside.\(machineID)" }
-
-/// Whether this machine answers outside agents, and the groups they may use;
-/// until set, off with the standard groups.
-func outsideAgents(_ library: Library) async -> (isEnabled: Bool, groups: Set<ToolGroup>) {
-  let value = (try? await library.setting(outsideAgentsKey(library.machineID)))?.value
-  let groups = value?["groups"]?.array.map { Set($0.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) }) }
-  return (value?["enabled"]?.bool == true, groups ?? ToolGroup.standard)
-}
 
 func registerOutsideAgents(_ router: inout Router, keys: ToolKeys, library: Library) {
   @Sendable func access() async -> OutsideAgentAccess {

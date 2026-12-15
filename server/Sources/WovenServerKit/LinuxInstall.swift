@@ -201,7 +201,8 @@ struct LinuxInstall: Sendable {
     }
     let upload = staging.appendingPathComponent("release.tar.gz")
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
-    let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^bots/test",
+    let otherBrowser = arch == "x86_64" ? "browser-aarch64" : "browser-x86_64"
+    let excluded = ["^default-agent/\(otherBrowser)", "^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^bots/test",
                     "@anthropic-ai/claude-agent-sdk-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }

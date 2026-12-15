@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
+@testable import WovenServerCore
 @testable import WovenServerKit
 #if canImport(CryptoKit)
 import CryptoKit
@@ -124,6 +125,43 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
   // Codex keeps its own history, which is where its usage is counted from.
   let usage = try await machine.server.library.usage(from: .distantPast, to: .distantFuture, periodSeconds: 86_400)
   #expect(usage.totals == UsageAmounts())
+}
+
+@Test(.timeLimit(.minutes(1)))
+func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: store) }
+  let runtime = try fakeRuntime(store: store)
+  let chat = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
+  for (text, choice, expected) in [("app permission", "accept", "accept"), ("app permission", nil, "cancelled"),
+                                   ("app permission", "allow_session", "allow_session"), ("app access", "once", "accept once"),
+                                   ("app access restricted", "session", "accept session session"), ("app access untagged", "once", "accept once"),
+                                   ("app access", "session", "accept session session"), ("app access", "always", "accept always always"),
+                                   ("app access", nil, "decline")] {
+    try await chat.send(Turn(text: text))
+    var reply = ""
+    for await event in chat.events {
+      if case .prompt(let prompt) = event {
+        #expect(prompt.kind == .approval && prompt.text.contains("Preview"))
+        #expect(!Subagents.tells(prompt, true))
+        #expect(Subagents.question(prompt, mayApprove: true).contains("Only the person"))
+        if text == "app permission" {
+          #expect(prompt.text.contains("Example risk warning"))
+          #expect(prompt.options.first?.name == "Allow once")
+        }
+        if text == "app access restricted" {
+          #expect(prompt.options.map(\.id) == ["once", "session"])
+          await #expect(throws: RuntimeError.self) { try await chat.answer(promptID: prompt.id, with: .option("always")) }
+        }
+        try await chat.answer(promptID: prompt.id, with: choice.map(PromptAnswer.option) ?? .declined)
+      }
+      if case .text(let part) = event { reply += part }
+      if case .turnFinished = event { break }
+    }
+    #expect(reply.hasSuffix("(\(expected))"))
+  }
+  await chat.stop()
 }
 
 @Test(.timeLimit(.minutes(1)))

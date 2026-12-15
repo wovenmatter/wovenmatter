@@ -205,8 +205,7 @@ when an intentional design change is accepted.
   to Channels. Profiles and settings are the same on every machine. The channels update
   with the app.
   Channels' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Channels
-  shows it as one summary link. Apple Devices
-  shows only a version status link to Updates. Channels use Subscriptions & API Keys on the
+  shows it as one summary link. Channels use Subscriptions & API Keys on the
   machine they run on; there is no separate channel sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
   both harness installation and Pi Durable setup, with the same typography,
@@ -380,7 +379,7 @@ when an intentional design change is accepted.
   - **Device:** a machine as the person works with it: what a project has a
     folder on, what a chat runs on, and Settings → Devices. Add device picks and inspects
     a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
-    devices** (Settings → Apple Devices).
+    devices** (Settings → Devices → iOS).
   - **Project:** one name in the sidebar, with a folder on each of its devices
     and one device its default.
   - **Folder:** a directory on one device, in one project. Change folder… picks
@@ -398,6 +397,16 @@ when an intentional design change is accepted.
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
+- **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
+  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  Copy connection link, and the selectable short code and tailnet address.
+  The QR code and button use the same link, with the development app scheme
+  for development builds. Without a tailnet address, explain how to get one.
+  List each connected device by name with its kind, last sync and Remove…,
+  which asks before deleting its Quick Chats and folders from every machine.
+  On a Mac a device's Quick Chat appears in All
+  projects and Recents under the device's name with its saved items, and its
+  composer is off under "Continue this Quick Chat on NAME."
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   the others; do not add per-machine permissions or execution-sharing switches.
 - **Project sidebar:** one Projects heading, collapsing like Recents, holds the

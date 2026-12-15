@@ -4,6 +4,7 @@ import Testing
 import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
+@testable import WovenServerCore
 
 // Pi Durable's and the bots' own stores, in Pi Durable's SQLite layout,
 // read into the usage ledger. The fixtures are synthetic.

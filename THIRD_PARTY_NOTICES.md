@@ -171,7 +171,9 @@ Browser automation bundles `playwright-core` from
 [Microsoft Playwright](https://github.com/microsoft/playwright) under Apache-2.0
 and `ws` from [websockets/ws](https://github.com/websockets/ws) under MIT.
 Their upstream licenses remain in the bundled Node dependencies. Playwright
-connects to Woven Matter’s bundled CEF rather than installing another browser.
+connects to CEF for native tabs. Background browsing uses the Chrome Headless
+Shell distributions recorded in `default-agent/browser-build.json`. Each
+distribution includes the upstream `LICENSE.headless_shell` beside its executable.
 
 Pi Durable and the bots runtime bundle `@modelcontextprotocol/sdk` from
 [the MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)

@@ -1,0 +1,79 @@
+import Foundation
+import WovenProtocol
+
+/// Where the server finds what ships beside it: `harnesses/` (the catalog and
+/// the adapter installer) and `default-agent/` (Pi Durable). The app points
+/// `WOVEN_RESOURCES` at its bundled copy; a development build uses the
+/// source tree it was built from.
+public enum Resources {
+  public static var root: URL {
+    if let path = ProcessInfo.processInfo.environment["WOVEN_RESOURCES"] { return URL(fileURLWithPath: path, isDirectory: true) }
+    // server/Sources/WovenServerCore/Resources.swift → the repository.
+    var url = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { url.deleteLastPathComponent() }
+    return url
+  }
+
+  package static var harnesses: URL { root.appendingPathComponent("harnesses", isDirectory: true) }
+  package static var defaultAgent: URL { root.appendingPathComponent("default-agent", isDirectory: true) }
+}
+
+/// One harness as `harnesses/catalog.json` describes it: the one description
+/// of the harnesses.
+package struct Harness: Decodable, Sendable {
+  package struct Install: Decodable, Sendable {
+    package var command: String
+  }
+
+  package struct Authentication: Decodable, Sendable {
+    package struct Method: Decodable, Sendable {
+      package var id: String
+      package var command: String
+      package var acceptsInput: Bool?
+      package var inputSecret: Bool?
+    }
+
+    package var statusCommands: [String]
+    package var signOutCommand: String?
+    package var methods: [Method]?
+  }
+
+  package struct Mode: Decodable, Sendable {
+    package var id: String
+    package var name: String
+  }
+
+  package var id: String
+  package var runtime: String
+  package var displayName: String
+  package var command: String
+  package var arguments: [String]
+  package var cliCommand: String?
+  package var adapterPackage: String?
+  /// The npm package whose published version is the newest release.
+  package var latestPackage: String?
+  package var install: Install?
+  package var update: Install?
+  package var authentication: Authentication?
+  package var permissionModes: [Mode]?
+  package var defaultPermission: String?
+  /// How much each permission mode lets through without the person, from 0
+  /// (asks for anything that changes something) to 3 (asks for nothing), by
+  /// mode id: what a chat session may give the sessions it starts
+  /// (`PermissionRanks`). Nil for a harness with no modes, which asks for nothing.
+  package var permissionRanks: [String: Int]?
+  /// A message steered into a running turn leaves the tool calls in flight
+  /// running (Codex's `turn/steer`), so a subagent's report may steer it.
+  package var steersKeepingTools: Bool?
+
+  package static func catalog() -> [Harness] {
+    struct File: Decodable { var harnesses: [Harness] }
+    guard let data = try? Data(contentsOf: Resources.harnesses.appendingPathComponent("catalog.json")),
+          let file = try? JSONDecoder().decode(File.self, from: data) else { return [] }
+    return file.harnesses
+  }
+
+  package static func named(_ runtime: RuntimeKind) -> Harness? {
+    catalog().first { $0.runtime == runtime.rawValue }
+  }
+}

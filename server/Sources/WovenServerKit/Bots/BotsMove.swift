@@ -158,7 +158,7 @@ extension BotsHost {
     guard host == thisMachine, isRunning else {
       throw ProtocolError(.notOwner, "This machine does not run that channel.", machineID: host)
     }
-    guard target != thisMachine, let machine = try await library.machine(target) else {
+    guard target != thisMachine, let machine = try await library.machine(target), !machine.platform.isDevice else {
       throw ProtocolError(.badRequest, "Choose another of your machines.")
     }
     guard !moveBusy else { throw ProtocolError(.busy, "A channel is moving on this machine. Try again shortly.") }

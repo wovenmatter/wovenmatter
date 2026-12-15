@@ -37,7 +37,7 @@ let pullRequestTools: [WovenTool] = [
     run: { call in
       let session = try await call.watchingSession()
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
-      guard let watcher = call.tools.pullRequests else { throw ToolFailure("This machine cannot watch pull requests.") }
+      guard let watcher = try call.machine.pullRequests else { throw ToolFailure("This machine cannot watch pull requests.") }
       let (row, next) = try await watcher.watch(sessionID: session.id, url: try call.arguments.string("url"))
       return watchShape.result(fields(row, next: next))
     }),
@@ -50,7 +50,7 @@ let pullRequestTools: [WovenTool] = [
     run: { call in
       let session = try await call.watchingSession()
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
-      guard let watcher = call.tools.pullRequests else { throw ToolFailure("This machine cannot watch pull requests.") }
+      guard let watcher = try call.machine.pullRequests else { throw ToolFailure("This machine cannot watch pull requests.") }
       return watchShape.result(fields(try await watcher.unwatch(sessionID: session.id, url: try call.arguments.string("url"))))
     }),
 ]

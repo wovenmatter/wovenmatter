@@ -74,6 +74,83 @@ extension Library {
     }
   }
 
+  /// When this library last received rows from `machineID`, or nil if never.
+  public func lastReceived(from machineID: String) async throws -> Date? {
+    try await read { db in
+      try db.query("SELECT received_at FROM sync_cursors WHERE machine_id = ?", [.text(machineID)]).first?
+        .integer("received_at").map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+  }
+
+  // MARK: Over a connection
+
+  /// Compare in one read, without loading either side's message bodies.
+  public func missing(_ keys: [SyncKey]) async throws -> [Int] {
+    try await read { db in
+      try keys.indices.filter { index in
+        let key = keys[index]
+        guard let table = Schema.byName[key.table], table.synced else {
+          throw LibraryError(.invalid, "Unknown synced table.")
+        }
+        let columns = table.allColumns.contains { $0.name == "seen" } ? "stamp, deleted, seen" : "stamp, deleted"
+        guard let row = try db.query("SELECT \(columns) FROM \(table.name) WHERE id = ?", [.text(key.id)]).first else {
+          return true
+        }
+        return row.text("stamp") != key.stamp || row.bool("deleted") != key.deleted || row["seen"] != (key.seen ?? .null)
+      }
+    }
+  }
+
+  /// Pulls everything past this library's cursor for `machineID` from that
+  /// machine's server, a page at a time, until nothing is left.
+  public func pull(from client: Client, machineID: String) async throws {
+    while true {
+      try Task.checkCancellation()
+      let after = try await cursor(for: machineID)
+      let summary = try await client.call(SyncIndex(after: after), timeout: .seconds(60))
+      let needed = Set(try await missing(summary.keys))
+      let page: SyncPage
+      if needed.isEmpty {
+        page = SyncPage(rows: [], next: summary.next, more: summary.more)
+      } else {
+        let known = summary.keys.indices.compactMap { needed.contains($0) ? nil : summary.keys[$0] }
+        page = try await client.call(SyncPull(after: after, known: known), timeout: .seconds(180))
+      }
+      try Task.checkCancellation()
+      try await apply(page, from: machineID)
+      if !page.more { return }
+    }
+  }
+
+  /// Hands a server this library's rows past the cursor the server keeps for
+  /// it, a page at a time: how a device's rows reach a server, since nothing
+  /// can connect to a device. Only a device's connection may. A cursor
+  /// ahead of this library's counter (a library older than what the server
+  /// last received from it, such as one restored from a backup) means the
+  /// server has not seen this state: everything is handed over again, which
+  /// changes nothing the server already holds, and the cursor comes back in step.
+  @discardableResult
+  public func push(to client: Client) async throws -> Int {
+    var sent = 0
+    var cursor = try await client.call(SyncCursor())
+    if cursor > changed { cursor = 0 }
+    while true {
+      try Task.checkCancellation()
+      var page = try await pull(after: cursor, byteBudget: 1 << 20)
+      if page.rows.isEmpty { return sent }
+      let needed = Set(try await client.call(SyncOffer(summary: SyncSummary(page))))
+      guard needed.allSatisfy(page.rows.indices.contains) else { throw ConnectionClosed() }
+      if !needed.isEmpty {
+        page.rows = page.rows.indices.compactMap { needed.contains($0) ? page.rows[$0] : nil }
+        try Task.checkCancellation()
+        _ = try await client.call(SyncPush(page: page))
+        sent += page.rows.count
+      }
+      cursor = page.next
+      if !page.more { return sent }
+    }
+  }
+
   /// Writes columns of a synced row by its table's rule. The typed
   /// operations are built on this; areas without typed operations yet use it.
   @discardableResult

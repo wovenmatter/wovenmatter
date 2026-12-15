@@ -19,7 +19,8 @@
   without building.
 - For UI work, follow [the style guide](docs/STYLE_GUIDE.md).
 - Validate: `scripts/test-changes.sh`. It runs the static checks, the server
-  package's tests (which cover `library/` and `protocol/`) and the Pi Durable
+  package's tests (which cover `library/` and `protocol/`) and, on a Mac, an iOS
+  build of the server core. It also runs the Pi Durable
   and bots tests. The Linux PR workflow runs the parts of `--ci` behind
   one CI gate, with static checks alone for the Mac and documentation
   changes described in CONTRIBUTING.md. `WOVEN_SWIFT_SCRATCH_PATH` gives a
