@@ -57,7 +57,8 @@ struct ConversationContextMenu: ViewModifier {
     /// project; in each, this Mac first, then the devices where the chat's runtime
     /// can run now, and the chat's own device always.
     private var moveTargets: [ConversationMoveTarget] {
-        guard let model, let runtime = conversation.runtimeKind else { return [] }
+        guard let model, model.machines.machine(id: conversation.machineID) != nil,
+              let runtime = conversation.runtimeKind else { return [] }
         let machines = model.machines.machines.filter {
             $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)
         }

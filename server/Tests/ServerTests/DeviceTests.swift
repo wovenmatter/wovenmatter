@@ -147,6 +147,23 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
 
   let device = try #require(try await phone.machine(phone.machineID))
   let toA = try await a.dial(Hello(role: .device, machine: device, appVersion: "older", libraryShape: Schema.shape))
+  // The Mac's own history is not uploaded back, even on first contact.
+  let beforePull = try await phone.pull(after: 0)
+  try await phone.pull(from: toA, machineID: a.server.machineID)
+  #expect(phone.changed > beforePull.next)
+  let sent = try await phone.push(to: toA)
+  #expect(sent == beforePull.rows.count)
+  #expect(try await phone.push(to: toA) == 0)
+
+  let bytes = Data(repeating: 42, count: PutContentPart.partSize + 1)
+  let digest = Library.digest(of: bytes)
+  let tail = PutContentPart(digest: digest, offset: Int64(bytes.count - 1), size: Int64(bytes.count), data: Data(bytes.suffix(1)))
+  #expect(await refusal { _ = try await toA.call(tail) }?.code == .badRequest)
+  _ = try await toA.call(PutContentPart(digest: digest, offset: 0, size: Int64(bytes.count), data: bytes.dropLast()))
+  #expect(try await !a.server.library.hasContent(digest))
+  _ = try await toA.call(tail)
+  #expect(try await a.server.library.content(digest)?.data == bytes)
+
   let following = Task { try await keepLevel(phone, with: toA, machineID: a.server.machineID) }
   defer { following.cancel() }
 
@@ -178,6 +195,10 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(devices.first?.lastSyncedAt != nil)
   let unreachable = await refusal { _ = try await onA.call(SendTurn(sessionID: chat.id, text: "more")) }
   #expect(unreachable?.code == .ownerUnreachable && unreachable?.machineID == phone.machineID)
+
+  let takeover = await refusal { _ = try await onA.call(TakeOverSession(sessionID: chat.id, folderID: nil)) }
+  #expect(takeover?.code == .badRequest)
+  #expect(try await a.server.library.session(chat.id)?.machineID == phone.machineID)
 
   // A device on any release syncs with a server while their libraries have
   // one shape (the device above runs another release); with another shape

@@ -88,7 +88,8 @@ func installSendsTheServerWithThisMacsResources() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-payload-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bundle = folder.appendingPathComponent("linux-server"), resources = folder.appendingPathComponent("Resources")
-  let files = ["woven-server", "default-agent/bin/node", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
+  let files = ["default-agent/browser-aarch64/chrome-headless-shell", "default-agent/browser-x86_64/chrome-headless-shell",
+               "woven-server", "default-agent/bin/node", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
                "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js", "default-agent/node_modules/.bin/a",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
@@ -109,7 +110,7 @@ func installSendsTheServerWithThisMacsResources() async throws {
   let upload = try await install.payload(arch: "x86_64", in: staging)
   let listed = await ChildProcess.run("/usr/bin/tar", ["-tzf", upload.path], mergeErrors: false)
   let sent = Set(listed.output.split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/") })
-  #expect(sent == ["woven-server", "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js",
+  #expect(sent == ["default-agent/browser-x86_64/chrome-headless-shell", "woven-server", "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js",
                    "default-agent/node_modules/.bin/a", "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
                    "bots/src/cli.ts", "harnesses/catalog.json"])
 }

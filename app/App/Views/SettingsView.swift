@@ -100,7 +100,7 @@ struct SettingsView: View {
                     onOpenUpdates: { open(.updates, .updates, from: .general) }
                 )
             case .browser:
-                SettingsBrowserView(settings: model.settings, reservesRailControlSpace: reservesRailControlSpace,
+                SettingsBrowserView(model: model, reservesRailControlSpace: reservesRailControlSpace,
                                     onBack: { route = .landing })
             case .updates:
                 SettingsUpdatesView(

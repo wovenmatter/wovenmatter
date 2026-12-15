@@ -1104,6 +1104,11 @@ package actor SessionManager {
     }
     guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
     guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
+    // A phone never listens. Its absence from the peer list says nothing
+    // about whether its Quick Chat is running.
+    guard let machine = try await library.machine(session.machineID), !machine.platform.isDevice else {
+      throw ProtocolError(.badRequest, "A Quick Chat stays on the iPhone or iPad that started it.")
+    }
     let owner = await library.deviceName(session.machineID)
     if await handOff?.reaches(session.machineID) == true {
       throw ProtocolError(.notOwner, "\(owner) is connected, so the chat moves from there.", machineID: session.machineID)

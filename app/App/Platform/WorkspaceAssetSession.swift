@@ -577,30 +577,12 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             var reads = lastRead
             var lost = false
             for (profile, read) in profiles {
-                // A cookie kept apart per site (partitioned) appears once per
-                // site; one key is shared only when it is one cookie.
-                let counted = Dictionary(grouping: read.filter { !$0.isLoopback }, by: \.key)
-                let cookies = counted.values.compactMap { $0.count == 1 ? $0[0] : nil }
-                let keys = Set(counted.keys)
-                let gone = (lastRead[profile] ?? []).subtracting(keys).filter { key in
-                    guard let held = agreed[key] else { return false }
-                    if let expires = held.expires, expires <= now + 5 { agreed[key] = nil; return false }
-                    return true
-                }
-                // Signing out of one site leaves the others. A profile that
-                // lost every one of many cookies at once was lost, not
-                // signed out: it gets every sign-in again.
-                if keys.isEmpty && gone.count >= 5 {
-                    lost = true
-                    reads[profile] = nil
-                    continue
-                }
-                reads[profile] = keys
-                for cookie in cookies where !(agreed[cookie.key].map { $0.matches(cookie, now: now) } ?? false) {
-                    changes[cookie.key] = BrowserCookieChange(key: cookie.key, cookie: cookie, was: agreed[cookie.key])
-                }
-                for key in gone {
-                    removals[key] = BrowserCookieChange(key: key, cookie: nil, was: agreed[key])
+                let delta = BrowserSignIns.changes(in: read, last: lastRead[profile] ?? [], agreed: &agreed, now: now)
+                reads[profile] = delta.keys
+                if delta.lost { lost = true }
+                for change in delta.changes {
+                    if change.cookie == nil { removals[change.key] = change }
+                    else { changes[change.key] = change }
                 }
             }
             signIns = agreed
