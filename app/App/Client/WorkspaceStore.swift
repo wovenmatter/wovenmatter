@@ -374,7 +374,7 @@ final class WorkspaceStore {
             agentID: kind.map { WorkspaceAgent.id(machineID: session.machineID, runtime: $0) }, runtimeKind: kind,
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
-            lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
+            lastMessageAt: session.lastActivityAt, scheduleID: session.scheduleID, folderID: session.folderID,
             pinOrder: session.pinOrder, isArchived: session.archived, settledOrder: session.settledOrder,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
@@ -383,7 +383,7 @@ final class WorkspaceStore {
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.subagentParentID, managerID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
-            subagent: session.subagent, pullRequests: session.pullRequests ?? [])
+            subagent: session.subagent, pullRequests: session.pullRequests ?? [], createdAt: session.createdAt)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the

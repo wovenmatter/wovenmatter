@@ -249,7 +249,8 @@ actor Scheduler {
       if let path = directory, !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue {
         directory = nil
       }
-      let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: folderID, directory: directory)
+      let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: folderID, directory: directory,
+                                              scheduleID: entry.id)
       let host = try await sessions.host(for: session.id)
       let choices = SessionChoices(model: draft.model, thinking: draft.thinking, permission: draft.permission)
       // Never send the task under defaults after a requested setting was refused.
