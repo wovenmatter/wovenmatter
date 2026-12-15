@@ -15,21 +15,14 @@ enum UsageLimitPace {
     }
 }
 
-/// Every machine's accounts as full-width rows, one per account however many
-/// machines it is signed in on. Signed-out providers collapse to one line, and
-/// machines that could not be read to another.
+/// Every machine's signed-in accounts as full-width rows, one per account
+/// however many machines it is signed in on. A provider signed in nowhere is
+/// not shown. Machines that could not be read collapse to one line.
 struct UsageLimitsPage: View {
     let accounts: [UsageLimitAccount]
     var unreached: [String] = []
 
-    private var active: [UsageLimitAccount] {
-        accounts.filter { !$0.isSignedOutPlaceholder }
-    }
-    private var signedOut: [UsageLimitAccount] {
-        accounts.filter(\.isSignedOutPlaceholder)
-    }
-
-    /// Every supported provider appears, so a missing account is never mistaken for no usage.
+    /// The signed-in accounts, and each provider still being checked or not checked for an error.
     static func accounts(
         from snapshot: UsageSnapshot,
         isRefreshingLimits: Bool,
@@ -37,18 +30,15 @@ struct UsageLimitsPage: View {
     ) -> [UsageLimitAccount] {
         ProviderKind.supportedAccounts.flatMap { provider -> [UsageLimitAccount] in
             let saved = snapshot.limits.filter { $0.provider == provider }
-            guard saved.isEmpty else { return saved }
-            let unchecked = isRefreshingLimits || error != nil
+            guard saved.isEmpty, isRefreshingLimits || error != nil else { return saved }
             return [UsageLimitAccount(
                 provider: provider,
                 accountLabel: provider.usageName,
-                status: unchecked ? .unavailable : .needsCredential,
+                status: .unavailable,
                 source: "Your machines",
                 detail: error != nil
                     ? "Accounts could not be checked. Review the error above."
-                    : isRefreshingLimits
-                        ? "Checking your machines' accounts…"
-                        : "Not signed in on any machine reached. Add an account in Settings → Subscriptions & API Keys.",
+                    : "Checking your machines' accounts…",
                 dashboardURL: provider.usageDashboardURL
             )]
         }
@@ -58,14 +48,13 @@ struct UsageLimitsPage: View {
         // Reset times and pace marks move with the clock, not only with a refresh.
         TimelineView(.periodic(from: .now, by: 60)) { context in
             VStack(alignment: .leading, spacing: 24) {
-                ForEach(active) { account in
+                ForEach(accounts) { account in
                     UsageLimitAccountRows(account: account, now: context.date)
                 }
-                if !signedOut.isEmpty {
-                    Text("Not signed in: " + signedOut.map(\.provider.usageName).joined(separator: ", "))
+                if accounts.isEmpty {
+                    Text("No accounts are signed in on the machines reached. Add one in Settings → Subscriptions & API Keys.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(WovenPalette.mutedForeground)
-                        .accessibilityHint("Add an account in Settings → Subscriptions & API Keys.")
                 }
                 if !unreached.isEmpty {
                     Text("Couldn't reach: " + unreached.joined(separator: ", "))
@@ -326,15 +315,6 @@ private struct UsageLimitBar: View {
         .frame(height: 12)
         .frame(minWidth: 60, maxWidth: .infinity)
         .accessibilityHidden(true)
-    }
-}
-
-private extension UsageLimitAccount {
-    var isSignedOutPlaceholder: Bool {
-        status == .needsCredential
-            && quotaWindows.isEmpty
-            && balance == nil
-            && providerBudget == nil
     }
 }
 
