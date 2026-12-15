@@ -411,10 +411,18 @@ actor ACPState {
   private enum Waiting {
     case permission(id: JSONValue, options: [PromptOption])
     case form(id: JSONValue, fields: [PromptField])
+    case appAccess(id: JSONValue, options: [PromptOption])
 
     var requestID: JSONValue {
       switch self {
-      case .permission(let id, _), .form(let id, _): id
+      case .permission(let id, _), .form(let id, _), .appAccess(let id, _): id
+      }
+    }
+
+    var cancellation: JSONValue {
+      switch self {
+      case .permission: .object(["outcome": .object(["outcome": .string("cancelled")])])
+      case .form, .appAccess: .object(["action": .string("cancel")])
       }
     }
   }
@@ -582,7 +590,12 @@ actor ACPState {
       guard options.contains(where: { $0.id == optionID }) else { throw RuntimeError.failed("That is not one of the answers offered.") }
       result = .object(["outcome": .object(["outcome": .string("selected"), "optionId": .string(optionID)])])
     case (.permission, .declined):
-      result = .object(["outcome": .object(["outcome": .string("cancelled")])])
+      result = request.cancellation
+    case (.appAccess(_, let options), .option(let scope)):
+      guard options.contains(where: { $0.id == scope }) else { throw RuntimeError.failed("That is not one of the answers offered.") }
+      var response: [String: JSONValue] = ["action": .string("accept"), "content": .object(["approval": .string(scope)])]
+      if scope == "session" || scope == "always" { response["_meta"] = .object(["persist": .string(scope)]) }
+      result = .object(response)
     case (.form(_, let fields), .values(let values)):
       try PromptForms.check(values, against: fields)
       result = .object(["action": .string("accept"), "content": .object(values)])
@@ -590,7 +603,7 @@ actor ACPState {
          (.form(_, let fields), .text(let value)) where fields.count == 1:
       try PromptForms.check([fields[0].id: .string(value)], against: fields)
       result = .object(["action": .string("accept"), "content": .object([fields[0].id: .string(value)])])
-    case (.form, .declined):
+    case (.form, .declined), (.appAccess, .declined):
       result = .object(["action": .string("decline")])
     default:
       throw RuntimeError.failed("That answer does not fit what was asked.")
@@ -604,11 +617,7 @@ actor ACPState {
     let open = waiting
     waiting.removeAll()
     for (promptID, request) in open {
-      let result: JSONValue = switch request {
-      case .permission: .object(["outcome": .object(["outcome": .string("cancelled")])])
-      case .form: .object(["action": .string("cancel")])
-      }
-      Task { await connection.respond(request.requestID, result: result) }
+      Task { await connection.respond(request.requestID, result: request.cancellation) }
       emit.yield(.promptResolved(id: promptID))
     }
   }
@@ -847,9 +856,7 @@ actor ACPState {
       guard let requestID = params["requestId"] ?? params["id"],
             let (promptID, request) = waiting.first(where: { $0.value.requestID == requestID }) else { return }
       waiting[promptID] = nil
-      let result: JSONValue = if case .form = request { .object(["action": .string("cancel")]) }
-        else { .object(["outcome": .object(["outcome": .string("cancelled")])]) }
-      await connection.respond(requestID, result: result)
+      await connection.respond(requestID, result: request.cancellation)
       emit.yield(.promptResolved(id: promptID))
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
@@ -1070,7 +1077,15 @@ actor ACPState {
     }
     let promptID = UUID().uuidString.lowercased()
     waiting[promptID] = .permission(id: id, options: options)
-    let title = params["toolCall"]?["title"]?.string ?? "The agent asks for permission."
+    let call = params["toolCall"]
+    let previous = call?["toolCallId"]?.string.flatMap { tools[$0]?.title }
+    var title = call?["title"]?.string ?? previous ?? "The agent asks for permission."
+    // For a message-only MCP request codex-acp puts the actual question
+    // (including the app name) in rawInput, with a generic tool title.
+    if profile.kind == .codex, let input = call?["rawInput"], input["url"] == nil, let server = input["serverName"]?.string,
+       let message = input["description"]?.string, !message.isEmpty {
+      title = "\(server)\n\(message)"
+    }
     emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
   }
 
@@ -1083,8 +1098,24 @@ actor ACPState {
       return
     }
     let promptID = UUID().uuidString.lowercased()
+    let message = params["message"]?.string ?? ""
+    // Codex can also send an app access approval as a choice form. It
+    // must follow the approval rules for subagents, even when the form
+    // offers a persistent choice.
+    let meta = params["_meta"]
+    let app = meta?["app_name"]?.string ?? meta?["appName"]?.string ?? meta?["app"]?.string ?? meta?["target"]?["app"]?.string
+    if profile.kind == .codex, fields.count == 1, fields[0].id == "approval", fields[0].kind == .choice,
+       app != nil || meta?["persist"] != nil {
+      var options = fields[0].options
+      for index in options.indices { options[index].allowsOnce = options[index].id == "once" }
+      var title = message
+      if let app, !app.isEmpty, !message.contains(app) { title = "\(app)\n\(message)" }
+      waiting[promptID] = .appAccess(id: id, options: options)
+      emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
+      return
+    }
     waiting[promptID] = .form(id: id, fields: fields)
-    emit.yield(.prompt(PromptForms.prompt(id: promptID, message: params["message"]?.string ?? "", fields: fields)))
+    emit.yield(.prompt(PromptForms.prompt(id: promptID, message: message, fields: fields)))
   }
 
   // MARK: Shapes

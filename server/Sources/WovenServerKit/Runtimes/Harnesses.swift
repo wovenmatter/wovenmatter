@@ -157,9 +157,22 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
-    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment(start).merging([cliVariable: cli]) { $1 },
+    var variables = environment(start)
+    variables[cliVariable] = cli
+    var tools = start.tools
+    #if os(macOS)
+    // Codex loads the desktop app's plugins from its own home. Only Mac
+    // chats need the turn policy for app access, including after a live
+    // switch to Full access. Probes and installation use the CLI directly.
+    if kind == .codex, tools != nil {
+      variables["WOVEN_CODEX_CLI"] = cli
+      variables[cliVariable] = Resources.harnesses.appendingPathComponent("codex-app-server.mjs").path
+      tools?.instructions += "\n" + WovenInstructions.codexComputer
+    }
+    #endif
+    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: variables,
                       launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
-                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
+                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
     let cli = cliPath()

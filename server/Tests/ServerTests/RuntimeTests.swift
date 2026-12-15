@@ -127,6 +127,32 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: store) }
+  let runtime = try fakeRuntime(store: store)
+  let chat = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
+  for (text, choice, expected) in [("app permission", "allow", "allow"), ("app access", "once", "accept once"),
+                                   ("app access", "session", "accept session session"), ("app access", "always", "accept always always"),
+                                   ("app access", nil, "decline")] {
+    try await chat.send(Turn(text: text))
+    var reply = ""
+    for await event in chat.events {
+      if case .prompt(let prompt) = event {
+        #expect(prompt.kind == .approval && prompt.text.contains("Preview"))
+        #expect(prompt.options.filter(\.allowsOnce).map(\.id) == [text == "app access" ? "once" : "allow"])
+        try await chat.answer(promptID: prompt.id, with: choice.map(PromptAnswer.option) ?? .declined)
+      }
+      if case .text(let part) = event { reply += part }
+      if case .turnFinished = event { break }
+    }
+    #expect(reply.hasSuffix("(\(expected))"))
+  }
+  await chat.stop()
+}
+
+@Test(.timeLimit(.minutes(1)))
 func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
   let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)

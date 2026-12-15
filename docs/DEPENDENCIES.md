@@ -113,7 +113,8 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   always proposed: Chromium ships security fixes only on its current major.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
-- **Cua Driver** is the sole native Computer Use engine. This exact selection
+- **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin
+  comes from the person's installation and is never bundled. This exact Cua selection
   is required because it executes desktop input under the app's macOS
   permissions. `scripts/prepare-cua.py` verifies the download and executable,
   preserves the upstream signature, and bundles only the self-contained

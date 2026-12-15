@@ -83,6 +83,48 @@ func aFreshDataFolderInstallsTheAdapterForAPresentCLIWithoutTouchingTheCLI() asy
   #expect(!ran.contains("update"))
 }
 
+@Test(.enabled(if: Resources.node != nil))
+func codexFullAccessLetsMCPAskWithoutChangingOtherTurns() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-codex-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let bin = folder.appendingPathComponent("harnesses/bin")
+  try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+  let cli = bin.appendingPathComponent("codex")
+  try """
+    #!/bin/sh
+    [ "$CODEX_PATH" = "$0" ] && [ "$1" = app-server ] && [ "$2" = -c ] && [ "$3" = 'test setting' ] || exit 1
+    cat
+
+    """.write(to: cli, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+  try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("codex-acp"), withDestinationURL: cli)
+  let runtime = acpHarness(.codex, dataFolder: folder, cliVariable: "CODEX_PATH", findCLI: { _ in cli.path }) { _ in false }
+  let tools = ToolKeys(socketPath: "").access(.session("chat"))
+  let profile = try await runtime.profile(RuntimeStart(sessionID: "chat", directory: folder.path, nativeHandle: nil, tools: tools))
+  let command = try #require(profile.environment["CODEX_PATH"])
+  #if os(macOS)
+  let input = folder.appendingPathComponent("requests")
+  let full = #"{"method":"turn/start","params":{"approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"},"input":["hello"]}}"#
+  let others = [full.replacingOccurrences(of: "never", with: "on-request"),
+                full.replacingOccurrences(of: "dangerFullAccess", with: "readOnly"),
+                full.replacingOccurrences(of: "turn/start", with: "thread/start")]
+  try ([full] + others).joined(separator: "\n").write(to: input, atomically: true, encoding: .utf8)
+  let result = await ChildProcess.run(command, ["app-server", "-c", "test setting"], environment: profile.environment, input: input)
+  #expect(result.status == 0)
+  let lines = result.output.split(separator: "\n").map(String.init)
+  #expect(Array(lines.dropFirst()) == others)
+  let turn = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(lines.first).utf8))
+  #expect(turn["params"]?["input"] == .array([.string("hello")]))
+  #expect(turn["params"]?["sandboxPolicy"]?["type"]?.string == "dangerFullAccess")
+  #expect(turn["params"]?["approvalPolicy"]?["granular"] == .object([
+    "mcp_elicitations": .bool(true), "request_permissions": .bool(false), "rules": .bool(false),
+    "sandbox_approval": .bool(false), "skill_approval": .bool(false),
+  ]))
+  #else
+  #expect(command == cli.path)
+  #endif
+}
+
 @Test func storageIsTheDataFoldersVolume() throws {
   let storage = try machineStorage(FileManager.default.temporaryDirectory)
   #expect(storage.capacityBytes > 0 && storage.availableBytes >= 0 && storage.availableBytes <= storage.capacityBytes)
