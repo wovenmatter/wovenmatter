@@ -12,6 +12,7 @@ enum WovenInstructions {
     it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
     When your reply goes to a bot automatically, do not message it the result.
     """, subagents: """
+    - For passwords and credentials open `request_secret`, never ask in chat. Prefer one-use references with `use_secret`. Never display secret values.
     - Within a project always start subagents unless the person explicitly requests an independent session. \
     Across projects sessions are always independent. Use `start_session` rather than your own subagent tool when the work needs another \
     harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \

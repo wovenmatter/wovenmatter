@@ -438,6 +438,19 @@ final class SessionStore {
         await command { _ = try await $0.call(ContinueSession(sessionID: self.sessionID)) }
     }
 
+    private func canSubmit(_ card: SecretCard) -> Bool {
+        guard let owner else { return false }
+        if case .unix = owner.endpoint { return true }
+        return !card.localOnly
+    }
+
+    func submitSecret(_ id: String, values: [String: String]) async -> Bool {
+        guard let card = prompts.first(where: { $0.id == id })?.secret, canSubmit(card) else { return false }
+        return await command { owner in
+            _ = try await owner.call(SubmitSecret(sessionID: self.sessionID, promptID: id, values: values))
+        } == nil
+    }
+
     func answer(_ interactionID: String, with response: SessionInteractionResponse) async {
         guard let prompt = prompts.first(where: { $0.id == interactionID }) else { return }
         let answer: PromptAnswer
@@ -500,6 +513,9 @@ final class SessionStore {
     /// A prompt in the one card shape the chat shows.
     private func interaction(_ prompt: Prompt) -> SessionInteraction {
         let choices = { (options: [PromptOption]) in options.map { SessionChoice(id: $0.id, label: $0.name, detail: $0.detail, allowsOnce: $0.allowsOnce) } }
+        if let card = prompt.secret {
+            return SessionInteraction(id: prompt.id, sessionID: sessionID, request: .secret(card, canSubmit: canSubmit(card)))
+        }
         let request: SessionInteraction.Request
         switch prompt.kind {
         case .approval:

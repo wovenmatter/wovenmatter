@@ -622,6 +622,8 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
   let when = "2030-01-01T09:00:00Z"
   // Minimal arguments for each tool, and whether it succeeds with them.
   let calls: [(String, JSONValue, Bool)] = [
+    ("request_secret", .object([:]), false),
+    ("use_secret", .object(["secretRef": .string("unknown")]), false),
     ("list_sessions", .object([:]), true),
     ("read_session", .object(["sessionID": .string(session.id)]), true),
     ("start_session", .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello"),
@@ -732,6 +734,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let when = "2030-01-01T09:00:00Z"
   // Each call's arguments, from the values before it.
   let calls: [(String, () -> JSONValue)] = [
+    ("request_secret", { .object(["label": .string("Password"), "reason": .string("Test"), "delivery": .string("file")]) }),
+    ("use_secret", { .object(["secretRef": .string("unknown")]) }),
     ("list_sessions", { .object([:]) }),
     ("start_session", { .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello"),
                                  "wake": .bool(false)]) }),
@@ -781,7 +785,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     let content = result["content"]?.array ?? []
     let text = content.first?["text"]?.string ?? ""
     // Bots run on no machine here, the builder is no subagent of the planner's, and no simulator is driven.
-    if name == "message_bot" || name == "answer_session" || name == "simulator" {
+    if name == "use_secret" || name == "message_bot" || name == "answer_session" || name == "simulator" {
       #expect(result["isError"]?.bool == true && result["structuredContent"] == nil && content.count == 1, "\(name): \(text)")
       continue
     }
