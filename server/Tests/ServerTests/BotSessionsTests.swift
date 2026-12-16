@@ -177,10 +177,13 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   let bot = ToolCaller(machineID: a.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Mapping"))
   let started = await tools.call("start_session", arguments: .object([
     "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Map"), "message": .string("Map the repo."),
-    "machineID": .string(b.server.machineID)]), caller: bot)
+    "machineID": .string(b.server.machineID), "independent": .bool(false)]), caller: bot)
   let sessionID = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
   #expect(started.structuredContent?["next"]?.string?.contains("comes to this chat") == true, "\(text(started))")
-  #expect(try await b.server.library.session(sessionID)?.parentID == chatID)
+  // A managed session of the thread, even asked for a subagent, as the Studio decided before it went on.
+  #expect(started.structuredContent?["independent"] == .bool(true), "\(text(started))")
+  let remote = try #require(try await b.server.library.session(sessionID))
+  #expect(remote.parentID == chatID && remote.independent == true && remote.subagentParentID == nil)
 
   // Its finished turn goes to the bot's thread once, as the thread is saved,
   // with the record saved there.

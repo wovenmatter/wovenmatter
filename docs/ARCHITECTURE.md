@@ -688,10 +688,10 @@ for permissions and waits.
   `start_session` defaults `independent` to false. The caller's server forces
   true before forwarding, even for an explicit false, for two different project
   ids and for every start from a channel chat: a channel's session is always
-  managed independently, in any project, and can start subagents of its own.
-  Sessions channels started as subagents before keep that link. With no project
-  specified, inherit the caller's folder locally or the same project's folder
-  on the target machine if present. A machine change, different folders of
+  managed independently, in any project. Sessions channels started as
+  subagents before keep that link. With no project specified, inherit the
+  caller's folder locally or the same project's folder on the target machine
+  if present. A machine change, different folders of
   the same project, or a missing project on either side alone never force
   independence. Moving later leaves the relationship intact. Retries within
   ten minutes match the launching chat, runtime, folder, title, message,
@@ -706,8 +706,9 @@ for permissions and waits.
   Permanent deletion removes attached subagents even if separately trashed.
   Both operations detach independent sessions of every affected manager,
   clearing reporting and control without changing their own trees. Restore
-  never reattaches them. These are ordinary synced session writes, subject
-  to whole-row newest-wins for concurrent edits. Explicit deletion markers
+  never reattaches them. A channel chat or thread in Trash detaches the
+  sessions its channel started there the same way. These are ordinary synced
+  session writes, subject to whole-row newest-wins for concurrent edits. Explicit deletion markers
   carry `tree_deleted` so a subagent arriving later is also deleted and a
   late independent is detached. Retiring a moved channel's mirrored sessions and
   removing a machine do not authorize deletion of work on other machines.

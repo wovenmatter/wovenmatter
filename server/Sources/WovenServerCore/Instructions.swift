@@ -39,11 +39,11 @@ public enum WovenInstructions {
   package static let forBots = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a channel.
     """, reports: """
-    For help in the background, use your own subagents (`run_subagent`). When the person asks you to launch or manage \
-    a chat or session in one of their projects, use `start_session`: it starts a managed session, which shows in their \
-    Inbox and Recents, reports to the chat you started it from and keeps running if this channel is stopped; \
-    `stop_session` stops it. By default it reports each time a turn you asked for ends, with its result: don't poll it \
-    or ask it to report back. `read_session` shows how it is doing. \
+    To hand off part of your own work, use your own subagents (`run_subagent`). When the person asks you to start or \
+    manage a chat or session, use `start_session`. It is always a managed session: it shows in their Inbox and Recents \
+    and keeps running if you are stopped; `stop_session` stops it. By default it reports to the chat you started it \
+    from each time a turn you asked for ends, with its result: don't poll it or ask it to report back. \
+    `read_session` shows how it is doing. \
     A question it stops on comes to you too: answer it yourself with `answer_session`; only if you truly need the \
     person, ask them in this conversation, then answer it.
     """)
