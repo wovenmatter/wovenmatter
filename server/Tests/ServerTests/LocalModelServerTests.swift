@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -20,7 +21,7 @@ lines.on('line', line => {
 
 @Test(.enabled(if: Resources.node != nil))
 func modelServerLimitsComeFromItsCatalogOrThePersonAndReachPiDurable() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
   try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)
@@ -211,7 +212,7 @@ createInterface({ input: process.stdin }).on('line', line => {
 /// server is connected. No other sign-in is needed, nor a chat or a restart.
 @Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(2)))
 func aNewChatOffersAModelServersModelsOnceItIsConnected() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
   let package = agent.appendingPathComponent("node_modules/@earendil-works/pi-durable", isDirectory: true)

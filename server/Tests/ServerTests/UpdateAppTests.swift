@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenProtocol
 @testable import WovenServerKit
@@ -8,7 +9,7 @@ import WovenProtocol
 /// refuses it.
 @Test(.timeLimit(.minutes(1)))
 func anotherMacsRequestToUpdateReachesThisMacsAppAndItsAnswerComesBack() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "0.4.8", machineName: "Studio",

@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
@@ -7,7 +8,7 @@ import WovenProtocol
 /// `bots.kind`, opens with that column gone and its bots kept, and syncs
 /// them to a library of this release.
 @Test func anEarlierAdminBotColumnIsDroppedAndItsBotsKept() async throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let folder = root.appendingPathComponent("a")
   var library = try await Library.open(folder: folder, machineName: "a")

@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -52,7 +53,7 @@ private struct TestMachine {
 
   static func start(folder: URL? = nil, runtime: any Runtime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false) async throws -> TestMachine {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-runtime-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-runtime-\(UUID().uuidString)")
     let socket = "/tmp/wvr-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil,
                                       appVersion: appVersion, machineName: "test", tailnet: tailnet, runtimes: [runtime],
@@ -95,7 +96,7 @@ private func assistantTexts(_ items: [SessionItem]) -> [String] {
 
 @Test(.timeLimit(.minutes(1)))
 func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
   defer { machine.server.stopLater() }
@@ -129,7 +130,7 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: store) }
   let runtime = try fakeRuntime(store: store)
@@ -166,7 +167,7 @@ func codexAsksForAppAccessAndReturnsOnlyTheChosenScope() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
   defer { machine.server.stopLater() }
@@ -193,7 +194,7 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
 /// usage, is not offered, and neither are Codex's on an API key.
 @Test(.timeLimit(.minutes(1)), arguments: [(RuntimeKind.claudeCode, "account"), (.codex, "api_key")])
 func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: String) async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let runtime = try fakeRuntime(store: store, kind: kind, environment: { _ in ["FAKE_ACP_SIGN_IN": signIn] })
   let machine = try await TestMachine.start(runtime: runtime)
@@ -212,7 +213,7 @@ func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: Strin
 /// before its runtime runs.
 @Test(.timeLimit(.minutes(1)))
 func speedsAreKnownBeforeAnySessionStarts() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let first = try await TestMachine.start(runtime: try fakeRuntime(store: store, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] }))
   let client = try await first.connect()
@@ -247,7 +248,7 @@ func speedsAreKnownBeforeAnySessionStarts() async throws {
 /// not offer is left to Codex.
 @Test(.timeLimit(.minutes(1)))
 func codexResumesOnTheChatsModel() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let runtime = try fakeRuntime(store: store, environment: codexEnvironment)
   let directory = store.path
@@ -288,7 +289,7 @@ func codexResumesOnTheChatsModel() async throws {
 /// A resumed adapter gets the choices in the load request, before any live change.
 @Test(.timeLimit(.minutes(1)), arguments: [RuntimeKind.codex, .claudeCode, .piDurable])
 func acpRestoresChoicesDuringSetup(kind: RuntimeKind) async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let runtime = try fakeRuntime(store: store, kind: kind, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] })
   let opened = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
@@ -310,7 +311,7 @@ func acpRestoresChoicesDuringSetup(kind: RuntimeKind) async throws {
 /// chooses a different mode, even if the refusal persists.
 @Test(.timeLimit(.minutes(1)))
 func aFailedRestoreDoesNotRunOrForgetTheChoice() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let runtime = try fakeRuntime(store: store, environment: { $0.nativeHandle == nil ? [:] : ["FAKE_ACP_REFUSE": "mode"] })
   let machine = try await TestMachine.start(runtime: runtime)
@@ -334,7 +335,7 @@ func aFailedRestoreDoesNotRunOrForgetTheChoice() async throws {
 /// usage is read from Pi Durable's own store.
 @Test(.timeLimit(.minutes(1)))
 func aPiDurableTurnSavesNoUsageOfItsOwn() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .piDurable))
   defer { machine.server.stopLater() }
@@ -347,7 +348,7 @@ func aPiDurableTurnSavesNoUsageOfItsOwn() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func aRuntimesQuestionReachesTheChatAndItsAnswerReturns() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
   defer { machine.server.stopLater() }
@@ -371,7 +372,7 @@ func aRuntimesQuestionReachesTheChatAndItsAnswerReturns() async throws {
 /// one empty thought before the reply.
 @Test(.timeLimit(.minutes(1)))
 func thinkingWithoutTextIsKeptAsAnEmptyThought() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
   defer { machine.server.stopLater() }
@@ -406,7 +407,7 @@ private func itemsOnceTurnsEnded(_ count: Int, _ client: Client, _ sessionID: St
 /// completed, neither open it again nor keep the turn running.
 @Test(.timeLimit(.minutes(1)))
 func aCompactionTheAgentStartsByItselfShowsAsOneAndEndsItsTurn() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .claudeCode))
   defer { machine.server.stopLater() }
@@ -433,7 +434,7 @@ func aCompactionTheAgentStartsByItselfShowsAsOneAndEndsItsTurn() async throws {
 /// do not open a call of their own that never ends.
 @Test(.timeLimit(.minutes(1)))
 func aReportAboutACallThatEndedOpensNoCall() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(
     store: store, kind: .claudeCode, capabilities: .object(["elicitation": .object(["form": .object([:])])])))
@@ -451,7 +452,7 @@ func aReportAboutACallThatEndedOpensNoCall() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func acpSessionResumesAfterRestartAndSaysWhenTheRuntimeLostIt() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let runtime = try fakeRuntime(store: store)
   let first = try await TestMachine.start(runtime: runtime)
@@ -724,7 +725,7 @@ func aNewSessionStartsWithItsDefaultsAndOtherwiseWhatItsRuntimeWasLastUsedWith()
 
 @Test(.timeLimit(.minutes(1)))
 func aModelUsedElsewhereCarriesOverOnlyWhereTheMachinesOwnCatalogHasIt() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .piDurable))
   defer { machine.server.stopLater() }
@@ -741,7 +742,7 @@ func aModelUsedElsewhereCarriesOverOnlyWhereTheMachinesOwnCatalogHasIt() async t
 
 @Test(.timeLimit(.minutes(1)))
 func aChoiceTheRuntimeRefusesLeavesTheOthersApplied() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
   defer { machine.server.stopLater() }
@@ -832,7 +833,7 @@ func aPermissionTheRuntimeTakesOnlyAtStartRestartsItWithTheNewMode() async throw
 /// it; one of a runtime that records its own usage does not.
 @Test(.timeLimit(.minutes(1)))
 func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   for (runtime, kind, expected) in [(try fakeRuntime(store: store) as any Runtime, RuntimeKind.codex, 1),
                                     (StandInRuntime() as any Runtime, StandInRuntime.kind, 0)] {
@@ -858,7 +859,7 @@ func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func updatedHarnessWaitsForApprovalThenResumesWithoutReplayingOrReplacingHistory() async throws {
-  let store = FileManager.default.temporaryDirectory.appendingPathComponent("updated-acp-\(UUID().uuidString)")
+  let store = testDirectory.appendingPathComponent("updated-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
   let marker = store.appendingPathComponent("cli")
   try Data("original".utf8).write(to: marker)

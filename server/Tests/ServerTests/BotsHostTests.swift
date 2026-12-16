@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -295,7 +296,7 @@ private struct TestServer {
                     committing: Gate? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)", isDirectory: true)
+    let folder = testDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)", isDirectory: true)
     let socket = "/tmp/wvb-\(UUID().uuidString.prefix(8)).sock"
     // Channels kept here: the runtime starts with the server.
     if !channels.isEmpty {

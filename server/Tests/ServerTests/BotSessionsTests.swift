@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -10,7 +11,7 @@ private struct LinkedServer {
   let socket: String
 
   static func start(name: String, tailnet: StandInTailnet, runtime: StandInRuntime) async throws -> LinkedServer {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test", machineName: name,
@@ -58,7 +59,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
     chats: [.init(sessionID: "bot:studio:b1:1", botID: "b1", conversationID: 1, kind: .main,
                   parentConversationID: nil, title: "Scout", pinned: false, createdAt: Date())],
     items: [], checkpoint: "bot:b1", upTo: 0))
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
+  let directory = testDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
   let onB = try await b.connect()

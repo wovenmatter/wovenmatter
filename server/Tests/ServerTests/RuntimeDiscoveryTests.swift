@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -88,7 +89,7 @@ private func waitUntil(_ done: () async throws -> Bool) async throws {
 @Test(.timeLimit(.minutes(1)))
 func installationReplacesTheWholeCatalogWithoutChangingAnOpenChat() async throws {
   let runtime = ChangingRuntime()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let (server, client) = try await start(runtime, folder: folder)
   let request = GetRuntimeConfiguration(runtime: runtime.kind)
@@ -126,7 +127,7 @@ func installationReplacesTheWholeCatalogWithoutChangingAnOpenChat() async throws
 
 @Test(.timeLimit(.minutes(1)))
 func cachedOptionsSurviveFailedDiscoveryAndRetryWithoutAUserRestart() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let runtime = ChangingRuntime()
   let (first, original) = try await start(runtime, folder: folder)
@@ -172,7 +173,7 @@ func cachedOptionsSurviveFailedDiscoveryAndRetryWithoutAUserRestart() async thro
 @Test(.timeLimit(.minutes(1)))
 func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
   let runtime = ChangingRuntime()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let (server, client) = try await start(runtime, folder: folder)
   let gate = StandInRuntime.Gate()
@@ -202,7 +203,7 @@ func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
 }
 
 @Test func aDeliberatelyEmptyPiProviderListCanClearOldOptions() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder, machineName: "Host")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
@@ -230,7 +231,7 @@ func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
 }
 
 @Test func aChatBeforeDiscoveryCannotReplaceSyncedOptionsOrSupplyAnotherMachinesDraft() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder, machineName: "Host")
   let configurations = RuntimeConfigurations(library: library)

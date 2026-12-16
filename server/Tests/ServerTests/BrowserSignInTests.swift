@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import WovenLibrary
 @testable import WovenServerKit
 import Testing
@@ -30,7 +31,7 @@ import WovenProtocol
 
 
 @Test func backgroundCookieRecipientsFollowGrants() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder, machineName: "Desktop")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("keys")))

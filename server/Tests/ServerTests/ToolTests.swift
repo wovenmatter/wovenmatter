@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import NIOCore
 import NIOPosix
 import Synchronization
@@ -17,7 +18,7 @@ private struct TestServer {
   let folder: URL
 
   static func start(name: String, tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
@@ -439,7 +440,7 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   defer { machine.server.stopLater() }
   let client = try await machine.connect()
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Charts"))
-  let image = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
+  let image = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
   try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: image)
   defer { try? FileManager.default.removeItem(at: image) }
   let missing = "/nonexistent-\(UUID().uuidString)/chart.png"
@@ -494,7 +495,7 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
 @Test(.timeLimit(.minutes(1)))
 func aStartWhoseRuntimeOpensSlowlyRepliesAtOnceAndARepeatFindsTheSameSession() async throws {
   let opening = StandInRuntime.Gate()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock", listen: nil, appVersion: appVersion,
     machineName: "Studio", tailnet: StandInTailnet(), runtimes: [StandInRuntime(opening: opening)],

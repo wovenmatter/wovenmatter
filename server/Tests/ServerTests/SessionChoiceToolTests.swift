@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -102,7 +103,7 @@ private final class ChooserSession: RuntimeSession {
 }
 
 private func startMachine(_ runtime: any Runtime, folder: URL? = nil) async throws -> (WovenServer, Client) {
-  let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
+  let folder = folder ?? testDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
   let socket = "/tmp/wvc-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
                                     tailnet: StandInTailnet(), runtimes: [runtime], discoveryInterval: .seconds(3600))
@@ -296,7 +297,7 @@ func aChoiceTheRuntimeDoesNotOfferStartsNoSession() async throws {
 func anAgentsChoicesOnARuntimeNotYetRunLeaveThePersonsOwnAlone() async throws {
   let runtime = ChooserRuntime()
   await runtime.release.open()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
   let (server, client) = try await startMachine(runtime, folder: folder)
   defer { server.stopLater() }
   let tools = try #require(await server.bots.toolsForTests)

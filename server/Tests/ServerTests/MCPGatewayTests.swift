@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -9,7 +10,7 @@ import WovenProtocol
 /// with a secret the agent never sees.
 @Test(.timeLimit(.minutes(1)))
 func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
@@ -96,7 +97,7 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
 /// server is their MCP client: it lists a server's tools and calls one.
 @Test(.timeLimit(.minutes(1)))
 func botsListAndCallAGatewayServersTools() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-gateway-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-gateway-\(UUID().uuidString)")
   let library = try await Library.open(folder: folder, machineName: "Host")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
   let gateway = GatewayService(library: library, secrets: secrets)

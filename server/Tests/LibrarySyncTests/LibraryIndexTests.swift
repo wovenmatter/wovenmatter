@@ -1,10 +1,11 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
 
 private func makeLibrary(_ name: String, folder: URL? = nil) async throws -> Library {
-  let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-library-\(UUID().uuidString)")
+  let folder = folder ?? testDirectory.appendingPathComponent("woven-library-\(UUID().uuidString)")
   return try await Library.open(folder: folder, machineName: name)
 }
 
@@ -67,7 +68,7 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
 }
 
 @Test func aLibraryWithoutTheIndexBuildsItFromTheChatsItHolds() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-library-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-library-\(UUID().uuidString)")
   var library: Library? = try await makeLibrary("mac", folder: folder)
   let session = try await library!.createSession(runtime: .claudeCode, title: "Old chat")
   _ = try await library!.appendItem(sessionID: session.id, content: .userMessage(text: "https://swift.org", attachments: [report]))

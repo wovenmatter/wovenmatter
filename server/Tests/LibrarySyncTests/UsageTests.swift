@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -7,7 +8,7 @@ import WovenProtocol
 /// machine after sync, with its sessions.
 @Test func usageTotalsCoverEveryMachinesUsageAfterSync() async throws {
   func library(_ name: String) async throws -> Library {
-    try await Library.open(folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-usage-\(UUID().uuidString)"),
+    try await Library.open(folder: testDirectory.appendingPathComponent("woven-usage-\(UUID().uuidString)"),
                            machineName: name)
   }
   let a = try await library("a"), b = try await library("b")
@@ -35,7 +36,7 @@ import WovenProtocol
 }
 
 private func usageLibrary(_ name: String) async throws -> Library {
-  try await Library.open(folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-usage-\(UUID().uuidString)"),
+  try await Library.open(folder: testDirectory.appendingPathComponent("woven-usage-\(UUID().uuidString)"),
                          machineName: name)
 }
 

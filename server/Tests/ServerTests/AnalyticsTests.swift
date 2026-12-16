@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenProtocol
@@ -36,7 +37,7 @@ private func start(_ folder: URL, version: String, delivery: RecordingDelivery) 
 
 @Test(.timeLimit(.minutes(1)))
 func usageStatisticsCountOpensAndDeliberateUseUnderTheLibrarysEarliestIdentifierUntilTurnedOff() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let delivery = RecordingDelivery()
   let (server, client) = try await start(folder, version: "1.0.0", delivery: delivery)
   defer { server.stopLater() }
@@ -74,7 +75,7 @@ func usageStatisticsCountOpensAndDeliberateUseUnderTheLibrarysEarliestIdentifier
 // Only a Mac's server reports its updates.
 @Test(.timeLimit(.minutes(1)), .enabled(if: MachinePlatform.current == .mac))
 func updatesAreReportedFailedWhenTheAppReopensOnTheOldReleaseAndFinishedOnceWhenItOpensOnTheNewOne() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let delivery = RecordingDelivery()
   var (server, client) = try await start(folder, version: "1.0.0", delivery: delivery)
   _ = try await client.call(RecordAppEvent(.opened))

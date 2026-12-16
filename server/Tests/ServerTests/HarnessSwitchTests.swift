@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -18,7 +19,7 @@ private struct TestServer {
   let socket: String
 
   static func start(folder: URL? = nil, runtimes: [any Runtime]) async throws -> TestServer {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: nil, appVersion: appVersion, machineName: "test",
@@ -200,7 +201,7 @@ func aRestartWhileHandingOverGoesOnInANewNativeSessionGivenTheConversationSoFar(
   let handing = try #require(try await first.server.library.nativeSession(for: session.id))
   #expect(handing.handoffPending && handing.seen == 0 && handing.runtime == kindB)
   // The server stops there, as a crash leaves it: its library as it is on disk now.
-  let crashed = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let crashed = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true)
   for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm"]
   where FileManager.default.fileExists(atPath: first.folder.appendingPathComponent(name).path) {
@@ -341,7 +342,7 @@ func aRestartBeforeATurnSaysAnythingGivesItsMessageAgainInTheSameNativeSession()
   let running = try #require(try await first.server.library.nativeSession(for: session.id))
   #expect(running.seen == before && !running.handoffPending)
   // The server stops there, as a crash leaves it: its library as it is on disk now.
-  let crashed = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let crashed = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true)
   for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm"]
   where FileManager.default.fileExists(atPath: first.folder.appendingPathComponent(name).path) {

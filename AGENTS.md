@@ -12,6 +12,9 @@
   breaks one of its rules is wrong even if it works.
 - No version numbers inside the codebase: not on schemas, protocols, routes,
   tables, files, types, capabilities or features. Only the app has a version.
+- For a Mac compile check, use `scripts/build_and_run.sh check`. It discards
+  the build on exit. Only create a named instance when you need to keep or
+  run the app. Reuse that instance within the task.
 - Build and launch: `scripts/build_and_run.sh --instance NAME`. Each instance
   has its own bundle identifier, its own data folder and its own server. It
   never reads or changes the data of an installed app. `--port PORT` puts the

@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -27,7 +28,7 @@ lines.on('line', line => {
 
 @Test(.enabled(if: Resources.node != nil))
 func subscriptionSignInRelaysItsPromptStoresTheCredentialOnThisMachineOnlyAndFitsWhereTheBrowserIs() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sign-in-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-sign-in-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
   try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)
@@ -92,7 +93,7 @@ lines.on('line', () => {
 
 @Test(.enabled(if: Resources.node != nil))
 func claudeSubscriptionFollowsClaudeCodesOwnSignInWithoutAClick() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-claude-sign-in-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-claude-sign-in-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
   try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)

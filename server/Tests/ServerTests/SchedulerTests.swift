@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -14,7 +15,7 @@ private struct TestServer {
 
   static func start(folder: URL? = nil, store: StandInRuntime.NativeStore, offset: TimeInterval = 0,
                     tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
@@ -110,7 +111,7 @@ func aTaskRunsOnAnotherDeviceOfItsProjectWhileThePreferredOneIsOffAndOnlyThere()
   await a.server.discoverMachines()
   await b.server.discoverMachines()
   let onA = try await a.connect(), onB = try await b.connect()
-  let directories = FileManager.default.temporaryDirectory.appendingPathComponent("woven-dirs-\(UUID().uuidString)")
+  let directories = testDirectory.appendingPathComponent("woven-dirs-\(UUID().uuidString)")
   for name in ["a", "b"] {
     try FileManager.default.createDirectory(at: directories.appendingPathComponent(name), withIntermediateDirectories: true)
   }

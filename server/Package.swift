@@ -65,10 +65,12 @@ let package = Package(
       name: "fake-acp-agent",
       swiftSettings: [.enableUpcomingFeature("ExistentialAny")]
     ),
+    .target(name: "TestSupport", path: "Tests/TestSupport"),
     // Sync rules, at the level of the library alone.
     .testTarget(
       name: "LibrarySyncTests",
       dependencies: [
+        "TestSupport",
         .product(name: "WovenProtocol", package: "protocol"),
         .product(name: "WovenLibrary", package: "library")
       ]
@@ -77,6 +79,7 @@ let package = Package(
     .testTarget(
       name: "ServerTests",
       dependencies: [
+        "TestSupport",
         "WovenServerKit",
         "fake-acp-agent",
         .product(name: "WovenProtocol", package: "protocol"),

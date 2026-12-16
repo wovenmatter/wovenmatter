@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -174,7 +175,7 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(ProviderLimits.keyAccount("opencode-go", "key") != ProviderLimits.keyAccount("opencode-go", "other"))
 
   // OpenCode's own keys: its database's, then an older release's auth.json. A self-hosted server's key is not one.
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
   let openCode = folder.appendingPathComponent("opencode")
   try FileManager.default.createDirectory(at: openCode, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: folder) }
@@ -236,7 +237,7 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
 }
 
 @Test func aRenewedSignInIsKeptOnlyWhileTheOneItRenewsIsStillSignedIn() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder.appendingPathComponent("library"), machineName: "test")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
