@@ -20,8 +20,11 @@
 - Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” everywhere: UI,
   prompts, docs, code, wire names and storage. The name earlier releases gave
   them stays only in `ChannelsConversion.swift`, the app's
-  `ChannelsPreferenceConversion.swift` and their tests, and in the names of
-  what those releases installed.
+  `ChannelsPreferenceConversion.swift` and `WovenAppLink.swift` and their
+  tests, and in the names of what those releases installed, which
+  `ChannelsHost.swift`, `LinuxInstall.swift` and `channels/src/carry.ts` clean
+  up. The Lucide `bot` icon and the `WovenMatter-Bot` web user agent are other
+  uses of the word: leave them as they are.
 - Validate: `scripts/test-changes.sh`. It checks the tree and tests the server
   (including `library/` and `protocol/`), Pi Durable and the channels runtime
   (`channels/`).

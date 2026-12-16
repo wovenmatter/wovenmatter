@@ -1431,18 +1431,23 @@ keeps it for all its channels.
 - Earlier releases gave channels another name, and used it in their tables,
   identifiers, settings, the records the runtime keeps and the folders. On
   every start, before anything opens them, the server converts what they saved
-  to the channels' names: the library as it opens, in one transaction that
-  keeps every stamp, so machines that synced convert alike and have nothing to
-  send each other; then, in the data folder, it stops any runtime an earlier
-  release left running and converts the runtime's store in place, in one
-  transaction, before moving it to `channels/`, so that path only ever holds a
-  converted store. Each step does nothing when there is nothing to convert and
-  is safe to repeat after a crash. Until the folder is converted (its store is
-  still in use, say) the channels stay off with the reason as their status,
-  nothing is started in their place, and the server tries again. The app
-  converts the sidebar's own preferences the same way as it launches. Only
-  `ChannelsConversion.swift` and the app's `ChannelsPreferenceConversion.swift`
-  know the earlier names. Going back to an earlier release afterwards is not
+  to the channels' names: first, in the data folder, it stops any runtime an
+  earlier release left running and converts the runtime's store in place, in
+  one transaction, before moving it to `channels/`, so that path only ever
+  holds a converted store; then the library as it opens, in one transaction
+  that keeps every stamp, so machines that synced convert alike and have
+  nothing to send each other. Each step does nothing when there is nothing to
+  convert and is safe to repeat after a crash. Until the folder is converted
+  (its store is still in use, say) the channels stay off with the reason as
+  their status, nothing is started in their place, and the server tries again.
+  The app converts the sidebar's own preferences the same way as it launches,
+  and keeps opening the Settings link channels sent under the earlier name
+  (`wovenmatter://settings/bots/profiles`), since a channel may copy it from
+  its history. Only `ChannelsConversion.swift` and the app's
+  `ChannelsPreferenceConversion.swift` and `WovenAppLink.swift` know the
+  earlier names; the names of what earlier releases installed stay where they
+  are cleaned up, in `ChannelsHost.swift`, `LinuxInstall.swift` and the
+  runtime's `carry.ts`. Going back to an earlier release afterwards is not
   supported.
 - Earlier releases ran channel tools in a container engine. When its socket is
   still there, the runtime copies each channel's `woven-bot-<id>-workspace`

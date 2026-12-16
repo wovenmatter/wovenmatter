@@ -160,6 +160,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Platform/ChannelsPreferenceConversion.swift \
           scripts/test-support/ChannelsPreferenceConversionTests.swift -o "$scratch/check-channels-preferences"
         "$scratch/check-channels-preferences"
+        swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
+          scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
+        "$scratch/check-app-links"
       )
     fi
     run_swift_tests "${1:---all}"
