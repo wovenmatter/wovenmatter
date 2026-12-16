@@ -330,7 +330,7 @@ private let sessionTools: [WovenTool] = [
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "projectID": text("Work in this project, in its folder on the machine; default the project of the chat that starts it."),
                    "machineID": text("Run on this machine; default where a new chat in the project given starts now, else this one."),
-                   "independent": flag("Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects."),
+                   "independent": flag("Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects, and for a channel."),
                    "wake": flag("Report results of turns you request (default true). Questions still reach you when false.")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
@@ -553,7 +553,15 @@ private extension WovenTools {
   /// not saved yet, its bot's main chat). On that chat's machine it works in
   /// that chat's folder, on another in the project's folder there, which the
   /// call names as it goes on; in none when the project has no folder there.
-  func startingPlace(_ call: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
+  /// A bot chat's start is independent in any project, decided here on the
+  /// caller's server, as is a start across projects.
+  func startingPlace(_ given: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
+    var call = given
+    if !call.forwarded, call.caller.botChatID != nil, case .object(var arguments) = call.arguments.value {
+      arguments["independent"] = .bool(true)
+      call = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
+                         name: call.name, forwarded: false, botFile: call.botFile)
+    }
     var session: Session? = nil
     if !call.forwarded,
        let starter = call.caller.sessionID ?? call.caller.botChatID {
