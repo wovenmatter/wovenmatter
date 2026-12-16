@@ -89,13 +89,6 @@ struct ChatPage: View {
                 .disabled(!session.isOwnerReachable)
                 .id(interaction.id)
             }
-            if let id = chat.sessionID, chat.conversation?.pullRequests.isEmpty == false {
-                ScrollView {
-                    ConversationPullRequestStrip(sessionID: id)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: 44)
-            }
             ChatNotices(model: model, chat: chat)
             if chat.sessionID == nil, !chat.isQuickChat { NewChatPlace(chat: chat) }
             ChatComposer(model: model, chat: chat)
