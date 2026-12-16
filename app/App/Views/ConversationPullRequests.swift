@@ -64,51 +64,6 @@ struct WorkspacePullRequestBadge: View {
     }
 }
 
-/// Over a chat's composer, one line for each pull request and run linked
-/// to it that is open or watched (else the newest), how it stands, opening
-/// it on GitHub.
-struct ConversationPullRequestStrip: View {
-    @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openURL) private var openURL
-    let sessionID: String
-
-    var body: some View {
-        let all = model?.workspace.conversation(id: sessionID)?.pullRequests ?? []
-        let current = all.filter { $0.isOpen || $0.watching }
-        let links = current.isEmpty ? Array(all.suffix(1)) : current
-        if !links.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(links) { link in
-                    Button {
-                        if let url = URL(string: link.url) { openURL(url) }
-                    } label: {
-                        HStack(spacing: ConversationMetrics.labelGap) {
-                            LucideIcon(glyph: .gitPullRequest, size: 12)
-                                .foregroundStyle(PullRequestStanding.ink(link))
-                            Text(link.label).fontWeight(.medium).foregroundStyle(WovenPalette.foreground)
-                            if link.kind == .pullRequest, !link.title.isEmpty { Text(link.title).lineLimit(1) }
-                            Text(PullRequestStanding.words(link)).foregroundStyle(PullRequestStanding.ink(link))
-                        }
-                        .lineLimit(1)
-                        .font(.system(size: 12))
-                        .foregroundStyle(WovenPalette.mutedForeground)
-                        .padding(.horizontal, ConversationMetrics.rowGap)
-                        #if os(iOS)
-                        .frame(minHeight: 44)
-                        #else
-                        .frame(height: ConversationMetrics.actionRowHeight)
-                        #endif
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(WovenIconButtonStyle())
-                    .help("Open \(link.label) on GitHub")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
 /// What a chat heard from GitHub on what it watches, with Open.
 struct ConversationPullRequestNotice: View {
     let notice: Notice

@@ -215,8 +215,13 @@ starts and starts without a reachable window. Native tab IDs remain native.
 The host supports six workers with twelve tabs each. Idle workers expire
 after thirty minutes. Pages, downloads and localhost cookies are disposable.
 
-The app carries the headless shells and Playwright. The Linux installer
-sends only the matching shell. Before enabling Linux, the Mac asks the server
+The app carries the Mac headless shell and Playwright. A Linux machine
+downloads the shell for its architecture at install, checks it against the
+SHA-256 the app carries and keeps it until the version changes. It runs from
+`~/.local/share/woven-server/browser/<version>/chrome-headless-shell` (a
+development instance's unit folder adds its name), and the release's
+`default-agent/bin/browser` is a symlink to that folder. A path-based AppArmor
+profile must match that real path and allow for the version changing. Before enabling Linux, the Mac asks the server
 to open a blank sandboxed page without sign-ins. Missing libraries or a
 blocked sandbox prevent the grant. On distributions supported by Playwright,
 an administrator can review the required packages from the installed resources

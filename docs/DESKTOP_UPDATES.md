@@ -62,7 +62,10 @@ The disk image on each release page installs the app by hand. Source maps are
 left out of packaging; executable code, licenses and vendor signatures stay
 intact.
 
-`python3 scripts/test-updates.py` checks the update paths offline with real
+`python3 scripts/test-updates.py` first checks that patches rebuild their
+files, stay small and are made quickly, repetitive files included
+(`scripts/test-support/UpdatePatchTests.swift`, which `scripts/test-changes.sh`
+also runs on a Mac). It then checks the update paths offline with real
 signed disk images and the production generator flags: the full image and the
 assembled update each reconstruct the signed app, and a tampered archive or
 index, a stray file and a wrong source revision are refused. A fixture app on
@@ -113,7 +116,7 @@ Linux `woven-server` for x86_64 and aarch64 and the Linux Node record
 (`scripts/prepare-linux-server.sh`, into `Contents/Resources/linux-server`).
 The Mac installs that server on Linux machines over SSH with its own Pi
 Durable, bots runtime and harness files, and the machine downloads its Node
-from nodejs.org. The script then runs the
+from nodejs.org and its Chromium from Playwright's CDN. The script then runs the
 native app checks. `scripts/cut-release.sh ship X.Y.Z` uploads that zipped app
 and a small record (version, build, commit, SHA-256) to the private draft, then
 pushes the `vX.Y.Z` tag.
