@@ -660,11 +660,7 @@ when an intentional design change is accepted.
   Recents row and on the top line of its project and Inbox rows as the
   pull-request glyph and its number, in
   success's ink when checks pass, GitHub's merged purple when it merged,
-  danger's when checks fail or it conflicts, muted when closed, else ink. Over
-  the composer, one quiet line per linked pull request or run that is open or
-  watched, else the newest: the glyph in success's ink when checks pass or it
-  merged, else the same ink as on the row, "#n" in medium weight, its title, then how
-  it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
+  danger's when checks fail or it conflicts, muted when closed, else ink.
   News from GitHub is one quiet row with the glyph, what changed and Open.
 - **Conversation layout:** agent chats and channel chats share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant

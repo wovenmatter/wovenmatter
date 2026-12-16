@@ -601,7 +601,6 @@ struct CloudConversation: View {
     @ViewBuilder
     private var notices: some View {
         if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
-        if let conversation, !conversation.isArchived { ConversationPullRequestStrip(sessionID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             // A machine never reaches a device: its Quick Chat continues there.
