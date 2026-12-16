@@ -482,7 +482,7 @@ package actor SessionManager {
     try await runtime.install()
     installed(kind)
     readAgain(kind, checkLocalServers: false)
-    if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
+    if [.claudeCode, .codex, .grokBuild].contains(kind) { readAgain(.piDurable, checkLocalServers: false) }
     await discoveries[kind]?.reading?.value
     guard let state = discoveries[kind], let status = state.status, status.isReady, !closing else {
       throw ProtocolError(.failed, "The harness was not ready after installation.")
@@ -503,11 +503,11 @@ package actor SessionManager {
     credentialsChanged(kind)
   }
 
-  /// Claude Code and Pi Durable can use the same Claude subscription.
+  /// Pi Durable uses the subscriptions Claude Code, Codex and Grok Build are signed in to.
   package func credentialsChanged(_ kind: RuntimeKind) {
     if configurations.forgetSpeeds(kind) { optionChanges.send(kind) }
     readAgain(kind, checkLocalServers: false)
-    if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
+    if [.claudeCode, .codex, .grokBuild].contains(kind) { readAgain(.piDurable, checkLocalServers: false) }
   }
 
   package func readAgain(_ kind: RuntimeKind, checkLocalServers: Bool = true) {

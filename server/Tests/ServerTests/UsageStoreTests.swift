@@ -39,7 +39,7 @@ private func assistant(_ entry: Int, conversation: Int = 1, at: Int64, input: In
 /// The `pi.usage` document of a conversation: its sums per model.
 private func usageDocument(_ database: DatabaseFile, prefix: String, conversation: Int, input: Int, output: Int, cost: Double = 0) throws {
   _ = try database.execute("""
-    INSERT INTO \(prefix)documents VALUES (\(10 + conversation), '"pi.usage"', 0, '""', 'conversation', \(conversation), 1, NULL, '{}');
+    INSERT INTO \(prefix)documents VALUES (\(10 + conversation), 'pi.usage', 0, '', 'conversation', \(conversation), 1, NULL, '{}');
     INSERT INTO \(prefix)document_revisions VALUES (\(10 + conversation), 5, 'base', 1,
       '{"models":{"p/m":{"input":\(input),"output":\(output),"cacheRead":0,"cacheWrite":0,"totalTokens":\(input + output),"cost":{"total":\(cost)}}},"tools":{}}');
     """)
@@ -233,6 +233,38 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   #expect(report.groups.map(\.period.timeIntervalSince1970).sorted()
     == [day / 1000, day / 1000 + 86_400, day / 1000 + 2 * 86_400].map { Double($0 - $0 % 86_400) })
   #expect(await scanner.scan().added == 0)
+}
+
+/// A channel conversation's `pi.usage` also sums Pi Durable's own summariser
+/// calls, which no entry keeps: what it sums beyond the entries counts as one
+/// more response, dated at the compaction, and grows as more such calls are made.
+@Test func aChannelsSummaryCallsAreCounted() async throws {
+  let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
+  let day = Int64(1_767_610_800_000)
+  let compaction = #"{"kind":"pi.compaction","model":[{"role":"user","content":"summary","timestamp":\#(day + 86_400_000)}]}"#
+  _ = try database.execute("""
+    INSERT INTO channel_b1_entries VALUES \(assistant(10, at: day, input: 10, output: 1)), (11, 1, NULL, 11, '\(compaction)');
+    """)
+  try usageDocument(database, prefix: "channel_b1_", conversation: 1, input: 25, output: 3, cost: 0.75)
+
+  let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
+  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.channels, url)])
+  #expect(await scanner.scan().added == 2)
+  #expect(await scanner.scan().added == 0)
+  var report = try await totals(library)
+  #expect(report.totals == UsageAmounts(input: 25, output: 3, cost: 0.75, requests: 2))
+  #expect(report.groups.map(\.period.timeIntervalSince1970).sorted()
+    == [day / 1000, day / 1000 + 86_400].map { Double($0 - $0 % 86_400) })
+
+  // Another summary call: the same response grows.
+  _ = try database.execute("""
+    INSERT INTO channel_b1_document_revisions VALUES (11, 6, 'base', 1,
+      '{"models":{"p/m":{"input":40,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":45,"cost":{"total":1}}},"tools":{}}');
+    """)
+  await scanner.scan()
+  report = try await totals(library)
+  #expect(report.totals == UsageAmounts(input: 40, output: 5, cost: 1, requests: 2))
 }
 
 /// A large store is read a page at a time, each saved with its place, and a

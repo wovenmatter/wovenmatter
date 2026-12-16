@@ -18,7 +18,7 @@ async function folders(t) {
 
 async function runtimeWith(t, servers) {
   const { data } = await folders(t);
-  const credentials = new ServerCredentials({ fetch: async () => ({ credentials: { [id]: { type: 'apiKey', key: 'server-key' } } }), report: async () => {} });
+  const credentials = new ServerCredentials({ fetch: async () => ({ credentials: { [id]: { type: 'apiKey', key: 'server-key' } } }) });
   const { runtime } = await createModels({ dataDirectory: data, credentials });
   registerLocalServers(runtime, servers);
   return runtime;

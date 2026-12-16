@@ -31,6 +31,8 @@ package struct Harness: Decodable, Sendable {
       package var command: String
       package var acceptsInput: Bool?
       package var inputSecret: Bool?
+      /// The sign-in Codex's app server runs (`account/login/start`'s type), in place of `command`.
+      package var appServerLogin: String?
     }
 
     package var statusCommands: [String]

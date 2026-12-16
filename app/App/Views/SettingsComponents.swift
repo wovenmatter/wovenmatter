@@ -905,7 +905,7 @@ struct SettingsHarnessSignInControl: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(runtimeKind.displayName) signs out on \(placeName). Sign in again to use it there.")
+            Text("\(runtimeKind.displayName) signs out on \(placeName). Sign in again to use it there.\(runtimeKind.signOutAlsoEnds)")
         }
         .confirmationDialog("Remove \(removingCredential?.name ?? "this key") from OpenCode?",
                             isPresented: Binding(get: { removingCredential != nil }, set: { if !$0 { removingCredential = nil } }),

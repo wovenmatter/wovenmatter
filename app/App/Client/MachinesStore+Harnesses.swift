@@ -207,7 +207,12 @@ extension MachinesStore {
             if signInMessages[machineID]?[kind] != nil { signInMessages[machineID]?[kind] = nil }
         }
         if harnessInstallations[machineID] != installations { harnessInstallations[machineID] = installations }
-        if signInStatuses[machineID] != signIns { signInStatuses[machineID] = signIns }
+        if signInStatuses[machineID] != signIns {
+            let previous = signInStatuses[machineID]
+            signInStatuses[machineID] = signIns
+            let subscriptions: [AgentRuntimeKind] = [.codex, .claudeCode, .grokBuild]
+            if let previous, subscriptions.contains(where: { previous[$0] != signIns[$0] }) { onHarnessSignInChange?(machineID) }
+        }
         watchAdapterInstalls(on: machineID)
     }
 

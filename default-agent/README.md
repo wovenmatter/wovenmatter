@@ -10,8 +10,11 @@ it owns, and speaks ACP to it over newline-delimited JSON-RPC on stdio.
   its own process. Model catalogs and the Claude model list are cached beside it.
 - **Credentials**: held in memory only. The agent asks the server with the
   request `woven/credentials` when it first needs them and again when one is
-  missing or about to expire, and sends `woven/credentials/update` when the SDK
-  renews an OAuth credential.
+  missing or within ten minutes of its end (a borrowed subscription also once
+  it was given more than a minute ago), naming the provider it needs so
+  the server waits only for that provider's harness. The ChatGPT and Grok subscriptions
+  are access tokens borrowed from Codex and Grok Build, which alone renew them:
+  the SDK's renewal path asks the server again instead of renewing.
 - **Models**: pi-ai's stock providers and catalogs, plus the Claude
   subscription, which is Claude Code's own sign-in used through the Claude
   Agent SDK, and `xai-api`, xAI by API key beside the Grok subscription.
@@ -20,8 +23,8 @@ it owns, and speaks ACP to it over newline-delimited JSON-RPC on stdio.
   subagents (shown as `tool_call`s with `_meta.wovenKind: "task"`), and the
   session's MCP servers. Compaction is the SDK's own.
 
-`node src/main.mjs --control` answers one JSON line: `providers`, `login` for
-a subscription, or `update-sdk`, which installs the latest SDK packages under
+`node src/main.mjs --control` answers one JSON line: `providers`, `models`,
+`limits` (Claude Code's), a local model server check, or `update-sdk`, which installs the latest SDK packages under
 `$WOVEN_PI_DATA/sdk` for sessions started afterwards.
 
 | File | What it does |

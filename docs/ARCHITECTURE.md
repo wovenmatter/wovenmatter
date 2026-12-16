@@ -1560,8 +1560,11 @@ keeps it for all its channels.
   No reference can be exchanged for a file.
 
 - Harness CLIs keep their own sign-ins on each machine.
-- Subscription sign-ins (ChatGPT, Claude, Grok) are per machine and stay in the
-  Keychain on a Mac or a private file on Linux. They are never in the library.
+- Subscription sign-ins (ChatGPT, Claude, Grok) are per machine: each is the
+  sign-in of the harness installed there that owns it (Codex, Claude Code,
+  Grok Build), kept where that harness keeps it. They are never in the
+  library. Subscriptions & API Keys and the harness's agent page show the
+  same sign-in, and a change on either is a change to the harness.
 - The Claude subscription is the sign-in of the Claude Code installed on that
   machine, for Pi Durable and channels alike. The server keeps only a marker for
   it, which follows what Claude Code reports whenever sign-ins are listed,
@@ -1571,13 +1574,34 @@ keeps it for all its channels.
   runs `claude auth logout`.
   A Claude API key is the separate Anthropic provider, which never runs
   Claude Code.
-- The ChatGPT subscription's regular browser sign-in returns to a listener on
-  the server's own machine, so the server runs it only for a request on its
-  own socket, which comes from that machine. A request over the tailnet runs
-  ChatGPT's device code sign-in: a link and a one-time code. ChatGPT accepts that only where the account's security settings, or a
-  workspace admin, allow it; when it is refused or the code expires, the
-  sign-in says so and names that setting. Grok's sign-in is a device code
-  everywhere.
+- The ChatGPT and Grok subscriptions are Codex's and Grok Build's sign-ins.
+  Signing in runs the harness's own sign-in, its link shown in the app, and
+  a sign-in that is cancelled, fails or expires leaves the harness's sign-in
+  as it was. ChatGPT's is Codex's app server sign-in (`account/login/start`),
+  never `codex login`, which deletes Codex's sign-in as it starts. Asked for
+  from the Mac's own app it is the browser sign-in, whose page returns to
+  Codex on that Mac; from another machine it is the device code sign-in with
+  a one-time code (the browser sign-in is refused there), and a refused or
+  expired code names ChatGPT's setting that allows it. Grok is always the
+  device code sign-in (`grok login --device-auth`), which keeps Grok Build's
+  file until it succeeds. Remove runs the harness's logout. The server reads the
+  current access token from the harness (Codex through its app server, told
+  to use OpenAI's models so another configured provider cannot hide the
+  sign-in; Grok Build from its sign-in file), keeps no copy, and gives it to
+  Pi Durable and channels in memory without a refresh token.
+- Only the harness renews a borrowed token. When one nears its end the server
+  asks the harness to renew it in the background, one renewal at a time, and
+  hands out the token it has while that lasts. Only a request with no token
+  to use waits for the harness, briefly, and only a request for that
+  provider: Pi Durable and channels name the provider they need, so an API key
+  never waits on a harness. Pi Durable and channels ask the server again and never
+  renew one themselves. Runtime statuses use the last reading; the sign-in
+  list asks the harnesses again. A sign-in shows as ended, to sign in again,
+  only when Codex, asked to renew, has no token, which it does only when
+  ChatGPT refused the renewal. A harness that does not answer, or a token
+  not renewed (offline, or Grok Build, which never says why), shows as not
+  checked, to try again or sign in again. Each renewal and failed renewal is
+  written to the server's log with the new token's end, never the token.
 - API keys for Pi Durable and channels, and the GitHub SSH key and access token,
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.

@@ -68,21 +68,21 @@ test('a prompt streams its answer, then reports how it stopped and what it used'
   await agent.stop();
 });
 
-test('credentials come from the server, renewals go back to it, and none reach the disk', async t => {
+test('credentials come from the server, an ended one is asked of it again rather than renewed, and none reach the disk', async t => {
   const { data, cwd } = await folders(t);
-  const expired = { type: 'oauth', access: 'expired-access', refresh: 'old-refresh', expires: Date.now() - 1000 };
-  const agent = startAgent(t, { data, cwd, credentials: { synthetic: expired } });
+  // The synthetic provider fails a renewal; the server's current token is `test-key`.
+  const expired = { type: 'oauth', access: 'expired-access', expires: Date.now() - 1000 };
+  const current = { type: 'oauth', access: 'test-key', expires: Date.now() + 3600000 };
+  const agent = startAgent(t, { data, cwd, credentials: asked => ({ synthetic: asked === 1 ? expired : current }) });
   const { result: { sessionId } } = await agent.request('session/new', { cwd, mcpServers: [] });
   const reply = await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] });
   assert.equal(reply.result.stopReason, 'end_turn');
-  assert.ok(agent.credentialRequests >= 1);
-  const renewal = agent.notifications.find(message => message.method === 'woven/credentials/update');
-  assert.equal(renewal.params.provider, 'synthetic');
-  assert.equal(renewal.params.credential.refresh, 'renewed');
+  assert.ok(agent.credentialRequests >= 2);
+  assert.equal(agent.notifications.some(message => message.method?.startsWith('woven/credentials')), false);
   await agent.stop();
   for (const name of await readdir(data, { recursive: true })) {
     const contents = await readFile(join(data, name)).catch(() => Buffer.alloc(0));
-    for (const secret of ['expired-access', 'old-refresh', 'renewed', 'test-key']) assert.equal(contents.includes(secret), false, `${secret} in ${name}`);
+    for (const secret of ['expired-access', 'test-key']) assert.equal(contents.includes(secret), false, `${secret} in ${name}`);
   }
 });
 
@@ -153,10 +153,10 @@ test("Claude's sign-in is what Claude Code reports: signed in, signed out, or no
   assert.deepEqual(await status(`echo '{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.com"}'`), { signedIn: true, account: 'person@example.com' });
   // Signed out, Claude Code exits 1 and still prints its status.
   assert.deepEqual(await status(`echo '{"loggedIn":false,"authMethod":"none"}'; exit 1`), { signedIn: false, account: undefined });
-  assert.deepEqual(await status(`echo '{"loggedIn":true,"authMethod":"api_key"}'`), { signedIn: false, account: undefined });
+  assert.deepEqual(await status(`echo '{"loggedIn":true,"authMethod":"api_key"}'`), { signedIn: false, account: undefined, apiKey: true });
   assert.deepEqual(await status('echo starting; exit 2'), {});
   process.env.PATH = join(cwd, 'none');
-  assert.deepEqual(await claudeStatus(), { signedIn: false });
+  assert.deepEqual(await claudeStatus(), { signedIn: false, installed: false });
 });
 
 test('Claude sees each tool under the name Pi gives it, and calls come back under it', () => {

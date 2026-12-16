@@ -251,11 +251,6 @@ const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"],
 const hostCalls = {
   ...host("credentials", { provider: "web-search" }, { credential: { type: "apiKey", key: "exa-key" }, searchProvider: "exa" }),
   ...host(
-    "credentials.update",
-    { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
-    {},
-  ),
-  ...host(
     "localServers",
     {},
     {

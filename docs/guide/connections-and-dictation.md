@@ -10,13 +10,23 @@ Claude and Grok) belong to the machine you sign in on and are never copied to
 another one; sign in again on each machine that needs them. API keys are
 shared with every machine.
 
-Follow the steps under **Sign in**. ChatGPT uses a browser locally or a
-device code remotely. **Sign in with Claude** uses Claude Code on the
-selected machine. Paste the returned code and choose **Continue**.
+Each subscription is the sign-in of a harness on that machine: ChatGPT is
+Codex's, Claude is Claude Code's and Grok is Grok Build's. When the harness is
+not installed there, its row offers to install it. **Sign in with ChatGPT** uses
+a browser when you sign in on this Mac and a one-time code for another machine.
+If ChatGPT refuses the code, turn on device code sign-in in ChatGPT's security
+settings (for a workspace account, its admin allows it) and sign in again.
+**Sign in with Grok** shows a one-time code. **Sign in with Claude** uses Claude
+Code on the selected machine: paste the returned code and choose **Continue**.
+Where the harness is signed in with an API key, signing in replaces that, after
+you confirm. A sign-in you cancel or that doesn't finish leaves the harness
+signed in as before.
 
-Pi Durable, channels and Usage use these connections. **Remove** disconnects
-an account or key. Removing a Claude subscription also signs Claude Code
-out on that machine.
+Pi Durable, channels, Usage and the harnesses themselves use these sign-ins.
+**Remove** disconnects an account or key; removing a subscription also signs
+its harness out on that machine, after you confirm. A sign-in that has ended
+shows **Sign in again**, and one that couldn't be checked or renewed, for
+example while offline, shows **Retry**. OpenCode keeps its own sign-ins.
 
 ## GitHub
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import WovenProtocol
 
 enum ConnectionSettingsFocus {
     case providers, webSearch
@@ -30,6 +31,9 @@ struct SettingsConnectionsView: View {
     @State private var keyDrafts: [String: String] = [:]
     @State private var expandedKeyFolds: [String: Bool] = [:]
     @State private var answer = ""
+    @State private var removal: SubscriptionRemoval?
+    /// A subscription sign-in that would replace its harness's API key sign-in, waiting for the person to confirm it.
+    @State private var replacing: String?
     @Environment(\.wovenTheme) private var theme
     private var agent: AgentSettingsStore { model.connections }
     private var target: String? { machineID ?? model.thisMachineID }
@@ -49,6 +53,22 @@ struct SettingsConnectionsView: View {
                   outcome.notice?.hasPrefix("Connected.") == true else { return }
             onConnected?(outcome.provider)
         }
+        .confirmationDialog(removal.map { "Remove your \($0.name) sign-in from \(placeName)?" } ?? "",
+                            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+                            titleVisibility: .visible, presenting: removal) { removal in
+            Button("Remove", role: .destructive) {
+                Task { await agent.removeAccount(removal.accountID, provider: removal.provider, on: target) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { removal in
+            Text("This also signs \(removal.harness) out on \(placeName). \(removal.harness), Pi Durable and channels there stop using it until you sign in again.")
+        }
+    }
+
+    /// The selected machine as a sentence names it.
+    private var placeName: String {
+        guard let target, let machine = model.machines.machine(id: target), !machine.isThisMachine else { return "this Mac" }
+        return machine.name
     }
 
     private func focusedContent(_ focus: ConnectionSettingsFocus) -> some View {
@@ -102,10 +122,14 @@ struct SettingsConnectionsView: View {
         let accounts = ids.flatMap { connections.accounts[$0] ?? [] }
         // A saved label is not proof of access: a Claude profile still needs its native sign-in.
         let usable = ids.contains { connections.availableModelProviderIDs.contains($0) }
+        // A subscription whose harness's sign-in has ended asks for a new one; one its harness
+        // did not answer for is asked again.
+        let states = accounts.isEmpty ? connections.providers.filter { ids.contains($0.id) }.compactMap(\.state) : []
+        let problem: String? = states.contains(.needsReconnect) ? "Sign-in ended" : states.contains(.couldNotCheck) ? "Couldn't check" : nil
         return SettingsSummaryRow(
             title,
-            value: accounts.isEmpty ? "Not connected" : accounts.map(\.label).joined(separator: " · "),
-            tone: usable ? .good : accounts.isEmpty ? .neutral : .warning,
+            value: problem ?? (accounts.isEmpty ? "Not connected" : accounts.map(\.label).joined(separator: " · ")),
+            tone: usable ? .good : accounts.isEmpty && problem == nil ? .neutral : .warning,
             content: content
         )
     }
@@ -151,31 +175,83 @@ struct SettingsConnectionsView: View {
         }
     }
 
+    /// A subscription is the sign-in of the harness that owns it on that machine (Codex,
+    /// Claude Code, Grok Build): signing in, reconnecting to another account and removing it
+    /// all change how that harness is signed in there.
     private func subscriptionContent(_ id: String, title: String) -> some View {
         let stored = connections.accounts[id] ?? []
         let accounts = stored.filter(\.isSelected) + stored.filter { !$0.isSelected }
+        let status = connections.providers.first { $0.id == id }
+        let harness = ProviderConnectionID(rawValue: id)?.harness
         return VStack(alignment: .leading, spacing: 6) {
-            SettingsRow(title: title, detail: id == "claude-subscription" && !accounts.isEmpty
-                        ? "Signed in with Claude Code" : connections.connectionLabel(id)) {
-                if accounts.isEmpty {
-                    Button(id == "claude-subscription" ? "Sign in with Claude" : "Sign in") { agent.signIn(id, on: target) }
-                        .buttonStyle(SettingsQuietButtonStyle()).disabled(agent.busy)
-                }
+            SettingsRow(title: title, detail: subscriptionDetail(id, state: status?.state, harness: harness, signedIn: !accounts.isEmpty)) {
+                if accounts.isEmpty { subscriptionAction(id, state: status?.state, harness: harness) }
             }
             ForEach(accounts) { account in
                 SettingsRow(title: account.label) {
                     Button("Reconnect") { Task { await agent.reconnectAccount(account.id, provider: id, on: target) } }
-                    Button("Remove") { Task { await agent.removeAccount(account.id, provider: id, on: target) } }
+                    Button("Remove") {
+                        removal = SubscriptionRemoval(provider: id, accountID: account.id, name: subscriptionName(id),
+                                                      harness: harness?.displayName ?? "the harness")
+                    }
                 }.buttonStyle(SettingsQuietButtonStyle()).disabled(agent.busy)
             }
-            // Claude is Claude Code's own sign-in on that machine: signing in, reconnecting to
-            // another account and removing it all change how Claude Code is signed in there.
-            if id == "claude-subscription" {
-                SettingsNote("Claude uses the Claude Code sign-in on each machine.")
+            if accounts.isEmpty, let message = status?.message { SettingsNote(message) }
+            if let harness {
+                SettingsNote("\(subscriptionName(id)) uses the \(harness.displayName) sign-in on each device, so a change here also changes \(harness.displayName) there.")
             }
             signInStatus(id)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func subscriptionName(_ id: String) -> String {
+        switch ProviderConnectionID(rawValue: id) {
+        case .chatGPT: "ChatGPT"
+        case .grok: "Grok"
+        case .claudeSubscription: "Claude"
+        default: id
+        }
+    }
+
+    private func subscriptionDetail(_ id: String, state: SignIn.State?, harness: AgentRuntimeKind?, signedIn: Bool) -> String {
+        let name = harness?.displayName ?? "its harness"
+        if signedIn { return "Signed in with \(name)" }
+        if state == .notInstalled { return "\(name) is not installed" }
+        if state == .needsReconnect { return "Sign-in ended" }
+        if state == .couldNotCheck { return "Couldn't check \(name)" }
+        if state == .apiKeyOnly { return "\(name) uses an API key" }
+        if state == .signedOut { return "Not signed in" }
+        return connections.connectionLabel(id)
+    }
+
+    /// Sign in, sign in again, check again (beside signing in), or install the harness first. Signing in where the
+    /// harness uses an API key replaces that sign-in, so it is confirmed first.
+    @ViewBuilder private func subscriptionAction(_ id: String, state: SignIn.State?, harness: AgentRuntimeKind?) -> some View {
+        if state == .notInstalled, let harness, let target {
+            let installing = model.machines.operation(harness, on: target) == .install
+            Button(installing ? "Installing…" : "Install \(harness.displayName)") { model.machines.install(harness, on: target) }
+                .buttonStyle(SettingsQuietButtonStyle())
+                .disabled(installing || model.machines.isMaintaining(harness, on: target))
+        } else {
+            if state == .couldNotCheck {
+                Button("Retry") { agent.loadAccounts(on: target) }
+                    .buttonStyle(SettingsQuietButtonStyle()).disabled(agent.busy)
+            }
+            let name = subscriptionName(id), harnessName = harness?.displayName ?? "its harness"
+            Button(state == .needsReconnect ? "Sign in again" : "Sign in with \(name)") {
+                if state == .apiKeyOnly { replacing = id } else { agent.signIn(id, on: target) }
+            }
+            .buttonStyle(SettingsQuietButtonStyle()).disabled(agent.busy)
+            .confirmationDialog("Sign \(harnessName) in with \(name) on \(placeName)?",
+                                isPresented: Binding(get: { replacing == id }, set: { if !$0 { replacing = nil } }),
+                                titleVisibility: .visible) {
+                Button("Sign in with \(name)") { agent.signIn(id, on: target) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("\(harnessName) there is signed in with an API key. Signing in with \(name) replaces that sign-in, so \(harnessName) uses your \(name) subscription instead.")
+            }
+        }
     }
 
     /// Each provider keeps one key: Remove it to add another.
@@ -249,4 +325,14 @@ struct SettingsConnectionsView: View {
         }
     }
 
+}
+
+/// A subscription waiting for the person to confirm its removal.
+private struct SubscriptionRemoval: Hashable {
+    let provider: String
+    let accountID: String
+    /// "ChatGPT", "Claude" or "Grok".
+    let name: String
+    /// The harness it signs out too.
+    let harness: String
 }

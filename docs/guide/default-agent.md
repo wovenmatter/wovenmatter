@@ -8,10 +8,12 @@ the Woven tools. Pi and Node are included in setup.
 
 Open **Settings → Subscriptions & API Keys**:
 
-- **OpenAI:** a ChatGPT subscription, an OpenAI API key, or both.
+- **OpenAI:** a ChatGPT subscription through **Sign in with ChatGPT**, an
+  OpenAI API key, or both.
 - **Anthropic:** a Claude subscription through **Sign in with Claude**, a Claude
   API key, or both. They are separate connections and billed separately.
-- **Grok · xAI:** a Grok subscription or an xAI API key.
+- **Grok · xAI:** a Grok subscription through **Sign in with Grok**, or an
+  xAI API key.
 - **OpenRouter** and **OpenCode:** an API key.
 - **Web search:** an Exa, Brave or Firecrawl key, then choose which one to use.
   Exa and Firecrawl can also read web pages; Brave only searches. Chats work
@@ -40,10 +42,13 @@ It applies to new conversations; the parent agent does not count.
 
 ## Where sign-ins are kept
 
-Subscription sign-ins stay on the machine. Pi Durable and channels use
-Claude Code’s own sign-in for Claude subscriptions, so install Claude
-Code there. An Anthropic API key works independently. Codex, Grok Build
-and OpenCode keep separate sign-ins.
+Subscription sign-ins stay on the machine. They are the sign-ins of the
+harnesses there: ChatGPT is Codex's, Claude is Claude Code's and Grok is Grok
+Build's, so install that harness there. Signing in on **Subscriptions & API
+Keys** signs the harness in, **Remove** signs it out, and its agent page shows
+the same sign-in. The harness keeps and renews the sign-in; Pi Durable and
+channels only use it. An API key works independently. OpenCode keeps its own
+sign-ins.
 
 API keys sync through the library, encrypted separately for each machine.
 

@@ -226,7 +226,10 @@ when an intentional design change is accepted.
   provider on its row, beside its key. A new account offers Choose chat models, and
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
-  reachable. Native harnesses sign in on their own agent pages.
+  reachable. The ChatGPT, Claude and Grok subscriptions are the Codex, Claude
+  Code and Grok Build sign-ins on that machine, so their rows and those agent
+  pages show and change the same sign-in; Remove confirms that it signs the
+  harness out too. Other harness sign-ins live on their own agent pages.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
