@@ -13,7 +13,7 @@ export type HarnessEnvFactory = NonNullable<HarnessOptions["env"]>;
  * Where a channel's tools run. With one the channel gets Pi Durable's coding tools (bash, read,
  * write, edit), all executing in its folder.
  */
-export interface BotEnvironmentAdapter {
+export interface ChannelEnvironmentAdapter {
   /** Makes a new, empty folder for a channel named `name` and returns its path. */
   make(name: string): Promise<string>;
   /** The `HarnessOptions.env` callback for a channel whose folder is `folder`. */
@@ -41,7 +41,7 @@ function folderName(name: string): string {
  * Nothing is isolated: tools see the user's files and programs and inherit this process's
  * environment.
  */
-export class LocalBotEnvironment implements BotEnvironmentAdapter {
+export class LocalChannelEnvironment implements ChannelEnvironmentAdapter {
   readonly #root: string;
 
   constructor(root: string) {

@@ -19,7 +19,7 @@ async function restrictIfPresent(path: string): Promise<void> {
 }
 
 /**
- * Open the one SQLite database every bot shares (Woven's sqlite-storage pattern): the directory
+ * Open the one SQLite database every channel shares (Woven's sqlite-storage pattern): the directory
  * is 0700, the database and its WAL/SHM files 0600, `synchronous=FULL` and foreign keys on.
  * `:memory:` is accepted for tests.
  */
@@ -41,8 +41,8 @@ export async function openSharedDatabase(path: string): Promise<NodeSqliteDataba
 }
 
 /**
- * A view of the shared database whose `close()` is a no-op. Each bot's `SqliteStorage` gets one
- * so closing a bot's storage can never close the database the other bots still use.
+ * A view of the shared database whose `close()` is a no-op. Each channel's `SqliteStorage` gets one
+ * so closing a channel's storage can never close the database the other channels still use.
  */
 export function sharedDatabaseView(db: SqliteDatabase): SqliteDatabase {
   return {

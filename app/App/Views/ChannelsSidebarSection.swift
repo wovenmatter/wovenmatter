@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Thread dropdowns start closed. Everything else in the sidebar starts open and
-/// stores collapsed keys, so these keep their own store of opened bots.
-enum BotThreadDisclosure {
-    static let storageKey = "wovenmatter.sidebar.expanded-bot-threads"
+/// stores collapsed keys, so these keep their own store of opened channels.
+enum ChannelThreadDisclosure {
+    static let storageKey = "wovenmatter.sidebar.expanded-channel-threads"
 
     static func decode(_ raw: String) -> Set<String> {
         guard let data = raw.data(using: .utf8), let values = try? JSONDecoder().decode([String].self, from: data) else { return [] }
@@ -18,10 +18,10 @@ enum BotThreadDisclosure {
 
 /// The channels on every machine, which the Channels row opens where a folder's
 /// contents open.
-struct SidebarBotsPage: View {
+struct SidebarChannelsPage: View {
     let side: SidebarSide
-    @Bindable var bots: BotsStore
-    let selectedTarget: BotTarget?
+    @Bindable var channels: ChannelsStore
+    let selectedTarget: ChannelTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
     let onCollapse: () -> Void
@@ -34,7 +34,7 @@ struct SidebarBotsPage: View {
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Channels", subtitle: subtitle)
-                    .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
+                    .modifier(ChannelsMenu(channels: channels, onOpenSettings: actions.onOpenChannelSettings))
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -52,26 +52,26 @@ struct SidebarBotsPage: View {
     }
 
     private var list: some View {
-        BotsSidebarSection(
-            bots: bots,
+        ChannelsSidebarSection(
+            channels: channels,
             selectedTarget: selectedTarget,
             isWorkspaceDestination: isWorkspaceDestination,
             disclosureRaw: $disclosureRaw,
-            onSelect: actions.onSelectBot,
-            onOpenSettings: actions.onOpenBotSettings)
+            onSelect: actions.onSelectChannel,
+            onOpenSettings: actions.onOpenChannelSettings)
     }
 
     private var subtitle: String {
         // Until the channels load, a count of none would be wrong.
-        guard bots.hasLoadedBots else { return " " }
-        let count = bots.bots.count
+        guard channels.hasLoadedChannels else { return " " }
+        let count = channels.channels.count
         return "\(count) \(count == 1 ? "channel" : "channels")"
     }
 }
 
-/// The Bots row's and the Bots page title's right-click menu.
-struct BotsMenu: ViewModifier {
-    @Bindable var bots: BotsStore
+/// The Channels row's and the Channels page title's right-click menu.
+struct ChannelsMenu: ViewModifier {
+    @Bindable var channels: ChannelsStore
     let onOpenSettings: () -> Void
 
     @State private var creatingGroup = false
@@ -87,39 +87,39 @@ struct BotsMenu: ViewModifier {
                 Button("Channel settings…", action: onOpenSettings)
             }
             .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
-                BotNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
                                onCancel: { creatingGroup = false }) {
                     let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
                     creatingGroup = false
-                    Task { await bots.createGroup(name: name) }
+                    Task { await channels.createGroup(name: name) }
                 }
             }
     }
 }
 
-struct BotsSidebarSection: View {
-    @Bindable var bots: BotsStore
-    let selectedTarget: BotTarget?
+struct ChannelsSidebarSection: View {
+    @Bindable var channels: ChannelsStore
+    let selectedTarget: ChannelTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
-    let onSelect: (BotTarget) -> Void
+    let onSelect: (ChannelTarget) -> Void
     let onOpenSettings: () -> Void
 
-    @AppStorage(BotThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
-    @State private var creatingBot = false
-    @State private var newBotName = ""
-    @State private var newBotMachineID = ""
-    @State private var renamingBotID: String?
-    @State private var renamedBotName = ""
-    @State private var deletingBot: PiBotSummary?
-    @State private var creatingGroupForBotID: String?
+    @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
+    @State private var creatingChannel = false
+    @State private var newChannelName = ""
+    @State private var newChannelMachineID = ""
+    @State private var renamingChannelID: String?
+    @State private var renamedChannelName = ""
+    @State private var deletingChannel: ChannelSummary?
+    @State private var creatingGroupForChannelID: String?
     @State private var newGroupName = ""
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
-    @State private var deletingGroup: PiBotGroup?
+    @State private var deletingGroup: ChannelGroup?
 
-    private var layout: PiBotSidebarLayout { bots.layout }
-    private var expandedThreads: Set<String> { BotThreadDisclosure.decode(expandedThreadsRaw) }
+    private var layout: ChannelSidebarLayout { channels.layout }
+    private var expandedThreads: Set<String> { ChannelThreadDisclosure.decode(expandedThreadsRaw) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -127,15 +127,15 @@ struct BotsSidebarSection: View {
         }
         .task(id: selectedTarget) {
             // A thread opened from chat must be visible in the sidebar.
-            if let target = selectedTarget, target.conversationID != nil { setExpanded(target.botID, true) }
+            if let target = selectedTarget, target.conversationID != nil { setExpanded(target.channelID, true) }
         }
-        .task(id: bots.bots.filter { bots.isLive($0.id) }.map(\.id)) { await loadExpandedThreads() }
+        .task(id: channels.channels.filter { channels.isLive($0.id) }.map(\.id)) { await loadExpandedThreads() }
     }
 
     @ViewBuilder private var content: some View {
-        newBotRow
+        newChannelRow
         statusRow
-        ForEach(layout.ungrouped) { row in botItem(row) }
+        ForEach(layout.ungrouped) { row in channelItem(row) }
         // Groups come last: no space between groups, and 8 points between them and the rows above.
         if !layout.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
@@ -165,12 +165,12 @@ struct BotsSidebarSection: View {
     /// What keeps a machine's channels from running, once for each different reason.
     private var statusTexts: [String] {
         var texts: [String] = []
-        for machine in bots.channelMachines {
-            let text: String? = switch bots.state(of: machine) {
+        for machine in channels.channelMachines {
+            let text: String? = switch channels.state(of: machine) {
             case .ready: nil
             case .starting: "Starting channels…"
             case .off: "Channels are off"
-            case .unreachable: "\(bots.displayName(of: machine)) is unavailable"
+            case .unreachable: "\(channels.displayName(of: machine)) is unavailable"
             case .failed: "Channels could not start"
             }
             if let text, !texts.contains(text) { texts.append(text) }
@@ -179,35 +179,35 @@ struct BotsSidebarSection: View {
     }
 
     /// Machines a new channel can start on: this Mac first.
-    private var newBotMachines: [Machine] { bots.machineChoices.filter(\.isOnline) }
+    private var newChannelMachines: [Machine] { channels.machineChoices.filter(\.isOnline) }
 
-    private var newBotRow: some View {
-        RailRow(icon: .plus, title: "New channel", hoverID: "bots:new") {
-            newBotName = ""
-            newBotMachineID = newBotMachines.first?.id ?? ""
-            creatingBot = true
+    private var newChannelRow: some View {
+        RailRow(icon: .plus, title: "New channel", hoverID: "channels:new") {
+            newChannelName = ""
+            newChannelMachineID = newChannelMachines.first?.id ?? ""
+            creatingChannel = true
         }
-        .disabled(newBotMachines.isEmpty)
-        .popover(isPresented: $creatingBot, arrowEdge: .trailing) {
-            BotNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newBotName,
-                           onCancel: { creatingBot = false }) {
-                let name = trimmed(newBotName)
-                let machineID = newBotMachineID
+        .disabled(newChannelMachines.isEmpty)
+        .popover(isPresented: $creatingChannel, arrowEdge: .trailing) {
+            ChannelNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newChannelName,
+                           onCancel: { creatingChannel = false }) {
+                let name = trimmed(newChannelName)
+                let machineID = newChannelMachineID
                 // The person's first channel greets them and helps choose a model.
-                let first = bots.hasLoadedBots && !bots.hasChannels
-                creatingBot = false
+                let first = channels.hasLoadedChannels && !channels.hasChannels
+                creatingChannel = false
                 Task {
-                    if let bot = await bots.createBot(name: name, on: machineID, first: first) {
-                        onSelect(BotTarget(machineID: machineID, botID: bot.id))
+                    if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                        onSelect(ChannelTarget(machineID: machineID, channelID: channel.id))
                     }
                 }
             } accessory: {
                 HStack {
                     Text("Runs on").font(.system(size: 12.5))
                     Spacer()
-                    Picker("Runs on", selection: $newBotMachineID) {
-                        ForEach(newBotMachines) { machine in
-                            Text(bots.displayName(of: machine.id)).tag(machine.id)
+                    Picker("Runs on", selection: $newChannelMachineID) {
+                        ForEach(newChannelMachines) { machine in
+                            Text(channels.displayName(of: machine.id)).tag(machine.id)
                         }
                     }
                     .labelsHidden()
@@ -217,15 +217,15 @@ struct BotsSidebarSection: View {
         }
     }
 
-    /// A group moves as its heading and its bots together.
-    private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
-        let key = "bots:group:" + item.group.id
+    /// A group moves as its heading and its channels together.
+    private func groupSection(_ item: ChannelSidebarLayout.Group) -> some View {
+        let key = "channels:group:" + item.group.id
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
         return VStack(alignment: .leading, spacing: 0) {
             groupHeading(item, key: key, expanded: expanded)
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(item.rows) { row in botItem(row) }
+                    ForEach(item.rows) { row in channelItem(row) }
                     if item.rows.isEmpty {
                         Text("No channels in this group")
                             .font(.system(size: 11))
@@ -235,23 +235,23 @@ struct BotsSidebarSection: View {
                 }
             }
         }
-        .dragContainer(.botGroup(item.group.id), target: groupTarget(item.group))
+        .dragContainer(.channelGroup(item.group.id), target: groupTarget(item.group))
     }
 
-    @ViewBuilder private func groupHeading(_ item: PiBotSidebarLayout.Group, key: String, expanded: Bool) -> some View {
+    @ViewBuilder private func groupHeading(_ item: ChannelSidebarLayout.Group, key: String, expanded: Bool) -> some View {
         DisclosureHeading(title: item.group.name, expanded: expanded) {
             AgentDisclosureStore.toggle(key, in: &disclosureRaw)
         }
-        .dragHandle(.botGroup(item.group.id))
+        .dragHandle(.channelGroup(item.group.id))
         .dropTarget(groupHeadingTarget(item.group))
         .contextMenu { groupMenu(item.group) }
         .popover(isPresented: Binding(get: { renamingGroupID == item.group.id },
                                       set: { if !$0, renamingGroupID == item.group.id { renamingGroupID = nil } }), arrowEdge: .trailing) {
-            BotNamePopover(title: "Rename group", placeholder: "Group name", actionTitle: "Rename", name: $renamedGroupName,
+            ChannelNamePopover(title: "Rename group", placeholder: "Group name", actionTitle: "Rename", name: $renamedGroupName,
                            onCancel: { renamingGroupID = nil }) {
                 let name = trimmed(renamedGroupName)
                 renamingGroupID = nil
-                Task { await bots.renameGroup(id: item.group.id, name: name) }
+                Task { await channels.renameGroup(id: item.group.id, name: name) }
             }
         }
         .confirmationDialog("Remove the \(item.group.name) group?", isPresented: Binding(
@@ -259,7 +259,7 @@ struct BotsSidebarSection: View {
         ), titleVisibility: .visible) {
             Button("Remove group", role: .destructive) {
                 deletingGroup = nil
-                Task { await bots.deleteGroup(id: item.group.id) }
+                Task { await channels.deleteGroup(id: item.group.id) }
             }
             Button("Cancel", role: .cancel) { deletingGroup = nil }
         } message: {
@@ -268,137 +268,137 @@ struct BotsSidebarSection: View {
     }
 
     /// Another group reorders around this one.
-    private func groupTarget(_ group: PiBotGroup) -> DropTarget {
+    private func groupTarget(_ group: ChannelGroup) -> DropTarget {
         DropTarget { dropped in
-            if case .botGroup(let id) = dropped, id != group.id { .reorder } else { nil }
+            if case .channelGroup(let id) = dropped, id != group.id { .reorder } else { nil }
         } resolve: { dropped, placement in
-            guard case .botGroup(let id) = dropped, bots.canMoveGroup(id: id, to: group.id, placement) else { return nil }
-            return { bots.moveGroup(id: id, to: group.id, placement); return nil }
+            guard case .channelGroup(let id) = dropped, channels.canMoveGroup(id: id, to: group.id, placement) else { return nil }
+            return { channels.moveGroup(id: id, to: group.id, placement); return nil }
         }
     }
 
-    /// A bot that can change group, as Move to group allows, moves into it.
-    private func groupHeadingTarget(_ group: PiBotGroup) -> DropTarget {
+    /// A channel that can change group, as Move to group allows, moves into it.
+    private func groupHeadingTarget(_ group: ChannelGroup) -> DropTarget {
         func movable(_ dropped: MovableItem) -> String? {
-            guard case .bot(let id) = dropped, let bot = bots.bots.first(where: { $0.id == id }),
-                  bot.groupId != group.id else { return nil }
+            guard case .channel(let id) = dropped, let channel = channels.channels.first(where: { $0.id == id }),
+                  channel.groupId != group.id else { return nil }
             return id
         }
         return DropTarget { dropped in movable(dropped) == nil ? nil : .into } resolve: { dropped, _ in
             guard let id = movable(dropped) else { return nil }
-            return { bots.setGroup(botID: id, groupID: group.id); return nil }
+            return { channels.setGroup(channelID: id, groupID: group.id); return nil }
         }
     }
 
-    /// Another bot reorders around it, moving to its list first when it can.
-    private func botTarget(_ target: PiBotSummary) -> DropTarget {
+    /// Another channel reorders around it, moving to its list first when it can.
+    private func channelTarget(_ target: ChannelSummary) -> DropTarget {
         func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
             layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
         }
         return DropTarget { dropped in
-            guard case .bot(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
+            guard case .channel(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
             return .reorder
         } resolve: { dropped, placement in
-            guard case .bot(let id) = dropped, reorders(id, placement) else { return nil }
-            return { bots.moveBot(id: id, to: target.id, placement); return nil }
+            guard case .channel(let id) = dropped, reorders(id, placement) else { return nil }
+            return { channels.moveChannel(id: id, to: target.id, placement); return nil }
         }
     }
 
-    private func botItem(_ row: PiBotSidebarLayout.Row) -> some View {
-        botRow(row).dragContainer(.bot(row.id), target: botTarget(row.bot))
+    private func channelItem(_ row: ChannelSidebarLayout.Row) -> some View {
+        channelRow(row).dragContainer(.channel(row.id), target: channelTarget(row.channel))
     }
 
-    @ViewBuilder private func groupMenu(_ group: PiBotGroup) -> some View {
+    @ViewBuilder private func groupMenu(_ group: ChannelGroup) -> some View {
         Button("Rename group") {
             renamedGroupName = group.name
             renamingGroupID = group.id
         }
-        Button("Move up") { bots.moveGroup(id: group.id, by: -1) }
-        Button("Move down") { bots.moveGroup(id: group.id, by: 1) }
+        Button("Move up") { channels.moveGroup(id: group.id, by: -1) }
+        Button("Move down") { channels.moveGroup(id: group.id, by: 1) }
         Divider()
         Button("Remove group…", role: .destructive) { deletingGroup = group }
     }
 
-    private func botRow(_ row: PiBotSidebarLayout.Row) -> AnyView {
-        let bot = row.bot
-        let expanded = expandedThreads.contains(bot.id)
-        let onMain = isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == nil
-        let main = BotTarget(machineID: bot.machineID, botID: bot.id)
-        // While its threads are hidden, the bot's row also shows theirs.
-        let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
-        let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
+    private func channelRow(_ row: ChannelSidebarLayout.Row) -> AnyView {
+        let channel = row.channel
+        let expanded = expandedThreads.contains(channel.id)
+        let onMain = isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == nil
+        let main = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
+        // While its threads are hidden, the channel's row also shows theirs.
+        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id))
+        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
-            BotListRow(
+            ChannelListRow(
                 icon: .bot,
-                name: bot.name,
-                hoverID: "bot:" + bot.id,
-                lastMessage: bots.lastMessage(botID: bot.id, includingThreads: !expanded),
-                status: statusLabel(bot),
+                name: channel.name,
+                hoverID: "channel:" + channel.id,
+                lastMessage: channels.lastMessage(channelID: channel.id, includingThreads: !expanded),
+                status: statusLabel(channel),
                 selected: onMain,
                 isRunning: running,
                 isUnread: unread,
                 threadsExpanded: expanded,
-                onToggleThreads: { toggleThreads(bot.id) }
+                onToggleThreads: { toggleThreads(channel.id) }
             ) {
                 onSelect(main)
             }
-            .contextMenu { botMenu(bot) }
-            .dragHandle(.bot(bot.id))
-            .popover(isPresented: Binding(get: { renamingBotID == bot.id },
-                                          set: { if !$0, renamingBotID == bot.id { renamingBotID = nil } }), arrowEdge: .trailing) {
-                BotNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $renamedBotName,
-                               onCancel: { renamingBotID = nil }) {
-                    let name = trimmed(renamedBotName)
-                    renamingBotID = nil
-                    Task { await bots.rename(botID: bot.id, name: name) }
+            .contextMenu { channelMenu(channel) }
+            .dragHandle(.channel(channel.id))
+            .popover(isPresented: Binding(get: { renamingChannelID == channel.id },
+                                          set: { if !$0, renamingChannelID == channel.id { renamingChannelID = nil } }), arrowEdge: .trailing) {
+                ChannelNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $renamedChannelName,
+                               onCancel: { renamingChannelID = nil }) {
+                    let name = trimmed(renamedChannelName)
+                    renamingChannelID = nil
+                    Task { await channels.rename(channelID: channel.id, name: name) }
                 }
             }
-            .popover(isPresented: Binding(get: { creatingGroupForBotID == bot.id },
-                                          set: { if !$0, creatingGroupForBotID == bot.id { creatingGroupForBotID = nil } }), arrowEdge: .trailing) {
-                BotNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
-                               onCancel: { creatingGroupForBotID = nil }) {
+            .popover(isPresented: Binding(get: { creatingGroupForChannelID == channel.id },
+                                          set: { if !$0, creatingGroupForChannelID == channel.id { creatingGroupForChannelID = nil } }), arrowEdge: .trailing) {
+                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                               onCancel: { creatingGroupForChannelID = nil }) {
                     let name = trimmed(newGroupName)
-                    creatingGroupForBotID = nil
-                    Task { await bots.createGroup(name: name, adding: bot.id) }
+                    creatingGroupForChannelID = nil
+                    Task { await channels.createGroup(name: name, adding: channel.id) }
                 }
             }
-            .confirmationDialog("Delete \(bot.name)?", isPresented: Binding(
-                get: { deletingBot?.id == bot.id }, set: { if !$0 { deletingBot = nil } }
+            .confirmationDialog("Delete \(channel.name)?", isPresented: Binding(
+                get: { deletingChannel?.id == channel.id }, set: { if !$0 { deletingChannel = nil } }
             ), titleVisibility: .visible) {
                 Button("Delete channel", role: .destructive) {
-                    deletingBot = nil
-                    Task { await bots.delete(botID: bot.id) }
+                    deletingChannel = nil
+                    Task { await channels.delete(channelID: channel.id) }
                 }
-                Button("Cancel", role: .cancel) { deletingBot = nil }
+                Button("Cancel", role: .cancel) { deletingChannel = nil }
             } message: {
                 Text("You can restore it from Settings → Channels.")
             }
-            if expanded { threadRows(bot) }
+            if expanded { threadRows(channel) }
         })
     }
 
-    @ViewBuilder private func threadRows(_ bot: PiBotSummary) -> some View {
-        let threads = bots.threads(for: bot.id)
+    @ViewBuilder private func threadRows(_ channel: ChannelSummary) -> some View {
+        let threads = channels.threads(for: channel.id)
         VStack(alignment: .leading, spacing: 0) {
             if threads.isEmpty {
-                Text(bots.threadsByBot[bot.id] == nil ? "Loading threads…" : "No threads yet")
+                Text(channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
                     .font(.system(size: 11))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
-                let target = BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: thread.conversationId)
+                let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
-                    hoverID: "bot-thread:\(bot.id):\(thread.conversationId)",
+                    hoverID: "channel-thread:\(channel.id):\(thread.conversationId)",
                     showsPin: thread.isPinned,
-                    selected: isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == thread.conversationId,
-                    isRunningConversation: bots.isRunning(target),
-                    isUnread: bots.isUnread(target),
+                    selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
+                    isRunningConversation: channels.isRunning(target),
+                    isUnread: channels.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
-                        Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
                 ) {
                     onSelect(target)
@@ -408,102 +408,102 @@ struct BotsSidebarSection: View {
         .padding(.leading, 8)
     }
 
-    @ViewBuilder private func botMenu(_ bot: PiBotSummary) -> some View {
+    @ViewBuilder private func channelMenu(_ channel: ChannelSummary) -> some View {
         Button("Rename") {
-            renamedBotName = bot.name
-            renamingBotID = bot.id
+            renamedChannelName = channel.name
+            renamingChannelID = channel.id
         }
-        Button("Move up") { bots.moveBot(id: bot.id, by: -1) }
-            .disabled(layout.order(moving: bot.id, by: -1) == nil)
-        Button("Move down") { bots.moveBot(id: bot.id, by: 1) }
-            .disabled(layout.order(moving: bot.id, by: 1) == nil)
+        Button("Move up") { channels.moveChannel(id: channel.id, by: -1) }
+            .disabled(layout.order(moving: channel.id, by: -1) == nil)
+        Button("Move down") { channels.moveChannel(id: channel.id, by: 1) }
+            .disabled(layout.order(moving: channel.id, by: 1) == nil)
         Divider()
-        moveToGroupMenu(bot)
-        moveToMachineMenu(bot)
+        moveToGroupMenu(channel)
+        moveToMachineMenu(channel)
         Divider()
-        Button("Delete…", role: .destructive) { deletingBot = bot }
+        Button("Delete…", role: .destructive) { deletingChannel = channel }
     }
 
-    @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {
+    @ViewBuilder private func moveToGroupMenu(_ channel: ChannelSummary) -> some View {
         Menu("Move to group") {
-            ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                Button(group.name) { bots.setGroup(botID: bot.id, groupID: group.id) }
-                    .disabled(bot.groupId == group.id)
+            ForEach(channels.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                Button(group.name) { channels.setGroup(channelID: channel.id, groupID: group.id) }
+                    .disabled(channel.groupId == group.id)
             }
-            if !bots.groups.isEmpty { Divider() }
+            if !channels.groups.isEmpty { Divider() }
             Button("New group…") {
                 newGroupName = ""
-                creatingGroupForBotID = bot.id
+                creatingGroupForChannelID = channel.id
             }
-            if bot.groupId != nil {
+            if channel.groupId != nil {
                 Divider()
-                Button("Remove from group") { bots.setGroup(botID: bot.id, groupID: nil) }
+                Button("Remove from group") { channels.setGroup(channelID: channel.id, groupID: nil) }
             }
         }
     }
 
     /// Other machines the channel can move to.
-    @ViewBuilder private func moveToMachineMenu(_ bot: PiBotSummary) -> some View {
-        let others = bots.machineChoices.filter { $0.id != bot.machineID }
+    @ViewBuilder private func moveToMachineMenu(_ channel: ChannelSummary) -> some View {
+        let others = channels.machineChoices.filter { $0.id != channel.machineID }
         if !others.isEmpty {
             Menu("Move to") {
                 ForEach(others) { machine in
-                    Button(bots.displayName(of: machine.id)) { Task { await bots.move(botID: bot.id, to: machine.id) } }
+                    Button(channels.displayName(of: machine.id)) { Task { await channels.move(channelID: channel.id, to: machine.id) } }
                         .disabled(!machine.isOnline)
                 }
             }
-            .disabled(isMoving(bot) || !bots.isLive(bot.id))
+            .disabled(isMoving(channel) || !channels.isLive(channel.id))
         }
     }
 
-    private func isMoving(_ bot: PiBotSummary) -> Bool { bot.moving || bots.moving(bot.id) != nil }
+    private func isMoving(_ channel: ChannelSummary) -> Bool { channel.moving || channels.moving(channel.id) != nil }
 
-    private func statusLabel(_ bot: PiBotSummary) -> String? {
-        if let move = bots.moving(bot.id) {
+    private func statusLabel(_ channel: ChannelSummary) -> String? {
+        if let move = channels.moving(channel.id) {
             if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
                 return "Moving \(Int(Double(sent) / Double(total) * 100))%"
             }
             return "Moving…"
         }
-        if bot.moving { return "Moving…" }
-        switch bot.modelStatus?.kind {
+        if channel.moving { return "Moving…" }
+        switch channel.modelStatus?.kind {
         case .paused: return "Out of usage"
         case .fallback: return "Fallback"
         case .returned, nil: return nil
         }
     }
 
-    private func toggleThreads(_ botID: String) {
-        let opening = !expandedThreads.contains(botID)
-        setExpanded(botID, opening)
-        if opening { Task { await bots.loadThreads(botID: botID) } }
+    private func toggleThreads(_ channelID: String) {
+        let opening = !expandedThreads.contains(channelID)
+        setExpanded(channelID, opening)
+        if opening { Task { await channels.loadThreads(channelID: channelID) } }
     }
 
-    private func setExpanded(_ botID: String, _ expanded: Bool) {
+    private func setExpanded(_ channelID: String, _ expanded: Bool) {
         var values = expandedThreads
-        if expanded { values.insert(botID) } else { values.remove(botID) }
-        expandedThreadsRaw = BotThreadDisclosure.encode(values)
+        if expanded { values.insert(channelID) } else { values.remove(channelID) }
+        expandedThreadsRaw = ChannelThreadDisclosure.encode(values)
     }
 
     private func loadExpandedThreads() async {
-        let present = Set(bots.bots.filter { bots.isLive($0.id) }.map(\.id))
-        for botID in expandedThreads.intersection(present) where bots.threadsByBot[botID] == nil {
-            await bots.loadThreads(botID: botID)
+        let present = Set(channels.channels.filter { channels.isLive($0.id) }.map(\.id))
+        for channelID in expandedThreads.intersection(present) where channels.threadsByChannel[channelID] == nil {
+            await channels.loadThreads(channelID: channelID)
         }
     }
 
     private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-/// A bot's row, the size of a chat's: its icon and name, then the last
+/// A channel's row, the size of a chat's: its icon and name, then the last
 /// message under them, with a chevron on the right for its threads.
-private struct BotListRow: View {
+private struct ChannelListRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     let icon: LucideGlyph
     let name: String
     let hoverID: String
-    let lastMessage: BotsStore.LastMessage?
+    let lastMessage: ChannelsStore.LastMessage?
     /// A word on the name's line, before the time.
     let status: String?
     let selected: Bool
@@ -580,7 +580,7 @@ private struct BotListRow: View {
     }
 }
 
-private struct BotNamePopover<Accessory: View>: View {
+private struct ChannelNamePopover<Accessory: View>: View {
     let title: String
     let placeholder: String
     let actionTitle: String
@@ -614,7 +614,7 @@ private struct BotNamePopover<Accessory: View>: View {
     }
 }
 
-extension BotNamePopover where Accessory == EmptyView {
+extension ChannelNamePopover where Accessory == EmptyView {
     init(title: String, placeholder: String, actionTitle: String, name: Binding<String>,
          onCancel: @escaping () -> Void, onCommit: @escaping () -> Void) {
         self.init(title: title, placeholder: placeholder, actionTitle: actionTitle, name: name,

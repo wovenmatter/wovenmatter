@@ -62,7 +62,7 @@ export class NativeCompactionError extends Error {
 }
 
 /** The API the Claude Agent SDK provider registers; compacted by Claude Code's `/compact`. */
-export const CLAUDE_AGENT_API = "bot-claude-agent";
+export const CLAUDE_AGENT_API = "channel-claude-agent";
 const CLAUDE_AGENT_ENDPOINT = "process://claude-agent-sdk/compact";
 
 /** A compaction summary as the user message that replaces the covered turns. */
@@ -333,16 +333,16 @@ async function claudeAgentCompact(request: CompactRequest): Promise<NativeOutcom
   const options = {
     ...(request.signal ? { signal: request.signal } : {}),
     ...(request.reasoning ? { reasoning: request.reasoning } : {}),
-    botCompact: request.instructions ? { instructions: request.instructions } : {},
+    channelCompact: request.instructions ? { instructions: request.instructions } : {},
   };
   const result = (await request.models.stream(model, { messages }, options).result()) as {
     stopReason: string;
     errorMessage?: string;
     usage?: unknown;
-    botCompaction?: { summary?: string };
+    channelCompaction?: { summary?: string };
   };
   if (result.usage !== undefined) request.onUsage?.(result.usage);
-  const summary = result.botCompaction?.summary;
+  const summary = result.channelCompaction?.summary;
   if (result.stopReason === "error" || result.stopReason === "aborted" || !summary) {
     throw new NativeCompactionError(
       "claude_agent_sdk",

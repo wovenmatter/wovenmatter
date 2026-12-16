@@ -91,8 +91,8 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
-  /// `parentID`: the chat session or bot chat that manages it, woken
-  /// (or, for a bot chat, its bot told) when a turn it asked for ends if
+  /// `parentID`: the chat session or channel chat that manages it, woken
+  /// (or, for a channel chat, its channel told) when a turn it asked for ends if
   /// `wakesParent`. `scheduleID`: the scheduled task that started it.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
@@ -194,10 +194,10 @@ extension Library {
   /// A session row with what lists show of its transcript, in one query:
   /// when a message was last sent to it or a turn of it last ended or was
   /// cut short (`Session.lastActivityAt`), its newest shown item and its
-  /// newest message. A bot chat, whose turns save no end, is active at its
+  /// newest message. A channel chat, whose turns save no end, is active at its
   /// newest shown item.
   private static let sessionSelect = """
-    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.bots.rawValue)' THEN COALESCE(last.created_at, s.created_at)
+    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
       ELSE COALESCE((
         SELECT created_at FROM session_items WHERE session_id = s.id AND deleted = 0 AND (kind = 'userMessage'
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
@@ -349,7 +349,7 @@ extension Library {
   }
 
   /// Writes one session item after the session's last: the one way a
-  /// session's items and a bot's are saved. Returns its sequence.
+  /// session's items and a channel's are saved. Returns its sequence.
   static func putItem(id: String, sessionID: String, content: ItemContent, body: String? = nil, author: ItemAuthor?,
                       createdAt: Date, _ writer: Writer) throws -> Int {
     let last = try writer.db.query("SELECT MAX(sequence) AS last FROM session_items WHERE session_id = ?",
@@ -364,11 +364,11 @@ extension Library {
   }
 
   /// Whether a session holds an item from `author`: the other session (by
-  /// its id) or the bot (by its id) it names. An item the server saved on
+  /// its id) or the channel (by its id) it names. An item the server saved on
   /// someone's behalf (one with a `source`, such as a subagent's report in
   /// its parent) is not theirs.
   public func hasItem(in sessionID: String, from author: ItemAuthor) async throws -> Bool {
-    let (path, id) = author.sessionID.map { ("$.sessionID", $0) } ?? ("$.botID", author.botID ?? "")
+    let (path, id) = author.sessionID.map { ("$.sessionID", $0) } ?? ("$.channelID", author.channelID ?? "")
     return try await read { db in
       try !db.query("""
         SELECT 1 FROM session_items WHERE session_id = ? AND deleted = 0 AND author IS NOT NULL
@@ -377,20 +377,20 @@ extension Library {
     }
   }
 
-  /// The latest message from each bot. Read when opening the session host.
-  public func botReplyConversations(in sessionID: String) async throws -> [String: BotConversation] {
+  /// The latest message from each channel. Read when opening the session host.
+  public func channelReplyConversations(in sessionID: String) async throws -> [String: ChannelConversation] {
     try await read { db in
       let rows = try db.query("""
         SELECT author, MAX(sequence) FROM session_items
         WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
-          AND json_extract(author, '$.botID') IS NOT NULL
-        GROUP BY json_extract(author, '$.botID')
+          AND json_extract(author, '$.channelID') IS NOT NULL
+        GROUP BY json_extract(author, '$.channelID')
         """, [.text(sessionID)])
-      var conversations: [String: BotConversation] = [:]
+      var conversations: [String: ChannelConversation] = [:]
       for row in rows {
         guard let author = row.text("author") else { continue }
         let from = try Wire.decoder.decode(ItemAuthor.self, from: Data(author.utf8))
-        if let botID = from.botID { conversations[botID] = from.botConversation }
+        if let channelID = from.channelID { conversations[channelID] = from.channelConversation }
       }
       return conversations
     }

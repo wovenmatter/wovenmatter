@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct BotSettingsActionLabel: View {
+struct ChannelSettingsActionLabel: View {
     let title: String
     let glyph: LucideGlyph
     var body: some View {
@@ -12,7 +12,7 @@ struct BotSettingsActionLabel: View {
     }
 }
 
-struct BotSettingsTextEditor: View {
+struct ChannelSettingsTextEditor: View {
     @Environment(\.wovenTheme) private var theme
     @Binding var text: String
     let label: String
@@ -42,8 +42,8 @@ struct BotSettingsTextEditor: View {
 }
 
 /// Models grouped by provider, styled like `SettingsPicker`, whose flat options cannot group them.
-struct BotSettingsModelPicker: View {
-    let providers: [PiBotProviderModels]
+struct ChannelSettingsModelPicker: View {
+    let providers: [ChannelProviderModels]
     @Binding var selection: String
     let label: String
     var emptyLabel: String?
@@ -115,12 +115,12 @@ struct BotSettingsModelPicker: View {
     }
 }
 
-struct BotSettingsModelFacts: View {
-    let providers: [PiBotProviderModels]
+struct ChannelSettingsModelFacts: View {
+    let providers: [ChannelProviderModels]
     let model: String
     var name: String?
 
-    private var pricing: PiBotModelPricing? {
+    private var pricing: ChannelModelPricing? {
         for provider in providers {
             if let found = provider.models.first(where: { "\(provider.id)/\($0.id)" == model }) { return found.pricing }
         }
@@ -131,8 +131,8 @@ struct BotSettingsModelFacts: View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 6) {
                 Text(model).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-                SettingsNote(PiBotModelFacts.text(providers, model))
-                ForEach(PiBotModelFacts.tierTexts(pricing), id: \.self) { SettingsNote($0) }
+                SettingsNote(ChannelModelFacts.text(providers, model))
+                ForEach(ChannelModelFacts.tierTexts(pricing), id: \.self) { SettingsNote($0) }
             }.padding(.vertical, 6)
         } label: {
             HStack(spacing: 8) {
@@ -145,7 +145,7 @@ struct BotSettingsModelFacts: View {
 }
 
 /// For references whose visible names differ from their protocol identifiers.
-struct BotSettingsReferencePicker: View {
+struct ChannelSettingsReferencePicker: View {
     struct Option: Identifiable {
         let id: String
         let title: String

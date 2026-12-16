@@ -4,45 +4,45 @@ import SwiftUI
 /// machine while it shows, and read from the library while that machine is
 /// away. The composer sits at the bottom; a thread started from a message
 /// opens as its own page.
-struct BotChannel: View {
+struct ChannelChatView: View {
     /// The window of recent messages shown at once, as on the Mac.
     private static let messagePage = 60
 
     @Bindable var model: MobileModel
-    let bot: PiBotSummary
+    let channel: ChannelSummary
     /// nil is the main chat.
     let conversationID: Int?
     let embedded: Bool
-    @State private var attached: BotChatStore?
+    @State private var attached: ChannelChatStore?
     @State private var following = true
-    @State private var shownMessages = BotChannel.messagePage
+    @State private var shownMessages = ChannelChatView.messagePage
     @State private var dismissedStatus: String?
 
-    private var bots: BotsStore { model.app.bots }
-    private var controller: BotChatStore { bots.conversation(botID: bot.id, conversationID: conversationID) }
-    private var key: BotConversationKey { controller.key }
-    private var state: PiBotConversationState { controller.state }
-    private var entries: [PiBotDisplayEntry] { controller.visibleEntries }
-    private var threads: [PiBotThread] { bots.threads(for: bot.id) }
-    private var thread: PiBotThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
+    private var channels: ChannelsStore { model.app.channels }
+    private var controller: ChannelChatStore { channels.conversation(channelID: channel.id, conversationID: conversationID) }
+    private var key: ChannelConversationKey { controller.key }
+    private var state: ChannelConversationState { controller.state }
+    private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
+    private var threads: [ChannelThread] { channels.threads(for: channel.id) }
+    private var thread: ChannelThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
     private var isThread: Bool { conversationID != nil }
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
     private var isEmpty: Bool { entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { isThread && isEmpty }
-    private var startingMessage: PiBotDisplayEntry? {
+    private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
         return controller.origin ?? thread.flatMap { thread in state.entries.first { $0.id == thread.forkedAt } }
     }
 
     var body: some View {
-        BotPageFrame(title: isThread ? (thread?.label ?? "Untitled thread") : bot.name,
-                     subtitle: isThread ? (fromThread ? "in a thread" : "in \(bot.name)") : bot.profileName.flatMap { $0.isEmpty ? nil : $0 },
+        ChannelPageFrame(title: isThread ? (thread?.label ?? "Untitled thread") : channel.name,
+                     subtitle: isThread ? (fromThread ? "in a thread" : "in \(channel.name)") : channel.profileName.flatMap { $0.isEmpty ? nil : $0 },
                      titleIsPlaceholder: isThread && thread?.title?.isEmpty != false,
                      embedded: embedded, actions: { EmptyView() }) {
-            BotTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
+            ChannelTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
                 if let startingMessage {
-                    BotThreadOrigin {
-                        if !startingMessage.isUser { BotAuthorName(name: bot.name) }
+                    ChannelThreadOrigin {
+                        if !startingMessage.isUser { ChannelAuthorName(name: channel.name) }
                         ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
                     }
                 }
@@ -67,10 +67,10 @@ struct BotChannel: View {
             Text("Loading…").font(.callout).foregroundStyle(WovenPalette.mutedForeground)
                 .frame(maxWidth: .infinity).padding(.top, 40)
         } else if isEmpty, startingMessage != nil {
-            BotNewThreadNote(detail: "It picks up from the message you chose.")
+            ChannelNewThreadNote(detail: "It picks up from the message you chose.")
         } else if isEmpty {
-            BotsNotice(glyph: isThread ? .gitBranch : .bot,
-                       title: isThread ? "New thread" : "Say hello to \(bot.name)",
+            ChannelsNotice(glyph: isThread ? .gitBranch : .bot,
+                       title: isThread ? "New thread" : "Say hello to \(channel.name)",
                        detail: isThread ? "It picks up from the message you chose."
                            : "This is its main conversation. Start a thread from any message.")
         } else {
@@ -88,25 +88,25 @@ struct BotChannel: View {
                 .font(.footnote)
                 .buttonStyle(WovenQuietButtonStyle())
                 .padding(.bottom, 20)
-                .accessibilityIdentifier("bot-show-earlier")
+                .accessibilityIdentifier("channel-show-earlier")
             }
             LazyVStack(spacing: 14) {
                 ForEach(entries[hidden...]) { entry in
-                    BotEntryRow(entry: entry, botName: bot.name, replies: replies(to: entry),
+                    ChannelEntryRow(entry: entry, channelName: channel.name, replies: replies(to: entry),
                                 canStartThread: controller.isReady,
                                 onStartThread: { startThread(from: entry) }, onOpenThread: openThread)
                         .id(entry.id)
                 }
-                ForEach(state.pending) { item in BotPendingRow(text: item.text) }
+                ForEach(state.pending) { item in ChannelPendingRow(text: item.text) }
                 if state.streaming != nil || state.running {
-                    BotStreamingRow(botName: bot.name, text: state.streaming)
+                    ChannelStreamingRow(channelName: channel.name, text: state.streaming)
                 }
             }
         }
     }
 
     /// Threads hang off the message they were forked from, like replies.
-    private func replies(to entry: PiBotDisplayEntry) -> [PiBotThread] {
+    private func replies(to entry: ChannelDisplayEntry) -> [ChannelThread] {
         threads.filter { candidate in
             (candidate.parentConversationId == controller.viewedID || candidate.parentConversationId == entry.conversationId)
                 && candidate.forkedAt == entry.id && candidate.conversationId != controller.viewedID
@@ -116,10 +116,10 @@ struct BotChannel: View {
     // MARK: Banner and composer
 
     @ViewBuilder private var banner: some View {
-        if let status = bot.modelStatus {
-            let statusKey = "\(bot.id):\(status.kind):\(status.at ?? 0)"
+        if let status = channel.modelStatus {
+            let statusKey = "\(channel.id):\(status.kind):\(status.at ?? 0)"
             if statusKey != dismissedStatus {
-                BotModelStatusBanner(text: PiBotModelStatusText(status: status, botName: bot.name)) { dismissedStatus = statusKey }
+                ChannelModelStatusBanner(text: ChannelModelStatusText(status: status, channelName: channel.name)) { dismissedStatus = statusKey }
                     .frame(maxWidth: 768)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
@@ -131,12 +131,12 @@ struct BotChannel: View {
         VStack(alignment: .leading, spacing: 8) {
             // A failed reply already shows its error on the message itself; while
             // the channel's machine is away, the caption says why instead.
-            BotComposerNotes(caption: controller.isReady ? nil : BotsStatusCaption.text(bots, botID: bot.id),
-                             error: bots.isLive(bot.id) && controller.error != entries.last?.error ? controller.error : nil) {
+            ChannelComposerNotes(caption: controller.isReady ? nil : ChannelsStatusCaption.text(channels, channelID: channel.id),
+                             error: channels.isLive(channel.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
-            BotComposer(draft: draftBinding, server: bots.server(for: bot.id), identity: "bot:\(key.botID):\(key.conversationID ?? 0)",
-                        prompt: isThread ? "Reply in thread…" : "Message \(bot.name)…",
+            ChannelComposer(draft: draftBinding, server: channels.server(for: channel.id), identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
+                        prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
                         onSend: send, onAttachFailed: { controller.error = $0 })
@@ -149,20 +149,20 @@ struct BotChannel: View {
         .background { MobileBottomFade() }
     }
 
-    private var draftBinding: Binding<BotDraftStore.Draft> {
+    private var draftBinding: Binding<ChannelDraftStore.Draft> {
         let key = key
-        let drafts = bots.drafts
+        let drafts = channels.drafts
         return Binding(get: { drafts[key] }, set: { drafts[key] = $0 })
     }
 
     private func send() {
-        let draft = bots.drafts[key]
-        let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
+        let draft = channels.drafts[key]
+        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
         guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the channel refuses it.
-        bots.drafts[key] = BotDraftStore.Draft()
-        let drafts = bots.drafts
+        channels.drafts[key] = ChannelDraftStore.Draft()
+        let drafts = channels.drafts
         let key = key
         let controller = controller
         Task {
@@ -176,7 +176,7 @@ struct BotChannel: View {
         }
     }
 
-    private func startThread(from entry: PiBotDisplayEntry) {
+    private func startThread(from entry: ChannelDisplayEntry) {
         let controller = controller
         Task {
             if let thread = await controller.startThread(from: entry) { openThread(thread.conversationId) }
@@ -185,6 +185,6 @@ struct BotChannel: View {
 
     /// A thread opens as its own page: a phone is narrower than the Mac's side-by-side width.
     private func openThread(_ id: Int) {
-        model.open(bot: BotTarget(machineID: key.machineID, botID: bot.id, conversationID: id))
+        model.open(channel: ChannelTarget(machineID: key.machineID, channelID: channel.id, conversationID: id))
     }
 }

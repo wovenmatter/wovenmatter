@@ -1,70 +1,70 @@
 import SwiftUI
 
-struct BotSettingsMemory: View {
-    let state: BotSettingsState
-    let bots: [PiBotSummary]
+struct ChannelSettingsMemory: View {
+    let state: ChannelSettingsState
+    let channels: [ChannelSummary]
     @State private var picked: String?
     @State private var facts: [String]?
-    @State private var factsBotID: String?
-    private var bot: PiBotSummary? { bots.first { $0.id == picked } ?? bots.first }
+    @State private var factsChannelID: String?
+    private var channel: ChannelSummary? { channels.first { $0.id == picked } ?? channels.first }
 
     var body: some View {
         SettingsSection(title: "Memory", detail: "Facts a channel keeps from its conversations and sees on every turn.") {
             SettingsRow(title: "Channel", detail: "Changes apply from its next reply.") {
-                BotSettingsReferencePicker(selection: bot?.id ?? "", options: bots.map { .init($0.id, $0.name) },
+                ChannelSettingsReferencePicker(selection: channel?.id ?? "", options: channels.map { .init($0.id, $0.name) },
                     label: "Channel whose memory to show") { picked = $0 }
             }
-            if let bot {
-                if factsBotID != bot.id || facts == nil { SettingsEmpty("Loading…") }
-                else if facts?.isEmpty == true { SettingsEmpty("\(bot.name) doesn't remember anything yet.") }
+            if let channel {
+                if factsChannelID != channel.id || facts == nil { SettingsEmpty("Loading…") }
+                else if facts?.isEmpty == true { SettingsEmpty("\(channel.name) doesn't remember anything yet.") }
                 else {
                     ForEach(facts ?? [], id: \.self) { fact in
-                        BotSettingsFactRow(fact: fact, onSave: { await change(fact: fact, text: $0) }, onDelete: { remove(fact) })
+                        ChannelSettingsFactRow(fact: fact, onSave: { await change(fact: fact, text: $0) }, onDelete: { remove(fact) })
                     }
                 }
-                BotSettingsFactForm(label: "New memory", action: "Add", onSave: { await change(fact: nil, text: $0) }).id(bot.id)
+                ChannelSettingsFactForm(label: "New memory", action: "Add", onSave: { await change(fact: nil, text: $0) }).id(channel.id)
             }
         }
-        .task(id: "\(state.bots.isConnected):\(state.bots.memoryRevision):\(bot?.id ?? "")") {
-            guard let id = bot?.id, state.bots.isConnected else { return }
+        .task(id: "\(state.channels.isConnected):\(state.channels.memoryRevision):\(channel?.id ?? "")") {
+            guard let id = channel?.id, state.channels.isConnected else { return }
             await refresh(id)
         }
     }
 
     private func refresh(_ id: String) async {
         await state.load {
-            let next = try await state.bots.memory(botID: id)
-            guard bot?.id == id else { return }
-            facts = next; factsBotID = id
+            let next = try await state.channels.memory(channelID: id)
+            guard channel?.id == id else { return }
+            facts = next; factsChannelID = id
         }
     }
 
     private func change(fact: String?, text: String) async -> Bool {
-        guard let id = bot?.id else { return false }
+        guard let id = channel?.id else { return false }
         return await state.run {
             let next: [String]
-            if let fact { next = try await state.bots.updateMemory(botID: id, fact: fact, text: text) }
-            else { next = try await state.bots.addMemory(botID: id, text: text) }
-            guard bot?.id == id else { return }
-            facts = next; factsBotID = id
+            if let fact { next = try await state.channels.updateMemory(channelID: id, fact: fact, text: text) }
+            else { next = try await state.channels.addMemory(channelID: id, text: text) }
+            guard channel?.id == id else { return }
+            facts = next; factsChannelID = id
         }
     }
 
     private func remove(_ fact: String) {
-        guard let id = bot?.id else { return }
+        guard let id = channel?.id else { return }
         state.confirm("Delete this memory?\n\n\(fact)", action: "Delete") {
             Task {
                 await state.run {
-                    let next = try await state.bots.deleteMemory(botID: id, fact: fact)
-                    guard bot?.id == id else { return }
-                    facts = next; factsBotID = id
+                    let next = try await state.channels.deleteMemory(channelID: id, fact: fact)
+                    guard channel?.id == id else { return }
+                    facts = next; factsChannelID = id
                 }
             }
         }
     }
 }
 
-private struct BotSettingsFactRow: View {
+private struct ChannelSettingsFactRow: View {
     let fact: String
     let onSave: (String) async -> Bool
     let onDelete: () -> Void
@@ -73,7 +73,7 @@ private struct BotSettingsFactRow: View {
     var body: some View {
         Group {
             if editing {
-                BotSettingsFactForm(label: "Edit memory", action: "Save", initial: fact, onSave: { text in
+                ChannelSettingsFactForm(label: "Edit memory", action: "Save", initial: fact, onSave: { text in
                     let saved: Bool
                     if text.trimmingCharacters(in: .whitespacesAndNewlines) == fact { saved = true }
                     else { saved = await onSave(text) }
@@ -84,7 +84,7 @@ private struct BotSettingsFactRow: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text(fact).font(.settingsText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     Button("Edit") { editing = true }.accessibilityLabel("Edit memory: \(fact)")
-                    Button(action: onDelete) { BotSettingsActionLabel(title: "Delete", glyph: .trash) }
+                    Button(action: onDelete) { ChannelSettingsActionLabel(title: "Delete", glyph: .trash) }
                         .accessibilityLabel("Delete memory: \(fact)")
                 }
                 .frame(minHeight: SettingsMetrics.rowHeight)
@@ -93,7 +93,7 @@ private struct BotSettingsFactRow: View {
     }
 }
 
-private struct BotSettingsFactForm: View {
+private struct ChannelSettingsFactForm: View {
     let label: String
     let action: String
     let onSave: (String) async -> Bool

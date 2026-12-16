@@ -9,8 +9,8 @@ import {
   fauxProvider,
   fauxText,
 } from "@earendil-works/pi-ai/providers/faux";
-import { createBotHarnessOptions } from "../src/agent.ts";
-import { BotManager, type BotManagerOptions } from "../src/bots.ts";
+import { createChannelHarnessOptions } from "../src/agent.ts";
+import { ChannelManager, type ChannelManagerOptions } from "../src/channels.ts";
 import { type ModelRef, type Profile, parseModelRef } from "../src/config.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import type { TitleGenerator } from "../src/titles.ts";
@@ -30,7 +30,7 @@ export function profileOf(main: ModelRef, pool: Profile["pool"] = []): Profile {
 }
 
 export async function tempDir(): Promise<{ path: string; cleanup: () => Promise<void> }> {
-  const path = await mkdtemp(join(tmpdir(), "bot-test-"));
+  const path = await mkdtemp(join(tmpdir(), "channel-test-"));
   // A process that is still exiting can add a file mid-removal; retry rather than fail.
   return { path, cleanup: () => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) };
 }
@@ -70,27 +70,27 @@ export async function openTestManager(
   options: {
     titles?: TitleGenerator;
     onReport?: (error: unknown) => void;
-    onRecovered?: BotManagerOptions["onRecovered"];
-    onBotDeleted?: BotManagerOptions["onBotDeleted"];
-    onBotPurged?: BotManagerOptions["onBotPurged"];
-    onThreadsChanged?: BotManagerOptions["onThreadsChanged"];
+    onRecovered?: ChannelManagerOptions["onRecovered"];
+    onChannelDeleted?: ChannelManagerOptions["onChannelDeleted"];
+    onChannelPurged?: ChannelManagerOptions["onChannelPurged"];
+    onThreadsChanged?: ChannelManagerOptions["onThreadsChanged"];
     tokensPerSecond?: number;
-    profiles?: BotManagerOptions["profiles"];
+    profiles?: ChannelManagerOptions["profiles"];
   } = {},
 ) {
   const { tokensPerSecond, ...managerOptions } = options;
   const db = await openSharedDatabase(dbPath);
   const main = options.profiles?.resolve(undefined).main;
   const { faux, models } = echoModels(tokensPerSecond, main ? parseModelRef(main).modelId : undefined);
-  const manager = await BotManager.open({
+  const manager = await ChannelManager.open({
     db,
     ...managerOptions,
-    harnessOptions: (bot, self) =>
-      createBotHarnessOptions({
-        bot,
+    harnessOptions: (channel, self) =>
+      createChannelHarnessOptions({
+        channel,
         models,
         profile: () =>
-          self.profiles?.resolve(self.assignedProfile(bot.id)) ?? profileOf(FAUX_MODEL),
+          self.profiles?.resolve(self.assignedProfile(channel.id)) ?? profileOf(FAUX_MODEL),
       }),
   });
   return {
@@ -113,5 +113,5 @@ export async function openTestManager(
  */
 export function socketDirectory(root: string, longestName = "00000000.sock"): string {
   if (Buffer.byteLength(join(root, longestName)) < 100) return root;
-  return mkdtempSync("/tmp/wbt-");
+  return mkdtempSync("/tmp/wct-");
 }

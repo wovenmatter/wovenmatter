@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { botPrefix } from "./storage/registry.ts";
+import { channelPrefix } from "./storage/registry.ts";
 
 /**
  * Moving one channel to another machine's runtime. Its rows are written out to a database of their
@@ -13,15 +13,15 @@ import { botPrefix } from "./storage/registry.ts";
 
 /** The channel's rows of the shared tables, by the table they are kept in while it moves. */
 const SHARED = [
-  { table: "bot_bots", moved: "move_channel", key: "id", columns: "id, name, schema_prefix, created_at, deleted_at, profile" },
+  { table: "channels", moved: "move_channel", key: "id", columns: "id, name, schema_prefix, created_at, deleted_at, profile" },
   {
-    table: "bot_threads",
+    table: "channel_threads",
     moved: "move_threads",
-    key: "bot_id",
-    columns: "bot_id, conversation_id, parent_conversation_id, forked_at_entry, title, created_at, is_pinned",
+    key: "channel_id",
+    columns: "channel_id, conversation_id, parent_conversation_id, forked_at_entry, title, created_at, is_pinned",
   },
-  { table: "bot_deleted_threads", moved: "move_deleted_threads", key: "bot_id", columns: "bot_id, conversation_id" },
-  { table: "bot_memory", moved: "move_memory", key: "bot_id", columns: "bot_id, facts, checkpoint, updated_at" },
+  { table: "channel_deleted_threads", moved: "move_deleted_threads", key: "channel_id", columns: "channel_id, conversation_id" },
+  { table: "channel_memory", moved: "move_memory", key: "channel_id", columns: "channel_id, facts, checkpoint, updated_at" },
 ] as const;
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -60,7 +60,7 @@ function copyObjects(db: DatabaseSync, from: string, prefix: string): void {
 }
 
 /** Drops everything of the channel in main: its own objects and its shared rows. */
-function dropChannel(db: DatabaseSync, botId: string, prefix: string): void {
+function dropChannel(db: DatabaseSync, channelId: string, prefix: string): void {
   const found = objects(db, "main", prefix);
   for (const object of found.filter((entry) => entry.type === "view" || entry.type === "trigger")) {
     db.exec(`DROP ${object.type.toUpperCase()} IF EXISTS ${quoted(object.name)}`);
@@ -69,7 +69,7 @@ function dropChannel(db: DatabaseSync, botId: string, prefix: string): void {
     db.exec(`DROP TABLE IF EXISTS ${quoted(object.name)}`);
   }
   for (const { table, key } of [...SHARED].reverse()) {
-    if (hasTable(db, "main", table)) db.prepare(`DELETE FROM ${table} WHERE ${key} = ?`).run(botId);
+    if (hasTable(db, "main", table)) db.prepare(`DELETE FROM ${table} WHERE ${key} = ?`).run(channelId);
   }
 }
 
@@ -90,19 +90,19 @@ function inTransaction(db: DatabaseSync, body: () => void): void {
   }
 }
 
-/** Writes the channel `botId` of the runtime database `database` to a new database at `out`. */
-export async function exportChannel(database: string, botId: string, out: string): Promise<void> {
-  const prefix = botPrefix(botId);
+/** Writes the channel `channelId` of the runtime database `database` to a new database at `out`. */
+export async function exportChannel(database: string, channelId: string, out: string): Promise<void> {
+  const prefix = channelPrefix(channelId);
   await rm(out, { force: true });
   const db = open(out);
   try {
     db.prepare("ATTACH DATABASE ? AS src").run(database);
     inTransaction(db, () => {
-      if (!db.prepare("SELECT 1 FROM src.bot_bots WHERE id = ?").get(botId)) throw new Error(`no channel ${botId}`);
+      if (!db.prepare("SELECT 1 FROM src.channels WHERE id = ?").get(channelId)) throw new Error(`no channel ${channelId}`);
       copyObjects(db, "src", prefix);
       for (const { table, moved, key, columns } of SHARED) {
         // The id is a checked UUID, so it is safe as a literal here.
-        db.exec(`CREATE TABLE ${moved} AS SELECT ${columns} FROM src.${table} WHERE ${key} = '${botId}'`);
+        db.exec(`CREATE TABLE ${moved} AS SELECT ${columns} FROM src.${table} WHERE ${key} = '${channelId}'`);
       }
     });
     db.exec("DETACH DATABASE src");
@@ -119,34 +119,34 @@ export function importChannel(database: string, file: string): string {
   const db = open(database);
   try {
     db.prepare("ATTACH DATABASE ? AS move").run(file);
-    let botId = "";
+    let channelId = "";
     inTransaction(db, () => {
       const row = db.prepare("SELECT id, schema_prefix FROM move.move_channel").get() as
         | { id: string; schema_prefix: string }
         | undefined;
       if (!row) throw new Error("the moved channel is missing");
-      botId = row.id;
-      const prefix = botPrefix(botId);
-      if (row.schema_prefix !== prefix) throw new Error(`channel ${botId} has an unexpected table prefix`);
-      dropChannel(db, botId, prefix);
+      channelId = row.id;
+      const prefix = channelPrefix(channelId);
+      if (row.schema_prefix !== prefix) throw new Error(`channel ${channelId} has an unexpected table prefix`);
+      dropChannel(db, channelId, prefix);
       copyObjects(db, "move", prefix);
       for (const { table, moved, columns } of SHARED) {
         db.exec(`INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM move.${moved}`);
       }
     });
     db.exec("DETACH DATABASE move");
-    return botId;
+    return channelId;
   } finally {
     db.close();
   }
 }
 
-/** Removes the channel `botId` from the runtime database `database` for good: it moved away. */
-export function removeChannel(database: string, botId: string): void {
-  const prefix = botPrefix(botId);
+/** Removes the channel `channelId` from the runtime database `database` for good: it moved away. */
+export function removeChannel(database: string, channelId: string): void {
+  const prefix = channelPrefix(channelId);
   const db = open(database);
   try {
-    inTransaction(db, () => dropChannel(db, botId, prefix));
+    inTransaction(db, () => dropChannel(db, channelId, prefix));
   } finally {
     db.close();
   }

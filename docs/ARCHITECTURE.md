@@ -60,7 +60,7 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `server/` | The background server. Swift. Its core (`WovenServerCore`: connections, the routes over the library, sessions behind the runtime interface) builds for Mac, Linux and iOS; the rest (`WovenServerKit`) for Mac and Linux. | `library/`, `protocol/` |
 | `app/` | The Mac UI, and the entry point that starts the server from the signed app. | `protocol/`; `server/` only at that entry point |
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
-| `bots/` | The channel runtime, run by the server as a Node child process. | |
+| `channels/` | The channel runtime, run by the server as a Node child process. | |
 | `harnesses/` | The harness catalog and adapters. | |
 | `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Quick Chat in the app. | `protocol/`; `library/` and the server's core only in that host |
 
@@ -195,7 +195,7 @@ machine.
   latest copy. The price list for API estimates is read from an online
   machine. A device never reads limits, which are a machine's own sign-ins.
 - **Channels.** A device runs no channels. Its UI lists them from the device's
-  library (`bots.saved`) and follows and calls each on the server of the
+  library (`channels.saved`) and follows and calls each on the server of the
   machine it runs on, as a Mac's UI does. A rename or deletion of a channel's
   chat that reaches the device's core is sent on to the channel's machine, so
   it happens in the runtime and is never written only to the device's library.
@@ -976,7 +976,7 @@ page on any machine reads its own library and so shows every machine.
   marks it as made in Woven Matter.
 - **Pi Durable** and **channels** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
-  and, on a machine with channels, `bots/bots.sqlite`, both in the server's data
+  and, on a machine with channels, `channels/channels.sqlite`, both in the server's data
   folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
@@ -1273,7 +1273,7 @@ in a hidden web view and returns a screenshot without saving it.
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
   `send_file`, `simulator`, `request_secret`, `use_secret`, `watch_pull_request` and `unwatch_pull_request`) is
   always offered to sessions. Channels can call only tools intended for them.
-  The synced setting `bots.wovenTools` stores **Give channels Woven MCP**,
+  The synced setting `channels.wovenTools` stores **Give channels Woven MCP**,
   shared tool groups and each channel's access and overrides. By default,
   all groups except Computer Use are enabled. An unreadable setting denies
   all tools. The channel's server checks access on every call and tells
@@ -1405,10 +1405,10 @@ a new session each run the page lists those sessions.
 ## Channels
 
 The UI, prompts and tools use **channel** (`message_channel`, `list_channels`).
-Internal names stay intact, including the `bots/` runtime, `bots` and
-`bot_chats` tables, `bots` runtime kind and `bot:` session IDs.
+Internal names stay intact, including the `channels/` runtime, `channels` and
+`channel_chats` tables, `channels` runtime kind and `channel:` session IDs.
 
-Each channel runs on the machine named by `bots.machine_id`. The person
+Each channel runs on the machine named by `channels.machine_id`. The person
 chooses it at creation and can move channels individually. A channel’s
 `create_channel` starts another on the same machine. Each server starts one
 Pi Durable channel runtime when it first creates or receives a channel and
@@ -1421,10 +1421,10 @@ keeps it for all its channels.
   names no channel runs on the machine it was sent to.
 - What every channel shares is the library's, not a machine's: the runtime's
   settings (model profiles, models, memory extraction), the person's name and
-  account notes are the synced setting `bots.settings`, which the runtimes
+  account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
-  `bots.layout`, which the app writes. A runtime that kept them on its own
+  `channels.layout`, which the app writes. A runtime that kept them on its own
   machine in an earlier release saves them there once.
 - Earlier releases ran channel tools in a container engine. When its socket is
   still there, the runtime copies each channel's `woven-bot-<id>-workspace`
@@ -1488,7 +1488,7 @@ keeps it for all its channels.
   Purging a channel removes its folder, and moving it away removes it from the
   old machine; only a folder directly in `Channels` is ever removed.
   The runtime's database (its channels, chats, memories) is in the server's
-  data folder (`bots/`); what runs the runtime (sockets, logs, which channel a
+  data folder (`channels/`); what runs the runtime (sockets, logs, which channel a
   move holds) is kept outside it.
 - **Moving a channel** takes one channel to another machine, in this order:
   its machine stops the channel (running turns are interrupted; Pi Durable

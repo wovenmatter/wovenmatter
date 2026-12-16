@@ -2,16 +2,16 @@ import Foundation
 import Synchronization
 import WovenProtocol
 
-/// The MCP gateway for the bots. The bots runtime reaches its tools over its
+/// The MCP gateway for the channels. The channels runtime reaches its tools over its
 /// own connection to the server, not a bridge, so this server is the MCP
 /// client: one connection to each gateway server, through the same relay a
-/// session's bridge gets, shared by every bot. A command server starts in
+/// session's bridge gets, shared by every channel. A command server starts in
 /// the home folder of this machine.
-actor GatewayBots {
+actor GatewayChannels {
   private let gateway: GatewayService
   /// Each open connection, with its server as it was set up then.
   private var connections: [String: (client: GatewayClient, server: GatewayServer)] = [:]
-  /// Called when a server says its tools changed, so the bots ask again.
+  /// Called when a server says its tools changed, so the channels ask again.
   private let changed: @Sendable () -> Void
 
   init(gateway: GatewayService, changed: @escaping @Sendable () -> Void) {
@@ -19,7 +19,7 @@ actor GatewayBots {
     self.changed = changed
   }
 
-  /// Each server the bots get now, with its tools (`servers`); a server
+  /// Each server the channels get now, with its tools (`servers`); a server
   /// that doesn't answer in time is left out, and `incomplete` says to ask
   /// again.
   func list() async -> JSONValue {
@@ -54,7 +54,7 @@ actor GatewayBots {
     return .array(tools)
   }
 
-  /// Closes every connection, for when the bots stop here; the next ask opens them again.
+  /// Closes every connection, for when the channels stop here; the next ask opens them again.
   func closeAll() {
     for open in connections.values { open.client.close() }
     connections.removeAll()
@@ -89,10 +89,10 @@ actor GatewayBots {
   }
 }
 
-final class GatewayBotsLink: Sendable {
-  private let bots = Mutex<GatewayBots?>(nil)
-  func attach(_ value: GatewayBots) { bots.withLock { $0 = value } }
-  var current: GatewayBots? { bots.withLock { $0 } }
+final class GatewayChannelsLink: Sendable {
+  private let channels = Mutex<GatewayChannels?>(nil)
+  func attach(_ value: GatewayChannels) { channels.withLock { $0 = value } }
+  var current: GatewayChannels? { channels.withLock { $0 } }
 }
 
 /// An MCP client over one gateway relay: the handshake once, then requests

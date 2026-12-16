@@ -1,10 +1,10 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import { type EntryRecord, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import type { Bot, BotManager } from "./bots.ts";
+import type { Channel, ChannelManager } from "./channels.ts";
 import type { HostLink } from "./host/link.ts";
-import type { MirrorBot, MirrorConversation, MirrorItem } from "./protocol.ts";
-import type { BotRecord } from "./storage/registry.ts";
+import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
+import type { ChannelRecord } from "./storage/registry.ts";
 import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply } from "./transcript.ts";
 
 /** Items in one push. */
@@ -94,7 +94,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             failed: result ? result.isError : true,
           },
         });
-        // A file `send_file` handed back is the bot's message with it, after the call, as a session saves it.
+        // A file `send_file` handed back is the channel's message with it, after the call, as a session saves it.
         const handed = handedFile(result);
         if (handed) {
           built.push({
@@ -139,28 +139,28 @@ function batches<T>(list: readonly T[], idOf: (value: T) => number, upTo: number
 }
 
 /**
- * The library copy of the bots: each bot's main chat and threads, pushed to the server above the checkpoints the server keeps (nothing about the copy is stored here). On every
+ * The library copy of the channels: each channel's main chat and threads, pushed to the server above the checkpoints the server keeps (nothing about the copy is stored here). On every
  * connection, and after any failure, the checkpoints are asked for again; then work follows
  * commits (debounced) plus a slow sweep. The server skips items it already has, so a resend is
  * harmless.
  */
 export class LibraryMirror {
-  readonly #manager: BotManager;
+  readonly #manager: ChannelManager;
   readonly #host: HostLink;
   readonly #log: (message: string) => void;
   readonly #debounceMs: number;
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #running = new Map<string, Promise<void>>();
   readonly #again = new Set<string>();
-  /** What was last pushed of each bot's names and conversations. */
+  /** What was last pushed of each channel's names and conversations. */
   readonly #meta = new Map<string, string>();
   readonly #sweep: NodeJS.Timeout;
   readonly #stopListening: () => void;
-  #checkpoints: Promise<{ bots: Map<string, number> }> | undefined;
+  #checkpoints: Promise<{ channels: Map<string, number> }> | undefined;
   #closed = false;
 
   constructor(options: {
-    manager: BotManager;
+    manager: ChannelManager;
     host: HostLink;
     log?: (message: string) => void;
     debounceMs?: number;
@@ -178,14 +178,14 @@ export class LibraryMirror {
     });
   }
 
-  /** Follow a bot's commits. */
-  attach(bot: Bot): void {
-    const observation = bot.harness.observeCommits({
-      advance: () => this.schedule(bot.id),
+  /** Follow a channel's commits. */
+  attach(channel: Channel): void {
+    const observation = channel.harness.observeCommits({
+      advance: () => this.schedule(channel.id),
       end: () => {},
     });
-    void bot.harness.closed.then(() => observation.detach());
-    this.schedule(bot.id);
+    void channel.harness.closed.then(() => observation.detach());
+    this.schedule(channel.id);
   }
 
   schedule(key: string): void {
@@ -198,7 +198,7 @@ export class LibraryMirror {
     this.#timers.set(key, timer);
   }
 
-  /** Every bot (deleted ones too). */
+  /** Every channel (deleted ones too). */
   async sweep(): Promise<void> {
     const registry = this.#manager.registry;
     // Read even with no channels here: it drops the copies of channels purged while the server was away.
@@ -210,37 +210,37 @@ export class LibraryMirror {
     for (const id of ids) await this.flush(id);
   }
 
-  /** The user purged a bot: the server drops its copy. A failure is retried on the next connection. */
-  async purged(botId: string): Promise<void> {
+  /** The user purged a channel: the server drops its copy. A failure is retried on the next connection. */
+  async purged(channelId: string): Promise<void> {
     try {
-      await this.#host.call("mirror.purge", { botId });
-      (await this.#checkpoints)?.bots.delete(botId);
-      this.#meta.delete(botId);
+      await this.#host.call("mirror.purge", { channelId });
+      (await this.#checkpoints)?.channels.delete(channelId);
+      this.#meta.delete(channelId);
     } catch (error) {
-      this.#log(`channel ${botId}: library copy not removed yet: ${(error as Error).message}`);
+      this.#log(`channel ${channelId}: library copy not removed yet: ${(error as Error).message}`);
     }
   }
 
   /** The channel moved to another machine: nothing more of it is pushed from here. */
-  forget(botId: string): void {
-    const timer = this.#timers.get(botId);
+  forget(channelId: string): void {
+    const timer = this.#timers.get(channelId);
     if (timer) clearTimeout(timer);
-    this.#timers.delete(botId);
-    this.#meta.delete(botId);
-    void this.#checkpoints?.then((checkpoints) => checkpoints.bots.delete(botId)).catch(() => {});
+    this.#timers.delete(channelId);
+    this.#meta.delete(channelId);
+    void this.#checkpoints?.then((checkpoints) => checkpoints.channels.delete(channelId)).catch(() => {});
   }
 
-  /** Send everything new for one bot; one flush at a time per bot. */
+  /** Send everything new for one channel; one flush at a time per channel. */
   flush(key: string): Promise<void> {
     const running = this.#running.get(key);
     if (running) {
       this.#again.add(key);
       return running;
     }
-    const work = this.#flushBot(key)
+    const work = this.#flushChannel(key)
       .catch((error: unknown) => {
         this.#forget();
-        this.#log(`bot ${key}: library copy: ${(error as Error).message}`);
+        this.#log(`channel ${key}: library copy: ${(error as Error).message}`);
       })
       .finally(() => {
         this.#running.delete(key);
@@ -259,13 +259,13 @@ export class LibraryMirror {
   #loadCheckpoints() {
     this.#checkpoints ??= (async () => {
       const reply = await this.#host.call("mirror.checkpoints", {});
-      const bots = new Map(Object.entries(reply.bots ?? {}).map(([id, at]) => [id, Number(at) || 0]));
-      // A bot the server holds that is gone here was purged while the server was away.
+      const channels = new Map(Object.entries(reply.channels ?? {}).map(([id, at]) => [id, Number(at) || 0]));
+      // A channel the server holds that is gone here was purged while the server was away.
       const registry = this.#manager.registry;
-      for (const id of bots.keys()) {
+      for (const id of channels.keys()) {
         if (!(await registry.get(id)) && !(await registry.deletedAt(id))) void this.purged(id);
       }
-      return { bots };
+      return { channels };
     })();
     const pending = this.#checkpoints;
     pending.catch(() => {
@@ -274,19 +274,19 @@ export class LibraryMirror {
     return pending;
   }
 
-  async #flushBot(botId: string): Promise<void> {
+  async #flushChannel(channelId: string): Promise<void> {
     // A channel that is moving is pushed again only if it stays.
-    if (this.#closed || !this.#host.connected || this.#manager.isSuspended(botId)) return;
+    if (this.#closed || !this.#host.connected || this.#manager.isSuspended(channelId)) return;
     const registry = this.#manager.registry;
-    const live = await registry.get(botId);
-    const record: (BotRecord & { deletedAt?: string }) | undefined =
-      live ?? (await registry.listDeleted()).find((bot) => bot.id === botId);
+    const live = await registry.get(channelId);
+    const record: (ChannelRecord & { deletedAt?: string }) | undefined =
+      live ?? (await registry.listDeleted()).find((channel) => channel.id === channelId);
     if (!record) return;
     const checkpoints = await this.#loadCheckpoints();
-    const from = checkpoints.bots.get(botId) ?? 0;
+    const from = checkpoints.channels.get(channelId) ?? 0;
     const conversations: MirrorConversation[] = [
       { conversationId: ROOT_CONVERSATION_ID, kind: "main", createdAt: record.createdAt },
-      ...(await registry.listThreads(botId)).map((thread) => ({
+      ...(await registry.listThreads(channelId)).map((thread) => ({
         conversationId: thread.conversationId,
         kind: "thread" as const,
         parentConversationId: thread.parentConversationId,
@@ -295,7 +295,7 @@ export class LibraryMirror {
         createdAt: thread.createdAt,
       })),
     ];
-    const bot: MirrorBot["bot"] = {
+    const channel: MirrorChannel["channel"] = {
       id: record.id,
       name: record.name,
       deleted: !live,
@@ -304,7 +304,7 @@ export class LibraryMirror {
     let items: Built[] = [];
     let upTo = from;
     if (live) {
-      const open = await this.#manager.get(botId);
+      const open = await this.#manager.get(channelId);
       // Everything up to this watermark is committed; later commits get higher ids.
       const watermark = await open.latestEntryId();
       if (watermark > from) {
@@ -322,20 +322,20 @@ export class LibraryMirror {
         items = items.filter((built) => built.entry <= upTo).sort((a, b) => a.entry - b.entry || a.n - b.n);
       }
     }
-    const meta = JSON.stringify([bot, conversations]);
-    if (upTo <= from && this.#meta.get(botId) === meta) return;
+    const meta = JSON.stringify([channel, conversations]);
+    if (upTo <= from && this.#meta.get(channelId) === meta) return;
     const pushes = items.length ? batches(items, (built) => built.entry, upTo) : [{ slice: [], upTo }];
     for (const push of pushes) {
       if (this.#closed) return;
-      await this.#host.call("mirror.bot", {
-        bot,
+      await this.#host.call("mirror.channel", {
+        channel,
         conversations,
         items: push.slice.map((built) => built.item),
         upTo: push.upTo,
       });
-      checkpoints.bots.set(botId, push.upTo);
+      checkpoints.channels.set(channelId, push.upTo);
     }
-    this.#meta.set(botId, meta);
+    this.#meta.set(channelId, meta);
   }
 
   async close(): Promise<void> {

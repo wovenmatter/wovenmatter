@@ -1,14 +1,14 @@
-// Bots run on this machine's Pi Durable SDK copy, never on one of their own: the copy Pi
+// Channels run on this machine's Pi Durable SDK copy, never on one of their own: the copy Pi
 // Durable's SDK update made current (`<directory>/sdk/current`, see default-agent/src/sdk.mjs),
 // or else the one bundled with Woven Matter. Every SDK package resolves from that copy. One SDK
-// update covers both; the server restarts bots after it.
+// update covers both; the server restarts channels after it.
 import { realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { RuntimeConfig } from "./config.ts";
 
-/** The packages Pi Durable's SDK update installs; bots load each from Pi Durable's copy. */
+/** The packages Pi Durable's SDK update installs; channels load each from Pi Durable's copy. */
 export const PI_DURABLE_SDK_PACKAGES = [
   "@earendil-works/pi-durable",
   "@earendil-works/pi-ai",
@@ -56,10 +56,10 @@ export async function resolvePiDurableSDK(location: PiDurableLocation): Promise<
   }
 }
 
-/** The SDK copy at `root`, if bots can run on it: every SDK package. */
+/** The SDK copy at `root`, if channels can run on it: every SDK package. */
 export function piDurableSDKAt(root: string): { root: string } {
   const real = realpathSync(root);
-  // Every package must be in this copy, or bots would not run what Pi Durable runs.
+  // Every package must be in this copy, or channels would not run what Pi Durable runs.
   for (const name of PI_DURABLE_SDK_PACKAGES) present(real, name);
   return { root: real };
 }
@@ -71,7 +71,7 @@ export async function sdkChanged(location: PiDurableLocation): Promise<boolean> 
 }
 
 /**
- * From now on, every import of an SDK package in this process (bots' own code and their other
+ * From now on, every import of an SDK package in this process (channels' own code and their other
  * dependencies alike) resolves from `root`, as if Pi Durable had imported it. A resolution that
  * lands outside `root` fails rather than loading another copy.
  */
@@ -107,7 +107,7 @@ function inside(root: string, path: string, name: string): string {
 
 /**
  * Before the runtime is imported: with `piDurable` (always, from the server), this process loads
- * this machine's Pi Durable SDK copy. Without it (tests, a checkout), bots keep their own
+ * this machine's Pi Durable SDK copy. Without it (tests, a checkout), channels keep their own
  * development dependencies. Claude subscriptions run the installed Claude Code either way.
  */
 export async function usePiDurableSDK(

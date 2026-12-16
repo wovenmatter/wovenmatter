@@ -120,7 +120,7 @@ final class WorkspaceStore {
             overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
         }
         // A subagent that now waits for the person's approval is theirs.
-        overview.conversations = Self.quieted(overview.conversations, botChats: overview.botChats)
+        overview.conversations = Self.quieted(overview.conversations, channelChats: overview.channelChats)
         if overview != workspaceOverview { workspaceOverview = overview }
     }
 
@@ -210,12 +210,12 @@ final class WorkspaceStore {
     }
 
     /// Marks the subagents their parents look after: those whose parent, a
-    /// chat or the bot chat a bot started it from, is listed and not
+    /// chat or the channel chat a channel started it from, is listed and not
     /// archived, unless they wait for the person's approval. They are never
     /// unread. One whose parent is archived or gone is the person's again.
     private static func quieted(_ conversations: [WorkspaceConversationRecord],
-                                botChats: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
-        let parents = Set((conversations + botChats).filter { !$0.isArchived }.map(\.id))
+                                channelChats: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+        let parents = Set((conversations + channelChats).filter { !$0.isArchived }.map(\.id))
         return conversations.map { chat in
             var chat = chat
             chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
@@ -229,10 +229,10 @@ final class WorkspaceStore {
         chat.isQuiet && chat.inboxPinOrder == 0
     }
 
-    /// A bot chat by its session id.
-    func botChat(id: String?) -> WorkspaceConversationRecord? {
+    /// A channel chat by its session id.
+    func channelChat(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
-        return workspaceOverview?.botChats.first { $0.id == id }
+        return workspaceOverview?.channelChats.first { $0.id == id }
     }
 
     /// Sessions with a turn running.
@@ -256,9 +256,9 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Bot chats show only in the bots' own surfaces and the Inbox.
-            let sessions = listed.filter { $0.runtime != .bots }
-            let botChats = listed.filter { $0.runtime == .bots }
+            // Channel chats show only in the channels' own surfaces and the Inbox.
+            let sessions = listed.filter { $0.runtime != .channels }
+            let channelChats = listed.filter { $0.runtime == .channels }
             let notes = await listedNotes
             guard number > shownFullRefresh else { return }
             shownFullRefresh = number
@@ -275,7 +275,7 @@ final class WorkspaceStore {
             // Changed only when one is gone: every chat reads it (`isArriving`).
             if stillUnlisted.count != unlistedSessions.count { unlistedSessions = stillUnlisted }
             var conversations = (unlistedSessions.map(\.session) + sessions).map(record)
-            var botRecords = botChats.map(record)
+            var channelRecords = channelChats.map(record)
             // Chats read on their own after this read began are newer as they
             // show than here: they stay as they show, and are read again.
             let newer = Set(chatReadsShown.filter { $0.value > number }.keys)
@@ -283,14 +283,14 @@ final class WorkspaceStore {
             if !newer.isEmpty, let shown = workspaceOverview {
                 conversations.removeAll { newer.contains($0.id) }
                 conversations += shown.conversations.filter { newer.contains($0.id) }
-                botRecords.removeAll { newer.contains($0.id) }
-                botRecords += shown.botChats.filter { newer.contains($0.id) }
+                channelRecords.removeAll { newer.contains($0.id) }
+                channelRecords += shown.channelChats.filter { newer.contains($0.id) }
             }
             let overview = WorkspaceOverview(
                 projects: projects.map(Self.projectRecord),
-                conversations: Self.quieted(conversations, botChats: botRecords),
+                conversations: Self.quieted(conversations, channelChats: channelRecords),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
-                botChats: botRecords)
+                channelChats: channelRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
             if !newer.isEmpty { await refresh(sessions: newer) }
         } catch {
@@ -318,18 +318,18 @@ final class WorkspaceStore {
         guard number > shownFullRefresh, let current = workspaceOverview else { return }
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var conversations = current.conversations
-        var botChats = current.botChats
+        var channelChats = current.channelChats
         for id in ids where chatReadsShown[id, default: 0] < number {
             chatReadsShown[id] = number
             guard let session = byID[id], !session.archived else {
                 // Deleted or trashed: gone from the lists.
                 conversations.removeAll { $0.id == id }
-                botChats.removeAll { $0.id == id }
+                channelChats.removeAll { $0.id == id }
                 continue
             }
-            if session.runtime == .bots {
-                guard let index = botChats.firstIndex(where: { $0.id == id }) else { return await refresh() }
-                botChats[index] = record(session)
+            if session.runtime == .channels {
+                guard let index = channelChats.firstIndex(where: { $0.id == id }) else { return await refresh() }
+                channelChats[index] = record(session)
             } else {
                 guard let index = conversations.firstIndex(where: { $0.id == id }) else { return await refresh() }
                 conversations[index] = record(session)
@@ -348,8 +348,8 @@ final class WorkspaceStore {
             unlistedSessions.removeAll { byID[$0.session.id] != nil }
         }
         var updated = current
-        updated.conversations = Self.quieted(ordered(conversations), botChats: botChats)
-        updated.botChats = ordered(botChats)
+        updated.conversations = Self.quieted(ordered(conversations), channelChats: channelChats)
+        updated.channelChats = ordered(channelChats)
         if updated != current { workspaceOverview = updated }
     }
 
@@ -394,7 +394,7 @@ final class WorkspaceStore {
     /// name a machine's server gives it (the dev instance's stand-in, say).
     private func runtimeName(_ runtime: RuntimeKind) -> String {
         if let kind = AgentRuntimeKind(runtime: runtime) { return kind.displayName }
-        if runtime == .bots { return "Channels" }
+        if runtime == .channels { return "Channels" }
         return machines?.machineRuntimes.values.joined().first { $0.runtime == runtime }?.name ?? runtime.rawValue
     }
 
@@ -481,7 +481,7 @@ final class WorkspaceStore {
         await refresh()
     }
 
-    /// Settles a chat or bot chat, which leaves the Inbox until something newer
+    /// Settles a chat or channel chat, which leaves the Inbox until something newer
     /// comes, unpins it there and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
         updateInInbox([UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled)]) { record, _ in
@@ -494,7 +494,7 @@ final class WorkspaceStore {
         }
     }
 
-    /// Pins a chat or bot chat in the Inbox, which un-settles it, or unpins it.
+    /// Pins a chat or channel chat in the Inbox, which un-settles it, or unpins it.
     /// Its pin in its project is another. It moves at once.
     func setInboxPinned(id: String, pinned: Bool) {
         updateInInbox([UpdateSession(sessionID: id, inboxPinned: pinned)]) { record, _ in
@@ -503,9 +503,9 @@ final class WorkspaceStore {
         }
     }
 
-    /// Moves a chat or bot chat pinned in the Inbox into the place of another pinned there.
+    /// Moves a chat or channel chat pinned in the Inbox into the place of another pinned there.
     func moveInboxPin(id: String, to neighborID: String) {
-        let records = (workspaceOverview?.conversations ?? []) + (workspaceOverview?.botChats ?? [])
+        let records = (workspaceOverview?.conversations ?? []) + (workspaceOverview?.channelChats ?? [])
         let pinned = records.filter { $0.inboxPinOrder != 0 }.map { (order: $0.inboxPinOrder, id: $0.id) }
         let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
         updateInInbox(moves.map { UpdateSession(sessionID: $0.id, inboxPinOrder: $0.order) }) { record, update in
@@ -601,14 +601,14 @@ final class WorkspaceStore {
                     workspaceOverview?.conversations[index] = record
                 }
                 saves.append((local, update))
-            } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == update.sessionID }) {
-                if var record = workspaceOverview?.botChats[index] {
+            } else if let index = workspaceOverview?.channelChats.firstIndex(where: { $0.id == update.sessionID }) {
+                if var record = workspaceOverview?.channelChats[index] {
                     show(&record, update)
-                    workspaceOverview?.botChats[index] = record
+                    workspaceOverview?.channelChats[index] = record
                 }
                 // The channel's machine also writes the thread as its runtime changes it, so it records
                 // this too, and a later change there keeps it.
-                saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
+                saves.append(((try? server(for: workspaceOverview?.channelChats[index].machineID)) ?? local, update))
             }
         }
         Task {
@@ -647,15 +647,15 @@ final class WorkspaceStore {
     }
 
     /// Records that the person has seen everything in the session so far,
-    /// when it shows as unread: a chat, or a bot chat.
+    /// when it shows as unread: a chat, or a channel chat.
     func markConversationRead(id: String) {
         guard let server = try? server(for: nil) else { return }
         if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }),
            workspaceOverview?.conversations[index].unread == true {
             workspaceOverview?.conversations[index].unread = false
-        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }),
-                  workspaceOverview?.botChats[index].unread == true {
-            workspaceOverview?.botChats[index].unread = false
+        } else if let index = workspaceOverview?.channelChats.firstIndex(where: { $0.id == id }),
+                  workspaceOverview?.channelChats[index].unread == true {
+            workspaceOverview?.channelChats[index].unread = false
         } else {
             return
         }
@@ -757,7 +757,7 @@ final class WorkspaceStore {
 
     /// Chats in Trash, most recently trashed first.
     func trashedConversations() async throws -> [WorkspaceTrashedConversation] {
-        try await server(for: nil).call(ListSessions(includeArchived: true)).filter { $0.archived && $0.runtime != .bots }.map {
+        try await server(for: nil).call(ListSessions(includeArchived: true)).filter { $0.archived && $0.runtime != .channels }.map {
             WorkspaceTrashedConversation(id: $0.id, title: $0.title, trashedAt: $0.archivedAt ?? $0.createdAt)
         }.sorted { ($0.trashedAt, $0.id) > ($1.trashedAt, $1.id) }
     }

@@ -1,10 +1,10 @@
 import Foundation
 import WovenProtocol
 
-/// A file a bot handed back: its path and the bytes the bots runtime read
-/// there. The runtime reads it from the bot's own folder, as the bot's own
+/// A file a channel handed back: its path and the bytes the channels runtime read
+/// there. The runtime reads it from the channel's own folder, as the channel's own
 /// tools do, and sends it with the call.
-package struct BotFile: Sendable, Hashable {
+package struct ChannelFile: Sendable, Hashable {
   package var path: String
   package var data: Data
 
@@ -29,16 +29,16 @@ package enum HandedFiles {
   }
 
   /// The file a `send_file` call names: on this machine for a session, or the
-  /// bytes the bots runtime read from the bot's files.
-  package static func file(_ arguments: Arguments, botFile: BotFile?, fromBot: Bool) throws -> Prepared {
+  /// bytes the channels runtime read from the channel's files.
+  package static func file(_ arguments: Arguments, channelFile: ChannelFile?, fromChannel: Bool) throws -> Prepared {
     let path = try arguments.string("path")
     let given = arguments.optionalString("name")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let data: Data
-    if fromBot {
-      // The runtime reads the path the bot gave; anything else is not this call's file.
-      guard let botFile, botFile.path == path else { throw ToolFailure("\(path) could not be read from your files.") }
-      guard botFile.data.count <= limit else { throw tooLarge(path, size: botFile.data.count) }
-      data = botFile.data
+    if fromChannel {
+      // The runtime reads the path the channel gave; anything else is not this call's file.
+      guard let channelFile, channelFile.path == path else { throw ToolFailure("\(path) could not be read from your files.") }
+      guard channelFile.data.count <= limit else { throw tooLarge(path, size: channelFile.data.count) }
+      data = channelFile.data
     } else {
       data = try read(path)
     }

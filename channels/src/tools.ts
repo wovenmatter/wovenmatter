@@ -1,27 +1,27 @@
 import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import type { BotManager } from "./bots.ts";
+import type { ChannelManager } from "./channels.ts";
 import { ACCOUNT_NOTES_CHARS, REASONING } from "./config.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import type { ChannelListing } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
-import type { BotRecord } from "./storage/registry.ts";
+import type { ChannelRecord } from "./storage/registry.ts";
 import { displayEntry } from "./transcript.ts";
 
 /**
- * What bot tools reach: the bot manager and settings. Late-bound, because the app opens the
+ * What channel tools reach: the channel manager and settings. Late-bound, because the app opens the
  * manager before settings exist.
  */
-export type BotPlatform = {
-  readonly manager: () => BotManager;
+export type ChannelPlatform = {
+  readonly manager: () => ChannelManager;
   readonly settings?: () => SettingsService | undefined;
-  /** `[bot_to_bot] max_messages_per_hour_per_pair`: a guard against runaway bot loops. */
+  /** `[channel_to_channel] max_messages_per_hour_per_pair`: a guard against runaway channel loops. */
   readonly maxMessagesPerHourPerPair?: number;
-  /** `[bot_to_bot] max_rounds_per_request`: bot-to-bot hops after one user message. */
+  /** `[channel_to_channel] max_rounds_per_request`: channel-to-channel hops after one user message. */
   readonly maxRoundsPerRequest?: number;
-  /** What bots call the user; undefined: no name yet. */
+  /** What channels call the user; undefined: no name yet. */
   readonly userName?: () => Promise<string | undefined>;
-  /** Save what bots call the user ("" clears it). Returns the saved name. */
+  /** Save what channels call the user ("" clears it). Returns the saved name. */
   readonly setUserName?: (name: string) => Promise<string>;
   /** The user's account notes ("" for none). */
   readonly accountNotes?: () => string;
@@ -33,13 +33,13 @@ export type BotPlatform = {
 };
 
 /** Whether the channel runs on this machine (live or moving). */
-async function isHere(platform: BotPlatform, id: string): Promise<boolean> {
+async function isHere(platform: ChannelPlatform, id: string): Promise<boolean> {
   return (await platform.manager().registry.get(id)) !== undefined;
 }
 
 /** A channel's request on another machine; fails without the servers. */
-function elsewhere(platform: BotPlatform, request: Record<string, unknown>): Promise<unknown> {
-  if (!platform.elsewhere) throw new Error(`no channel ${String(request.botId)}`);
+function elsewhere(platform: ChannelPlatform, request: Record<string, unknown>): Promise<unknown> {
+  if (!platform.elsewhere) throw new Error(`no channel ${String(request.channelId)}`);
   return platform.elsewhere(request);
 }
 
@@ -67,12 +67,12 @@ export async function run(body: () => Promise<unknown>): Promise<Result> {
   }
 }
 
-/** How a bot appears to other bots. */
-export function describeBot(record: BotRecord) {
+/** How a channel appears to other channels. */
+export function describeChannel(record: ChannelRecord) {
   return { id: record.id, name: record.name };
 }
 
-/** Sliding one-hour window of bot-to-bot messages per (sender, target) pair. */
+/** Sliding one-hour window of channel-to-channel messages per (sender, target) pair. */
 export class MessageLimiter {
   readonly #sent = new Map<string, number[]>();
   readonly #limit: number;
@@ -96,11 +96,11 @@ export class MessageLimiter {
     return true;
   }
 
-  /** Drop every pair a purged bot was part of. */
-  forget(botId: string): void {
+  /** Drop every pair a purged channel was part of. */
+  forget(channelId: string): void {
     for (const key of [...this.#sent.keys()]) {
       const [from, to] = key.split(">");
-      if (from === botId || to === botId) this.#sent.delete(key);
+      if (from === channelId || to === channelId) this.#sent.delete(key);
     }
   }
 
@@ -109,14 +109,14 @@ export class MessageLimiter {
   }
 }
 
-const limiters = new WeakMap<BotPlatform, MessageLimiter>();
+const limiters = new WeakMap<ChannelPlatform, MessageLimiter>();
 
-/** A bot was purged: forget its bot-to-bot message counts. */
-export function forgetBotMessages(platform: BotPlatform, botId: string): void {
-  limiters.get(platform)?.forget(botId);
+/** A channel was purged: forget its channel-to-channel message counts. */
+export function forgetChannelMessages(platform: ChannelPlatform, channelId: string): void {
+  limiters.get(platform)?.forget(channelId);
 }
 
-function limiter(platform: BotPlatform): MessageLimiter {
+function limiter(platform: ChannelPlatform): MessageLimiter {
   let found = limiters.get(platform);
   if (!found) {
     found = new MessageLimiter(platform.maxMessagesPerHourPerPair ?? 30);
@@ -125,8 +125,8 @@ function limiter(platform: BotPlatform): MessageLimiter {
   return found;
 }
 
-/** Tools every bot has: list bots, create a bot, message a bot. */
-function commonTools(botId: string, platform: BotPlatform) {
+/** Tools every channel has: list channels, create a channel, message a channel. */
+function commonTools(channelId: string, platform: ChannelPlatform) {
   return [
     defineTool({
       name: "list_channels",
@@ -138,7 +138,7 @@ function commonTools(botId: string, platform: BotPlatform) {
         run(async () =>
           platform.channels
             ? (await platform.channels()).map(({ id, name, machine }) => ({ id, name, machine }))
-            : (await platform.manager().list()).map(describeBot),
+            : (await platform.manager().list()).map(describeChannel),
         ),
     }),
     defineTool({
@@ -150,7 +150,7 @@ function commonTools(botId: string, platform: BotPlatform) {
       }),
       execute: (args) =>
         run(async () =>
-          describeBot(await platform.manager().create(args.name)),
+          describeChannel(await platform.manager().create(args.name)),
         ),
     }),
     defineTool({
@@ -168,12 +168,12 @@ function commonTools(botId: string, platform: BotPlatform) {
           if (args.mainChat && args.threadID !== undefined) {
             throw new Error("Choose either `threadID` or `mainChat`.");
           }
-          if (args.channelID === botId) throw new Error("a channel cannot message itself");
+          if (args.channelID === channelId) throw new Error("a channel cannot message itself");
           const manager = platform.manager();
-          const sender = await manager.get(botId);
+          const sender = await manager.get(channelId);
           const here = await isHere(platform, args.channelID);
           const target = here ? await manager.get(args.channelID) : undefined;
-          // A request is the chain of bot-to-bot messages after one user message.
+          // A request is the chain of channel-to-channel messages after one user message.
           const round = (await sender.round(api.conversationId)) + 1;
           const maxRounds = platform.maxRoundsPerRequest ?? 5;
           if (round > maxRounds) {
@@ -181,7 +181,7 @@ function commonTools(botId: string, platform: BotPlatform) {
               `channel-to-channel round limit reached (${maxRounds} per request); reply to the user instead`,
             );
           }
-          if (!limiter(platform).take(botId, args.channelID)) {
+          if (!limiter(platform).take(channelId, args.channelID)) {
             throw new Error(
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target?.record.name ?? "that channel"}`,
             );
@@ -195,20 +195,20 @@ function commonTools(botId: string, platform: BotPlatform) {
             : chat ? ` in its main chat (conversation ${chat.id})` : "";
           const message = `[Message from channel "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`;
           const routing = args.threadID === undefined ? "reply" : "thread";
-          const fromBot = { botId, ...(chat ? { conversationId: chat.id } : {}) };
+          const fromChannel = { channelId, ...(chat ? { conversationId: chat.id } : {}) };
           if (!target) {
             const delivered = (await elsewhere(platform, {
               type: "message.fromChannel",
-              botId: args.channelID,
+              channelId: args.channelID,
               text: message,
               ...(destination === undefined ? {} : { conversationId: destination }),
               routing,
               round,
-              fromBot,
+              fromChannel,
             })) as { conversationId: number; name: string };
             return `Delivered to ${delivered.name} (conversation ${delivered.conversationId}).`;
           }
-          const { conversation } = await target.send(message, destination, round, undefined, { routing, fromBot });
+          const { conversation } = await target.send(message, destination, round, undefined, { routing, fromChannel });
           return `Delivered to ${target.record.name} (conversation ${conversation.id}).`;
         }),
     }),
@@ -229,8 +229,8 @@ function snippet(text: string, needle: string): string {
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
 }
 
-/** Every bot: read and search its own main chat and threads (never another bot's). */
-function historyTools(botId: string, platform: BotPlatform) {
+/** Every channel: read and search its own main chat and threads (never another channel's). */
+function historyTools(channelId: string, platform: ChannelPlatform) {
   return [
     defineTool({
       name: "read_thread",
@@ -245,21 +245,21 @@ function historyTools(botId: string, platform: BotPlatform) {
       replay: "safe",
       execute: (args) =>
         run(async () => {
-          const bot = await platform.manager().get(botId);
-          const conversation = await bot.conversation(args.threadID);
-          const thread = (await bot.conversations()).find(
+          const channel = await platform.manager().get(channelId);
+          const conversation = await channel.conversation(args.threadID);
+          const thread = (await channel.conversations()).find(
             (item) => item.conversationId === conversation.id,
           );
           const limit = Math.min(Math.max(args.limit ?? 40, 1), 200);
           const lines: string[] = [];
-          for await (const entry of bot.ownEntries(conversation.id, 0, "descending")) {
+          for await (const entry of channel.ownEntries(conversation.id, 0, "descending")) {
             const shown = displayEntry(entry);
             if (!shown || (!shown.text.trim() && !shown.error)) continue;
             const body = shown.text.trim() || `(error: ${shown.error})`;
             lines.push(`[${shown.id}] ${shown.role}: ${clip(body, MAX_SHOWN_CHARS)}`);
             if (lines.length >= limit) break;
           }
-          const main = (await bot.main()).id === conversation.id;
+          const main = (await channel.main()).id === conversation.id;
           const header = main
             ? `Main chat (conversation ${conversation.id})`
             : `Thread ${conversation.id}: ${thread?.title || "Untitled thread"}`;
@@ -282,7 +282,7 @@ function historyTools(botId: string, platform: BotPlatform) {
           const needle = args.query.trim().toLowerCase();
           if (!needle) throw new Error("query is empty");
           const limit = Math.min(Math.max(args.limit ?? 10, 1), 50);
-          const bot = await platform.manager().get(botId);
+          const channel = await platform.manager().get(channelId);
           const hits: {
             conversationId: number;
             title: string;
@@ -290,9 +290,9 @@ function historyTools(botId: string, platform: BotPlatform) {
             role: string;
             snippet: string;
           }[] = [];
-          for (const { conversationId, title } of await bot.conversations()) {
+          for (const { conversationId, title } of await channel.conversations()) {
             let found = 0;
-            for await (const entry of bot.ownEntries(conversationId, 0, "descending")) {
+            for await (const entry of channel.ownEntries(conversationId, 0, "descending")) {
               const shown = displayEntry(entry);
               if (!shown?.text.toLowerCase().includes(needle)) continue;
               hits.push({
@@ -305,7 +305,7 @@ function historyTools(botId: string, platform: BotPlatform) {
               if (++found >= limit) break;
             }
           }
-          const main = (await bot.main()).id;
+          const main = (await channel.main()).id;
           const results = hits
             .sort((a, b) => b.entryId - a.entryId)
             .slice(0, limit)
@@ -319,8 +319,8 @@ function historyTools(botId: string, platform: BotPlatform) {
   ];
 }
 
-/** Every bot: bots on the user's behalf, model profiles, and account/config management. */
-function setupTools(botId: string, platform: BotPlatform) {
+/** Every channel: channels on the user's behalf, model profiles, and account/config management. */
+function setupTools(channelId: string, platform: ChannelPlatform) {
   const settings = () => {
     const found = platform.settings?.();
     if (!found) throw new Error("settings are not available on this server");
@@ -337,12 +337,12 @@ function setupTools(botId: string, platform: BotPlatform) {
       }),
       execute: (args) =>
         run(async () => {
-          const id = args.channelID ?? botId;
-          if (await isHere(platform, id)) return describeBot(await platform.manager().rename(id, args.name));
-          const { bot } = (await elsewhere(platform, { type: "bots.rename", botId: id, name: args.name })) as {
-            bot: { id: string; name: string };
+          const id = args.channelID ?? channelId;
+          if (await isHere(platform, id)) return describeChannel(await platform.manager().rename(id, args.name));
+          const { channel } = (await elsewhere(platform, { type: "channels.rename", channelId: id, name: args.name })) as {
+            channel: { id: string; name: string };
           };
-          return { id: bot.id, name: bot.name };
+          return { id: channel.id, name: channel.name };
         }),
     }),
     defineTool({
@@ -383,8 +383,8 @@ const poolEntry = Type.Object({
   ),
 });
 
-/** Model profiles, which bot runs which, and the user's account notes. */
-function profileTools(platform: BotPlatform, settings: () => SettingsService) {
+/** Model profiles, which channel runs which, and the user's account notes. */
+function profileTools(platform: ChannelPlatform, settings: () => SettingsService) {
   const store = (): ProfileStore => {
     const found = platform.manager().profiles;
     if (!found) throw new Error("model profiles are not available on this server");
@@ -405,11 +405,11 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
           return {
             defaultProfile: profiles.defaultId,
             profiles: profiles.list().map((p) => describeProfile(p, profiles.defaultId)),
-            bots: (await manager.list()).map((bot) => ({
-              id: bot.id,
-              name: bot.name,
-              profile: profiles.resolve(bot.profile).id,
-              ...(bot.profile ? {} : { usesDefault: true }),
+            channels: (await manager.list()).map((channel) => ({
+              id: channel.id,
+              name: channel.name,
+              profile: profiles.resolve(channel.profile).id,
+              ...(channel.profile ? {} : { usesDefault: true }),
             })),
           };
         }),
@@ -509,12 +509,12 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
       execute: (args) =>
         run(async () => {
           if (!(await isHere(platform, args.channelID))) {
-            const { bot } = (await elsewhere(platform, {
-              type: "bots.setProfile",
-              botId: args.channelID,
+            const { channel } = (await elsewhere(platform, {
+              type: "channels.setProfile",
+              channelId: args.channelID,
               profileId: args.profileID ?? null,
-            })) as { bot: { name: string; profileId: string } };
-            return `${bot.name} now runs profile "${bot.profileId}".`;
+            })) as { channel: { name: string; profileId: string } };
+            return `${channel.name} now runs profile "${channel.profileId}".`;
           }
           const record = await platform.manager().setProfile(args.channelID, args.profileID);
           return `${record.name} now runs profile "${store().resolve(record.profile).id}".`;
@@ -565,10 +565,10 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
   ];
 }
 
-/** The `bot-tools` extension for one bot. */
-export function botTools(record: BotRecord, platform: BotPlatform): Extension {
+/** The `channel-tools` extension for one channel. */
+export function channelTools(record: ChannelRecord, platform: ChannelPlatform): Extension {
   return defineExtension({
-    name: "bot-tools",
+    name: "channel-tools",
     tools: [
       ...commonTools(record.id, platform),
       ...historyTools(record.id, platform),

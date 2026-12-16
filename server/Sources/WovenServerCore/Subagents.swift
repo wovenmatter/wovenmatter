@@ -8,7 +8,7 @@ import CryptoKit
 import Crypto
 #endif
 
-// A session or bot chat manages the sessions it starts. Both relationships
+// A session or channel chat manages the sessions it starts. Both relationships
 // route prompts and optional reports here. Only subagents follow Stop.
 // The manager's owner derives reports from synced transcripts and records
 // delivery in its own transcript.
@@ -96,8 +96,8 @@ package actor Subagents {
   private let library: Library
   private let sessions: SessionManager
   private let peers: (any Peers)?
-  /// Sends a request to the bots runtime this machine hosts (tests stand in for it).
-  private var toBots: @Sendable (JSONValue) async throws -> JSONValue
+  /// Sends a request to the channels runtime this machine hosts (tests stand in for it).
+  private var toChannels: @Sendable (JSONValue) async throws -> JSONValue
   /// Deliveries asked for and not yet begun, by parent, so many triggers make one.
   private var asked: Set<String> = []
   /// Each parent's deliveries, acknowledgements and notes, one at a time.
@@ -105,9 +105,9 @@ package actor Subagents {
   /// What each parent's mark was when it was last looked at
   /// (`Library.parentsOfWakingSubagents`): one unchanged has nothing new.
   private var looked: [String: String] = [:]
-  /// Sessions a bot here started from a chat that is gone, by the chat that
-  /// takes their reports now (`Library.botsLeftBehind`), and its mark as last looked at.
-  private var leftBehind: [String: [(id: String, botID: String, goneAt: Int64)]] = [:]
+  /// Sessions a channel here started from a chat that is gone, by the chat that
+  /// takes their reports now (`Library.channelsLeftBehind`), and its mark as last looked at.
+  private var leftBehind: [String: [(id: String, channelID: String, goneAt: Int64)]] = [:]
   private var lookedLeft: [String: String] = [:]
   /// Parents whose report could not be sent: what it was, how often it
   /// was tried, and until when the next try waits; none once given up.
@@ -129,7 +129,7 @@ package actor Subagents {
   /// This machine's subagents' open prompts, by subagent, then prompt, to
   /// say again whenever the machines link (their parent's owner may have
   /// missed them), with the machine they were said to, to say again when
-  /// that changes (their bot chat gone, the bots on another host).
+  /// that changes (their channel chat gone, the channels on another host).
   private var told: [String: [String: (parentID: String, prompt: Prompt, after: Int?, to: String?)]] = [:]
   /// How often each session was stopped (`cascade` here, `stopWithParent`
   /// for a parent elsewhere): a start or message of its under way as that
@@ -155,15 +155,15 @@ package actor Subagents {
   }
 
   package init(library: Library, sessions: SessionManager, peers: (any Peers)?,
-       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No channels here.") }) {
+       toChannels: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No channels here.") }) {
     self.library = library
     self.sessions = sessions
     self.peers = peers
-    self.toBots = toBots
+    self.toChannels = toChannels
   }
 
-  /// What reaches the bots runtime in place of it (tests).
-  package func setBotDelivery(_ deliver: @escaping @Sendable (JSONValue) async throws -> JSONValue) { toBots = deliver }
+  /// What reaches the channels runtime in place of it (tests).
+  package func setChannelDelivery(_ deliver: @escaping @Sendable (JSONValue) async throws -> JSONValue) { toChannels = deliver }
 
   /// Starts following the library and the hosts, and delivers what came due
   /// while this server was not running.
@@ -233,12 +233,12 @@ package actor Subagents {
     }
     for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
     await tellMoved()
-    // Sessions whose bot chat is gone report to the chat that holds their
-    // conversation now, else their bot's main chat.
-    var left: [String: [(id: String, botID: String, goneAt: Int64)]] = [:], marks: [String: String] = [:]
-    for child in (try? await library.botsLeftBehind()) ?? [] {
-      guard let chat = try? await library.botChatSession(botID: child.botID, conversationID: child.conversationID) else { continue }
-      left[chat, default: []].append((child.sessionID, child.botID, child.goneAt))
+    // Sessions whose channel chat is gone report to the chat that holds their
+    // conversation now, else their channel's main chat.
+    var left: [String: [(id: String, channelID: String, goneAt: Int64)]] = [:], marks: [String: String] = [:]
+    for child in (try? await library.channelsLeftBehind()) ?? [] {
+      guard let chat = try? await library.channelChatSession(channelID: child.channelID, conversationID: child.conversationID) else { continue }
+      left[chat, default: []].append((child.sessionID, child.channelID, child.goneAt))
       marks[chat, default: ""] += "\(child.sessionID)=\(child.mark),"
     }
     leftBehind = left
@@ -334,7 +334,7 @@ package actor Subagents {
   /// turn ends; never while a prompt of its own waits, nor in Trash.
   private func deliverDue(_ parentID: String) async {
     guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived else { return }
-    if parent.runtime == .bots { return await deliverToBot(parentID) }
+    if parent.runtime == .channels { return await deliverToChannel(parentID) }
     let (finished, questions) = await due(parentID)
     guard !finished.isEmpty || !questions.isEmpty else {
       retries[parentID] = nil
@@ -362,19 +362,19 @@ package actor Subagents {
     }
   }
 
-  /// Reports to a bot chat what the sessions its bot started there
+  /// Reports to a channel chat what the sessions its channel started there
   /// finished or ask, and those it started from a chat that is gone whose
-  /// reports it takes now: each as a message to the bot in that chat, from
-  /// that session. The bots runtime takes each session's turn, and each
-  /// prompt, once by its delivery id, which the bots keep as they move to
-  /// another host, so the report notice saved after it in the bot chat, the
+  /// reports it takes now: each as a message to the channel in that chat, from
+  /// that session. The channels runtime takes each session's turn, and each
+  /// prompt, once by its delivery id, which the channels keep as they move to
+  /// another host, so the report notice saved after it in the channel chat, the
   /// record as in a chat, never follows a second message. One that did not
-  /// go is tried again until it goes, for the bots runtime may be away a while.
-  private func deliverToBot(_ chatID: String) async {
+  /// go is tried again until it goes, for the channels runtime may be away a while.
+  private func deliverToChannel(_ chatID: String) async {
     let left = leftBehind[chatID] ?? []
     var finished = ((try? await library.subagents(of: chatID, waking: true, includingIndependent: true)) ?? []).filter(\.due)
-    for (botID, children) in Dictionary(grouping: left, by: \.botID) {
-      finished += ((try? await library.subagents(children.map { ($0.id, $0.goneAt) }, ofBot: botID, reportsIn: chatID)) ?? [])
+    for (channelID, children) in Dictionary(grouping: left, by: \.channelID) {
+      finished += ((try? await library.subagents(children.map { ($0.id, $0.goneAt) }, ofChannel: channelID, reportsIn: chatID)) ?? [])
         .filter { $0.session.wakesParent && $0.due }
     }
     let questions = await unsaidQuestions(of: chatID, skipping: [], leftBehind: left.map(\.id))
@@ -384,7 +384,7 @@ package actor Subagents {
     }
     let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" } + questions.map { "\($0.0.id)?\($0.1.id)" }
     if let retry = retries[chatID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
-    guard let chat = try? await library.botChat(chatID) else { return }
+    guard let chat = try? await library.channelChat(chatID) else { return }
     var entries: [(entry: Entry, deliveryID: String)] = []
     for progress in finished {
       entries.append((await Self.entry(progress, library), Self.deliveryID("\(progress.session.id)@\(progress.lastEnd ?? 0)")))
@@ -398,9 +398,9 @@ package actor Subagents {
       for (entry, deliveryID) in entries {
         let author = Self.author(entry.session)
         let name = String(author.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-        _ = try await toBots(.object([
-          "type": .string("message.send"), "botId": .string(chat.botID), "conversationId": .integer(Int64(chat.conversationID)),
-          "routing": .string("reply"), "text": .string(Self.report([entry], toBot: true)),
+        _ = try await toChannels(.object([
+          "type": .string("message.send"), "channelId": .string(chat.channelID), "conversationId": .integer(Int64(chat.conversationID)),
+          "routing": .string("reply"), "text": .string(Self.report([entry], toChannel: true)),
           "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entry.session.id)]),
           "deliveryId": .string(deliveryID),
         ]))
@@ -420,7 +420,7 @@ package actor Subagents {
     }
   }
 
-  /// The id the bots runtime takes a report by, once: a session's turn
+  /// The id the channels runtime takes a report by, once: a session's turn
   /// (`session@end`) or its prompt in a conversation (`session?prompt@conversation`).
   static func deliveryID(_ key: String) -> String {
     let digest = SHA256.hash(data: Data(key.utf8))
@@ -516,7 +516,7 @@ package actor Subagents {
   /// Who a notice saved for a subagent is from: the subagent, with a source,
   /// so it makes the subagent no manager of its parent.
   package static func author(_ session: Session) -> ItemAuthor {
-    ItemAuthor(botID: nil, name: session.title, sessionID: session.id, source: .subagent)
+    ItemAuthor(channelID: nil, name: session.title, sessionID: session.id, source: .subagent)
   }
 
   package static func reportNotice(_ entries: [Entry]) -> Notice {
@@ -526,12 +526,12 @@ package actor Subagents {
 
   /// The parent's message: each subagent's outcome with its result, inlined
   /// whole while the results fit `inlineBudget` together, in order, else
-  /// named for `read_session` (T3's delegated completion wake). A bot is
+  /// named for `read_session` (T3's delegated completion wake). A channel is
   /// told of the sessions it started.
-  package static func report(_ entries: [Entry], toBot: Bool = false) -> String {
+  package static func report(_ entries: [Entry], toChannel: Bool = false) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
-      let label = "\(toBot || entry.session.independent == true ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
+      let label = "\(toChannel || entry.session.independent == true ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
       if let prompt = entry.prompt { return "\(label) \(question(prompt, mayApprove: entry.mayApprove))" }
       let outcome = entry.mark.outcome ?? .finished
       let text = result(entry.turn)
@@ -542,7 +542,7 @@ package actor Subagents {
       budget -= size
       return "\(label) [\(outcome.rawValue)]:\n\(text)"
     }
-    let lead = toBot || entries.contains { $0.session.independent == true } ? "the sessions you started report" : "your subagents report"
+    let lead = toChannel || entries.contains { $0.session.independent == true } ? "the sessions you started report" : "your subagents report"
     return "This message is from Woven Matter, not the person: \(lead).\n\n" + parts.joined(separator: "\n\n")
   }
 
@@ -704,8 +704,8 @@ package actor Subagents {
     deliver(to: sessionID)
   }
 
-  /// Says it to the parent's owner, here or on its machine; a bot chat's
-  /// that is gone, to the host of the bot that started the subagent, which
+  /// Says it to the parent's owner, here or on its machine; a channel chat's
+  /// that is gone, to the host of the channel that started the subagent, which
   /// says it in the chat that takes its reports now. Best effort: an open
   /// prompt is said again whenever the machines link. Returns the machine.
   @discardableResult
@@ -722,7 +722,7 @@ package actor Subagents {
 
   private func destination(of parentID: String, _ subagentID: String) async -> String? {
     if let parent = try? await library.session(parentID) { return parent.machineID }
-    return try? await library.botsHost(startedBy: subagentID)
+    return try? await library.channelsHost(startedBy: subagentID)
   }
 
   private func tellAgain() async {
@@ -734,7 +734,7 @@ package actor Subagents {
   }
 
   /// Says again the open prompts whose parent's owner changed since they
-  /// were said: a bot chat deleted, or its channel moved to another machine.
+  /// were said: a channel chat deleted, or its channel moved to another machine.
   private func tellMoved() async {
     for (sessionID, prompts) in told {
       for (promptID, open) in prompts {
@@ -760,13 +760,13 @@ package actor Subagents {
     }
     wakeWaiters()
     deliver(to: news.parentID)
-    // One whose bot chat is gone is said in the chat that takes its reports now.
+    // One whose channel chat is gone is said in the chat that takes its reports now.
     for (chat, children) in leftBehind where children.contains(where: { $0.id == news.subagentID }) { deliver(to: chat) }
   }
 
   /// The questions of `parentID`'s subagents not yet said in it, each once
   /// (by its prompt, among the parent's reports), and those of `leftBehind`,
-  /// sessions whose bot chat is gone that report to it now. An approval
+  /// sessions whose channel chat is gone that report to it now. An approval
   /// wakes only a parent that may give it (`mayApprove`), as a harness may
   /// ask one for each tool call; any parent sees it in `read_session` and
   /// `wait_session`.
@@ -793,11 +793,11 @@ package actor Subagents {
   /// Whether `parentID` may give its subagents' approvals: once each, and
   /// only when what it could do itself takes no approval. That is a chat
   /// whose own permission mode asks for nothing, the ceiling of its
-  /// subagents', or a bot chat, whose bot's starts have no ceiling. Any
+  /// subagents', or a channel chat, whose channel's starts have no ceiling. Any
   /// other approval is the person's, in the subagent's chat.
   func mayApprove(_ parentID: String) async -> Bool {
     guard let parent = try? await library.session(parentID) else { return false }
-    if parent.runtime == .bots { return true }
+    if parent.runtime == .channels { return true }
     return await ceiling(of: parentID).rank >= 3
   }
 

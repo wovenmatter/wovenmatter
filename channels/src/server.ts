@@ -4,15 +4,15 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { hostImages } from "./attachments.ts";
-import type { BotManager, ModelStatus } from "./bots.ts";
-import { NotFoundError } from "./bots.ts";
+import type { ChannelManager, ModelStatus } from "./channels.ts";
+import { NotFoundError } from "./channels.ts";
 import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import {
-  type BotRun,
-  type BotSummary,
+  type ChannelRun,
+  type ChannelSummary,
   type ConversationSnapshot,
   type HostReply,
   type OnboardingStatus,
@@ -27,25 +27,25 @@ import {
 } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { SettingsStore } from "./settings/store.ts";
-import type { BotRecord, ThreadRecord } from "./storage/registry.ts";
+import type { ChannelRecord, ThreadRecord } from "./storage/registry.ts";
 import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
 
-export type BotServerOptions = {
+export type ChannelServerOptions = {
   /** The Unix socket to listen on; its directory keeps others out. */
   readonly socket: string;
   /** The host interface, carried on the server's connection. */
   readonly host: HostLink;
-  readonly manager: BotManager;
+  readonly manager: ChannelManager;
   readonly log?: (message: string) => void;
   /** Settings backend; without it the settings requests fail. */
   readonly settings?: SettingsService;
-  /** What bots call the user ("" for none); without it the `user.*` requests fail. */
+  /** What channels call the user ("" for none); without it the `user.*` requests fail. */
   readonly user?: { name(): Promise<string>; setName(name: string): Promise<string> };
-  /** Bots' chats with a turn running; without it `runs.list` fails. */
-  readonly runs?: { list(): BotRun[] };
+  /** Channels' chats with a turn running; without it `runs.list` fails. */
+  readonly runs?: { list(): ChannelRun[] };
   /** The shared settings; without them the account notes requests fail. */
   readonly shared?: SettingsStore;
   /** Moving a channel to or from another machine; without it the move requests fail. */
@@ -55,33 +55,33 @@ export type BotServerOptions = {
 /** What a move asks of this runtime (`move.ts`). */
 export type ChannelMoves = {
   /** Writes the stopped channel and its files into `dir`. */
-  export(botId: string, dir: string): Promise<void>;
+  export(channelId: string, dir: string): Promise<void>;
   /** Reads a channel written by `export` from `dir` and opens it. Returns its id. */
   import(dir: string): Promise<string>;
   /** Drops the channel: it runs on the other machine now. */
-  remove(botId: string): Promise<void>;
+  remove(channelId: string): Promise<void>;
 };
 
-export type BotServer = {
+export type ChannelServer = {
   readonly socket: string;
   idleCheckpoint(): () => boolean;
-  /** Tell every client the bot list changed. */
-  botsChanged(): void;
-  /** Tell every client a bot's thread list changed (a thread was titled). */
-  threadsChanged(botId: string): void;
-  /** Tell every client a bot's memory changed (an extraction added facts). */
-  memoryChanged(botId: string): void;
+  /** Tell every client the channel list changed. */
+  channelsChanged(): void;
+  /** Tell every client a channel's thread list changed (a thread was titled). */
+  threadsChanged(channelId: string): void;
+  /** Tell every client a channel's memory changed (an extraction added facts). */
+  memoryChanged(channelId: string): void;
   broadcast(message: ServerMessage): void;
   close(): Promise<void>;
 };
 
-/** How clients see a bot: its profile's name, and model names only in a usage-limit status. */
-const botSummary = (
-  record: BotRecord,
+/** How clients see a channel: its profile's name, and model names only in a usage-limit status. */
+const channelSummary = (
+  record: ChannelRecord,
   profiles: ProfileStore | undefined,
   status?: ModelStatus,
   moving?: boolean,
-): BotSummary => {
+): ChannelSummary => {
   const profile = profiles?.resolve(record.profile);
   return {
     id: record.id,
@@ -171,7 +171,7 @@ type SubscriptionId = string | number;
 class Connection {
   readonly #socket: WebSocket;
   readonly #server: Server;
-  /** `<botId>:<conversationId>` → its watch and the subscriptions that have it open. */
+  /** `<channelId>:<conversationId>` → its watch and the subscriptions that have it open. */
   readonly #subscriptions = new Map<string, { stream: ConversationWatch; ids: Set<SubscriptionId> }>();
   readonly #detachHost: () => void;
 
@@ -201,9 +201,9 @@ class Connection {
     await Promise.all(streams.map(({ stream }) => stream.stop().catch(() => {})));
   }
 
-  async unsubscribeBot(botId: string): Promise<void> {
+  async unsubscribeChannel(channelId: string): Promise<void> {
     for (const [key, { stream }] of this.#subscriptions) {
-      if (!key.startsWith(`${botId}:`)) continue;
+      if (!key.startsWith(`${channelId}:`)) continue;
       this.#subscriptions.delete(key);
       await stream.stop().catch(() => {});
     }
@@ -243,13 +243,13 @@ class Connection {
     return settings;
   }
 
-  #runs(): NonNullable<BotServerOptions["runs"]> {
+  #runs(): NonNullable<ChannelServerOptions["runs"]> {
     const runs = this.#server.runs;
     if (!runs) throw new Error("running chats are not available on this server");
     return runs;
   }
 
-  #user(): NonNullable<BotServerOptions["user"]> {
+  #user(): NonNullable<ChannelServerOptions["user"]> {
     const user = this.#server.user;
     if (!user) throw new Error("the user's name is not available on this server");
     return user;
@@ -257,8 +257,8 @@ class Connection {
 
   async #handle(request: Request, afterReply: (() => void)[]): Promise<Replies[RequestType]> {
     const manager = this.#server.manager;
-    const bot = (record: BotRecord) =>
-      botSummary(record, manager.profiles, manager.modelStatus(record.id), manager.isSuspended(record.id));
+    const channel = (record: ChannelRecord) =>
+      channelSummary(record, manager.profiles, manager.modelStatus(record.id), manager.isSuspended(record.id));
     const moves = () => {
       const found = this.#server.moves;
       if (!found) throw new Error("channels cannot move on this server");
@@ -282,50 +282,50 @@ class Connection {
       };
     };
     switch (request.type) {
-      case "bots.list":
-        return { bots: (await manager.list()).map(bot) };
-      case "bots.create":
-        return { bot: bot(await manager.create(request.name, { first: request.first === true })) };
-      case "bots.suspend":
-        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
-        await manager.suspend(request.botId);
+      case "channels.list":
+        return { channels: (await manager.list()).map(channel) };
+      case "channels.create":
+        return { channel: channel(await manager.create(request.name, { first: request.first === true })) };
+      case "channels.suspend":
+        for (const connection of this.#server.connections) await connection.unsubscribeChannel(request.channelId);
+        await manager.suspend(request.channelId);
         return { suspended: true };
-      case "bots.resume":
-        await manager.resume(request.botId);
+      case "channels.resume":
+        await manager.resume(request.channelId);
         return { resumed: true };
-      case "bots.export":
-        if (!manager.isSuspended(request.botId)) throw new Error("only a stopped channel can be written out");
-        await moves().export(request.botId, request.dir);
+      case "channels.export":
+        if (!manager.isSuspended(request.channelId)) throw new Error("only a stopped channel can be written out");
+        await moves().export(request.channelId, request.dir);
         return { exported: true };
-      case "bots.import":
-        return { botId: await moves().import(request.dir) };
-      case "bots.remove":
-        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
-        await moves().remove(request.botId);
+      case "channels.import":
+        return { channelId: await moves().import(request.dir) };
+      case "channels.remove":
+        for (const connection of this.#server.connections) await connection.unsubscribeChannel(request.channelId);
+        await moves().remove(request.channelId);
         return { removed: true };
       case "settings.changed":
         return { applied: await shared().replace(request.settings) };
-      case "bots.delete": {
+      case "channels.delete": {
         for (const connection of this.#server.connections) {
-          await connection.unsubscribeBot(request.botId);
+          await connection.unsubscribeChannel(request.channelId);
         }
-        return { deleted: await manager.delete(request.botId) };
+        return { deleted: await manager.delete(request.channelId) };
       }
-      case "bots.listDeleted":
+      case "channels.listDeleted":
         return {
-          bots: (await manager.listDeleted()).map((record) => ({
-            ...bot(record),
+          channels: (await manager.listDeleted()).map((record) => ({
+            ...channel(record),
             deletedAt: record.deletedAt,
           })),
         };
-      case "bots.restore": {
-        const restored = await manager.restore(request.botId);
-        return restored ? { restored: true, bot: bot(restored) } : { restored: false };
+      case "channels.restore": {
+        const restored = await manager.restore(request.channelId);
+        return restored ? { restored: true, channel: channel(restored) } : { restored: false };
       }
-      case "bots.purge":
-        return { purged: true, ...(await manager.purge(request.botId)) };
-      case "bots.rename":
-        return { bot: bot(await manager.rename(request.botId, request.name)) };
+      case "channels.purge":
+        return { purged: true, ...(await manager.purge(request.channelId)) };
+      case "channels.rename":
+        return { channel: channel(await manager.rename(request.channelId, request.name)) };
       case "onboarding.status": {
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
@@ -343,13 +343,13 @@ class Connection {
       case "onboarding.setMainModel": {
         this.#settings().checkModel(request.model);
         const store = profiles();
-        // The default profile, for every new bot.
+        // The default profile, for every new channel.
         const saved = await store.setDefaultMain(request.model);
-        // Saving waits for the model to reach every bot on the default profile, so the first bot's
+        // Saving waits for the model to reach every channel on the default profile, so the first channel's
         // greeting runs on it (or on the profile the user moved it to). Best-effort: the model is
         // saved either way, and the user can still write first.
         await manager
-          .firstBot()
+          .firstChannel()
           .then(async (first) => {
             if (first) await (await manager.get(first.id)).greet();
           })
@@ -383,28 +383,28 @@ class Connection {
       case "profiles.setDefault":
         await profiles().setDefault(request.profileId);
         return listProfiles();
-      case "bots.setProfile":
+      case "channels.setProfile":
         return {
-          bot: bot(await manager.setProfile(request.botId, request.profileId ?? undefined)),
+          channel: channel(await manager.setProfile(request.channelId, request.profileId ?? undefined)),
         };
       case "memory.list":
-        await manager.record(request.botId);
-        return { facts: [...(await manager.registry.memory(request.botId)).facts] };
+        await manager.record(request.channelId);
+        return { facts: [...(await manager.registry.memory(request.channelId)).facts] };
       case "memory.add":
       case "memory.update":
       case "memory.delete": {
-        await manager.record(request.botId);
+        await manager.record(request.channelId);
         const edit: MemoryEdit =
           request.type === "memory.add"
             ? { kind: "add", text: request.text }
             : request.type === "memory.update"
               ? { kind: "update", fact: request.fact, text: request.text }
               : { kind: "delete", fact: request.fact };
-        const saved = await manager.registry.updateMemory(request.botId, (memory) => ({
+        const saved = await manager.registry.updateMemory(request.channelId, (memory) => ({
           facts: editFacts(memory.facts, edit),
           checkpoint: memory.checkpoint,
         }));
-        this.#server.memoryChanged(request.botId);
+        this.#server.memoryChanged(request.channelId);
         return { facts: [...saved.facts] };
       }
       case "account.notes":
@@ -426,44 +426,44 @@ class Connection {
         this.#server.host.localServersChanged();
         return { refreshing: true };
       case "threads.list": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         return { threads: (await target.threads(request.query)).map(thread) };
       }
       case "thread.fork": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         const record = await target.fork({
           ...(request.conversationId === undefined
             ? {}
             : { fromConversationId: request.conversationId }),
           entryId: request.entryId,
         });
-        this.#server.threadsChanged(request.botId);
+        this.#server.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.setTitle": {
-        await manager.get(request.botId);
-        const record = await manager.registry.setThreadTitle(request.botId, request.conversationId, request.title);
-        this.#server.threadsChanged(request.botId);
+        await manager.get(request.channelId);
+        const record = await manager.registry.setThreadTitle(request.channelId, request.conversationId, request.title);
+        this.#server.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.setPinned": {
-        await manager.get(request.botId);
+        await manager.get(request.channelId);
         const record = await manager.registry.setThreadPinned(
-          request.botId,
+          request.channelId,
           request.conversationId,
           request.pinned,
         );
-        this.#server.threadsChanged(request.botId);
+        this.#server.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.delete": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         await target.deleteThread(request.conversationId);
-        this.#server.threadsChanged(request.botId);
+        this.#server.threadsChanged(request.channelId);
         return { deleted: true };
       }
       case "message.send": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
         }
@@ -492,20 +492,20 @@ class Connection {
         return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
       }
       case "message.fromChannel": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         const { conversation } = await target.send(request.text, request.conversationId, request.round, undefined, {
           routing: request.routing,
-          fromBot: request.fromBot,
+          fromChannel: request.fromChannel,
         });
         return { conversationId: conversation.id, name: target.record.name };
       }
       case "conversation.abort": {
-        const target = await manager.get(request.botId);
+        const target = await manager.get(request.channelId);
         const conversation = await target.abort(request.conversationId);
         return { conversationId: conversation.id, stopped: true };
       }
       case "conversation.close": {
-        const key = `${request.botId}:${request.conversationId}`;
+        const key = `${request.channelId}:${request.conversationId}`;
         const open = this.#subscriptions.get(key);
         if (!open) return { closed: false };
         if (request.subscriptionId !== undefined) {
@@ -517,7 +517,7 @@ class Connection {
         return { closed: true };
       }
       case "conversation.open":
-        return this.#open(request.botId, request.conversationId, afterReply, request.id);
+        return this.#open(request.channelId, request.conversationId, afterReply, request.id);
 
       case "runs.list":
         return { runs: this.#runs().list() };
@@ -529,15 +529,15 @@ class Connection {
   }
 
   async #open(
-    botId: string,
+    channelId: string,
     requested: number | undefined,
     afterReply: (() => void)[],
     subscriptionId: string | number,
   ): Promise<ConversationSnapshot> {
-    const target = await this.#server.manager.get(botId);
+    const target = await this.#server.manager.get(channelId);
     const main = await target.main();
     const conversation = await target.conversation(requested);
-    const key = `${botId}:${conversation.id}`;
+    const key = `${channelId}:${conversation.id}`;
 
     // Watch first, then read history: events after the snapshot are never missed, and the
     // client de-duplicates entries by id.
@@ -556,7 +556,7 @@ class Connection {
       conversation.entries({}, HISTORY_LIMIT, undefined, ctx),
       conversation.id === main.id
         ? undefined
-        : this.#server.manager.registry.getThread(botId, conversation.id),
+        : this.#server.manager.registry.getThread(channelId, conversation.id),
     ])
       .then(async ([page, record]) => {
         let origin = record ? page.items.find((entry) => entry.id === record.forkedAt) : undefined;
@@ -594,7 +594,7 @@ class Connection {
         if (call.kind === "failed") {
           this.send({
             type: "event",
-            botId,
+            channelId,
             conversationId,
             event: { kind: "error", message: "Conversation updates temporarily unavailable" },
           });
@@ -623,7 +623,7 @@ class Connection {
           current = { ...current, entries: [...recovered, ...current.entries] };
         }
         for (const event of streamEvents(previous, current)) {
-          this.send({ type: "event", botId, conversationId, event });
+          this.send({ type: "event", channelId, conversationId, event });
         }
         previous = call.value;
       });
@@ -640,7 +640,7 @@ class Connection {
       (stream.value.docs["pi.live"] as LiveState | undefined)?.generation?.message,
     );
     return {
-      botId,
+      channelId,
       conversationId,
       subscriptionId,
       mainConversationId: main.id,
@@ -682,20 +682,20 @@ class Server {
     return work;
   }
 
-  readonly manager: BotManager;
+  readonly manager: ChannelManager;
   readonly host: HostLink;
   readonly settings: SettingsService | undefined;
   requests = 0;
   received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
-  readonly user: BotServerOptions["user"];
-  readonly runs: BotServerOptions["runs"];
-  readonly shared: BotServerOptions["shared"];
-  readonly moves: BotServerOptions["moves"];
+  readonly user: ChannelServerOptions["user"];
+  readonly runs: ChannelServerOptions["runs"];
+  readonly shared: ChannelServerOptions["shared"];
+  readonly moves: ChannelServerOptions["moves"];
   readonly log: (message: string) => void;
 
-  constructor(options: BotServerOptions) {
+  constructor(options: ChannelServerOptions) {
     this.manager = options.manager;
     this.host = options.host;
     this.settings = options.settings;
@@ -710,23 +710,23 @@ class Server {
     for (const connection of this.connections) connection.send(message);
   }
 
-  threadsChanged(botId: string): void {
-    this.broadcast({ type: "threads.changed", botId });
+  threadsChanged(channelId: string): void {
+    this.broadcast({ type: "threads.changed", channelId });
   }
 
-  memoryChanged(botId: string): void {
-    this.broadcast({ type: "memory.changed", botId });
+  memoryChanged(channelId: string): void {
+    this.broadcast({ type: "memory.changed", channelId });
   }
 }
 
-/** The largest message either way, as the server's own limit (`BotsConnection`). */
+/** The largest message either way, as the server's own limit (`ChannelsConnection`). */
 const MAX_MESSAGE = 64 * 1024 * 1024;
 
 /**
  * Listen for the server's WebSocket on the Unix socket `options.socket` (any request path). The
  * socket's private directory is the only gate: there is no bearer and no handshake.
  */
-export async function startServer(options: BotServerOptions): Promise<BotServer> {
+export async function startServer(options: ChannelServerOptions): Promise<ChannelServer> {
   const state = new Server(options);
   const log = state.log;
   const http = createServer((_request, response) => {
@@ -758,9 +758,9 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
       const idle = state.requests === 0;
       return () => idle && state.received === before;
     },
-    botsChanged: () => state.broadcast({ type: "bots.changed" }),
-    threadsChanged: (botId) => state.threadsChanged(botId),
-    memoryChanged: (botId) => state.memoryChanged(botId),
+    channelsChanged: () => state.broadcast({ type: "channels.changed" }),
+    threadsChanged: (channelId) => state.threadsChanged(channelId),
+    memoryChanged: (channelId) => state.memoryChanged(channelId),
     broadcast: (message) => state.broadcast(message),
     async close() {
       await Promise.all([...state.connections].map((connection) => connection.dispose()));

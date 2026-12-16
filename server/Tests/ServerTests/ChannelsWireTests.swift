@@ -2,15 +2,15 @@ import Foundation
 import Testing
 import WovenProtocol
 
-/// Every example the bots runtime writes from `bots/src/protocol.ts` decodes
-/// with the `BotsWire` type the UI reads it with and encodes back to the same
+/// Every example the channels runtime writes from `channels/src/protocol.ts` decodes
+/// with the `ChannelsWire` type the UI reads it with and encodes back to the same
 /// JSON, so a field the Swift copy misses or lacks fails here. A fixture with
 /// no entry below fails too, so a new shape is never left unchecked.
 @Test
-func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
+func everyChannelsWireFixtureDecodesWithItsSwiftType() throws {
   let fixtures = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("bots/test/fixtures/wire.json")
+    .appendingPathComponent("channels/test/fixtures/wire.json")
   let entries = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: fixtures))
   #expect(!entries.isEmpty)
   for (name, value) in entries.sorted(by: { $0.key < $1.key }) {
@@ -18,7 +18,7 @@ func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
     do {
       let data = try JSONEncoder().encode(value)
       guard let type = shape(name) else {
-        Issue.record("No BotsWire type for the fixture \(name)")
+        Issue.record("No ChannelsWire type for the fixture \(name)")
         continue
       }
       let decoded = try JSONDecoder().decode(type, from: data)
@@ -34,9 +34,9 @@ func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
 /// server or other clients use.
 private let unread: Set<String> = [
   "AccountsSummary", "reply.settings.accounts", "reply.account.notes", "reply.account.setNotes",
-  "reply.bots.delete", "reply.bots.rename", "reply.bots.restore",
-  "reply.bots.setProfile",
-  "reply.bots.suspend", "reply.bots.resume", "reply.bots.export", "reply.bots.import", "reply.bots.remove",
+  "reply.channels.delete", "reply.channels.rename", "reply.channels.restore",
+  "reply.channels.setProfile",
+  "reply.channels.suspend", "reply.channels.resume", "reply.channels.export", "reply.channels.import", "reply.channels.remove",
   "reply.settings.changed", "reply.message.fromChannel",
   "reply.thread.setPinned", "reply.thread.delete", "reply.thread.setTitle", "reply.onboarding.setMainModel",
   "reply.conversation.abort", "reply.conversation.close",
@@ -47,36 +47,36 @@ private let unread: Set<String> = [
 /// The Swift type the UI decodes a fixture with: a named shape, a push
 /// (`message.<type>`, `message.event.<kind>`), or a reply (`reply.<request>`).
 private func shape(_ name: String) -> (any Codable.Type)? {
-  if name.hasPrefix("message.") { return BotsWire.Message.self }
+  if name.hasPrefix("message.") { return ChannelsWire.Message.self }
   let types: [String: any Codable.Type] = [
-    "BotSummary": BotsWire.BotSummary.self,
-    "DeletedBotSummary": BotsWire.DeletedBotSummary.self,
-    "ThreadSummary": BotsWire.ThreadSummary.self,
-    "ConversationSnapshot": BotsWire.ConversationSnapshot.self,
-    "DisplayEntry": BotsWire.DisplayEntry.self,
-    "ProfilesList": BotsWire.ProfilesList.self,
-    "OnboardingStatus": BotsWire.OnboardingStatus.self,
-    "ModelCatalog": BotsWire.ModelCatalog.self,
-    "reply.bots.list": BotsWire.BotsList.self,
-    "reply.bots.listDeleted": BotsWire.DeletedBotsList.self,
-    "reply.bots.create": BotsWire.BotResult.self,
-    "reply.bots.purge": BotsWire.PurgeResult.self,
-    "reply.threads.list": BotsWire.ThreadsList.self,
-    "reply.thread.fork": BotsWire.ThreadResult.self,
-    "reply.conversation.open": BotsWire.ConversationSnapshot.self,
-    "reply.memory.list": BotsWire.MemoryList.self,
-    "reply.memory.add": BotsWire.MemoryList.self,
-    "reply.memory.update": BotsWire.MemoryList.self,
-    "reply.memory.delete": BotsWire.MemoryList.self,
-    "reply.profiles.list": BotsWire.ProfilesList.self,
-    "reply.profiles.save": BotsWire.ProfilesList.self,
-    "reply.profiles.delete": BotsWire.ProfilesList.self,
-    "reply.profiles.setDefault": BotsWire.ProfilesList.self,
-    "reply.models.catalog": BotsWire.ModelCatalog.self,
-    "reply.onboarding.status": BotsWire.OnboardingStatus.self,
-    "reply.runs.list": BotsWire.RunsList.self,
-    "reply.user.get": BotsWire.UserName.self,
-    "reply.user.setName": BotsWire.UserName.self,
+    "ChannelSummary": ChannelsWire.ChannelSummary.self,
+    "DeletedChannelSummary": ChannelsWire.DeletedChannelSummary.self,
+    "ThreadSummary": ChannelsWire.ThreadSummary.self,
+    "ConversationSnapshot": ChannelsWire.ConversationSnapshot.self,
+    "DisplayEntry": ChannelsWire.DisplayEntry.self,
+    "ProfilesList": ChannelsWire.ProfilesList.self,
+    "OnboardingStatus": ChannelsWire.OnboardingStatus.self,
+    "ModelCatalog": ChannelsWire.ModelCatalog.self,
+    "reply.channels.list": ChannelsWire.ChannelsList.self,
+    "reply.channels.listDeleted": ChannelsWire.DeletedChannelsList.self,
+    "reply.channels.create": ChannelsWire.ChannelResult.self,
+    "reply.channels.purge": ChannelsWire.PurgeResult.self,
+    "reply.threads.list": ChannelsWire.ThreadsList.self,
+    "reply.thread.fork": ChannelsWire.ThreadResult.self,
+    "reply.conversation.open": ChannelsWire.ConversationSnapshot.self,
+    "reply.memory.list": ChannelsWire.MemoryList.self,
+    "reply.memory.add": ChannelsWire.MemoryList.self,
+    "reply.memory.update": ChannelsWire.MemoryList.self,
+    "reply.memory.delete": ChannelsWire.MemoryList.self,
+    "reply.profiles.list": ChannelsWire.ProfilesList.self,
+    "reply.profiles.save": ChannelsWire.ProfilesList.self,
+    "reply.profiles.delete": ChannelsWire.ProfilesList.self,
+    "reply.profiles.setDefault": ChannelsWire.ProfilesList.self,
+    "reply.models.catalog": ChannelsWire.ModelCatalog.self,
+    "reply.onboarding.status": ChannelsWire.OnboardingStatus.self,
+    "reply.runs.list": ChannelsWire.RunsList.self,
+    "reply.user.get": ChannelsWire.UserName.self,
+    "reply.user.setName": ChannelsWire.UserName.self,
   ]
   return types[name]
 }

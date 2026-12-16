@@ -42,16 +42,16 @@ package enum VisualReplies {
 
   /// The HTML a `render_html` or `preview_html` call gives: its `html`, or
   /// the HTML file at its `path`, which the agent wrote with its own tools
-  /// (a large page, kept out of a script). Exactly one of them. A bot's
-  /// files are on another machine, so a bot gives only `html`.
-  package static func authored(_ arguments: Arguments, fromBot: Bool) throws -> String {
+  /// (a large page, kept out of a script). Exactly one of them. A channel's
+  /// files are on another machine, so a channel gives only `html`.
+  package static func authored(_ arguments: Arguments, fromChannel: Bool) throws -> String {
     let html = arguments.optionalString("html").flatMap { $0.isEmpty ? nil : $0 }
     let path = arguments.optionalString("path").flatMap { $0.isEmpty ? nil : $0 }
     switch (html, path) {
     case (let html?, nil):
       return html
     case (nil, let path?):
-      guard !fromBot else { throw ToolFailure("A channel's files are not on this machine, so give the HTML itself as `html`.") }
+      guard !fromChannel else { throw ToolFailure("A channel's files are not on this machine, so give the HTML itself as `html`.") }
       return try file(path)
     case (nil, nil):
       throw ToolFailure("Give `html`, or the `path` of an HTML file.")
@@ -79,7 +79,7 @@ package enum VisualReplies {
   /// Embeds each local image the HTML refers to as a data URI. A path read
   /// once is embedded everywhere it appears. Fails when the HTML is empty or
   /// too long, uses viewport-height lengths, or would be over `embeddedLimit`.
-  /// `readingDisk` false (a bot) reads nothing: the HTML stays as authored and every local path is
+  /// `readingDisk` false (a channel) reads nothing: the HTML stays as authored and every local path is
   /// in `missingImages`.
   package static func prepare(_ html: String, readingDisk: Bool = true) throws -> PreparedVisualReply {
     guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ToolFailure("The visual reply is empty.") }
@@ -121,7 +121,7 @@ package enum VisualReplies {
   /// the chat shows the visual reply, not the call. A script's tool calls
   /// (`.code`) are kept the same way, and the script without its long
   /// literals, so a page written into it is not kept either (`CodeCalls`).
-  /// Every runtime's tool calls pass here (`SessionHost`, and the bots'
+  /// Every runtime's tool calls pass here (`SessionHost`, and the channels'
   /// mirror) before they are shown or saved.
   package static func withoutVisualReply(_ call: ToolCall) -> ToolCall {
     if call.kind == .code { return CodeCalls.prepared(call) }
@@ -141,7 +141,7 @@ package enum VisualReplies {
   /// title the runtime gives it: the tool's own name, alone or after the
   /// `woven` server and whatever separator the runtime puts between them
   /// (Claude Code and Pi Durable `mcp__woven__render_html`, Codex
-  /// `mcp.woven.render_html`, OpenCode and the bots `woven_render_html`,
+  /// `mcp.woven.render_html`, OpenCode and the channels `woven_render_html`,
   /// OpenCode's scripts `woven.render_html`,
   /// `woven/render_html`, `woven: render_html`). Another server's
   /// `render_html` is not Woven's.

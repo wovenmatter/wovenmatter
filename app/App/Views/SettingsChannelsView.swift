@@ -4,16 +4,16 @@ import WovenProtocol
 /// Settings → Channels: what every channel shares: your name, profiles, the channel list.
 /// The sign-ins channels use are linked from Profiles. New channels start from the sidebar. What channels may do through
 /// Woven MCP lives in Settings → Woven MCP.
-struct SettingsBotsView: View {
+struct SettingsChannelsView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
     var backTitle = "Settings"
     let onBack: () -> Void
     var onOpenWovenMCP: () -> Void = {}
     var onOpenUpdates: () -> Void = {}
-    var onOpenSection: (PiBotSettingsSection) -> Void = { _ in }
+    var onOpenSection: (ChannelSettingsSection) -> Void = { _ in }
 
-    private var bots: BotsStore { model.bots }
+    private var channels: ChannelsStore { model.channels }
 
     var body: some View {
         SettingsPage(
@@ -24,24 +24,24 @@ struct SettingsBotsView: View {
             onBack: onBack
         ) {
             UpdatesStatusLink(updates: model.updates, onOpen: onOpenUpdates)
-            if bots.isConnected { SettingsBotsUserName(bots: bots) }
+            if channels.isConnected { SettingsChannelsUserName(channels: channels) }
             SettingsSection {
-                SettingsSummaryLink(title: "Woven MCP access", value: bots.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
+                SettingsSummaryLink(title: "Woven MCP access", value: channels.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
             }
             // Profiles and channels are read from a machine that runs channels.
-            if bots.isConnected {
+            if channels.isConnected {
                 SettingsSection {
-                    SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and pools") {
+                    SettingsSummaryLink(title: ChannelSettingsSection.profiles.title, value: "Models, fallbacks, and pools") {
                         onOpenSection(.profiles)
                     }
-                    SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
-                                        value: bots.bots.count == 1 ? "1 channel" : "\(bots.bots.count) channels") {
-                        onOpenSection(.bots)
+                    SettingsSummaryLink(title: ChannelSettingsSection.channels.title,
+                                        value: channels.channels.count == 1 ? "1 channel" : "\(channels.channels.count) channels") {
+                        onOpenSection(.channels)
                     }
                 }
             }
-            if let error = bots.loadError { SettingsError(error) }
+            if let error = channels.loadError { SettingsError(error) }
         }
-        .task { await bots.refresh() }
+        .task { await channels.refresh() }
     }
 }

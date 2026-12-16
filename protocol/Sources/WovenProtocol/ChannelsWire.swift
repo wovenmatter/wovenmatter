@@ -1,12 +1,12 @@
 import Foundation
 
-// Swift copies of the `bots/src/protocol.ts` shapes the UI decodes. That file
+// Swift copies of the `channels/src/protocol.ts` shapes the UI decodes. That file
 // is the one definition; these follow it field for field, with its names.
-// `bots/test/fixtures/wire.json` holds one example of each, and
-// `BotsWireTests` decodes every one of them with these types.
+// `channels/test/fixtures/wire.json` holds one example of each, and
+// `ChannelsWireTests` decodes every one of them with these types.
 
-public enum BotsWire {
-  // MARK: Bots
+public enum ChannelsWire {
+  // MARK: Channels
 
   public struct ModelLimitSummary: Codable, Sendable, Hashable {
     public var model: String
@@ -29,7 +29,7 @@ public enum BotsWire {
     public var limits: [ModelLimitSummary]
   }
 
-  public struct BotSummary: Codable, Sendable, Hashable, Identifiable {
+  public struct ChannelSummary: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var createdAt: String
@@ -41,7 +41,7 @@ public enum BotsWire {
     public var moving: Bool?
   }
 
-  public struct DeletedBotSummary: Codable, Sendable, Hashable, Identifiable {
+  public struct DeletedChannelSummary: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var createdAt: String
@@ -61,19 +61,19 @@ public enum BotsWire {
     public var createdAt: String
   }
 
-  /// `bots.list`.
-  public struct BotsList: Codable, Sendable, Hashable {
-    public var bots: [BotSummary]
+  /// `channels.list`.
+  public struct ChannelsList: Codable, Sendable, Hashable {
+    public var channels: [ChannelSummary]
   }
 
-  /// `bots.listDeleted`.
-  public struct DeletedBotsList: Codable, Sendable, Hashable {
-    public var bots: [DeletedBotSummary]
+  /// `channels.listDeleted`.
+  public struct DeletedChannelsList: Codable, Sendable, Hashable {
+    public var channels: [DeletedChannelSummary]
   }
 
-  /// `bots.create`, `bots.rename` and the other changes of one bot.
-  public struct BotResult: Codable, Sendable, Hashable {
-    public var bot: BotSummary
+  /// `channels.create`, `channels.rename` and the other changes of one channel.
+  public struct ChannelResult: Codable, Sendable, Hashable {
+    public var channel: ChannelSummary
   }
 
   /// `threads.list`.
@@ -86,9 +86,9 @@ public enum BotsWire {
     public var thread: ThreadSummary
   }
 
-  /// `bots.purge`.
+  /// `channels.purge`.
   public struct PurgeResult: Codable, Sendable, Hashable {
-    /// Whether the bot's folder was removed.
+    /// Whether the channel's folder was removed.
     public struct Environment: Codable, Sendable, Hashable {
       public var removed: Bool
       public var error: String?
@@ -103,20 +103,20 @@ public enum BotsWire {
     public var name: String
   }
 
-  /// `memory.list` and each memory change: the bot's facts after it.
+  /// `memory.list` and each memory change: the channel's facts after it.
   public struct MemoryList: Codable, Sendable, Hashable {
     public var facts: [String]
   }
 
-  /// One bot's chats with a turn running: its main chat and its own threads by
+  /// One channel's chats with a turn running: its main chat and its own threads by
   /// conversation id, ascending.
   public struct Run: Codable, Sendable, Hashable {
-    public var botId: String
+    public var channelId: String
     public var main: Bool
     public var threads: [Int]
   }
 
-  /// `runs.list`: only the bots with something running.
+  /// `runs.list`: only the channels with something running.
   public struct RunsList: Codable, Sendable, Hashable {
     public var runs: [Run]
   }
@@ -232,16 +232,16 @@ public enum BotsWire {
     /// "signIn" or "limit".
     public var issue: String?
     public var stopped: Bool?
-    /// Visual replies the bot published here with `render_html`.
+    /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
-    /// Images the person attached to their message, or the files the bot handed back
+    /// Images the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?
   }
 
   public struct ConversationSnapshot: Codable, Sendable, Hashable {
     public var subscriptionId: JSONValue?
-    public var botId: String
+    public var channelId: String
     public var conversationId: Int
     public var mainConversationId: Int
     public var threadOrigin: DisplayEntry?
@@ -301,31 +301,31 @@ public enum BotsWire {
 
   // MARK: Pushes
 
-  /// A message the runtime pushes, as `SubscribeBots` delivers it.
+  /// A message the runtime pushes, as `SubscribeChannels` delivers it.
   public enum Message: Codable, Sendable, Hashable {
-    case event(botId: String, conversationId: Int, event: StreamEvent)
-    case botsChanged
-    case threadsChanged(botId: String)
-    case memoryChanged(botId: String)
+    case event(channelId: String, conversationId: Int, event: StreamEvent)
+    case channelsChanged
+    case threadsChanged(channelId: String)
+    case memoryChanged(channelId: String)
     case userChanged
-    /// The bot's chats with a turn running changed; empty when none is.
-    case runsChanged(botId: String, main: Bool, threads: [Int])
+    /// The channel's chats with a turn running changed; empty when none is.
+    case runsChanged(channelId: String, main: Bool, threads: [Int])
 
-    private enum Key: String, CodingKey { case type, botId, conversationId, event, main, threads }
+    private enum Key: String, CodingKey { case type, channelId, conversationId, event, main, threads }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
       switch try container.decode(String.self, forKey: .type) {
       case "event":
-        self = .event(botId: try container.decode(String.self, forKey: .botId),
+        self = .event(channelId: try container.decode(String.self, forKey: .channelId),
                       conversationId: try container.decode(Int.self, forKey: .conversationId),
                       event: try container.decode(StreamEvent.self, forKey: .event))
-      case "bots.changed": self = .botsChanged
-      case "threads.changed": self = .threadsChanged(botId: try container.decode(String.self, forKey: .botId))
-      case "memory.changed": self = .memoryChanged(botId: try container.decode(String.self, forKey: .botId))
+      case "channels.changed": self = .channelsChanged
+      case "threads.changed": self = .threadsChanged(channelId: try container.decode(String.self, forKey: .channelId))
+      case "memory.changed": self = .memoryChanged(channelId: try container.decode(String.self, forKey: .channelId))
       case "user.changed": self = .userChanged
       case "runs.changed":
-        self = .runsChanged(botId: try container.decode(String.self, forKey: .botId),
+        self = .runsChanged(channelId: try container.decode(String.self, forKey: .channelId),
                             main: try container.decode(Bool.self, forKey: .main),
                             threads: try container.decode([Int].self, forKey: .threads))
       case let other:
@@ -336,22 +336,22 @@ public enum BotsWire {
     public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: Key.self)
       switch self {
-      case .event(let botId, let conversationId, let event):
+      case .event(let channelId, let conversationId, let event):
         try container.encode("event", forKey: .type)
-        try container.encode(botId, forKey: .botId)
+        try container.encode(channelId, forKey: .channelId)
         try container.encode(conversationId, forKey: .conversationId)
         try container.encode(event, forKey: .event)
-      case .botsChanged: try container.encode("bots.changed", forKey: .type)
-      case .threadsChanged(let botId):
+      case .channelsChanged: try container.encode("channels.changed", forKey: .type)
+      case .threadsChanged(let channelId):
         try container.encode("threads.changed", forKey: .type)
-        try container.encode(botId, forKey: .botId)
-      case .memoryChanged(let botId):
+        try container.encode(channelId, forKey: .channelId)
+      case .memoryChanged(let channelId):
         try container.encode("memory.changed", forKey: .type)
-        try container.encode(botId, forKey: .botId)
+        try container.encode(channelId, forKey: .channelId)
       case .userChanged: try container.encode("user.changed", forKey: .type)
-      case .runsChanged(let botId, let main, let threads):
+      case .runsChanged(let channelId, let main, let threads):
         try container.encode("runs.changed", forKey: .type)
-        try container.encode(botId, forKey: .botId)
+        try container.encode(channelId, forKey: .channelId)
         try container.encode(main, forKey: .main)
         try container.encode(threads, forKey: .threads)
       }

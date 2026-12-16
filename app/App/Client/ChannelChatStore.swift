@@ -2,24 +2,24 @@ import Foundation
 import Observation
 import WovenProtocol
 
-struct BotConversationKey: Hashable, Sendable {
+struct ChannelConversationKey: Hashable, Sendable {
     /// The channel's machine when the chat was opened.
     let machineID: String
-    let botID: String
-    /// nil is the bot's main chat.
+    let channelID: String
+    /// nil is the channel's main chat.
     let conversationID: Int?
 }
 
-/// One open bot conversation: its history, the reply being written, and messages not yet
-/// recorded. While a pane shows it, it follows one `SubscribeBots(open:)` on the server of the
+/// One open channel conversation: its history, the reply being written, and messages not yet
+/// recorded. While a pane shows it, it follows one `SubscribeChannels(open:)` on the server of the
 /// channel's machine; while that machine is away it shows the conversation's saved items.
 @MainActor
 @Observable
-final class BotChatStore {
-    let key: BotConversationKey
-    private(set) var state = PiBotConversationState()
+final class ChannelChatStore {
+    let key: ChannelConversationKey
+    private(set) var state = ChannelConversationState()
     /// A thread's starting message.
-    private(set) var origin: PiBotDisplayEntry?
+    private(set) var origin: ChannelDisplayEntry?
     private(set) var viewedID: Int?
     private(set) var mainID: Int?
     private(set) var loading = true
@@ -36,30 +36,30 @@ final class BotChatStore {
     static let savedPage = 200
     @ObservationIgnored private var savedSessionID: String?
     @ObservationIgnored private var oldestSaved: Int?
-    @ObservationIgnored private weak var bots: BotsStore?
+    @ObservationIgnored private weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var nextPendingID = 0
 
-    init(key: BotConversationKey, bots: BotsStore) {
+    init(key: ChannelConversationKey, channels: ChannelsStore) {
         self.key = key
-        self.bots = bots
+        self.channels = channels
     }
 
     var isThread: Bool { viewedID != nil && mainID != nil && viewedID != mainID }
 
     /// Ready to take a message: subscribed, loaded, and showing the conversation asked for.
     var isReady: Bool {
-        guard isLive, bots?.isLive(key.botID) == true, !loading, let viewedID else { return false }
+        guard isLive, channels?.isLive(key.channelID) == true, !loading, let viewedID else { return false }
         return key.conversationID.map { $0 == viewedID } ?? (viewedID == mainID)
     }
 
     /// In a thread, only what was said in the thread. Inherited history stays with its parent.
     /// The id a message shows under here: the runtime's entry while it is
     /// followed, the saved item's place while the library's copy is read.
-    func shownID(of target: BotMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
+    func shownID(of target: ChannelMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
 
-    var visibleEntries: [PiBotDisplayEntry] {
+    var visibleEntries: [ChannelDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
@@ -81,13 +81,13 @@ final class BotChatStore {
     private func open() {
         close()
         loading = true
-        guard let bots else { return }
+        guard let channels else { return }
         // The library's copy needs no server of the channel's machine: on a device there is none while it is away.
-        if bots.isLive(key.botID), let server = bots.server(for: key.botID) {
-            var request: [String: JSONValue] = ["type": .string("conversation.open"), "botId": .string(key.botID)]
+        if channels.isLive(key.channelID), let server = channels.server(for: key.channelID) {
+            var request: [String: JSONValue] = ["type": .string("conversation.open"), "channelId": .string(key.channelID)]
             if let conversationID = key.conversationID { request["conversationId"] = .integer(Int64(conversationID)) }
             following = Task { [weak self] in
-                await server.follow(SubscribeBots(open: .object(request)), reply: { [weak self] opened in
+                await server.follow(SubscribeChannels(open: .object(request)), reply: { [weak self] opened in
                     self?.opened(opened)
                 }, event: { [weak self] event in
                     self?.receive(event)
@@ -96,7 +96,7 @@ final class BotChatStore {
                     self?.loading = false
                 })
             }
-        } else if bots.isReadingSaved(key.botID) {
+        } else if channels.isReadingSaved(key.channelID) {
             following = Task { [weak self] in await self?.loadSaved() }
         }
     }
@@ -109,32 +109,32 @@ final class BotChatStore {
         savedSessionID = nil
     }
 
-    private func opened(_ reply: BotsOpened) {
-        bots?.apply(reply.status)
+    private func opened(_ reply: ChannelsOpened) {
+        channels?.apply(reply.status)
         guard let value = reply.opened else { return }
         do {
-            let snapshot = try value.decode(BotsWire.ConversationSnapshot.self)
-            origin = snapshot.threadOrigin.map(PiBotDisplayEntry.init)
+            let snapshot = try value.decode(ChannelsWire.ConversationSnapshot.self)
+            origin = snapshot.threadOrigin.map(ChannelDisplayEntry.init)
             viewedID = snapshot.conversationId
             mainID = snapshot.mainConversationId
-            state = PiBotConversationState(snapshot: snapshot, pending: state.pending)
+            state = ChannelConversationState(snapshot: snapshot, pending: state.pending)
             isLive = true
             loading = false
             error = nil
-            let botID = key.botID
-            Task { [weak bots] in await bots?.loadThreads(botID: botID) }
+            let channelID = key.channelID
+            Task { [weak channels] in await channels?.loadThreads(channelID: channelID) }
         } catch {
             self.error = error.localizedDescription
             loading = false
         }
     }
 
-    private func receive(_ event: BotsEvent) {
+    private func receive(_ event: ChannelsEvent) {
         switch event {
-        case .status(let status): bots?.apply(status)
+        case .status(let status): channels?.apply(status)
         case .message(let value):
-            guard case .event(let botID, let conversationID, let event)? = try? value.decode(BotsWire.Message.self),
-                  botID == key.botID, conversationID == viewedID else { return }
+            guard case .event(let channelID, let conversationID, let event)? = try? value.decode(ChannelsWire.Message.self),
+                  channelID == key.channelID, conversationID == viewedID else { return }
             state.apply(event)
             switch event {
             case .error(let message): error = message
@@ -144,20 +144,20 @@ final class BotChatStore {
             }
             if case .run(started: false) = event {
                 // Thread titles may have been generated meanwhile.
-                Task { [weak bots] in await bots?.loadThreads(botID: botID) }
+                Task { [weak channels] in await channels?.loadThreads(channelID: channelID) }
             }
         }
     }
 
     /// The conversation as the library holds it; sending stays off.
     private func loadSaved() async {
-        guard let bots, let server = bots.library else { return }
-        let main = bots.savedChat(botID: key.botID, conversationID: nil)
+        guard let channels, let server = channels.library else { return }
+        let main = channels.savedChat(channelID: key.channelID, conversationID: nil)
         mainID = main?.conversationID
         origin = nil
-        guard let chat = bots.savedChat(botID: key.botID, conversationID: key.conversationID) else {
+        guard let chat = channels.savedChat(channelID: key.channelID, conversationID: key.conversationID) else {
             viewedID = key.conversationID ?? mainID
-            state = PiBotConversationState()
+            state = ChannelConversationState()
             loading = false
             return
         }
@@ -165,8 +165,8 @@ final class BotChatStore {
             let items = try await server.call(SessionItems(sessionID: chat.session.id, beforeSequence: .max, limit: Self.savedPage))
             guard !Task.isCancelled else { return }
             viewedID = chat.conversationID
-            state = PiBotConversationState()
-            state.entries = PiBotDisplayEntry.saved(items, conversationID: chat.conversationID)
+            state = ChannelConversationState()
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID)
             savedSessionID = chat.session.id
             oldestSaved = items.first?.sequence
             hasEarlierSaved = (items.first?.sequence ?? 1) > 1
@@ -180,11 +180,11 @@ final class BotChatStore {
     /// Pages in older items of the library's copy.
     func loadEarlierSaved() async {
         guard !isLive, hasEarlierSaved, let sessionID = savedSessionID, let oldest = oldestSaved, let viewedID,
-              let server = bots?.library else { return }
+              let server = channels?.library else { return }
         do {
             let items = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: oldest, limit: Self.savedPage))
             guard savedSessionID == sessionID else { return }
-            state.entries = PiBotDisplayEntry.saved(items, conversationID: viewedID) + state.entries
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: viewedID) + state.entries
             oldestSaved = items.first?.sequence ?? oldest
             hasEarlierSaved = (items.first?.sequence ?? 1) > 1
         } catch {
@@ -194,8 +194,8 @@ final class BotChatStore {
 
     /// Reports whether the server took the message, so the composer keeps it otherwise.
     func send(text: String, images: [Attachment] = [], context: String?) async -> Bool {
-        guard isReady, let viewedID, let bots else { return false }
-        if text.count > PiBotAttachmentDraft.maxMessageCharacters {
+        guard isReady, let viewedID, let channels else { return false }
+        if text.count > ChannelAttachmentDraft.maxMessageCharacters {
             error = "Message and attachments must total fewer than 100,000 characters."
             return false
         }
@@ -205,13 +205,13 @@ final class BotChatStore {
         nextPendingID += 1
         let pendingID = nextPendingID
         state.pending.append(.init(id: pendingID, text: text))
-        var fields: [String: JSONValue] = ["botId": .string(key.botID), "conversationId": .integer(Int64(viewedID)),
+        var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text)]
         if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
-        if let machine = bots.thisMachineID { fields["fromMachine"] = .string(machine) }
+        if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
-            _ = try await bots.call("message.send", fields)
+            _ = try await channels.call("message.send", fields)
             return true
         } catch {
             state.pending.removeAll { $0.id == pendingID }
@@ -221,12 +221,12 @@ final class BotChatStore {
     }
 
     func stop() async {
-        guard !stopping, let viewedID, let bots else { return }
+        guard !stopping, let viewedID, let channels else { return }
         stopping = true
         defer { stopping = false }
         error = nil
         do {
-            _ = try await bots.call("conversation.abort", ["botId": .string(key.botID), "conversationId": .integer(Int64(viewedID))])
+            _ = try await channels.call("conversation.abort", ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID))])
             // Queued follow-ups went with the reply: they never become entries.
             state.pending = []
         } catch {
@@ -234,14 +234,14 @@ final class BotChatStore {
         }
     }
 
-    func startThread(from entry: PiBotDisplayEntry) async -> PiBotThread? {
-        guard let viewedID, let bots else { return nil }
+    func startThread(from entry: ChannelDisplayEntry) async -> ChannelThread? {
+        guard let viewedID, let channels else { return nil }
         error = nil
         do {
-            let result = try await bots.call("thread.fork", ["botId": .string(key.botID), "conversationId": .integer(Int64(viewedID)),
-                                                             "entryId": .integer(Int64(entry.id))], as: BotsWire.ThreadResult.self)
-            await bots.loadThreads(botID: key.botID)
-            return PiBotThread(result.thread)
+            let result = try await channels.call("thread.fork", ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
+                                                             "entryId": .integer(Int64(entry.id))], as: ChannelsWire.ThreadResult.self)
+            await channels.loadThreads(channelID: key.channelID)
+            return ChannelThread(result.thread)
         } catch {
             self.error = error.localizedDescription
             return nil
@@ -249,18 +249,18 @@ final class BotChatStore {
     }
 }
 
-/// Text and attachments not sent yet, keyed by bot and conversation.
+/// Text and attachments not sent yet, keyed by channel and conversation.
 @MainActor
 @Observable
-final class BotDraftStore {
+final class ChannelDraftStore {
     struct Draft: Equatable {
         var text = ""
-        var attachments: [PiBotAttachmentDraft] = []
+        var attachments: [ChannelAttachmentDraft] = []
         /// Images, already in the channel's machine's content store.
         var images: [AgentFileAttachmentDraft] = []
 
         /// Adds what was staged, each image once; refuses images past what one message takes.
-        mutating func add(text: [PiBotAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {
+        mutating func add(text: [ChannelAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {
             let new = added.filter { image in !images.contains { $0.contentHash == image.contentHash } }
             guard images.count + new.count <= AgentMessageAttachmentLimits.maximumCount else {
                 throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
@@ -269,9 +269,9 @@ final class BotDraftStore {
             images += new
         }
     }
-    private var drafts: [BotConversationKey: Draft] = [:]
+    private var drafts: [ChannelConversationKey: Draft] = [:]
 
-    subscript(key: BotConversationKey) -> Draft {
+    subscript(key: ChannelConversationKey) -> Draft {
         get { drafts[key] ?? Draft() }
         set { drafts[key] = newValue == Draft() ? nil : newValue }
     }

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { createBotHarnessOptions } from "./agent.ts";
-import { BotManager } from "./bots.ts";
+import { createChannelHarnessOptions } from "./agent.ts";
+import { ChannelManager } from "./channels.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
 import {
   type ModelRef,
@@ -14,7 +14,7 @@ import {
   profilesToRaw,
   type RuntimeConfig,
 } from "./config.ts";
-import { type BotEnvironmentAdapter, LocalBotEnvironment } from "./env.ts";
+import { type ChannelEnvironmentAdapter, LocalChannelEnvironment } from "./env.ts";
 import { gatewayTools } from "./gateway-tools.ts";
 import { HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
@@ -24,28 +24,28 @@ import { LibraryMirror } from "./mirror.ts";
 import { exportChannel, importChannel, removeChannel } from "./move.ts";
 import { FileModelsStore } from "./model-catalog.ts";
 import { isLocalServer } from "./local-servers.ts";
-import { botLocalServers, checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
+import { channelLocalServers, checkModelRoles, createChannelModels, refreshChannelModels } from "./models.ts";
 import { wovenTools } from "./woven-tools.ts";
 import { ProfileStore } from "./profiles.ts";
-import { BotRuns } from "./runs.ts";
-import { type BotServer, type ChannelMoves, startServer } from "./server.ts";
+import { ChannelRuns } from "./runs.ts";
+import { type ChannelServer, type ChannelMoves, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
 import { SettingsStore, startingSettings } from "./settings/store.ts";
 import { openSharedDatabase } from "./storage/database.ts";
-import { ACCOUNT_NOTE, BotRegistry, USER_NAME } from "./storage/registry.ts";
+import { ACCOUNT_NOTE, ChannelRegistry, USER_NAME } from "./storage/registry.ts";
 import { TitleGenerator } from "./titles.ts";
 import { carryEngineFiles, EARLIER_ENGINE_EMPTIED } from "./carry.ts";
-import { type BotPlatform, checkUserName, forgetBotMessages } from "./tools.ts";
+import { type ChannelPlatform, checkUserName, forgetChannelMessages } from "./tools.ts";
 
-export type BotsRuntime = {
+export type ChannelsRuntime = {
   readonly db: SqliteDatabase;
   readonly models: Models;
-  readonly manager: BotManager;
+  readonly manager: ChannelManager;
   readonly host: HostLink;
   readonly availability: ModelAvailability;
-  readonly server: BotServer;
-  readonly env?: BotEnvironmentAdapter;
+  readonly server: ChannelServer;
+  readonly env?: ChannelEnvironmentAdapter;
   readonly mirror: LibraryMirror;
   readonly settings: SettingsStore;
   idleForUpdate(): Promise<boolean>;
@@ -55,8 +55,8 @@ export type BotsRuntime = {
 export type StartOptions = {
   /** Override the pi-ai models (tests use the faux provider). */
   readonly models?: Models;
-  /** Where bots' tools run; defaults to each bot's folder on this machine. `null`: no tools. */
-  readonly env?: BotEnvironmentAdapter | null;
+  /** Where channels' tools run; defaults to each channel's folder on this machine. `null`: no tools. */
+  readonly env?: ChannelEnvironmentAdapter | null;
   /** Settings store override (tests keep settings in memory). */
   readonly settings?: SettingsStore;
   /** Pi's model catalog service (tests point it at a fake). */
@@ -68,23 +68,23 @@ export type StartOptions = {
   readonly log?: (message: string) => void;
 };
 
-/** Open the database, settings, models and every bot, then listen. */
+/** Open the database, settings, models and every channel, then listen. */
 export async function startRuntime(
   config: RuntimeConfig,
   options: StartOptions = {},
-): Promise<BotsRuntime> {
+): Promise<ChannelsRuntime> {
   const log = options.log ?? ((message: string) => console.error(message));
   let settingsService: SettingsService | undefined;
-  let server: BotServer | undefined;
-  let manager: BotManager | undefined;
+  let server: ChannelServer | undefined;
+  let manager: ChannelManager | undefined;
   let memory: MemoryExtractor | undefined;
   let mirror: LibraryMirror | undefined;
-  let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
+  let refreshModels: (how?: Parameters<typeof refreshChannelModels>[1]) => Promise<void> = async () => {};
   let loadLocalServers: () => Promise<void> = async () => {};
   const stopLocalServers: (() => void)[] = [];
   const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
   const db = await openSharedDatabase(config.paths.database);
-  const registry = new BotRegistry(db);
+  const registry = new ChannelRegistry(db);
   await registry.createTables();
   // The library's settings, or this machine's from an earlier release, carried over once the
   // server is reached.
@@ -101,7 +101,7 @@ export async function startRuntime(
         await host.call("settings.write", { settings: value });
       });
     })());
-  const runs = new BotRuns({
+  const runs = new ChannelRuns({
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
   });
@@ -110,17 +110,17 @@ export async function startRuntime(
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
   const searchProvider = async (): Promise<SearchProviderId | undefined> =>
     (await host.call("credentials", { provider: "web-search" }).catch(() => undefined))?.searchProvider;
-  const platform: BotPlatform = {
+  const platform: ChannelPlatform = {
     manager: () => {
       if (!manager) throw new Error("channels are still starting");
       return manager;
     },
     settings: () => settingsService,
     get maxMessagesPerHourPerPair() {
-      return settings.current.bot_to_bot.max_messages_per_hour_per_pair;
+      return settings.current.channel_to_channel.max_messages_per_hour_per_pair;
     },
     get maxRoundsPerRequest() {
-      return settings.current.bot_to_bot.max_rounds_per_request;
+      return settings.current.channel_to_channel.max_rounds_per_request;
     },
     userName: async () => settings.current.userName.trim() || undefined,
     setUserName: async (name) => {
@@ -136,12 +136,12 @@ export async function startRuntime(
     channels: async () => (await host.call("channels.list", {})).channels,
     elsewhere: (request) => host.call("channels.call", { request }),
   };
-  const env: BotEnvironmentAdapter | undefined =
-    options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.folders));
+  const env: ChannelEnvironmentAdapter | undefined =
+    options.env === null ? undefined : (options.env ?? new LocalChannelEnvironment(config.paths.folders));
   try {
     const live = options.models
       ? undefined
-      : createBotModels(credentials, {
+      : createChannelModels(credentials, {
           claude: {
             directory: config.paths.claude,
             contextWindow: (id) => settings.current.contextWindows[`${CLAUDE_SUBSCRIPTION_PROVIDER}/${id}`],
@@ -155,7 +155,7 @@ export async function startRuntime(
     const models = options.models ?? (live as NonNullable<typeof live>);
     // This machine's local model servers, from the server: on every connection, when it says they
     // changed, and when someone opens a model list. Their keys are asked for again each time.
-    const localServers = live ? botLocalServers(live) : undefined;
+    const localServers = live ? channelLocalServers(live) : undefined;
     loadLocalServers = async () => {
       if (!live || !localServers || !host.connected) return;
       await localServers
@@ -171,7 +171,7 @@ export async function startRuntime(
     const reported = new WeakSet<string[]>();
     refreshModels = async (how = {}) => {
       if (!live) return;
-      const problems = await refreshBotModels(live, how);
+      const problems = await refreshChannelModels(live, how);
       // Readers that shared one read share its result: say it once.
       if (reported.has(problems)) return;
       reported.add(problems);
@@ -191,7 +191,7 @@ export async function startRuntime(
         const warn = () => {
           for (const problem of checkModelRoles(live, refs)) log(`warning: ${problem}`);
         };
-        // A profile names a model of a provider bots have, which neither pi-ai nor the stored
+        // A profile names a model of a provider channels have, which neither pi-ai nor the stored
         // catalog lists (a cleared cache, a model added since): the one case a start reads a
         // catalog, that provider's only, and without holding the start up.
         const unknown = new Set(
@@ -226,12 +226,12 @@ export async function startRuntime(
       const channels = [...(await registry.list()), ...(await registry.listDeleted())];
       const emptied = await carryEngineFiles({
         socket: config.earlierEngine,
-        channels: channels.map((bot) => bot.id),
-        folder: async (botId) => {
-          const bot = channels.find((entry) => entry.id === botId);
-          if (bot?.folder) return bot.folder;
-          const folder = await env.make(bot?.name ?? botId);
-          await registry.setFolder(botId, folder);
+        channels: channels.map((channel) => channel.id),
+        folder: async (channelId) => {
+          const channel = channels.find((entry) => entry.id === channelId);
+          if (channel?.folder) return channel.folder;
+          const folder = await env.make(channel?.name ?? channelId);
+          await registry.setFolder(channelId, folder);
           return folder;
         },
         log,
@@ -242,38 +242,38 @@ export async function startRuntime(
       // The server removes a Mac's earlier VM once this is here.
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
-    const opened = await BotManager.open({
+    const opened = await ChannelManager.open({
       db,
       suspended: config.suspended,
-      onBotsChanged: () => {
-        server?.botsChanged();
+      onChannelsChanged: () => {
+        server?.channelsChanged();
         void mirror?.sweep();
       },
-      onThreadsChanged: (botId) => {
-        server?.threadsChanged(botId);
-        mirror?.schedule(botId);
-        runs.threadsChanged(botId);
+      onThreadsChanged: (channelId) => {
+        server?.threadsChanged(channelId);
+        mirror?.schedule(channelId);
+        runs.threadsChanged(channelId);
       },
       availability,
-      onModelStatus: () => server?.botsChanged(),
+      onModelStatus: () => server?.channelsChanged(),
       profiles,
       log,
-      harnessOptions: (bot, self) => {
+      harnessOptions: (channel, self) => {
         manager ??= self;
-        return createBotHarnessOptions({
-          bot,
+        return createChannelHarnessOptions({
+          channel,
           wovenTools: (install) =>
-            wovenTools(bot.id, host, install, {
-              chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
+            wovenTools(channel.id, host, install, {
+              chat: async (conversationId) => (await self.get(channel.id)).chat(conversationId),
               sendingMachine: async (conversationId) =>
-                (await self.get(bot.id)).sendingMachine(conversationId),
+                (await self.get(channel.id)).sendingMachine(conversationId),
             }),
           gatewayTools: (install) => gatewayTools(host, install),
           models,
-          profile: () => profiles.resolve(self.assignedProfile(bot.id)),
+          profile: () => profiles.resolve(self.assignedProfile(channel.id)),
           onSubagent: (event) =>
             log(
-              `channel ${bot.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
+              `channel ${channel.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
             ),
           modelLimit: (ref) => availability.limit(ref),
           platform,
@@ -282,46 +282,46 @@ export async function startRuntime(
           contextWindows: settings.current.contextWindows,
           ...(env ? { env } : {}),
           images,
-          onReport: (error) => log(`channel ${bot.id}: ${String(error)}`),
+          onReport: (error) => log(`channel ${channel.id}: ${String(error)}`),
           onLimit: (conversationId, model, limit) =>
-            self.reportLimit(bot.id, conversationId, model, limit),
-          fallbackNote: (conversationId) => self.fallbackNote(bot.id, conversationId),
-          memory: async () => memorySection((await self.registry.memory(bot.id)).facts),
+            self.reportLimit(channel.id, conversationId, model, limit),
+          fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
+          memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
-              .recordUsage(bot.id, conversationId, purpose, usage)
-              .catch((error: unknown) => log(`channel ${bot.id}: usage not saved: ${String(error)}`)),
+              .recordUsage(channel.id, conversationId, purpose, usage)
+              .catch((error: unknown) => log(`channel ${channel.id}: usage not saved: ${String(error)}`)),
         });
       },
-      onBotOpened: (bot) => {
-        mirror?.attach(bot);
-        void runs.attach(bot);
+      onChannelOpened: (channel) => {
+        mirror?.attach(channel);
+        void runs.attach(channel);
       },
-      onBotClosed: (bot, reason) => {
-        runs.forget(bot.id);
-        if (reason !== "closed") log(`channel ${bot.id} harness ${reason}`);
+      onChannelClosed: (channel, reason) => {
+        runs.forget(channel.id);
+        if (reason !== "closed") log(`channel ${channel.id} harness ${reason}`);
       },
-      onBotDeleted: async (bot) => {
-        runs.forget(bot.id);
-        mirror?.schedule(bot.id);
+      onChannelDeleted: async (channel) => {
+        runs.forget(channel.id);
+        mirror?.schedule(channel.id);
       },
-      onBotPurged: async (botId, folder) => {
-        runs.forget(botId);
-        forgetBotMessages(platform, botId);
-        await mirror?.purged(botId);
+      onChannelPurged: async (channelId, folder) => {
+        runs.forget(channelId);
+        forgetChannelMessages(platform, channelId);
+        await mirror?.purged(channelId);
         if (!env || !folder) return undefined;
         return { removed: await env.remove(folder) };
       },
-      onBotRemoved: async (botId, folder) => {
-        runs.forget(botId);
-        forgetBotMessages(platform, botId);
-        mirror?.forget(botId);
+      onChannelRemoved: async (channelId, folder) => {
+        runs.forget(channelId);
+        forgetChannelMessages(platform, channelId);
+        mirror?.forget(channelId);
         if (env && folder) await env.remove(folder);
       },
       ...(env ? { makeFolder: (name: string) => env.make(name) } : {}),
       titles,
       onReport: (error) => log(`thread title: ${String(error)}`),
-      onRecovered: (bot, report) => {
+      onRecovered: (channel, report) => {
         const parts = [
           report.resumedConversations.length &&
             `resumed live work in conversations ${report.resumedConversations.join(", ")}`,
@@ -330,7 +330,7 @@ export async function startRuntime(
           report.missingThreads.length &&
             `threads ${report.missingThreads.join(", ")} have no stored conversation`,
         ].filter(Boolean);
-        if (parts.length) log(`channel ${bot.id} recovery: ${parts.join("; ")}`);
+        if (parts.length) log(`channel ${channel.id} recovery: ${parts.join("; ")}`);
       },
     });
     manager = opened;
@@ -345,30 +345,30 @@ export async function startRuntime(
         profiles.replace(normalizeProfiles(next));
       }
       if (next.userName !== previous.userName) server?.broadcast({ type: "user.changed" });
-      server?.botsChanged();
+      server?.channelsChanged();
     });
     const moves: ChannelMoves = {
-      export: async (botId, dir) => {
-        await exportChannel(config.paths.database, botId, join(dir, "channel.sqlite"));
-        const folder = await registry.folder(botId);
+      export: async (channelId, dir) => {
+        await exportChannel(config.paths.database, channelId, join(dir, "channel.sqlite"));
+        const folder = await registry.folder(channelId);
         if (env && folder) await env.exportFiles(folder, join(dir, "files.tar"));
       },
       import: async (dir) => {
-        const botId = await importChannel(config.paths.database, join(dir, "channel.sqlite"));
+        const channelId = await importChannel(config.paths.database, join(dir, "channel.sqlite"));
         // The channel gets a folder of its own here, with the files it had there.
         if (env) {
-          const record = (await opened.listDeleted()).find((entry) => entry.id === botId) ?? (await registry.get(botId));
+          const record = (await opened.listDeleted()).find((entry) => entry.id === channelId) ?? (await registry.get(channelId));
           if (record) {
             const folder = await env.make(record.name);
-            await registry.setFolder(botId, folder);
+            await registry.setFolder(channelId, folder);
             const files = join(dir, "files.tar");
             if (existsSync(files)) await env.importFiles(folder, files);
           }
         }
-        await opened.adopt(botId);
-        return botId;
+        await opened.adopt(channelId);
+        return channelId;
       },
-      remove: (botId) => opened.remove(botId, () => removeChannel(config.paths.database, botId)),
+      remove: (channelId) => opened.remove(channelId, () => removeChannel(config.paths.database, channelId)),
     };
     const extraction = settings.current.extraction;
     memory = extraction.enabled
@@ -378,7 +378,7 @@ export async function startRuntime(
           schedule: extraction.schedule,
           timeZone: extraction.timezone,
           idleMs: extraction.idle_minutes * 60_000,
-          onChanged: (botId) => server?.memoryChanged(botId),
+          onChanged: (channelId) => server?.memoryChanged(channelId),
           log,
         })
       : undefined;

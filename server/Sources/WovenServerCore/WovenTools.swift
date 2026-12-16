@@ -18,14 +18,14 @@ package struct WovenTool: Sendable {
   package var images = false
   /// It changes nothing.
   package var readOnly = false
-  /// Offered to bots too; bots have their own tools for bots.
-  package var forBots = true
-  /// A session or a bot may use it when it may use one of these; none means always.
+  /// Offered to channels too; channels have their own tools for channels.
+  package var forChannels = true
+  /// A session or a channel may use it when it may use one of these; none means always.
   package var groups: Set<ToolGroup> = []
   package var run: @Sendable (ToolRequest) async throws -> ToolResult
 
   package init(name: String, description: String, input: JSONValue, output: JSONValue, images: Bool = false,
-               readOnly: Bool = false, forBots: Bool = true, groups: Set<ToolGroup> = [],
+               readOnly: Bool = false, forChannels: Bool = true, groups: Set<ToolGroup> = [],
                run: @escaping @Sendable (ToolRequest) async throws -> ToolResult) {
     self.name = name
     self.description = description
@@ -33,7 +33,7 @@ package struct WovenTool: Sendable {
     self.output = output
     self.images = images
     self.readOnly = readOnly
-    self.forBots = forBots
+    self.forChannels = forChannels
     self.groups = groups
     self.run = run
   }
@@ -47,8 +47,8 @@ package struct ToolRequest: Sendable {
   package let name: String
   /// It came from another machine's server.
   package let forwarded: Bool
-  /// The file a bot's `send_file` names, as the bots runtime read it from the bot's files.
-  package var botFile: BotFile? = nil
+  /// The file a channel's `send_file` names, as the channels runtime read it from the channel's files.
+  package var channelFile: ChannelFile? = nil
 
   /// Sends this same call to `machineID`'s server when it is not this
   /// machine, and returns its result; nil means carry it out here. A call
@@ -78,7 +78,7 @@ package struct Arguments: Sendable {
 /// What a machine adds to the Woven tools: the other machines' servers, and
 /// its databases. A device has none; what needs them fails there plainly.
 package protocol ToolsHost: Sendable {
-  func callBot(_ request: JSONValue) async throws -> JSONValue
+  func callChannel(_ request: JSONValue) async throws -> JSONValue
   /// Carries `call` out on `owner`'s server, named `name`, and returns its
   /// result. With `timeout`, an owner that does not answer within it fails
   /// the call, which it may still carry out.
@@ -116,7 +116,7 @@ package final class WovenTools: Sendable {
     self.host = host
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
       guard let host else { throw ProtocolError(.failed, "No channels here.") }
-      return try await host.callBot(request)
+      return try await host.callChannel(request)
     }
     self.catalog = catalog
     byName = Dictionary(catalog.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -126,8 +126,8 @@ package final class WovenTools: Sendable {
 
   /// The catalog as MCP's `tools/list` describes it; `enabled` leaves out
   /// the tools of the other groups.
-  package func listing(forBots: Bool = false, enabled: Set<ToolGroup>? = nil) -> [JSONValue] {
-    offered(forBots: forBots, enabled: enabled).map { tool in
+  package func listing(forChannels: Bool = false, enabled: Set<ToolGroup>? = nil) -> [JSONValue] {
+    offered(forChannels: forChannels, enabled: enabled).map { tool in
       var entry: [String: JSONValue] = [
         "name": .string(tool.name), "description": .string(tool.description), "inputSchema": tool.input,
         "outputSchema": tool.output, "annotations": .object(["readOnlyHint": .bool(tool.readOnly)]),
@@ -139,23 +139,23 @@ package final class WovenTools: Sendable {
   }
 
   /// The tools of the catalog a caller is offered.
-  package func offered(forBots: Bool = false, enabled: Set<ToolGroup>? = nil) -> [WovenTool] {
-    catalog.filter { (!forBots || $0.forBots) && Self.allowed($0, enabled) }
+  package func offered(forChannels: Bool = false, enabled: Set<ToolGroup>? = nil) -> [WovenTool] {
+    catalog.filter { (!forChannels || $0.forChannels) && Self.allowed($0, enabled) }
   }
 
-  /// Carries out one call. Every failure comes back as an error result. `botGroups` are the
-  /// groups a bot caller may use, as the read that let it call found them; nil reads them here.
+  /// Carries out one call. Every failure comes back as an error result. `channelGroups` are the
+  /// groups a channel caller may use, as the read that let it call found them; nil reads them here.
   package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
-                    botGroups: Set<ToolGroup>? = nil, botFile: BotFile? = nil) async -> ToolResult {
+                    channelGroups: Set<ToolGroup>? = nil, channelFile: ChannelFile? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
-    guard tool.forBots || caller.botID == nil else { return .error("Channels cannot use \(name).") }
+    guard tool.forChannels || caller.channelID == nil else { return .error("Channels cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
     if !forwarded, let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
       if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
         return .error("\(group.title) is disabled for this session.")
       }
-      if caller.sessionID == nil, let botID = caller.botID {
-        let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
+      if caller.sessionID == nil, let channelID = caller.channelID {
+        let enabled = if let channelGroups { channelGroups } else { await enabledGroups(channelID: channelID) }
         if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
     }
@@ -169,14 +169,14 @@ package final class WovenTools: Sendable {
       caller.permission = ceiling?.mode
       caller.permissionRank = ceiling?.rank
       caller.toolGroups = limited ? await enabledGroups(sessionID: caller.sessionID ?? "") : nil
-      // The bot chat a bot starts a session from, which this machine, its host, holds.
-      if caller.sessionID == nil, let botID = caller.botID {
-        caller.botChatID = try? await library.botChatSession(botID: botID, conversationID: caller.botConversation?.id,
+      // The channel chat a channel starts a session from, which this machine, its host, holds.
+      if caller.sessionID == nil, let channelID = caller.channelID {
+        caller.channelChatID = try? await library.channelChatSession(channelID: channelID, conversationID: caller.channelConversation?.id,
                                                               unsaved: true)
       }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
-                           botFile: botFile)
+                           channelFile: channelFile)
     do {
       return Self.structured(try await tool.run(call))
     } catch let failure as ToolFailure {
@@ -232,19 +232,19 @@ package final class WovenTools: Sendable {
     return defaults.subtracting(ToolGroup.notOnDevices)
   }
 
-  /// The groups a bot may use: its own set, else the set for every bot
-  /// (`bots.wovenTools`), else `ToolGroup.standard`.
-  package func enabledGroups(botID: String) async -> Set<ToolGroup> {
-    let access = await library.botsWovenToolsOrRefused()
-    return access.allows(botID) ? access.groups(for: botID) : []
+  /// The groups a channel may use: its own set, else the set for every channel
+  /// (`channels.wovenTools`), else `ToolGroup.standard`.
+  package func enabledGroups(channelID: String) async -> Set<ToolGroup> {
+    let access = await library.channelsWovenToolsOrRefused()
+    return access.allows(channelID) ? access.groups(for: channelID) : []
   }
 
   /// Whether `caller` may use the tools of `group`, as `call` and the bridge
-  /// decide for them: a caller with neither a session nor a bot is an agent
+  /// decide for them: a caller with neither a session nor a channel is an agent
   /// outside Woven Matter.
   package func allows(_ group: ToolGroup, _ caller: ToolCaller) async -> Bool {
     if let sessionID = caller.sessionID { return await enabledGroups(sessionID: sessionID).contains(group) }
-    if let botID = caller.botID { return await enabledGroups(botID: botID).contains(group) }
+    if let channelID = caller.channelID { return await enabledGroups(channelID: channelID).contains(group) }
     let outside = await outsideAgents(library)
     return outside.isEnabled && outside.groups.contains(group)
   }
@@ -318,16 +318,16 @@ package final class ToolsLink: Sendable {
 }
 
 extension Library {
-  /// The setting `bots.wovenTools`. Only when it is unset may every bot use the standard groups:
-  /// one that is not an object pauses every bot. Throws when the library cannot be read.
-  package func botsWovenTools() async throws -> BotsWovenTools {
-    guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
-    return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
+  /// The setting `channels.wovenTools`. Only when it is unset may every channel use the standard groups:
+  /// one that is not an object pauses every channel. Throws when the library cannot be read.
+  package func channelsWovenTools() async throws -> ChannelsWovenTools {
+    guard let stored = try await setting(channelsWovenToolsSetting) else { return ChannelsWovenTools() }
+    return (try? stored.value.decode(ChannelsWovenTools.self)) ?? ChannelsWovenTools(paused: true)
   }
 
-  /// `botsWovenTools`, with every bot paused when the library cannot be read.
-  package func botsWovenToolsOrRefused() async -> BotsWovenTools {
-    (try? await botsWovenTools()) ?? BotsWovenTools(paused: true)
+  /// `channelsWovenTools`, with every channel paused when the library cannot be read.
+  package func channelsWovenToolsOrRefused() async -> ChannelsWovenTools {
+    (try? await channelsWovenTools()) ?? ChannelsWovenTools(paused: true)
   }
 }
 

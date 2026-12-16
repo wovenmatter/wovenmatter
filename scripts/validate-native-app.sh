@@ -84,23 +84,23 @@ done
   'import { pathToFileURL } from "node:url"; await import(pathToFileURL(process.argv[1]));' \
   "${resources}/default-agent/src/agent.mjs"
 test -f "${resources}/default-agent/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
-# No Claude engine anywhere: Pi Durable and the bots run the installed Claude Code.
+# No Claude engine anywhere: Pi Durable and the channels run the installed Claude Code.
 engines="$(find "$resources" -path '*/@anthropic-ai/claude-agent-sdk-*-*' -prune -print)"
 test -z "$engines" || { printf 'Claude engine packages in the app:\n%s\n' "$engines" >&2; exit 1; }
-# The bots runtime (Resources/bots): its sources and production dependencies only. It
-# loads the default agent's SDK copy above (prepare-bots.sh), so it carries no copy of its own.
-bots="${resources}/bots"
+# The channels runtime (Resources/channels): its sources and production dependencies only. It
+# loads the default agent's SDK copy above (prepare-channels.sh), so it carries no copy of its own.
+channels="${resources}/channels"
 for file in package.json package-lock.json src/cli.ts helper/github-cli.mjs helper/bin/ssh; do
-  test -f "$bots/$file"
+  test -f "$channels/$file"
 done
-test ! -e "$bots/test"
-test ! -e "$bots/node_modules/vitest"
-test ! -e "$bots/node_modules/typescript"
-test -f "$bots/node_modules/zod/package.json"
-test ! -e "$bots/node_modules/@anthropic-ai"
-test ! -e "$bots/node_modules/@earendil-works"
-# The bundled Node runs the bots CLI (bots have no version of their own).
-"${resources}/default-agent/bin/node" "$bots/src/cli.ts" --help | grep '^Usage: ' >/dev/null
+test ! -e "$channels/test"
+test ! -e "$channels/node_modules/vitest"
+test ! -e "$channels/node_modules/typescript"
+test -f "$channels/node_modules/zod/package.json"
+test ! -e "$channels/node_modules/@anthropic-ai"
+test ! -e "$channels/node_modules/@earendil-works"
+# The bundled Node runs the channels CLI (channels have no version of their own).
+"${resources}/default-agent/bin/node" "$channels/src/cli.ts" --help | grep '^Usage: ' >/dev/null
 test -f "${resources}/harnesses/catalog.json"
 test -x "${resources}/harnesses/codex-app-server.sh"
 test -f "${resources}/harnesses/codex-app-server.mjs"

@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The Channels page, opened from Home: New channel and your channels, each
-/// followed on the machine it runs on through the shared `BotsStore`. A row
+/// followed on the machine it runs on through the shared `ChannelsStore`. A row
 /// opens that channel's main chat and a chevron shows its threads; a main chat
 /// or thread opens as its own page. On iPad the list sits beside the open chat.
-struct BotsPage: View {
+struct ChannelsPage: View {
     @Bindable var model: MobileModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.wovenTheme) private var theme
@@ -13,21 +13,21 @@ struct BotsPage: View {
     @State private var newName = ""
     @State private var newMachineID = ""
     /// On iPad, the chat beside the list; the first channel's until another is chosen.
-    @State private var selection: BotTarget?
+    @State private var selection: ChannelTarget?
 
-    private var bots: BotsStore { model.app.bots }
+    private var channels: ChannelsStore { model.app.channels }
     /// Machines a new channel can start on. A device runs none.
-    private var newBotMachines: [Machine] { bots.machineChoices.filter(\.isOnline) }
+    private var newChannelMachines: [Machine] { channels.machineChoices.filter(\.isOnline) }
 
     var body: some View {
         Group {
-            if bots.hasChannels {
+            if channels.hasChannels {
                 if sizeClass == .regular {
                     HStack(spacing: 0) {
                         list.frame(width: 340)
                         Rectangle().fill(theme.palette.border).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
                         if let shown {
-                            BotPage(model: model, target: shown, embedded: true)
+                            ChannelPage(model: model, target: shown, embedded: true)
                                 .id(shown)
                                 .frame(maxWidth: .infinity)
                         } else {
@@ -38,14 +38,14 @@ struct BotsPage: View {
                     list
                 }
             } else {
-                BotsEmptyState(model: model, canCreate: !newBotMachines.isEmpty, onNew: startNew)
+                ChannelsEmptyState(model: model, canCreate: !newChannelMachines.isEmpty, onNew: startNew)
             }
         }
         .navigationTitle("Channels")
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Runs on", isPresented: $choosingMachine, titleVisibility: .visible) {
-            ForEach(newBotMachines) { machine in
+            ForEach(newChannelMachines) { machine in
                 Button(machine.name) { name(on: machine.id) }
             }
         }
@@ -55,46 +55,46 @@ struct BotsPage: View {
             Button("Create") { create() }
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Channels", isPresented: Binding(get: { bots.notice != nil }, set: { if !$0 { bots.notice = nil } })) {
-            Button("OK", role: .cancel) { bots.notice = nil }
+        .alert("Channels", isPresented: Binding(get: { channels.notice != nil }, set: { if !$0 { channels.notice = nil } })) {
+            Button("OK", role: .cancel) { channels.notice = nil }
         } message: {
-            Text(bots.notice ?? "")
+            Text(channels.notice ?? "")
         }
     }
 
     private var list: some View {
-        BotsList(bots: bots, selected: sizeClass == .regular ? shown : nil,
-                 canCreate: !newBotMachines.isEmpty, onNew: startNew, onOpen: open)
+        ChannelsList(channels: channels, selected: sizeClass == .regular ? shown : nil,
+                 canCreate: !newChannelMachines.isEmpty, onNew: startNew, onOpen: open)
     }
 
     /// On iPad, the chat beside the list.
-    private var shown: BotTarget? {
-        if let selection, bots.bots.contains(where: { $0.id == selection.botID }) { return selection }
-        return bots.bots.first.map { BotTarget(machineID: $0.machineID, botID: $0.id) }
+    private var shown: ChannelTarget? {
+        if let selection, channels.channels.contains(where: { $0.id == selection.channelID }) { return selection }
+        return channels.channels.first.map { ChannelTarget(machineID: $0.machineID, channelID: $0.id) }
     }
 
     /// How many channels there are, as the Mac's page says it.
     private var subtitle: String {
         // Until the channels load, a count of none would be wrong.
-        guard bots.hasLoadedBots else { return "" }
-        let count = bots.bots.count
+        guard channels.hasLoadedChannels else { return "" }
+        let count = channels.channels.count
         return "\(count) \(count == 1 ? "channel" : "channels")"
     }
 
     /// Shows a chat: beside the list on iPad, as its own page on iPhone.
-    private func open(_ target: BotTarget) {
+    private func open(_ target: ChannelTarget) {
         if sizeClass == .regular {
             selection = target
         } else {
-            model.open(bot: target)
+            model.open(channel: target)
         }
     }
 
     /// New channel asks where it runs when more than one machine could run it.
     private func startNew() {
-        if newBotMachines.count > 1 {
+        if newChannelMachines.count > 1 {
             choosingMachine = true
-        } else if let machine = newBotMachines.first {
+        } else if let machine = newChannelMachines.first {
             name(on: machine.id)
         }
     }
@@ -110,10 +110,10 @@ struct BotsPage: View {
         let machineID = newMachineID
         guard !name.isEmpty, !machineID.isEmpty else { return }
         // The person's first channel greets them and helps choose a model.
-        let first = bots.hasLoadedBots && !bots.hasChannels
+        let first = channels.hasLoadedChannels && !channels.hasChannels
         Task {
-            if let bot = await bots.createBot(name: name, on: machineID, first: first) {
-                open(BotTarget(machineID: machineID, botID: bot.id))
+            if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                open(ChannelTarget(machineID: machineID, channelID: channel.id))
             }
         }
     }
@@ -121,7 +121,7 @@ struct BotsPage: View {
 
 /// Before there are any channels: what they are, and New channel once a
 /// machine that can run one is connected; with none, the way to connect one.
-private struct BotsEmptyState: View {
+private struct ChannelsEmptyState: View {
     @Bindable var model: MobileModel
     let canCreate: Bool
     let onNew: () -> Void
@@ -148,12 +148,12 @@ private struct BotsEmptyState: View {
                     Button("New channel", action: onNew)
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)
-                        .accessibilityIdentifier("bots-new")
+                        .accessibilityIdentifier("channels-new")
                 } else if !model.app.machines.isConnected {
                     Button("Connect a device") { model.openConnect() }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)
-                        .accessibilityIdentifier("bots-connect-mac")
+                        .accessibilityIdentifier("channels-connect-mac")
                 }
             }
             .padding(.horizontal, 28)
@@ -161,6 +161,6 @@ private struct BotsEmptyState: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center)
-        .accessibilityIdentifier("bots-empty-state")
+        .accessibilityIdentifier("channels-empty-state")
     }
 }

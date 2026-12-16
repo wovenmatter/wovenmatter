@@ -5,13 +5,13 @@ import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import type { DisplayEntry } from "./transcript.ts";
 
-const botId = z.string().uuid();
+const channelId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
 /** A Woven machine's identifier. */
 const machineId = z.string().min(1).max(200);
 
-/** A bot's main chat or one of its threads. */
-export type BotConversation = { readonly id: number; readonly threadTitle?: string };
+/** A channel's main chat or one of its threads. */
+export type ChannelConversation = { readonly id: number; readonly threadTitle?: string };
 
 const messageRouting = z.enum(["thread", "reply"]);
 export type MessageRouting = z.infer<typeof messageRouting>;
@@ -21,39 +21,39 @@ const factText = z.string().min(1).max(MAX_EDITED_FACT_CHARS);
 
 /** Client → server requests. Every request carries an `id` echoed in its result or error. */
 export const requestSchema = z.discriminatedUnion("type", [
-  z.object({ id: requestId, type: z.literal("bots.list") }),
+  z.object({ id: requestId, type: z.literal("channels.list") }),
   z.object({
     id: requestId,
-    type: z.literal("bots.create"),
+    type: z.literal("channels.create"),
     name: z.string().min(1).max(80),
     /** The person's first channel: onboarding greets them with it. */
     first: z.boolean().optional(),
   }),
-  // Moving a channel to another machine (the server's requests). `bots.suspend` stops it here
-  // until `bots.resume`; `bots.export` writes it to `dir`, `bots.import` reads one so written,
-  // and `bots.remove` drops it once it runs on the other machine.
-  z.strictObject({ id: requestId, type: z.literal("bots.suspend"), botId }),
-  z.strictObject({ id: requestId, type: z.literal("bots.resume"), botId }),
-  z.strictObject({ id: requestId, type: z.literal("bots.export"), botId, dir: z.string().min(1).max(4096) }),
-  z.strictObject({ id: requestId, type: z.literal("bots.import"), dir: z.string().min(1).max(4096) }),
-  z.strictObject({ id: requestId, type: z.literal("bots.remove"), botId }),
-  // The shared settings (`bots.settings`) changed in the library.
+  // Moving a channel to another machine (the server's requests). `channels.suspend` stops it here
+  // until `channels.resume`; `channels.export` writes it to `dir`, `channels.import` reads one so written,
+  // and `channels.remove` drops it once it runs on the other machine.
+  z.strictObject({ id: requestId, type: z.literal("channels.suspend"), channelId }),
+  z.strictObject({ id: requestId, type: z.literal("channels.resume"), channelId }),
+  z.strictObject({ id: requestId, type: z.literal("channels.export"), channelId, dir: z.string().min(1).max(4096) }),
+  z.strictObject({ id: requestId, type: z.literal("channels.import"), dir: z.string().min(1).max(4096) }),
+  z.strictObject({ id: requestId, type: z.literal("channels.remove"), channelId }),
+  // The shared settings (`channels.settings`) changed in the library.
   z.strictObject({ id: requestId, type: z.literal("settings.changed"), settings: z.unknown() }),
-  z.object({ id: requestId, type: z.literal("bots.delete"), botId }),
-  // User-only, from Settings → Bots → Deleted bots. Never exposed to agent tools.
-  z.object({ id: requestId, type: z.literal("bots.listDeleted") }),
-  z.object({ id: requestId, type: z.literal("bots.restore"), botId }),
-  // User-only "Delete permanently": a soft-deleted bot's data and files.
-  // Live bots are refused. Never exposed to agent tools.
-  z.strictObject({ id: requestId, type: z.literal("bots.purge"), botId }),
+  z.object({ id: requestId, type: z.literal("channels.delete"), channelId }),
+  // User-only, from Settings → Channels → Deleted channels. Never exposed to agent tools.
+  z.object({ id: requestId, type: z.literal("channels.listDeleted") }),
+  z.object({ id: requestId, type: z.literal("channels.restore"), channelId }),
+  // User-only "Delete permanently": a soft-deleted channel's data and files.
+  // Live channels are refused. Never exposed to agent tools.
+  z.strictObject({ id: requestId, type: z.literal("channels.purge"), channelId }),
   z.strictObject({
     id: requestId,
-    type: z.literal("bots.rename"),
-    botId,
+    type: z.literal("channels.rename"),
+    channelId,
     name: z.string().min(1).max(80),
   }),
   // First-run onboarding: sign in to a provider, then (if the default profile's main model is
-  // not available) pick that main model; the first bot then greets the user and helps with setup.
+  // not available) pick that main model; the first channel then greets the user and helps with setup.
   z.strictObject({ id: requestId, type: z.literal("onboarding.status") }),
   z.strictObject({
     id: requestId,
@@ -96,22 +96,22 @@ export const requestSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     id: requestId,
-    type: z.literal("bots.setProfile"),
-    botId: z.string(),
+    type: z.literal("channels.setProfile"),
+    channelId: z.string(),
     profileId: z.string().max(40).nullable(),
   }),
-  // A bot's memory (Settings → Bots → Memory), user-only. Facts are named by their current text;
-  // each change pushes `memory.changed`. Results are the bot's facts after the change.
-  z.strictObject({ id: requestId, type: z.literal("memory.list"), botId }),
-  z.strictObject({ id: requestId, type: z.literal("memory.add"), botId, text: factText }),
+  // A channel's memory (Settings → Channels → Memory), user-only. Facts are named by their current text;
+  // each change pushes `memory.changed`. Results are the channel's facts after the change.
+  z.strictObject({ id: requestId, type: z.literal("memory.list"), channelId }),
+  z.strictObject({ id: requestId, type: z.literal("memory.add"), channelId, text: factText }),
   z.strictObject({
     id: requestId,
     type: z.literal("memory.update"),
-    botId,
+    channelId,
     fact: factText,
     text: factText,
   }),
-  z.strictObject({ id: requestId, type: z.literal("memory.delete"), botId, fact: factText }),
+  z.strictObject({ id: requestId, type: z.literal("memory.delete"), channelId, fact: factText }),
   z.strictObject({ id: requestId, type: z.literal("account.notes") }),
   z.strictObject({
     id: requestId,
@@ -121,13 +121,13 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.object({
     id: requestId,
     type: z.literal("conversation.open"),
-    botId,
+    channelId,
     conversationId: conversationId.optional(),
   }),
   z.object({
     id: requestId,
     type: z.literal("conversation.close"),
-    botId,
+    channelId,
     conversationId,
     subscriptionId: requestId.optional(),
   }),
@@ -136,13 +136,13 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({
     id: requestId,
     type: z.literal("conversation.abort"),
-    botId,
+    channelId,
     conversationId: conversationId.optional(),
   }),
   z.object({
     id: requestId,
     type: z.literal("message.send"),
-    botId,
+    channelId,
     conversationId: conversationId.optional(),
     /** An explicit thread must exist; a reply falls back to the main chat. */
     routing: messageRouting.optional(),
@@ -164,17 +164,17 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({
     id: requestId,
     type: z.literal("message.fromChannel"),
-    botId,
+    channelId,
     text: z.string().min(1).max(100_000),
     conversationId: conversationId.optional(),
     routing: messageRouting,
     round: z.number().int().min(1).max(100),
-    fromBot: z.strictObject({ botId, conversationId: conversationId.optional() }),
+    fromChannel: z.strictObject({ channelId, conversationId: conversationId.optional() }),
   }),
   z.strictObject({
     id: requestId,
     type: z.literal("thread.fork"),
-    botId,
+    channelId,
     conversationId: conversationId.optional(),
     entryId: z.number().int().nonnegative(),
     // Strict: a fork takes no title (`thread.setTitle` names a thread).
@@ -183,23 +183,23 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({
     id: requestId,
     type: z.literal("thread.setTitle"),
-    botId,
+    channelId,
     conversationId,
     title: z.string().trim().min(1).max(200),
   }),
   z.strictObject({
     id: requestId,
     type: z.literal("thread.setPinned"),
-    botId,
+    channelId,
     conversationId,
     pinned: z.boolean(),
   }),
   // Delete a thread at the source, stopping its turn first; the main chat is refused.
-  z.strictObject({ id: requestId, type: z.literal("thread.delete"), botId, conversationId }),
+  z.strictObject({ id: requestId, type: z.literal("thread.delete"), channelId, conversationId }),
   z.object({
     id: requestId,
     type: z.literal("threads.list"),
-    botId,
+    channelId,
     /** Search thread titles (every term must match). */
     query: z.string().max(200).optional(),
   }),
@@ -212,13 +212,13 @@ export const requestSchema = z.discriminatedUnion("type", [
     model: modelRefText,
     contextWindow: z.number().int().positive(),
   }),
-  // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
+  // The server's `channels.wovenTools` changed: every channel asks for its Woven tools again (`tools.list`).
   z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
   // This machine's local model servers changed: the runtime reads them again (`localServers`).
   z.strictObject({ id: requestId, type: z.literal("localServers.changed") }),
-  // Every bot's chats with a turn running now; `runs.changed` pushes follow.
+  // Every channel's chats with a turn running now; `runs.changed` pushes follow.
   z.strictObject({ id: requestId, type: z.literal("runs.list") }),
-  // What bots call the user ("" clears it).
+  // What channels call the user ("" clears it).
   z.strictObject({ id: requestId, type: z.literal("user.get") }),
   z.strictObject({ id: requestId, type: z.literal("user.setName"), name: z.string().max(80) }),
 ]);
@@ -226,13 +226,13 @@ export const requestSchema = z.discriminatedUnion("type", [
 export type Request = z.infer<typeof requestSchema>;
 export type RequestType = Request["type"];
 
-export type BotSummary = {
+export type ChannelSummary = {
   id: string;
   name: string;
   createdAt: string;
   /** Stopped while it moves to another machine. */
   moving?: true;
-  /** The profile this bot runs (its own or the default). */
+  /** The profile this channel runs (its own or the default). */
   profileId: string;
   profileName: string;
   /** Runs the default profile (no profile of its own). */
@@ -292,7 +292,7 @@ export type OnboardingStatus = {
   /** Show onboarding: nothing is signed in, or the default main model is not available. */
   needed: boolean;
 };
-export type DeletedBotSummary = BotSummary & { deletedAt: string };
+export type DeletedChannelSummary = ChannelSummary & { deletedAt: string };
 export type ThreadSummary = {
   pinned?: true;
   conversationId: number;
@@ -304,14 +304,14 @@ export type ThreadSummary = {
 };
 
 /**
- * A bot's chats with a turn running: its main chat, and its own threads by conversation id,
+ * A channel's chats with a turn running: its main chat, and its own threads by conversation id,
  * ascending. Never its subagents or background work.
  */
-export type BotRun = { botId: string; main: boolean; threads: number[] };
+export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
 export type ConversationSnapshot = {
   subscriptionId?: string | number;
-  botId: string;
+  channelId: string;
   conversationId: number;
   mainConversationId: number;
   /** The starting message, also included when it falls outside the recent history window. */
@@ -335,17 +335,17 @@ export type ServerMessage =
   | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
   | { type: "error"; id?: string | number; message: string }
-  | { type: "event"; botId: string; conversationId: number; event: StreamEvent }
-  /** The bot list changed (a bot created one): clients refetch `bots.list`. */
-  | { type: "bots.changed" }
-  /** A bot's thread list changed (a title was generated): clients refetch `threads.list`. */
-  | { type: "threads.changed"; botId: string }
-  /** A bot's memory changed (a user edit or an extraction): clients refetch `memory.list`. */
-  | { type: "memory.changed"; botId: string }
+  | { type: "event"; channelId: string; conversationId: number; event: StreamEvent }
+  /** The channel list changed (a channel created one): clients refetch `channels.list`. */
+  | { type: "channels.changed" }
+  /** A channel's thread list changed (a title was generated): clients refetch `threads.list`. */
+  | { type: "threads.changed"; channelId: string }
+  /** A channel's memory changed (a user edit or an extraction): clients refetch `memory.list`. */
+  | { type: "memory.changed"; channelId: string }
   /** The user's name changed: clients refetch `user.get`. */
   | { type: "user.changed" }
-  /** A bot's chats with a turn running changed; `main: false, threads: []` when none is. */
-  | ({ type: "runs.changed" } & BotRun)
+  /** A channel's chats with a turn running changed; `main: false, threads: []` when none is. */
+  | ({ type: "runs.changed" } & ChannelRun)
   | HostRequest;
 
 // --- Replies -------------------------------------------------------------------------------------
@@ -402,32 +402,32 @@ export type ModelCatalog = { providers: ProviderModels[]; reasoningLevels: strin
 
 /** What each request returns in its `result`. */
 export type Replies = {
-  "bots.list": { bots: BotSummary[] };
-  "bots.create": { bot: BotSummary };
-  "bots.suspend": { suspended: true };
-  "bots.resume": { resumed: true };
-  "bots.export": { exported: true };
-  "bots.import": { botId: string };
-  "bots.remove": { removed: true };
+  "channels.list": { channels: ChannelSummary[] };
+  "channels.create": { channel: ChannelSummary };
+  "channels.suspend": { suspended: true };
+  "channels.resume": { resumed: true };
+  "channels.export": { exported: true };
+  "channels.import": { channelId: string };
+  "channels.remove": { removed: true };
   "settings.changed": { applied: boolean };
-  "bots.delete": { deleted: boolean };
-  "bots.listDeleted": { bots: DeletedBotSummary[] };
-  "bots.restore": { restored: boolean; bot?: BotSummary };
-  "bots.purge": {
+  "channels.delete": { deleted: boolean };
+  "channels.listDeleted": { channels: DeletedChannelSummary[] };
+  "channels.restore": { restored: boolean; channel?: ChannelSummary };
+  "channels.purge": {
     purged: true;
-    /** Tables of the bot's Pi Durable session that were dropped. */
+    /** Tables of the channel's Pi Durable session that were dropped. */
     tables: number;
-    /** Whether its files were removed (absent when bots have no tools). */
+    /** Whether its files were removed (absent when channels have no tools). */
     environment?: { removed: boolean; error?: string };
   };
-  "bots.rename": { bot: BotSummary };
+  "channels.rename": { channel: ChannelSummary };
   "onboarding.status": OnboardingStatus;
   "onboarding.setMainModel": { profile: ProfileSummary };
   "profiles.list": ProfilesList;
   "profiles.save": ProfilesList;
   "profiles.delete": ProfilesList;
   "profiles.setDefault": ProfilesList;
-  "bots.setProfile": { bot: BotSummary };
+  "channels.setProfile": { channel: ChannelSummary };
   "memory.list": { facts: string[] };
   "memory.add": { facts: string[] };
   "memory.update": { facts: string[] };
@@ -450,8 +450,8 @@ export type Replies = {
   "models.setContextWindow": { saved: true };
   "tools.refresh": { refreshing: true };
   "localServers.changed": { refreshing: true };
-  /** Only the bots with something running. */
-  "runs.list": { runs: BotRun[] };
+  /** Only the channels with something running. */
+  "runs.list": { runs: ChannelRun[] };
   "user.get": { name: string };
   "user.setName": { name: string };
 };
@@ -495,11 +495,11 @@ export type MirrorConversation = {
   createdAt: string;
 };
 
-/** A visual reply a bot published with `render_html` (not a note or app); its HTML is in the server's content store. */
+/** A visual reply a channel published with `render_html` (not a note or app); its HTML is in the server's content store. */
 export type VisualReply = { title: string; height: number; width?: number; digest: string; size: number };
 
 export type MirrorItem = {
-  /** Stable forever, unique within the bot: `<entryId>` or `<entryId>.<n>`. */
+  /** Stable forever, unique within the channel: `<entryId>` or `<entryId>.<n>`. */
   key: string;
   conversationId: number;
   /** Epoch ms. */
@@ -513,15 +513,15 @@ export type MirrorItem = {
   /** user: an agent session that sent it (`message_channel`), not the person. */
   from?: { name: string; sessionId: string };
   /**
-   * user: images the person attached; assistant: the file the bot handed back with `send_file`. In
+   * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.
    */
   attachments?: FileAttachment[];
 };
 
-/** One bot's conversations and the finished items above the server's checkpoint. */
-export type MirrorBot = {
-  bot: {
+/** One channel's conversations and the finished items above the server's checkpoint. */
+export type MirrorChannel = {
+  channel: {
     id: string;
     name: string;
     deleted: boolean;
@@ -536,8 +536,8 @@ export type MirrorBot = {
   upTo: number;
 };
 
-/** The server's checkpoints: what it already holds of each bot. */
-export type MirrorCheckpoints = { bots: Record<string, number> };
+/** The server's checkpoints: what it already holds of each channel. */
+export type MirrorCheckpoints = { channels: Record<string, number> };
 
 type Empty = Record<string, never>;
 
@@ -558,11 +558,11 @@ export type HostMethods = {
    */
   localServers: { params: Empty; data: { servers: LocalServerSettings[] } };
   /**
-   * The Woven tools the bot may use (the groups it may not are left out) and their instructions,
+   * The Woven tools the channel may use (the groups it may not are left out) and their instructions,
    * when it may use them; asked on every connection and on `tools.refresh`.
    */
   "tools.list": {
-    params: { botId: string };
+    params: { channelId: string };
     data:
       | { allowed: false }
       | {
@@ -583,11 +583,11 @@ export type HostMethods = {
   /** One Woven tool call, carried out by the server (which checks access again). */
   "tools.call": {
     params: {
-      botId: string;
+      channelId: string;
       name: string;
       arguments: Record<string, unknown>;
-      conversation?: BotConversation;
-      /** `send_file`: the file at `path` in the bot's files, as the runtime read it (base64). */
+      conversation?: ChannelConversation;
+      /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
       fromMachine?: string;
@@ -599,14 +599,14 @@ export type HostMethods = {
       /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
       structuredContent?: Record<string, unknown>;
       /**
-       * What the bot is not shown: the visual reply `render_html` published, and the file `send_file`
+       * What the channel is not shown: the visual reply `render_html` published, and the file `send_file`
        * handed back with its caption.
        */
       _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
   /**
-   * The MCP gateway's servers every bot gets, each with its tools as the server lists them (MCP's
+   * The MCP gateway's servers every channel gets, each with its tools as the server lists them (MCP's
    * `tools/list` shape); a server that doesn't answer is left out. Asked on every connection and on
    * `tools.refresh`.
    */
@@ -631,9 +631,9 @@ export type HostMethods = {
    */
   "content.file": { params: { digest: string }; data: { path: string } };
   "mirror.checkpoints": { params: Empty; data: MirrorCheckpoints };
-  "mirror.bot": { params: MirrorBot; data: Empty };
-  "mirror.purge": { params: { botId: string }; data: Empty };
-  /** Saves the shared settings (`bots.settings`) in the library, for every machine's channels. */
+  "mirror.channel": { params: MirrorChannel; data: Empty };
+  "mirror.purge": { params: { channelId: string }; data: Empty };
+  /** Saves the shared settings (`channels.settings`) in the library, for every machine's channels. */
   "settings.write": { params: { settings: unknown }; data: Empty };
   /** Earlier sidebar groups and order, kept in the library unless it has its own already. */
   "layout.carry": { params: CarriedLayout; data: Empty };
@@ -651,7 +651,7 @@ export type HostMethods = {
 /** A channel as every machine lists it. */
 export type ChannelListing = { id: string; name: string; machine: string; here: boolean };
 
-/** The sidebar layout earlier releases kept here (`bots.layout` in the library). */
+/** The sidebar layout earlier releases kept here (`channels.layout` in the library). */
 export type CarriedLayout = {
   groups: { id: string; name: string }[];
   order: string[];

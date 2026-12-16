@@ -5,69 +5,69 @@ import type { LimitEntry } from "../limits.ts";
 import type { ModelCallUsage } from "../usage.ts";
 import type { CarriedLayout } from "../protocol.ts";
 
-/** Shared tables. Bot tables all start with `bot_<32 hex>_`, so these can never collide. */
-export const DELIVERIES_TABLE = "bot_deliveries";
+/** Shared tables. Channel tables all start with `channel_<32 hex>_`, so these can never collide. */
+export const DELIVERIES_TABLE = "channel_deliveries";
 /** The server retries within minutes; a month is far past any retry and bounds the table. */
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-export const BOTS_TABLE = "bot_bots";
+export const CHANNELS_TABLE = "channels";
 /**
  * Earlier releases kept the sidebar's groups and order here; the library keeps them now
- * (`bots.layout`). Read once to carry them over.
+ * (`channels.layout`). Read once to carry them over.
  */
-const GROUPS_TABLE = "bot_groups";
-const ORDER_TABLE = "bot_order";
-export const THREADS_TABLE = "bot_threads";
+const GROUPS_TABLE = "channel_groups";
+const ORDER_TABLE = "channel_order";
+export const THREADS_TABLE = "channel_threads";
 /**
  * Threads the user deleted. Pi Durable cannot delete a conversation, so its entries stay; this
  * keeps startup reconciliation from adopting the ownerless fork as a thread again.
  */
-export const DELETED_THREADS_TABLE = "bot_deleted_threads";
-/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every bot reads. */
-export const NOTES_TABLE = "bot_notes";
-/** The `bot_notes` records of what bots call the user and of the account notes, as earlier releases kept them. */
+export const DELETED_THREADS_TABLE = "channel_deleted_threads";
+/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every channel reads. */
+export const NOTES_TABLE = "channel_notes";
+/** The `channel_notes` records of what channels call the user and of the account notes, as earlier releases kept them. */
 export const USER_NAME = "user.name";
 export const ACCOUNT_NOTE = "account";
-/** The `bot_notes` record naming the person's first channel, which onboarding greets with. */
-export const FIRST_BOT_NOTE = "firstBot";
+/** The `channel_notes` record naming the person's first channel, which onboarding greets with. */
+export const FIRST_CHANNEL_NOTE = "firstChannel";
 /** Marked main-model usage limits (`ModelAvailability`), so they outlive a restart. */
-export const LIMITS_TABLE = "bot_limits";
-/** Each bot's extracted memory (one fact per line) and its extraction checkpoint. */
-export const MEMORY_TABLE = "bot_memory";
+export const LIMITS_TABLE = "channel_limits";
+/** Each channel's extracted memory (one fact per line) and its extraction checkpoint. */
+export const MEMORY_TABLE = "channel_memory";
 /**
  * Model calls made outside a conversation's own entries (memory extraction, compaction),
  * one row each, with the conversation they were for. The server
  * counts usage from these and the entries.
  */
-export const USAGE_TABLE = "bot_usage";
+export const USAGE_TABLE = "channel_usage";
 /** Tries of one usage save before it is given up. */
 const USAGE_ATTEMPTS = 3;
 
-/** A bot's memory: facts oldest first, and the newest entry id extraction has read. */
-export type BotMemory = {
+/** A channel's memory: facts oldest first, and the newest entry id extraction has read. */
+export type ChannelMemory = {
   readonly facts: readonly string[];
-  /** Entry ids are per bot session and only grow, so one checkpoint covers every conversation. */
+  /** Entry ids are per channel session and only grow, so one checkpoint covers every conversation. */
   readonly checkpoint: number;
   readonly updatedAt?: string;
 };
 
-export type BotRecord = {
+export type ChannelRecord = {
   readonly id: string;
   readonly name: string;
-  /** Table prefix of this bot's Pi Durable session, `bot_<id without dashes>_`. */
+  /** Table prefix of this channel's Pi Durable session, `channel_<id without dashes>_`. */
   readonly prefix: string;
   readonly createdAt: string;
-  /** The model profile the bot runs (`[profiles.<id>]`); unset: the default profile. */
+  /** The model profile the channel runs (`[profiles.<id>]`); unset: the default profile. */
   readonly profile?: string;
   /** The channel's own folder, its tools' working directory; unset until it is made. */
   readonly folder?: string;
 };
 
-/** A soft-deleted bot, as listed in Settings → Bots → Deleted bots. */
-export type DeletedBotRecord = BotRecord & { readonly deletedAt: string };
+/** A soft-deleted channel, as listed in Settings → Channels → Deleted channels. */
+export type DeletedChannelRecord = ChannelRecord & { readonly deletedAt: string };
 
 export type ThreadRecord = {
-  readonly botId: string;
+  readonly channelId: string;
   readonly conversationId: number;
   readonly parentConversationId: number;
   /** Entry the thread was forked at; the thread inherits context up to and including it. */
@@ -81,7 +81,7 @@ export type ThreadRecord = {
   readonly pinned?: true;
 };
 
-type BotRow = {
+type ChannelRow = {
   id: string;
   name: string;
   schema_prefix: string;
@@ -89,12 +89,12 @@ type BotRow = {
   profile: string | null;
   folder: string | null;
 };
-/** The columns of `BOTS_TABLE` as `b`. */
-const BOT_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile, b.folder";
-/** Oldest first; the sidebar's order is the library's (`bots.layout`). */
+/** The columns of `CHANNELS_TABLE` as `b`. */
+const CHANNEL_COLUMNS = "b.id, b.name, b.schema_prefix, b.created_at, b.profile, b.folder";
+/** Oldest first; the sidebar's order is the library's (`channels.layout`). */
 const BY_AGE = "b.created_at, b.id";
 type ThreadRow = {
-  bot_id: string;
+  channel_id: string;
   conversation_id: number;
   parent_conversation_id: number;
   forked_at_entry: number;
@@ -103,17 +103,17 @@ type ThreadRow = {
   is_pinned: number;
 };
 
-const BOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CHANNEL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Per-bot table prefix, mirroring Woven's `wm_pi_<id>_`. */
-export function botPrefix(botId: string): string {
-  if (!BOT_ID.test(botId)) throw new Error(`invalid channel id ${JSON.stringify(botId)}`);
-  const prefix = `bot_${botId.replaceAll("-", "")}_`;
+/** Per-channel table prefix, mirroring Woven's `wm_pi_<id>_`. */
+export function channelPrefix(channelId: string): string {
+  if (!CHANNEL_ID.test(channelId)) throw new Error(`invalid channel id ${JSON.stringify(channelId)}`);
+  const prefix = `channel_${channelId.replaceAll("-", "")}_`;
   validateSqliteSchemaPrefix(prefix);
   return prefix;
 }
 
-function toBot(row: BotRow): BotRecord {
+function toChannel(row: ChannelRow): ChannelRecord {
   return {
     id: row.id,
     name: row.name,
@@ -126,7 +126,7 @@ function toBot(row: BotRow): BotRecord {
 
 function toThread(row: ThreadRow): ThreadRecord {
   return {
-    botId: row.bot_id,
+    channelId: row.channel_id,
     conversationId: row.conversation_id,
     parentConversationId: row.parent_conversation_id,
     forkedAt: row.forked_at_entry,
@@ -153,23 +153,23 @@ const splitFacts = (text: string) => text.split("\n").filter((fact) => fact.trim
 
 async function writeMemory(
   db: SqliteExecutor,
-  botId: string,
+  channelId: string,
   facts: readonly string[],
   checkpoint: number,
   at: string,
 ): Promise<void> {
   await db.run(
-    `INSERT INTO ${MEMORY_TABLE} (bot_id, facts, checkpoint, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET facts = excluded.facts, checkpoint = excluded.checkpoint, updated_at = excluded.updated_at`,
-    botId,
+    `INSERT INTO ${MEMORY_TABLE} (channel_id, facts, checkpoint, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(channel_id) DO UPDATE SET facts = excluded.facts, checkpoint = excluded.checkpoint, updated_at = excluded.updated_at`,
+    channelId,
     facts.join("\n"),
     checkpoint,
     at,
   );
 }
 
-async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
+async function insertChannel(db: SqliteExecutor, record: ChannelRecord): Promise<void> {
   await db.run(
-    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, profile, folder) VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ${CHANNELS_TABLE} (id, name, schema_prefix, created_at, profile, folder) VALUES (?, ?, ?, ?, ?, ?)`,
     record.id,
     record.name,
     record.prefix,
@@ -179,8 +179,8 @@ async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
   );
 }
 
-/** The bots registry plus thread metadata, in the shared database. */
-export class BotRegistry {
+/** The channels registry plus thread metadata, in the shared database. */
+export class ChannelRegistry {
   readonly #db: SqliteDatabase;
 
   readonly #usageWrites = new Set<Promise<void>>();
@@ -195,7 +195,7 @@ export class BotRegistry {
       CREATE TABLE IF NOT EXISTS ${DELIVERIES_TABLE} (
         id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS ${BOTS_TABLE} (
+      CREATE TABLE IF NOT EXISTS ${CHANNELS_TABLE} (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         schema_prefix TEXT NOT NULL UNIQUE,
@@ -205,19 +205,19 @@ export class BotRegistry {
         folder TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
-        bot_id TEXT NOT NULL REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
+        channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
         conversation_id INTEGER NOT NULL,
         parent_conversation_id INTEGER NOT NULL,
         forked_at_entry INTEGER NOT NULL,
         title TEXT NOT NULL,
         created_at TEXT NOT NULL,
         is_pinned INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (bot_id, conversation_id)
+        PRIMARY KEY (channel_id, conversation_id)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${DELETED_THREADS_TABLE} (
-        bot_id TEXT NOT NULL REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
+        channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
         conversation_id INTEGER NOT NULL,
-        PRIMARY KEY (bot_id, conversation_id)
+        PRIMARY KEY (channel_id, conversation_id)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${NOTES_TABLE} (
         name TEXT PRIMARY KEY,
@@ -229,7 +229,7 @@ export class BotRegistry {
         entry TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${MEMORY_TABLE} (
-        bot_id TEXT PRIMARY KEY,
+        channel_id TEXT PRIMARY KEY,
         facts TEXT NOT NULL,
         checkpoint INTEGER NOT NULL,
         updated_at TEXT NOT NULL
@@ -237,7 +237,7 @@ export class BotRegistry {
       CREATE TABLE IF NOT EXISTS ${USAGE_TABLE} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         call_id TEXT NOT NULL UNIQUE,
-        bot_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
         conversation_id INTEGER NOT NULL,
         purpose TEXT NOT NULL,
         created_at INTEGER NOT NULL,
@@ -251,60 +251,60 @@ export class BotRegistry {
         response_id TEXT
       ) STRICT;
     `);
-    await this.#convertAdminBot();
+    await this.#convertAdminChannel();
     // Earlier releases' channels had no folder of their own; each gets one when it next opens.
-    if (!(await this.#db.get(`SELECT 1 FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'folder'`))) {
-      await this.#db.exec(`ALTER TABLE ${BOTS_TABLE} ADD COLUMN folder TEXT`);
+    if (!(await this.#db.get(`SELECT 1 FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = 'folder'`))) {
+      await this.#db.exec(`ALTER TABLE ${CHANNELS_TABLE} ADD COLUMN folder TEXT`);
     }
   }
 
   /** Records the folder made for a channel. */
   async setFolder(id: string, folder: string): Promise<void> {
-    await this.#db.run(`UPDATE ${BOTS_TABLE} SET folder = ? WHERE id = ?`, folder, id);
+    await this.#db.run(`UPDATE ${CHANNELS_TABLE} SET folder = ? WHERE id = ?`, folder, id);
   }
 
   /** The folder of a channel, live or deleted. */
   async folder(id: string): Promise<string | undefined> {
-    const row = await this.#db.get<{ folder: string | null }>(`SELECT folder FROM ${BOTS_TABLE} WHERE id = ?`, id);
+    const row = await this.#db.get<{ folder: string | null }>(`SELECT folder FROM ${CHANNELS_TABLE} WHERE id = ?`, id);
     return row?.folder ?? undefined;
   }
 
   /**
-   * Earlier releases kept a fixed Admin Bot, told apart by a `kind` column. It becomes an ordinary
-   * bot with its name and history: it is noted as the first bot, and the column and its index go,
+   * Earlier releases kept a fixed Admin Channel, told apart by a `kind` column. It becomes an ordinary
+   * channel with its name and history: it is noted as the first channel, and the column and its index go,
    * in one transaction.
    */
-  async #convertAdminBot(): Promise<void> {
+  async #convertAdminChannel(): Promise<void> {
     await this.#db.transaction(async (tx) => {
       const column = await tx.get<{ name: string }>(
-        `SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`,
+        `SELECT name FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = 'kind'`,
       );
       if (!column) return;
-      const admin = await tx.get<{ id: string }>(`SELECT id FROM ${BOTS_TABLE} WHERE kind = 'admin'`);
+      const admin = await tx.get<{ id: string }>(`SELECT id FROM ${CHANNELS_TABLE} WHERE kind = 'admin'`);
       if (admin) {
         await tx.run(
           `INSERT OR IGNORE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
-          FIRST_BOT_NOTE,
+          FIRST_CHANNEL_NOTE,
           admin.id,
           new Date().toISOString(),
         );
       }
-      await tx.exec(`DROP INDEX IF EXISTS bot_bots_one_admin; ALTER TABLE ${BOTS_TABLE} DROP COLUMN kind;`);
+      await tx.exec(`DROP INDEX IF EXISTS channels_one_admin; ALTER TABLE ${CHANNELS_TABLE} DROP COLUMN kind;`);
     });
   }
 
   /**
-   * Saves one model call made outside a conversation's entries, for `conversationId` of `botId`,
+   * Saves one model call made outside a conversation's entries, for `conversationId` of `channelId`,
    * under its own identifier, so a retried save keeps one row. A failed
    * save is tried again a few times. A call that used nothing is not saved.
    */
-  recordUsage(botId: string, conversationId: number, purpose: string, usage: ModelCallUsage): Promise<void> {
+  recordUsage(channelId: string, conversationId: number, purpose: string, usage: ModelCallUsage): Promise<void> {
     if (!(usage.input || usage.output || usage.cacheRead || usage.cacheWrite || usage.cost)) return Promise.resolve();
     const callId = randomUUID();
     const work = (async () => {
       for (let attempt = 1; ; attempt += 1) {
         try {
-          return await this.#insertUsage(callId, botId, conversationId, purpose, usage);
+          return await this.#insertUsage(callId, channelId, conversationId, purpose, usage);
         } catch (error) {
           if (attempt >= USAGE_ATTEMPTS) throw error;
           await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
@@ -321,12 +321,12 @@ export class BotRegistry {
     while (this.#usageWrites.size) await Promise.allSettled([...this.#usageWrites]);
   }
 
-  async #insertUsage(callId: string, botId: string, conversationId: number, purpose: string, usage: ModelCallUsage) {
+  async #insertUsage(callId: string, channelId: string, conversationId: number, purpose: string, usage: ModelCallUsage) {
     await this.#db.run(
-      `INSERT OR IGNORE INTO ${USAGE_TABLE} (call_id, bot_id, conversation_id, purpose, created_at, provider, model, input,
+      `INSERT OR IGNORE INTO ${USAGE_TABLE} (call_id, channel_id, conversation_id, purpose, created_at, provider, model, input,
         output, cache_read, cache_write, cost, response_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       callId,
-      botId,
+      channelId,
       conversationId,
       purpose,
       usage.at,
@@ -382,24 +382,24 @@ export class BotRegistry {
       (await this.#db.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, table)) !== undefined;
     if (!(await has(GROUPS_TABLE)) || !(await has(ORDER_TABLE))) return undefined;
     const column = async (name: string) =>
-      (await this.#db.get(`SELECT 1 FROM pragma_table_info('${BOTS_TABLE}') WHERE name = ?`, name)) !== undefined;
+      (await this.#db.get(`SELECT 1 FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = ?`, name)) !== undefined;
     const groups = await this.#db.all<{ id: string; name: string }>(
       `SELECT id, name FROM ${GROUPS_TABLE} ORDER BY position, id`,
     );
-    const order = await this.#db.all<{ bot_id: string }>(`SELECT bot_id FROM ${ORDER_TABLE} ORDER BY position, bot_id`);
+    const order = await this.#db.all<{ channel_id: string }>(`SELECT channel_id FROM ${ORDER_TABLE} ORDER BY position, channel_id`);
     if (!groups.length && !order.length) return undefined;
     const groupOf: Record<string, string> = {};
     if (await column("group_id")) {
       const member = (await column("manager_id"))
-        ? `COALESCE((SELECT m.group_id FROM ${BOTS_TABLE} m WHERE m.id = b.manager_id), b.group_id)`
+        ? `COALESCE((SELECT m.group_id FROM ${CHANNELS_TABLE} m WHERE m.id = b.manager_id), b.group_id)`
         : "b.group_id";
       for (const row of await this.#db.all<{ id: string; group_id: string | null }>(
-        `SELECT b.id, ${member} AS group_id FROM ${BOTS_TABLE} b`,
+        `SELECT b.id, ${member} AS group_id FROM ${CHANNELS_TABLE} b`,
       )) {
         if (row.group_id) groupOf[row.id] = row.group_id;
       }
     }
-    return { groups, order: order.map((row) => row.bot_id), groupOf };
+    return { groups, order: order.map((row) => row.channel_id), groupOf };
   }
 
   /** The library has the layout: the earlier copy here goes. */
@@ -410,44 +410,44 @@ export class BotRegistry {
     });
   }
 
-  /** The first bot's id (live or not), or undefined before it is created. */
-  async firstBot(): Promise<string | undefined> {
-    return (await this.note(FIRST_BOT_NOTE))?.text;
+  /** The first channel's id (live or not), or undefined before it is created. */
+  async firstChannel(): Promise<string | undefined> {
+    return (await this.note(FIRST_CHANNEL_NOTE))?.text;
   }
 
   /**
    * Add the person's first channel and note it as the first, in one transaction. One made after
    * every channel was deleted is the first again.
    */
-  async insertFirstBot(record: BotRecord): Promise<void> {
+  async insertFirstChannel(record: ChannelRecord): Promise<void> {
     await this.#db.transaction(async (tx) => {
-      await insertBot(tx, record);
+      await insertChannel(tx, record);
       await tx.run(
         `INSERT OR REPLACE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
-        FIRST_BOT_NOTE,
+        FIRST_CHANNEL_NOTE,
         record.id,
         record.createdAt,
       );
     });
   }
 
-  /** Rename a live bot (no rule checks: see `BotManager`). */
+  /** Rename a live channel (no rule checks: see `ChannelManager`). */
   async rename(id: string, name: string): Promise<void> {
     await this.#db.run(
-      `UPDATE ${BOTS_TABLE} SET name = ? WHERE id = ? AND deleted_at IS NULL`,
+      `UPDATE ${CHANNELS_TABLE} SET name = ? WHERE id = ? AND deleted_at IS NULL`,
       name,
       id,
     );
   }
 
   /**
-   * Soft delete: stamp `deleted_at`. The bot's prefixed Pi Durable tables, its thread rows and all its data stay in the
+   * Soft delete: stamp `deleted_at`. The channel's prefixed Pi Durable tables, its thread rows and all its data stay in the
    * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them.
-   * Returns false for an unknown or already deleted bot.
+   * Returns false for an unknown or already deleted channel.
    */
-  async deleteBot(id: string, at = new Date().toISOString()): Promise<boolean> {
+  async deleteChannel(id: string, at = new Date().toISOString()): Promise<boolean> {
     const row = await this.#db.get<{ id: string }>(
-      `UPDATE ${BOTS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
+      `UPDATE ${CHANNELS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
       at,
       id,
     );
@@ -456,13 +456,13 @@ export class BotRegistry {
 
   /** Assign a profile (undefined: the default). */
   async setProfile(id: string, profile: string | undefined): Promise<void> {
-    await this.#db.run(`UPDATE ${BOTS_TABLE} SET profile = ? WHERE id = ?`, profile ?? null, id);
+    await this.#db.run(`UPDATE ${CHANNELS_TABLE} SET profile = ? WHERE id = ?`, profile ?? null, id);
   }
 
-  /** Every bot (live or deleted) on `profile` goes back to the default profile. */
+  /** Every channel (live or deleted) on `profile` goes back to the default profile. */
   async clearProfile(profile: string): Promise<string[]> {
     const rows = await this.#db.all<{ id: string }>(
-      `UPDATE ${BOTS_TABLE} SET profile = NULL WHERE profile = ? RETURNING id`,
+      `UPDATE ${CHANNELS_TABLE} SET profile = NULL WHERE profile = ? RETURNING id`,
       profile,
     );
     return rows.map((row) => row.id);
@@ -476,11 +476,11 @@ export class BotRegistry {
     return row ? { text: row.text, updatedAt: row.updated_at } : undefined;
   }
 
-  /** A bot's memory; empty with checkpoint 0 before its first extraction. */
-  async memory(botId: string): Promise<BotMemory> {
+  /** A channel's memory; empty with checkpoint 0 before its first extraction. */
+  async memory(channelId: string): Promise<ChannelMemory> {
     const row = await this.#db.get<{ facts: string; checkpoint: number; updated_at: string }>(
-      `SELECT facts, checkpoint, updated_at FROM ${MEMORY_TABLE} WHERE bot_id = ?`,
-      botId,
+      `SELECT facts, checkpoint, updated_at FROM ${MEMORY_TABLE} WHERE channel_id = ?`,
+      channelId,
     );
     if (!row) return { facts: [], checkpoint: 0 };
     return {
@@ -491,25 +491,25 @@ export class BotRegistry {
   }
 
   /**
-   * Read, change and save a bot's memory in one transaction, so extraction and the user's edits
+   * Read, change and save a channel's memory in one transaction, so extraction and the user's edits
    * never overwrite each other. `update` returns the new facts and checkpoint (or throws to leave
    * it unchanged); the saved memory is returned.
    */
   async updateMemory(
-    botId: string,
-    update: (memory: BotMemory) => { facts: readonly string[]; checkpoint: number },
-  ): Promise<BotMemory> {
+    channelId: string,
+    update: (memory: ChannelMemory) => { facts: readonly string[]; checkpoint: number },
+  ): Promise<ChannelMemory> {
     return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ facts: string; checkpoint: number; updated_at: string }>(
-        `SELECT facts, checkpoint, updated_at FROM ${MEMORY_TABLE} WHERE bot_id = ?`,
-        botId,
+        `SELECT facts, checkpoint, updated_at FROM ${MEMORY_TABLE} WHERE channel_id = ?`,
+        channelId,
       );
-      const current: BotMemory = row
+      const current: ChannelMemory = row
         ? { facts: splitFacts(row.facts), checkpoint: row.checkpoint, updatedAt: row.updated_at }
         : { facts: [], checkpoint: 0 };
       const next = update(current);
       const at = new Date().toISOString();
-      await writeMemory(tx, botId, next.facts, next.checkpoint, at);
+      await writeMemory(tx, channelId, next.facts, next.checkpoint, at);
       return { facts: [...next.facts], checkpoint: next.checkpoint, updatedAt: at };
     });
   }
@@ -540,52 +540,52 @@ export class BotRegistry {
     await this.#db.run(`DELETE FROM ${LIMITS_TABLE} WHERE key = ?`, key);
   }
 
-  /** Live bots only; soft-deleted bots are hidden. */
-  async list(): Promise<BotRecord[]> {
-    const rows = await this.#db.all<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b WHERE b.deleted_at IS NULL ORDER BY ${BY_AGE}`,
+  /** Live channels only; soft-deleted channels are hidden. */
+  async list(): Promise<ChannelRecord[]> {
+    const rows = await this.#db.all<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM ${CHANNELS_TABLE} b WHERE b.deleted_at IS NULL ORDER BY ${BY_AGE}`,
     );
-    return rows.map(toBot);
+    return rows.map(toChannel);
   }
 
-  /** A live bot; undefined for an unknown or soft-deleted one. */
-  async get(id: string): Promise<BotRecord | undefined> {
-    const row = await this.#db.get<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b WHERE b.id = ? AND b.deleted_at IS NULL`,
+  /** A live channel; undefined for an unknown or soft-deleted one. */
+  async get(id: string): Promise<ChannelRecord | undefined> {
+    const row = await this.#db.get<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM ${CHANNELS_TABLE} b WHERE b.id = ? AND b.deleted_at IS NULL`,
       id,
     );
-    return row ? toBot(row) : undefined;
+    return row ? toChannel(row) : undefined;
   }
 
-  /** When the bot was soft-deleted, or undefined if it is live or unknown. */
+  /** When the channel was soft-deleted, or undefined if it is live or unknown. */
   async deletedAt(id: string): Promise<string | undefined> {
     const row = await this.#db.get<{ deleted_at: string | null }>(
-      `SELECT deleted_at FROM ${BOTS_TABLE} WHERE id = ?`,
+      `SELECT deleted_at FROM ${CHANNELS_TABLE} WHERE id = ?`,
       id,
     );
     return row?.deleted_at ?? undefined;
   }
 
-  async insert(record: BotRecord): Promise<void> {
-    await insertBot(this.#db, record);
+  async insert(record: ChannelRecord): Promise<void> {
+    await insertChannel(this.#db, record);
   }
 
-  /** Soft-deleted bots, most recently deleted first. */
-  async listDeleted(): Promise<DeletedBotRecord[]> {
-    const rows = await this.#db.all<BotRow & { deleted_at: string }>(
-      `SELECT ${BOT_COLUMNS}, b.deleted_at FROM ${BOTS_TABLE} b WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC, b.id`,
+  /** Soft-deleted channels, most recently deleted first. */
+  async listDeleted(): Promise<DeletedChannelRecord[]> {
+    const rows = await this.#db.all<ChannelRow & { deleted_at: string }>(
+      `SELECT ${CHANNEL_COLUMNS}, b.deleted_at FROM ${CHANNELS_TABLE} b WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC, b.id`,
     );
-    return rows.map((row) => ({ ...toBot(row), deletedAt: row.deleted_at }));
+    return rows.map((row) => ({ ...toChannel(row), deletedAt: row.deleted_at }));
   }
 
   /**
-   * Undo a soft delete by clearing `deleted_at`; the bot's tables and threads were never touched.
-   * Returns false for an unknown or live bot. Bot names are not unique, so nothing can collide.
+   * Undo a soft delete by clearing `deleted_at`; the channel's tables and threads were never touched.
+   * Returns false for an unknown or live channel. Channel names are not unique, so nothing can collide.
    */
   async restore(id: string): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ id: string }>(
-        `UPDATE ${BOTS_TABLE} SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING id`,
+        `UPDATE ${CHANNELS_TABLE} SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING id`,
         id,
       );
       return row !== undefined;
@@ -593,20 +593,20 @@ export class BotRegistry {
   }
 
   /**
-   * Permanently remove a soft-deleted bot (the user's purge), in one transaction: every schema
+   * Permanently remove a soft-deleted channel (the user's purge), in one transaction: every schema
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
    * documents, schema version), its thread rows and its registry row (profile assignment). Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown or live bot.
+   * tables, or undefined (nothing touched) for an unknown or live channel.
    */
   async purge(id: string): Promise<string[] | undefined> {
     return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ schema_prefix: string }>(
-        `SELECT schema_prefix FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
+        `SELECT schema_prefix FROM ${CHANNELS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
         id,
       );
       if (!row) return undefined;
-      // Only ever the bot's own `bot_<32 hex>_` prefix, never another bot's or a shared table.
-      if (row.schema_prefix !== botPrefix(id)) {
+      // Only ever the channel's own `channel_<32 hex>_` prefix, never another channel's or a shared table.
+      if (row.schema_prefix !== channelPrefix(id)) {
         throw new Error(`channel ${id} has an unexpected table prefix; not purged`);
       }
       const objects = await prefixedObjects(tx, row.schema_prefix);
@@ -619,18 +619,18 @@ export class BotRegistry {
       }
       const tables = objects.filter((object) => object.type === "table").map((t) => t.name);
       for (const table of tables) await tx.exec(`DROP TABLE IF EXISTS ${quoted(table)}`);
-      await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE bot_id = ?`, id);
-      await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE bot_id = ?`, id);
-      await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE bot_id = ?`, id);
-      await tx.run(`DELETE FROM ${BOTS_TABLE} WHERE id = ?`, id);
+      await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE channel_id = ?`, id);
+      await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`, id);
+      await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE channel_id = ?`, id);
+      await tx.run(`DELETE FROM ${CHANNELS_TABLE} WHERE id = ?`, id);
       return tables;
     });
   }
 
   async addThread(thread: ThreadRecord): Promise<void> {
     await this.#db.run(
-      `INSERT INTO ${THREADS_TABLE} (bot_id, conversation_id, parent_conversation_id, forked_at_entry, title, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      thread.botId,
+      `INSERT INTO ${THREADS_TABLE} (channel_id, conversation_id, parent_conversation_id, forked_at_entry, title, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      thread.channelId,
       thread.conversationId,
       thread.parentConversationId,
       thread.forkedAt,
@@ -639,19 +639,19 @@ export class BotRegistry {
     );
   }
 
-  async listThreads(botId: string): Promise<ThreadRecord[]> {
+  async listThreads(channelId: string): Promise<ThreadRecord[]> {
     const rows = await this.#db.all<ThreadRow>(
-      `SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ? ORDER BY is_pinned DESC, created_at DESC, conversation_id DESC`,
-      botId,
+      `SELECT * FROM ${THREADS_TABLE} WHERE channel_id = ? ORDER BY is_pinned DESC, created_at DESC, conversation_id DESC`,
+      channelId,
     );
     return rows.map(toThread);
   }
 
-  async setThreadTitle(botId: string, conversationId: number, title: string): Promise<ThreadRecord> {
+  async setThreadTitle(channelId: string, conversationId: number, title: string): Promise<ThreadRecord> {
     const row = await this.#db.get<ThreadRow>(
-      `UPDATE ${THREADS_TABLE} SET title = ? WHERE bot_id = ? AND conversation_id = ? RETURNING *`,
+      `UPDATE ${THREADS_TABLE} SET title = ? WHERE channel_id = ? AND conversation_id = ? RETURNING *`,
       title.trim(),
-      botId,
+      channelId,
       conversationId,
     );
     if (!row) throw new Error("Thread not found");
@@ -659,14 +659,14 @@ export class BotRegistry {
   }
 
   async setThreadPinned(
-    botId: string,
+    channelId: string,
     conversationId: number,
     pinned: boolean,
   ): Promise<ThreadRecord> {
     const row = await this.#db.get<ThreadRow>(
-      `UPDATE ${THREADS_TABLE} SET is_pinned = ? WHERE bot_id = ? AND conversation_id = ? RETURNING *`,
+      `UPDATE ${THREADS_TABLE} SET is_pinned = ? WHERE channel_id = ? AND conversation_id = ? RETURNING *`,
       pinned ? 1 : 0,
-      botId,
+      channelId,
       conversationId,
     );
     if (!row) throw new Error("Thread not found");
@@ -677,67 +677,67 @@ export class BotRegistry {
    * Remove a thread's row and remember it was deleted, in one transaction. Threads forked from it
    * keep their own rows. Throws for an unknown thread.
    */
-  async deleteThread(botId: string, conversationId: number): Promise<void> {
+  async deleteThread(channelId: string, conversationId: number): Promise<void> {
     await this.#db.transaction(async (tx) => {
       const row = await tx.get<{ conversation_id: number }>(
-        `DELETE FROM ${THREADS_TABLE} WHERE bot_id = ? AND conversation_id = ? RETURNING conversation_id`,
-        botId,
+        `DELETE FROM ${THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ? RETURNING conversation_id`,
+        channelId,
         conversationId,
       );
       if (!row) throw new Error("Thread not found");
       await tx.run(
-        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (bot_id, conversation_id) VALUES (?, ?)`,
-        botId,
+        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id) VALUES (?, ?)`,
+        channelId,
         conversationId,
       );
     });
   }
 
-  /** The conversations of a bot's deleted threads. */
-  async deletedThreads(botId: string): Promise<Set<number>> {
+  /** The conversations of a channel's deleted threads. */
+  async deletedThreads(channelId: string): Promise<Set<number>> {
     const rows = await this.#db.all<{ conversation_id: number }>(
-      `SELECT conversation_id FROM ${DELETED_THREADS_TABLE} WHERE bot_id = ?`,
-      botId,
+      `SELECT conversation_id FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`,
+      channelId,
     );
     return new Set(rows.map((row) => row.conversation_id));
   }
 
   /** Woven's `updateConversationTitleIfCurrent`: set the title only while it is still empty. */
   async setThreadTitleIfUntitled(
-    botId: string,
+    channelId: string,
     conversationId: number,
     title: string,
   ): Promise<boolean> {
     const clean = title.trim();
     if (!clean) return false;
     const updated = await this.#db.get<{ conversation_id: number }>(
-      `UPDATE ${THREADS_TABLE} SET title = ? WHERE bot_id = ? AND conversation_id = ? AND title = '' RETURNING conversation_id`,
+      `UPDATE ${THREADS_TABLE} SET title = ? WHERE channel_id = ? AND conversation_id = ? AND title = '' RETURNING conversation_id`,
       clean,
-      botId,
+      channelId,
       conversationId,
     );
     return updated !== undefined;
   }
 
   /** Threads whose title contains every whitespace-separated term (case-insensitive). */
-  async searchThreads(botId: string, query: string): Promise<ThreadRecord[]> {
+  async searchThreads(channelId: string, query: string): Promise<ThreadRecord[]> {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (terms.length === 0) return this.listThreads(botId);
+    if (terms.length === 0) return this.listThreads(channelId);
     const likeEscape = (term: string) => term.replace(/[\\%_]/g, (c) => `\\${c}`);
     const rows = await this.#db.all<ThreadRow>(
-      `SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ? ${terms
+      `SELECT * FROM ${THREADS_TABLE} WHERE channel_id = ? ${terms
         .map(() => "AND lower(title) LIKE ? ESCAPE '\\'")
         .join(" ")} ORDER BY is_pinned DESC, created_at DESC, conversation_id DESC`,
-      botId,
+      channelId,
       ...terms.map((term) => `%${likeEscape(term)}%`),
     );
     return rows.map(toThread);
   }
 
-  async getThread(botId: string, conversationId: number): Promise<ThreadRecord | undefined> {
+  async getThread(channelId: string, conversationId: number): Promise<ThreadRecord | undefined> {
     const row = await this.#db.get<ThreadRow>(
-      `SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ? AND conversation_id = ?`,
-      botId,
+      `SELECT * FROM ${THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ?`,
+      channelId,
       conversationId,
     );
     return row ? toThread(row) : undefined;

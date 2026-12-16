@@ -113,7 +113,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
-    /// The chat session, or bot chat, that started it as its subagent.
+    /// The chat session, or channel chat, that started it as its subagent.
     var parentID: String? = nil
     /// The launching chat for either kind of managed session.
     var managerID: String? = nil
@@ -196,9 +196,9 @@ struct WorkspaceOverview: Equatable, Sendable {
     var projects: [ProjectRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
-    /// Bot chats on every machine, which show only in the
-    /// bots' own surfaces and the Inbox.
-    var botChats: [WorkspaceConversationRecord] = []
+    /// Channel chats on every machine, which show only in the
+    /// channels' own surfaces and the Inbox.
+    var channelChats: [WorkspaceConversationRecord] = []
 
     static let empty = WorkspaceOverview(projects: [], conversations: [], notes: [])
 

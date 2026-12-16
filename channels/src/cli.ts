@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { ConfigError, loadRuntimeConfig } from "./config.ts";
 import { sdkChanged, usePiDurableSDK } from "./pi-durable-sdk.ts";
 
-const USAGE = `Usage: node bots/src/cli.ts serve --config <file>
+const USAGE = `Usage: node channels/src/cli.ts serve --config <file>
 
 serve runs the Woven Matter channels runtime: every channel of this machine in one process, a WebSocket
 on the configured Unix socket for the server, each channel's tools on this machine in its own folder. The

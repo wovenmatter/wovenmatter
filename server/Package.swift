@@ -34,7 +34,7 @@ let package = Package(
       swiftSettings: [.enableUpcomingFeature("ExistentialAny")]
     ),
     // Everything that needs a machine: listeners, the tailnet, peers, child
-    // processes, bots, secrets, installs. Mac and Linux.
+    // processes, channels, secrets, installs. Mac and Linux.
     .target(
       name: "WovenServerKit",
       dependencies: [

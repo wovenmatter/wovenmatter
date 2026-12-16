@@ -31,12 +31,12 @@ export class ConfigError extends Error {
 const absolute = z.string().min(1).max(4096).refine(isAbsolute, "must be absolute");
 
 /**
- * The runtime configuration the server writes at each start (`D/bots-runtime/config.json`): the
- * bots folder, the socket it listens on and this machine's Pi Durable. No secrets, tokens or
+ * The runtime configuration the server writes at each start (`D/channels-runtime/config.json`): the
+ * channels folder, the socket it listens on and this machine's Pi Durable. No secrets, tokens or
  * machine identifiers.
  */
 export const runtimeConfigSchema = z.strictObject({
-  /** The bots folder: everything a bot is, with nothing tied to this machine. */
+  /** The channels folder: everything a channel is, with nothing tied to this machine. */
   dataDir: absolute,
   /**
    * Where each channel gets a folder of its own, named after it: `Channels` in the place Woven
@@ -46,12 +46,12 @@ export const runtimeConfigSchema = z.strictObject({
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
   /**
-   * This machine's Pi Durable (absolute paths): bots load the SDK copy it runs
+   * This machine's Pi Durable (absolute paths): channels load the SDK copy it runs
    * (`pi-durable-sdk.ts`). The server always sends it.
    */
   piDurable: z.strictObject({ bundle: absolute, directory: absolute }).optional(),
   /**
-   * The shared settings as the library holds them (`bots.settings`), the same for every machine's
+   * The shared settings as the library holds them (`channels.settings`), the same for every machine's
    * channels; absent while the library has none.
    */
   settings: z.unknown().optional(),
@@ -87,7 +87,7 @@ export function validateRuntimeConfig(input: unknown, source = "config"): Runtim
     ...raw,
     paths: {
       dataDir,
-      database: resolve(dataDir, "bots.sqlite"),
+      database: resolve(dataDir, "channels.sqlite"),
       settings: resolve(dataDir, "settings.json"),
       folders: resolve(raw.folders),
       claude: resolve(dirname(raw.socket), "claude-agent"),
@@ -114,8 +114,8 @@ export async function loadRuntimeConfig(path: string): Promise<RuntimeConfig> {
 
 /**
  * Reasoning levels a profile, memory extraction, a title or a subagent runs at: pi-ai's thinking
- * levels. There is no "off": every bot request reasons. Only pi-ai's type is imported here:
- * `cli.ts` loads this module before it switches to Pi Durable's SDK copy, and packaged bots have
+ * levels. There is no "off": every channel request reasons. Only pi-ai's type is imported here:
+ * `cli.ts` loads this module before it switches to Pi Durable's SDK copy, and packaged channels have
  * no SDK of their own.
  */
 export const REASONING = [
@@ -152,7 +152,7 @@ const modelRef = z
  * Settings the runtimes edit live (Settings → Channels in the Woven UI): model profiles, memory
  * extraction, compaction, channel-to-channel limits, what channels call
  * the user and the user's account notes. One value for every machine's channels, kept in the
- * library (`bots.settings`); no secrets. Earlier releases kept it in `<dataDir>/settings.json`.
+ * library (`channels.settings`); no secrets. Earlier releases kept it in `<dataDir>/settings.json`.
  */
 export const settingsSchema = z.strictObject({
   /** What channels call the user; "" for no name yet. */
@@ -202,7 +202,7 @@ export const settingsSchema = z.strictObject({
       idle_minutes: z.number().int().min(0).max(10_080).default(30),
     })
     .prefault({}),
-  bot_to_bot: z
+  channel_to_channel: z
     .strictObject({
       max_rounds_per_request: z.number().int().min(1).max(100).default(5),
       max_messages_per_hour_per_pair: z.number().int().min(1).max(10_000).default(30),
@@ -247,9 +247,9 @@ export type Profile = {
   readonly main?: string;
   /** The reasoning level of the main model and its fallbacks (each runs its nearest supported level). */
   readonly reasoning: Reasoning;
-  /** Ordered main-model fallbacks for usage limits (0–5); none: the bot is out of usage at a limit. */
+  /** Ordered main-model fallbacks for usage limits (0–5); none: the channel is out of usage at a limit. */
   readonly fallbacks?: readonly string[];
-  /** Memory extraction model. Unset: the main model the bot runs at that moment. */
+  /** Memory extraction model. Unset: the main model the channel runs at that moment. */
   readonly memoryModel?: string;
   /** Memory extraction's reasoning level, on whichever model extracts. */
   readonly memoryReasoning: Reasoning;

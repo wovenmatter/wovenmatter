@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-// How a session or a bot names a session's model, thinking level and
+// How a session or a channel names a session's model, thinking level and
 // permission mode: by the runtime's id or its name, in its own words.
 // Runtimes call the thinking level the reasoning or effort level too, so a
 // tool takes it under any of those names.

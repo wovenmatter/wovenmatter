@@ -11,9 +11,9 @@ export type Limit = { readonly kind: LimitKind; readonly resetsAt?: number };
 /** `rate`: a transient rate limit, retried as usual; never a fallback. */
 export type LimitClass = Limit | { readonly kind: "rate" };
 
-/** What a provider attached to its error message (`botLimit`; the Claude provider sets it). */
+/** What a provider attached to its error message (`channelLimit`; the Claude provider sets it). */
 export type LimitCarrier = Pick<AssistantMessage, "stopReason" | "errorMessage"> & {
-  botLimit?: LimitClass;
+  channelLimit?: LimitClass;
 };
 
 /** An HTTP error response seen by the observing fetch (relevant headers only, short body). */
@@ -119,7 +119,7 @@ export function classifyLimit(
   now = Date.now(),
 ): LimitClass | undefined {
   if (message.stopReason !== "error") return undefined;
-  if (message.botLimit) return message.botLimit;
+  if (message.channelLimit) return message.channelLimit;
   const body = observed?.body ?? "";
   const text = `${message.errorMessage ?? ""}\n${body}`;
   const error = body ? bodyError(body) : undefined;
@@ -248,7 +248,7 @@ export type LimitEntry = {
   readonly at: number;
 };
 
-/** Where marked limits outlive a restart (`bot_limits`; `BotRegistry` implements it). */
+/** Where marked limits outlive a restart (`channel_limits`; `ChannelRegistry` implements it). */
 export type LimitStore = {
   /** Entries as stored; `load()` checks each one. */
   limits(): Promise<readonly { readonly key: string; readonly entry: unknown }[]>;
@@ -281,7 +281,7 @@ function isLimitEntry(value: unknown): value is LimitEntry {
 }
 
 /**
- * Which main models are out, shared by every bot on the server. With a store, marked limits are
+ * Which main models are out, shared by every channel on the server. With a store, marked limits are
  * saved and `load()` restores the live ones after a restart. An entry ends at its reset (or
  * some hours before a far-off one), or after the cooldown when the reset is unknown; then the model
  * is tried again and a new limit marks it again. New credentials for a provider clear its limits
@@ -306,7 +306,7 @@ export class ModelAvailability {
   }
 
   /**
-   * Restore the stored limits that are still live (expired ones are deleted). Run before any bot
+   * Restore the stored limits that are still live (expired ones are deleted). Run before any channel
    * opens; returns the restored entries.
    */
   async load(): Promise<LimitEntry[]> {
@@ -451,7 +451,7 @@ export function observingFetch(base: Fetch, seen: (response: ObservedResponse) =
 }
 
 /**
- * Models whose failed requests carry their usage-limit class on the message (`botLimit`), read
+ * Models whose failed requests carry their usage-limit class on the message (`channelLimit`), read
  * from the HTTP error the provider saw; providers without HTTP (Claude) set it themselves.
  */
 export function observeLimits(models: Models, fetch?: Fetch): Models {
@@ -473,9 +473,9 @@ export function observeLimits(models: Models, fetch?: Fetch): Models {
         const result = stream.result.bind(stream);
         stream.result = async () => {
           const message = (await result()) as AssistantMessage & LimitCarrier;
-          if (message.stopReason === "error" && observed && !message.botLimit) {
+          if (message.stopReason === "error" && observed && !message.channelLimit) {
             const found = classifyLimit(message, observed);
-            if (found) message.botLimit = found;
+            if (found) message.channelLimit = found;
           }
           return message;
         };

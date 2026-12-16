@@ -2,8 +2,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
-  BotRun,
-  BotSummary,
+  ChannelRun,
+  ChannelSummary,
   ConversationSnapshot,
   ServerMessage,
   ThreadSummary,
@@ -45,41 +45,41 @@ describe("running chats", () => {
     await dir.cleanup();
   });
 
-  const pushed = (botId: string) =>
+  const pushed = (channelId: string) =>
     server.messages.flatMap((message: ServerMessage) =>
-      message.type === "runs.changed" && message.botId === botId
-        ? [{ botId, main: message.main, threads: message.threads }]
+      message.type === "runs.changed" && message.channelId === channelId
+        ? [{ channelId, main: message.main, threads: message.threads }]
         : [],
     );
-  const listed = async () => (await server.request<{ runs: BotRun[] }>("runs.list")).runs;
+  const listed = async () => (await server.request<{ runs: ChannelRun[] }>("runs.list")).runs;
 
   it("says when a channel's main chat or one of its threads has a turn running, and when it ends", async () => {
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
-    const idle = { botId: bot.id, main: false, threads: [] };
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const idle = { channelId: channel.id, main: false, threads: [] };
 
     hold();
-    await server.request("message.send", { botId: bot.id, text: "hello" });
-    await server.until(() => pushed(bot.id).length === 1);
+    await server.request("message.send", { channelId: channel.id, text: "hello" });
+    await server.until(() => pushed(channel.id).length === 1);
     expect(await app.idleForUpdate()).toBe(false);
-    expect(pushed(bot.id)).toEqual([{ botId: bot.id, main: true, threads: [] }]);
-    expect(await listed()).toEqual([{ botId: bot.id, main: true, threads: [] }]);
+    expect(pushed(channel.id)).toEqual([{ channelId: channel.id, main: true, threads: [] }]);
+    expect(await listed()).toEqual([{ channelId: channel.id, main: true, threads: [] }]);
     letGo();
-    await server.until(() => pushed(bot.id).length === 2);
-    expect(pushed(bot.id)[1]).toEqual(idle);
+    await server.until(() => pushed(channel.id).length === 2);
+    expect(pushed(channel.id)[1]).toEqual(idle);
     expect(await listed()).toEqual([]);
 
-    const main = await server.request<ConversationSnapshot>("conversation.open", { botId: bot.id });
+    const main = await server.request<ConversationSnapshot>("conversation.open", { channelId: channel.id });
     const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", {
-      botId: bot.id,
+      channelId: channel.id,
       entryId: main.entries.at(-1)?.id ?? 0,
     });
     hold();
-    await server.request("message.send", { botId: bot.id, conversationId: thread.conversationId, text: "aside" });
-    await server.until(() => pushed(bot.id).length === 3);
-    expect(pushed(bot.id)[2]).toEqual({ botId: bot.id, main: false, threads: [thread.conversationId] });
+    await server.request("message.send", { channelId: channel.id, conversationId: thread.conversationId, text: "aside" });
+    await server.until(() => pushed(channel.id).length === 3);
+    expect(pushed(channel.id)[2]).toEqual({ channelId: channel.id, main: false, threads: [thread.conversationId] });
     letGo();
-    await server.until(() => pushed(bot.id).length === 4);
-    expect(pushed(bot.id)[3]).toEqual(idle);
+    await server.until(() => pushed(channel.id).length === 4);
+    expect(pushed(channel.id)[3]).toEqual(idle);
     await expect.poll(() => app.idleForUpdate()).toBe(true);
   });
 });

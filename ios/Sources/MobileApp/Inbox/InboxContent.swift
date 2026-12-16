@@ -3,26 +3,26 @@ import Foundation
 /// One Inbox row: a chat, or a channel's main chat or thread.
 enum InboxItem: Identifiable, Equatable {
     case chat(WorkspaceConversationRecord)
-    case bot(BotChatSummary)
+    case channel(ChannelChatSummary)
 
     var id: String {
         switch self {
         case .chat(let chat): "chat:\(chat.id)"
-        case .bot(let chat): "bot:\(chat.sessionID)"
+        case .channel(let chat): "channel:\(chat.sessionID)"
         }
     }
 
     var sessionID: String {
         switch self {
         case .chat(let chat): chat.id
-        case .bot(let chat): chat.sessionID
+        case .channel(let chat): chat.sessionID
         }
     }
 
     var date: Date {
         switch self {
         case .chat(let chat): chat.lastMessageAt ?? .distantPast
-        case .bot(let chat): chat.lastActivityAt
+        case .channel(let chat): chat.lastActivityAt
         }
     }
 
@@ -31,7 +31,7 @@ enum InboxItem: Identifiable, Equatable {
     var pinOrder: Int64 {
         switch self {
         case .chat(let chat): chat.inboxPinOrder
-        case .bot(let chat): chat.inboxPinOrder
+        case .channel(let chat): chat.inboxPinOrder
         }
     }
 
@@ -40,14 +40,14 @@ enum InboxItem: Identifiable, Equatable {
     var isSettled: Bool {
         switch self {
         case .chat(let chat): chat.settledOrder != nil
-        case .bot(let chat): chat.settledOrder != nil
+        case .channel(let chat): chat.settledOrder != nil
         }
     }
 
     var unread: Bool {
         switch self {
         case .chat(let chat): chat.unread
-        case .bot(let chat): chat.unread
+        case .channel(let chat): chat.unread
         }
     }
 }
@@ -60,34 +60,34 @@ struct InboxFilter: Equatable, RawRepresentable {
     enum Show: String, CaseIterable {
         case all
         case chats
-        case bots
+        case channels
     }
 
     var show = Show.all
     var machineID: String?
     var projectID: String?
-    var botID: String?
+    var channelID: String?
     var groupID: String?
 
     init() {}
 
-    var isFiltering: Bool { show != .all || chatFiltered || botFiltered }
+    var isFiltering: Bool { show != .all || chatFiltered || channelFiltered }
     var chatFiltered: Bool { machineID != nil || projectID != nil }
-    var botFiltered: Bool { botID != nil || groupID != nil }
+    var channelFiltered: Bool { channelID != nil || groupID != nil }
     /// A device or project choice narrows the list to chats, and a channel
     /// or group choice to channels.
-    var showsChats: Bool { show != .bots && !botFiltered }
-    var showsBots: Bool { show != .chats && !chatFiltered }
+    var showsChats: Bool { show != .channels && !channelFiltered }
+    var showsChannels: Bool { show != .chats && !chatFiltered }
 
-    /// A device or project choice clears the bot choices.
+    /// A device or project choice clears the channel choices.
     mutating func chooseChats(_ choose: (inout InboxFilter) -> Void) {
         choose(&self)
-        botID = nil
+        channelID = nil
         groupID = nil
     }
 
     /// A channel or group choice clears the chat choices.
-    mutating func chooseBots(_ choose: (inout InboxFilter) -> Void) {
+    mutating func chooseChannels(_ choose: (inout InboxFilter) -> Void) {
         choose(&self)
         machineID = nil
         projectID = nil
@@ -96,10 +96,10 @@ struct InboxFilter: Equatable, RawRepresentable {
     mutating func clear() { self = InboxFilter() }
 
     /// The channel passes the Channel and Group choices.
-    func passes(botID id: String, bots: [PiBotSummary]) -> Bool {
-        guard botID == nil || id == botID else { return false }
-        let bot = bots.first { $0.id == id }
-        if let groupID, bot?.groupId != groupID { return false }
+    func passes(channelID id: String, channels: [ChannelSummary]) -> Bool {
+        guard channelID == nil || id == channelID else { return false }
+        let channel = channels.first { $0.id == id }
+        if let groupID, channel?.groupId != groupID { return false }
         return true
     }
 
@@ -107,7 +107,7 @@ struct InboxFilter: Equatable, RawRepresentable {
     struct Choices: Equatable {
         var machines: Set<String>?
         var projects: Set<String>?
-        var bots: Set<String>?
+        var channels: Set<String>?
         var groups: Set<String>?
     }
 
@@ -121,7 +121,7 @@ struct InboxFilter: Equatable, RawRepresentable {
         var filter = self
         filter.machineID = kept(machineID, choices.machines)
         filter.projectID = kept(projectID, choices.projects)
-        filter.botID = kept(botID, choices.bots)
+        filter.channelID = kept(channelID, choices.channels)
         filter.groupID = kept(groupID, choices.groups)
         return filter
     }
@@ -134,12 +134,12 @@ struct InboxFilter: Equatable, RawRepresentable {
         self.show = show
         machineID = id(1)
         projectID = id(2)
-        botID = id(3)
+        channelID = id(3)
         groupID = id(4)
     }
 
     var rawValue: String {
-        [show.rawValue, machineID, projectID, botID, groupID].map { $0 ?? "" }.joined(separator: "\n")
+        [show.rawValue, machineID, projectID, channelID, groupID].map { $0 ?? "" }.joined(separator: "\n")
     }
 }
 
@@ -163,15 +163,15 @@ struct InboxContent {
     /// `activity` is a thread's running turn, waiting on the person or not.
     init(
         conversations: [WorkspaceConversationRecord],
-        botChats: [BotChatSummary],
-        bots: [PiBotSummary],
+        channelChats: [ChannelChatSummary],
+        channels: [ChannelSummary],
         folders: [WorkspaceFolderRecord],
         query: String,
         filter: InboxFilter,
         activity: (InboxItem) -> InboxRowActivity
     ) {
         let conversations = conversations.filter { !$0.isArchived && $0.hasMessages }
-        isEmpty = conversations.isEmpty && botChats.isEmpty
+        isEmpty = conversations.isEmpty && channelChats.isEmpty
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ fields: String?...) -> Bool {
             query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
@@ -187,10 +187,10 @@ struct InboxContent {
                     && matches(chat.title, chat.lastMessagePreview, folder?.projectName)
             }.map(InboxItem.chat)
         }
-        if filter.showsBots {
-            items += botChats.filter { chat in
-                filter.passes(botID: chat.target.botID, bots: bots) && matches(chat.title, chat.preview, chat.botName)
-            }.map(InboxItem.bot)
+        if filter.showsChannels {
+            items += channelChats.filter { chat in
+                filter.passes(channelID: chat.target.channelID, channels: channels) && matches(chat.title, chat.preview, chat.channelName)
+            }.map(InboxItem.channel)
         }
         items.sort { ($0.date, $0.id) > ($1.date, $1.id) }
 
@@ -223,8 +223,8 @@ struct InboxContent {
         let overview = workspace.workspaceOverview ?? .empty
         self.init(
             conversations: overview.conversations.filter { !workspace.isQuietSubagent($0) },
-            botChats: model.app.bots.chatSummaries,
-            bots: model.app.bots.bots,
+            channelChats: model.app.channels.chatSummaries,
+            channels: model.app.channels.channels,
             folders: overview.folders,
             query: query,
             filter: filter,
@@ -241,7 +241,7 @@ struct InboxContent {
             case .blocked: .waiting
             default: .idle
             }
-        case .bot(let chat): model.app.bots.isRunning(chat.target) ? .running : .idle
+        case .channel(let chat): model.app.channels.isRunning(chat.target) ? .running : .idle
         }
     }
 
@@ -251,7 +251,7 @@ struct InboxContent {
     static func unreadCount(model: MobileModel) -> Int {
         let chats = (model.app.workspace.workspaceOverview?.conversations ?? [])
             .filter { !$0.isArchived && $0.hasMessages && $0.settledOrder == nil && $0.unread && !model.app.workspace.isQuietSubagent($0) }.count
-        let botChats = model.app.bots.chatSummaries.filter { $0.settledOrder == nil && $0.unread }.count
-        return chats + botChats
+        let channelChats = model.app.channels.chatSummaries.filter { $0.settledOrder == nil && $0.unread }.count
+        return chats + channelChats
     }
 }

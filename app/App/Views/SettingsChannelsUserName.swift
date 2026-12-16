@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// One value, kept with the bots: every bot is told it, and your first bot asks
+/// One value, kept with the channels: every channel is told it, and your first channel asks
 /// for it when it greets you.
-struct SettingsBotsUserName: View {
-    @Bindable var bots: BotsStore
+struct SettingsChannelsUserName: View {
+    @Bindable var channels: ChannelsStore
     /// The field's text while it differs from what is saved.
     @State private var draft: String?
     @State private var saving = false
 
-    private var text: String { draft ?? bots.userName }
+    private var text: String { draft ?? channels.userName }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var changed: Bool { trimmed != bots.userName }
+    private var changed: Bool { trimmed != channels.userName }
 
     var body: some View {
         SettingsSection {
@@ -34,7 +34,7 @@ struct SettingsBotsUserName: View {
         let name = trimmed
         saving = true
         Task {
-            if await bots.setUserName(name) { draft = nil }
+            if await channels.setUserName(name) { draft = nil }
             saving = false
         }
     }

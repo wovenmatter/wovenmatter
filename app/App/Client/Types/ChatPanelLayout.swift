@@ -12,20 +12,20 @@ public struct ChatPanelID: Hashable, Codable, Sendable, Identifiable {
   }
 }
 
-/// A bot's main chat or thread shown in a chat panel. The bot's runtime owns the
+/// A channel's main chat or thread shown in a chat panel. The channel's runtime owns the
 /// conversation; the panel only records which one is on screen.
-public struct BotTarget: Hashable, Codable, Sendable {
-  /// The ID of the machine whose runtime runs the bot.
+public struct ChannelTarget: Hashable, Codable, Sendable {
+  /// The ID of the machine whose runtime runs the channel.
   public var machineID: String
-  public var botID: String
-  /// nil is the bot's main chat.
+  public var channelID: String
+  /// nil is the channel's main chat.
   public var conversationID: Int?
   /// Show the thread beside the main chat.
   public var showsThreadBesideMain: Bool
 
-  public init(machineID: String, botID: String, conversationID: Int? = nil, showsThreadBesideMain: Bool = false) {
+  public init(machineID: String, channelID: String, conversationID: Int? = nil, showsThreadBesideMain: Bool = false) {
     self.machineID = machineID
-    self.botID = botID
+    self.channelID = channelID
     self.conversationID = conversationID
     self.showsThreadBesideMain = showsThreadBesideMain
   }
@@ -35,12 +35,12 @@ public struct ChatPanel: Equatable, Sendable, Identifiable {
   public let id: ChatPanelID
   public var conversationID: String?
   /// Mutually exclusive with `conversationID`.
-  public var botTarget: BotTarget?
+  public var channelTarget: ChannelTarget?
 
-  public init(id: ChatPanelID, conversationID: String?, botTarget: BotTarget? = nil) {
+  public init(id: ChatPanelID, conversationID: String?, channelTarget: ChannelTarget? = nil) {
     self.id = id
     self.conversationID = conversationID
-    self.botTarget = botTarget
+    self.channelTarget = channelTarget
   }
 }
 
@@ -123,8 +123,8 @@ public struct ChatPanelState: Equatable, Sendable {
     panel(id: activePanelID)?.conversationID
   }
 
-  public var activeBotTarget: BotTarget? {
-    panel(id: activePanelID)?.botTarget
+  public var activeChannelTarget: ChannelTarget? {
+    panel(id: activePanelID)?.channelTarget
   }
 
   public func panel(id: ChatPanelID) -> ChatPanel? {
@@ -225,22 +225,22 @@ public struct ChatPanelState: Equatable, Sendable {
   ) -> Bool {
     updatePanel(panelID) {
       $0.conversationID = conversationID
-      $0.botTarget = nil
+      $0.channelTarget = nil
     }
   }
 
   @discardableResult
-  public mutating func replaceActiveBot(with target: BotTarget?) -> Bool {
-    setBot(target, in: activePanelID)
+  public mutating func replaceActiveChannel(with target: ChannelTarget?) -> Bool {
+    setChannel(target, in: activePanelID)
   }
 
   @discardableResult
-  public mutating func setBot(
-    _ target: BotTarget?,
+  public mutating func setChannel(
+    _ target: ChannelTarget?,
     in panelID: ChatPanelID
   ) -> Bool {
     updatePanel(panelID) {
-      $0.botTarget = target
+      $0.channelTarget = target
       $0.conversationID = nil
     }
   }

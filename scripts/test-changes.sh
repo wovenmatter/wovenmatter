@@ -132,7 +132,7 @@ run_node_tests() {
 
 run_children() {
   run_node_tests default-agent
-  run_node_tests bots
+  run_node_tests channels
 }
 
 case "${1:---all}" in

@@ -25,7 +25,7 @@ import {
 } from "./native.ts";
 
 /**
- * Compaction for every conversation of a bot: the main chat and every thread run exactly this
+ * Compaction for every conversation of a channel: the main chat and every thread run exactly this
  * code. Ported from Woven Matter's `default-agent/src/native-context.mjs`,
  * `native-compaction-registry.mjs` and the hooks in `durable-session.mjs`.
  *
@@ -37,7 +37,7 @@ import {
  * a head marker only moves the start of the model context, so SQLite keeps the full history.
  */
 
-export const NATIVE_COMPACTION_KIND = "bot.native-compaction";
+export const NATIVE_COMPACTION_KIND = "channel.native-compaction";
 
 type ActiveWindow = {
   /** Which compaction produced it; matches the head entry's `data.id`. */
@@ -57,7 +57,7 @@ export type NativeContextState = {
 };
 
 export const NativeContextDoc = defineDoc<NativeContextState & JsonObject>({
-  kind: "bot.native-context",
+  kind: "channel.native-context",
   version: 1,
   scope: "conversation",
   history: "rewindable",

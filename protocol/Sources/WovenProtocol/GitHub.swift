@@ -1,6 +1,6 @@
 import Foundation
 
-// GitHub credentials and git identity for agents and bots. Replies carry only
+// GitHub credentials and git identity for agents and channels. Replies carry only
 // the SSH public key and whether a token is configured.
 
 /// The key as GitHub's Add SSH key page and `ssh-keygen -l` show it.
@@ -31,7 +31,7 @@ public struct GitHubIdentity: Codable, Sendable, Hashable {
   }
 }
 
-/// Which places use the credentials: machines by machine ID, lowercased. Agents and bots
+/// Which places use the credentials: machines by machine ID, lowercased. Agents and channels
 /// follow the machine they run on.
 /// A place never switched follows `newPlaces`.
 public struct GitHubPlaces: Codable, Sendable, Hashable {

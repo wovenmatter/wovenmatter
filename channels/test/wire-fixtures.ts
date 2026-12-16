@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import type { DisplayEntry } from "../src/transcript.ts";
 import type {
   AccountsSummary,
-  BotSummary,
+  ChannelSummary,
   ConversationSnapshot,
-  DeletedBotSummary,
+  DeletedChannelSummary,
   HostMethod,
   HostMethods,
   HostReply,
@@ -33,7 +33,7 @@ const MAX = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const AT = "2026-11-19T09:30:00.000Z";
 const MS = 1_795_080_600_000;
 
-const bot = {
+const channel = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
@@ -55,7 +55,7 @@ const bot = {
       },
     ],
   },
-} satisfies BotSummary;
+} satisfies ChannelSummary;
 
 const first = {
   id: FIRST,
@@ -64,9 +64,9 @@ const first = {
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
-} satisfies BotSummary;
+} satisfies ChannelSummary;
 
-const deleted = { ...bot, id: MAX, name: "Max", deletedAt: AT } satisfies DeletedBotSummary;
+const deleted = { ...channel, id: MAX, name: "Max", deletedAt: AT } satisfies DeletedChannelSummary;
 
 const thread = {
   pinned: true,
@@ -92,7 +92,7 @@ const failedEntry = {
 
 const snapshot = {
   subscriptionId: "s-1",
-  botId: ADA,
+  channelId: ADA,
   conversationId: 4,
   mainConversationId: 1,
   threadOrigin: userEntry,
@@ -176,7 +176,7 @@ const accounts = {
   search: { provider: "exa", providers: [{ id: "exa", label: "Exa", group: "Search", method: "api_key", configured: false }] },
 } satisfies AccountsSummary;
 
-const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
+const event = (stream: StreamEvent) => ({ type: "event", channelId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
 
 const pushes = {
   "message.event.run": event({ kind: "run", state: "start" }),
@@ -184,26 +184,26 @@ const pushes = {
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
-  "message.bots.changed": { type: "bots.changed" },
-  "message.threads.changed": { type: "threads.changed", botId: ADA },
-  "message.memory.changed": { type: "memory.changed", botId: ADA },
+  "message.channels.changed": { type: "channels.changed" },
+  "message.threads.changed": { type: "threads.changed", channelId: ADA },
+  "message.memory.changed": { type: "memory.changed", channelId: ADA },
   "message.user.changed": { type: "user.changed" },
-  "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
+  "message.runs.changed": { type: "runs.changed", channelId: ADA, main: true, threads: [4, 9] },
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
-  "bots.list": { bots: [first, bot] },
-  "bots.create": { bot },
-  "bots.delete": { deleted: true },
-  "bots.listDeleted": { bots: [deleted] },
-  "bots.restore": { restored: true, bot },
-  "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
-  "bots.rename": { bot },
-  "bots.suspend": { suspended: true },
-  "bots.resume": { resumed: true },
-  "bots.export": { exported: true },
-  "bots.import": { botId: ADA },
-  "bots.remove": { removed: true },
+  "channels.list": { channels: [first, channel] },
+  "channels.create": { channel },
+  "channels.delete": { deleted: true },
+  "channels.listDeleted": { channels: [deleted] },
+  "channels.restore": { restored: true, channel },
+  "channels.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
+  "channels.rename": { channel },
+  "channels.suspend": { suspended: true },
+  "channels.resume": { resumed: true },
+  "channels.export": { exported: true },
+  "channels.import": { channelId: ADA },
+  "channels.remove": { removed: true },
   "settings.changed": { applied: true },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },
@@ -211,7 +211,7 @@ const replies = {
   "profiles.save": profiles,
   "profiles.delete": profiles,
   "profiles.setDefault": profiles,
-  "bots.setProfile": { bot },
+  "channels.setProfile": { channel },
   "memory.list": { facts: ["Prefers short answers."] },
   "memory.add": { facts: ["Prefers short answers."] },
   "memory.update": { facts: ["Prefers short answers."] },
@@ -233,7 +233,7 @@ const replies = {
   "models.setContextWindow": { saved: true },
   "tools.refresh": { refreshing: true },
   "localServers.changed": { refreshing: true },
-  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
+  "runs.list": { runs: [{ channelId: ADA, main: false, threads: [4] }] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
 } satisfies Replies;
@@ -272,11 +272,11 @@ const hostCalls = {
       ],
     },
   ),
-  ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 } }),
+  ...host("mirror.checkpoints", {}, { channels: { [ADA]: 12 } }),
   ...host(
-    "mirror.bot",
+    "mirror.channel",
     {
-      bot: { id: ADA, name: "Ada", deleted: false, createdAt: AT },
+      channel: { id: ADA, name: "Ada", deleted: false, createdAt: AT },
       conversations: [
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },
@@ -313,7 +313,7 @@ const hostCalls = {
     },
     {},
   ),
-  ...host("mirror.purge", { botId: MAX }, {}),
+  ...host("mirror.purge", { channelId: MAX }, {}),
   ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
   ...host(
     "layout.carry",
@@ -321,7 +321,7 @@ const hostCalls = {
     {},
   ),
   ...host("channels.list", {}, { channels: [{ id: ADA, name: "Ada", machine: "Studio", here: true }, { id: MAX, name: "Max", machine: "Laptop", here: false }] }),
-  ...host("channels.call", { request: { type: "bots.rename", botId: MAX, name: "Maxine" } }, { bot: { id: MAX, name: "Maxine" } }),
+  ...host("channels.call", { request: { type: "channels.rename", channelId: MAX, name: "Maxine" } }, { channel: { id: MAX, name: "Maxine" } }),
   ...host("titles.generate", { text: "Plan the move to Lisbon" }, { title: "Lisbon move plan" }),
   "host.error": { type: "host.error", id: "h-credentials", message: "No machine runs the channels." } satisfies HostReply,
 };
@@ -329,8 +329,8 @@ const hostCalls = {
 /** Every fixture, keyed by shape name. */
 export function wireFixtures(): Record<string, unknown> {
   return {
-    BotSummary: bot,
-    DeletedBotSummary: deleted,
+    ChannelSummary: channel,
+    DeletedChannelSummary: deleted,
     ThreadSummary: thread,
     DisplayEntry: failedEntry,
     ConversationSnapshot: snapshot,

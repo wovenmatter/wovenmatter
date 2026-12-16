@@ -26,7 +26,7 @@ import {
   type RawSettings,
   type Reasoning,
 } from "./config.ts";
-import type { BotEnvironmentAdapter } from "./env.ts";
+import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
   classifyLimit,
   hasFallbackNote,
@@ -35,9 +35,9 @@ import {
   type LimitEntry,
   observeLimits,
 } from "./limits.ts";
-import type { BotRecord } from "./storage/registry.ts";
+import type { ChannelRecord } from "./storage/registry.ts";
 import { type SubagentLog, subagentExtension } from "./subagent.ts";
-import { type BotPlatform, botTools } from "./tools.ts";
+import { type ChannelPlatform, channelTools } from "./tools.ts";
 import { type WebToolsOptions, webTools } from "./web.ts";
 import type { ModelCallUsage } from "./usage.ts";
 import { gatewayToolsSlot } from "./gateway-tools.ts";
@@ -88,14 +88,14 @@ export function compactionSettings(
 }
 
 /** Harness options plus the callback that hands hooks the opened Harness. */
-export type BotHarnessOptions = HarnessOptions & { readonly attach?: (harness: Harness) => void };
+export type ChannelHarnessOptions = HarnessOptions & { readonly attach?: (harness: Harness) => void };
 
-export type BotAgentOptions = {
-  readonly bot: BotRecord;
+export type ChannelAgentOptions = {
+  readonly channel: ChannelRecord;
   /** pi-ai models resolving credentials from the shared credential store. */
   readonly models: Models | (() => Models);
   /**
-   * The bot's model profile, read live: its main model drives the main chat and threads;
+   * The channel's model profile, read live: its main model drives the main chat and threads;
    * `run_subagent` runs on the conversation's own current model or a pool model. Never hardcoded.
    */
   readonly profile: Profile | (() => Profile);
@@ -103,16 +103,16 @@ export type BotAgentOptions = {
   readonly onSubagent?: SubagentLog;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the subagent model list. */
   readonly modelLimit?: (ref: string) => LimitEntry | undefined;
-  /** Bot tools (list/create/message bots, setup); omitted: none. */
-  readonly platform?: BotPlatform;
+  /** Channel tools (list/create/message channels, setup); omitted: none. */
+  readonly platform?: ChannelPlatform;
   /** `web_search` and `fetch_url` (the app always passes it); omitted: no web tools. */
   readonly web?: WebToolsOptions;
-  readonly env?: BotEnvironmentAdapter;
+  readonly env?: ChannelEnvironmentAdapter;
   /** Fits the images tools return to what the model takes: one it refuses would fail every later request. */
   readonly images?: ImageProcessor;
-  /** The bot's Woven tools, when the server allows them (`woven-tools.ts`); returns what stops them. */
+  /** The channel's Woven tools, when the server allows them (`woven-tools.ts`); returns what stops them. */
   readonly wovenTools?: (install: (extension: Extension) => void) => () => void;
-  /** The MCP gateway's tools, which every bot gets (`gateway-tools.ts`); returns what stops them. */
+  /** The MCP gateway's tools, which every channel gets (`gateway-tools.ts`); returns what stops them. */
   readonly gatewayTools?: (install: (extension: Extension) => void) => () => void;
   readonly onReport?: (error: unknown, info: unknown) => void;
   readonly compaction?: CompactionConfig;
@@ -121,7 +121,7 @@ export type BotAgentOptions = {
   readonly recordUsage?: (conversationId: number, purpose: string, usage: ModelCallUsage) => void;
   /** Fetch for provider requests (native compaction and generation); tests inject a fake. */
   readonly fetch?: FetchFunction;
-  /** The bot's extracted memory as prompt text (`memorySection`); undefined: none yet. */
+  /** The channel's extracted memory as prompt text (`memorySection`); undefined: none yet. */
   readonly memory?: () => Promise<string | undefined>;
   /**
    * A request in `conversationId` on `model` hit a usage limit or ran out of credits. Returns the
@@ -134,7 +134,7 @@ export type BotAgentOptions = {
   ) => Promise<string | undefined>;
   /**
    * The fallback note while `conversationId` answers on a fallback main model. New turns store it
-   * (`Bot.send`); this covers the turn that was switched mid-way.
+   * (`Channel.send`); this covers the turn that was switched mid-way.
    */
   readonly fallbackNote?: (conversationId: number) => Promise<string | undefined>;
 };
@@ -151,7 +151,7 @@ const LIMIT_TEXT: Record<Limit["kind"], string> = {
  * so Pi Durable's normal retry runs the request again (on the fallback). Transient rate limits and
  * ordinary errors are left to the normal retry rules.
  */
-export function limitHook(onLimit: NonNullable<BotAgentOptions["onLimit"]>) {
+export function limitHook(onLimit: NonNullable<ChannelAgentOptions["onLimit"]>) {
   return async (message: AssistantMessage, api: { readonly conversationId: unknown }) => {
     const found = classifyLimit(message as AssistantMessage & LimitCarrier);
     if (!found || found.kind === "rate") return;
@@ -189,7 +189,7 @@ export function withFallbackNote(
 }
 
 /**
- * The agent every new bot's main chat starts with: its profile's main model at the profile's
+ * The agent every new channel's main chat starts with: its profile's main model at the profile's
  * reasoning level, which pi-ai clamps to the model on each request. Threads inherit it via fork.
  */
 export function defaultAgent(main: ModelRef, reasoning: Reasoning): AgentChange {
@@ -199,21 +199,21 @@ export function defaultAgent(main: ModelRef, reasoning: Reasoning): AgentChange 
   };
 }
 
-/** Where the bot's tools run: this machine, as the user, in the bot's own folder. */
+/** Where the channel's tools run: this machine, as the user, in the channel's own folder. */
 const local = (folder: string) =>
   ` Your tools (bash, read, write, edit) run directly on this machine as the user, with your own folder ${folder} as their working directory; keep your files there. This machine is not isolated: your tools share the user's files, programs and sign-ins, so take care with anything outside your folder.`;
 
-/** Every bot's setup instructions: accounts, model profiles and organizing bots for the user. */
+/** Every channel's setup instructions: accounts, model profiles and organizing channels for the user. */
 export const SETUP_PROMPT = `
 You also take care of setup when the user asks: creating, renaming and organizing channels, and model profiles (which models channels use).
 Before you change model profiles, say exactly what you will change and ask the user to confirm, unless the user already asked for that change: their request is the go-ahead. Do not ask twice.
 Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, local model servers, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring channels is done by the user in the Channels settings.
-Links: when you point the user to a page, say where it is in words (for example "Settings → Channels → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter.
+Links: when you point the user to a page, say where it is in words (for example "Settings → Channels → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/channels/profiles). They open those pages in Woven Matter.
 Models work through profiles. A profile has a main model, which runs a channel's main chat and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory; unset, the channel's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the channel switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every channel runs one profile; new channels get the default profile, and editing a profile changes every channel on it from its next reply.
 Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a channel without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which channel runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
 
 /** Who the user is. */
-async function shared(options: BotAgentOptions): Promise<string> {
+async function shared(options: ChannelAgentOptions): Promise<string> {
   const platform = options.platform;
   if (!platform) return "";
   const name = await platform.userName?.();
@@ -227,17 +227,17 @@ async function shared(options: BotAgentOptions): Promise<string> {
 }
 
 /** The preamble, read live so a rename applies from the next request. */
-async function preamble(options: BotAgentOptions): Promise<string> {
+async function preamble(options: ChannelAgentOptions): Promise<string> {
   return (await roles(options)) + (await shared(options));
 }
 
-async function roles(options: BotAgentOptions): Promise<string> {
-  const tools = options.env && options.bot.folder ? local(options.bot.folder) : "";
+async function roles(options: ChannelAgentOptions): Promise<string> {
+  const tools = options.env && options.channel.folder ? local(options.channel.folder) : "";
   const platform = options.platform;
-  const bots = platform ? await platform.manager().list() : [];
-  const self = bots.find((bot) => bot.id === options.bot.id);
-  // The current name: the user may rename a bot at any time.
-  let text = `You are ${self?.name ?? options.bot.name}, a channel in Woven Matter: a long-running personal assistant. Be concise and helpful.${tools}`;
+  const channels = platform ? await platform.manager().list() : [];
+  const self = channels.find((channel) => channel.id === options.channel.id);
+  // The current name: the user may rename a channel at any time.
+  let text = `You are ${self?.name ?? options.channel.name}, a channel in Woven Matter: a long-running personal assistant. Be concise and helpful.${tools}`;
   if (!platform) return text;
   text +=
     "\nYou can create channels when the user asks (create_channel) and message any channel (message_channel)." + SETUP_PROMPT;
@@ -246,13 +246,13 @@ async function roles(options: BotAgentOptions): Promise<string> {
 }
 
 /**
- * Harness options for one bot, following the pi-durable-chat composition: one registry and
+ * Harness options for one channel, following the pi-durable-chat composition: one registry and
  * extension, `conversationCreated` configures only the root (main chat) conversation; forks
- * keep the copies they were forked with. With an environment adapter the bot also gets Pi Durable's
- * coding tools (bash, read, write, edit), which run in that environment (the bot's folder);
+ * keep the copies they were forked with. With an environment adapter the channel also gets Pi Durable's
+ * coding tools (bash, read, write, edit), which run in that environment (the channel's folder);
  * without one it has no tools.
  */
-export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOptions {
+export function createChannelHarnessOptions(options: ChannelAgentOptions): ChannelHarnessOptions {
   const source = options.models;
   const native = new NativeCompaction(typeof source === "function" ? source : () => source, {
     native: options.compaction?.native ?? "auto",
@@ -264,10 +264,10 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
   });
   const profile = () =>
     typeof options.profile === "function" ? options.profile() : options.profile;
-  // The bot's identity, standing instructions and memory; subagents run without them.
+  // The channel's identity, standing instructions and memory; subagents run without them.
   const memory = options.memory;
   const identity = defineExtension({
-    name: "bot-preamble",
+    name: "channel-preamble",
     sections: [
       section("preamble", () => preamble(options), { tag: false }),
       ...(memory ? [section("memory", () => memory())] : []),
@@ -285,7 +285,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       }
     : native.beforeRequest;
   const extension = defineExtension({
-    name: "bot",
+    name: "channel",
     // One implementation for the main chat and every thread.
     hooks: [
       {
@@ -298,12 +298,12 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       { task: "pi.compaction", handlers: { beforeCompact: native.beforeCompact } },
     ],
   });
-  const tools = options.platform ? botTools(options.bot, options.platform) : undefined;
+  const tools = options.platform ? channelTools(options.channel, options.platform) : undefined;
   const woven = options.wovenTools ? wovenToolsSlot : undefined;
   const gateway = options.gatewayTools ? gatewayToolsSlot : undefined;
   const web = options.web ? webTools(options.web) : undefined;
   const coding = options.images ? createCodingTools({ images: options.images }) : CodingTools;
-  // What a subagent keeps: coding tools (with an environment) and web tools; nothing bot-specific.
+  // What a subagent keeps: coding tools (with an environment) and web tools; nothing channel-specific.
   const childTools = [...(options.env ? [coding] : []), ...(web ? [web] : [])].flatMap(
     (installed) => (installed.tools ?? []).map((tool) => tool.name),
   );
@@ -312,8 +312,8 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     profile,
     models: typeof source === "function" ? source : () => source,
     ...(options.modelLimit ? { limit: options.modelLimit } : {}),
-    botMessaging: tools !== undefined,
-    // Subagents never get the bot's tools (bot-to-bot messaging, setup) or its preamble.
+    channelMessaging: tools !== undefined,
+    // Subagents never get the channel's tools (channel-to-channel messaging, setup) or its preamble.
     removeFromChild: [
       identity,
       ...(tools ? [tools] : []),
@@ -342,11 +342,11 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     registry,
     settings: {
       extensions,
-      // Messages reach a working bot as steers: everything that queued arrives at one step.
+      // Messages reach a working channel as steers: everything that queued arrives at one step.
       steeringMode: "all",
       documentRetentionMs: 0,
       // Woven's durable-session settings: SSE transport, no hidden retries, no background compaction.
-      // Bots wake whenever a message comes, often minutes apart: the longer cache
+      // Channels wake whenever a message comes, often minutes apart: the longer cache
       // lifetime keeps their conversation cached between wakes, as Claude Code's own steps do.
       stream: { transport: "sse", maxRetries: 0, cacheRetention: "long" },
       compaction: compactionSettings(options.compaction, options.contextWindows),
@@ -356,7 +356,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       const stops = [options.wovenTools, options.gatewayTools].map((tools) =>
         tools?.((installed) => registry.install(installed)),
       );
-      // A closed harness asks for nothing more: a reopened bot's new one asks for itself.
+      // A closed harness asks for nothing more: a reopened channel's new one asks for itself.
       for (const stop of stops) if (stop) void harness.closed.then(stop, stop);
     },
     conversationCreated: (tx, conversation) => {
@@ -367,7 +367,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       }
       return configure(tx, conversation.id, defaultAgent(parseModelRef(main), reasoning));
     },
-    ...(options.env && options.bot.folder ? { env: options.env.harnessEnv(options.bot.folder) } : {}),
+    ...(options.env && options.channel.folder ? { env: options.env.harnessEnv(options.channel.folder) } : {}),
     ...(options.onReport
       ? {
           onReport: (report: import("@earendil-works/pi-durable").Report) =>

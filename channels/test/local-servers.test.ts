@@ -5,8 +5,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, CredentialStore, Model, MutableModels } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localLimitError } from "../../default-agent/src/local-servers.mjs";
-import { type BotsRuntime, startRuntime } from "../src/app.ts";
-import { botLocalServers, createBotModels } from "../src/models.ts";
+import { type ChannelsRuntime, startRuntime } from "../src/app.ts";
+import { channelLocalServers, createChannelModels } from "../src/models.ts";
 import type { LocalServerSettings, ModelCatalog, ProfilesList } from "../src/protocol.ts";
 import { SettingsService } from "../src/settings/service.ts";
 import { SettingsStore } from "../src/settings/store.ts";
@@ -85,11 +85,11 @@ const say = (text: string) => ({ messages: [{ role: "user" as const, content: te
 describe("local model servers in the channels runtime", () => {
   let models: MutableModels;
   beforeEach(() => {
-    models = createBotModels(keys(SERVER, OTHER));
+    models = createChannelModels(keys(SERVER, OTHER));
   });
 
   it("registers each server's models with their names, limits and reasoning, as Pi Durable does", async () => {
-    botLocalServers(models)?.apply([described("http://127.0.0.1:1/v1")]);
+    channelLocalServers(models)?.apply([described("http://127.0.0.1:1/v1")]);
     const qwen = models.getModel(SERVER, QWEN) as Model<Api> & { thinkingLevelMap?: Record<string, string | null> };
     expect(qwen).toMatchObject({ name: "Qwen4 35B-A3B", api: "openai-responses", contextWindow: 65_536, maxTokens: 16_384, reasoning: true });
     // The server's own spelling of each effort; levels it lacks are left out.
@@ -104,7 +104,7 @@ describe("local model servers in the channels runtime", () => {
   it("sends the output limit and the server's effort, and stops a request on a model without limits with Pi Durable's error", async () => {
     const server = await standIn();
     try {
-      botLocalServers(models)?.apply([described(server.url)]);
+      channelLocalServers(models)?.apply([described(server.url)]);
       const reply = await models.streamSimple(models.getModel(SERVER, QWEN)!, say("hi"), { reasoning: "high" }).result();
       expect(reply.stopReason).toBe("stop");
       expect(server.turns[0]).toMatchObject({ model: QWEN, max_output_tokens: 16_384, reasoning: { effort: "High" } });
@@ -124,7 +124,7 @@ describe("local model servers in the channels runtime", () => {
   });
 
   it("leaves out entries that are not servers, and removes a server no longer saved", () => {
-    const local = botLocalServers(models)!;
+    const local = channelLocalServers(models)!;
     local.apply([{ id: "local-server-nope", url: "http://x/v1", models: ["m"] }, { ...described("not a url"), id: OTHER }, described("http://127.0.0.1:1/v1")]);
     expect(models.getProviders().filter((provider) => provider.id.startsWith("local-server-")).map((provider) => provider.id)).toEqual([SERVER]);
     local.apply([]);
@@ -135,7 +135,7 @@ describe("local model servers in the channels runtime", () => {
   });
 
   it("fails a request on a local model this machine lacks, saying why, and never runs another model", async () => {
-    const local = botLocalServers(models)!;
+    const local = channelLocalServers(models)!;
     await local.load(async () => ({ servers: [described("http://127.0.0.1:1/v1")] }));
     const elsewhere = models.getModel(OTHER, QWEN)!;
     const failed = await models.streamSimple(elsewhere, say("hi")).result();
@@ -151,7 +151,7 @@ describe("local model servers in the channels runtime", () => {
   it("holds a request on a local model until the server has said which servers this machine has", async () => {
     const server = await standIn();
     try {
-      const local = botLocalServers(models)!;
+      const local = channelLocalServers(models)!;
       // Before the first read, a profile's local model is only a placeholder.
       const early = models.streamSimple(models.getModel(SERVER, QWEN)!, say("hi")).result();
       await local.load(async () => ({ servers: [described(server.url)] }));
@@ -165,7 +165,7 @@ describe("local model servers in the channels runtime", () => {
 
 describe("local model servers through the server", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
-  let app: BotsRuntime | undefined;
+  let app: ChannelsRuntime | undefined;
   let fake: FakeServer | undefined;
   let model: Awaited<ReturnType<typeof standIn>>;
   beforeEach(async () => {
@@ -183,7 +183,7 @@ describe("local model servers through the server", () => {
 
   async function start(servers: () => LocalServerSettings[]) {
     const socket = join(socketDirectory(dir.path, "runtime.sock"), "runtime.sock");
-    app = await startRuntime(testConfig(join(dir.path, "bots"), socket), {
+    app = await startRuntime(testConfig(join(dir.path, "channels"), socket), {
       env: null,
       settings: testSettings(),
       log: () => {},
@@ -193,8 +193,8 @@ describe("local model servers through the server", () => {
     fake = await FakeServer.open(socket, {
       credentials: ({ provider }) => ({ credential: provider.startsWith("local-server-") ? { type: "apiKey", key: KEY } : null }),
       localServers: () => ({ servers: servers() }),
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": () => ({}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
     });
     await vi.waitFor(() => expect(app!.models.getModel(SERVER, QWEN)?.contextWindow).toBe(65_536), { timeout: 5000 });
     return fake;
@@ -248,9 +248,9 @@ describe("local model servers through the server", () => {
     await server.request("profiles.save", {
       profile: { id: "default", name: "Default", main: `${SERVER}/${QWEN}`, pool: [] },
     });
-    const bot = await app!.manager.get((await app!.manager.create("Ada")).id);
-    await vi.waitFor(async () => expect((await (await bot.main()).agent(ctx)).model?.provider).toBe(SERVER), { timeout: 5000 });
-    const { submission } = await bot.send("Hello.");
+    const channel = await app!.manager.get((await app!.manager.create("Ada")).id);
+    await vi.waitFor(async () => expect((await (await channel.main()).agent(ctx)).model?.provider).toBe(SERVER), { timeout: 5000 });
+    const { submission } = await channel.send("Hello.");
     const settled = await submission.wait(ctx);
     expect(settled.status).toBe("done");
     expect(model.turns.at(-1)).toMatchObject({ model: QWEN, max_output_tokens: 16_384 });
@@ -270,8 +270,8 @@ describe("the model list profiles choose from", () => {
       modify: async () => undefined,
       delete: async () => {},
     } as unknown as CredentialStore;
-    const models = createBotModels(credentials);
-    botLocalServers(models)?.apply([described("http://127.0.0.1:1/v1")]);
+    const models = createChannelModels(credentials);
+    channelLocalServers(models)?.apply([described("http://127.0.0.1:1/v1")]);
     const service = new SettingsService({ credentials, models, store: SettingsStore.memory({}) });
     const catalog = await service.modelCatalog();
     const listed = new Map(catalog.providers.map((provider) => [provider.id, provider]));

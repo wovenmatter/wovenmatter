@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// A bot's profile in its chat header. It opens the saved profiles; a chosen
+/// A channel's profile in its chat header. It opens the saved profiles; a chosen
 /// profile applies only on Save, so a stray click changes nothing.
-struct BotProfileSwitcher: View {
+struct ChannelProfileSwitcher: View {
     @Environment(\.wovenTheme) private var theme
-    @Bindable var bots: BotsStore
-    let bot: PiBotSummary
+    @Bindable var channels: ChannelsStore
+    let channel: ChannelSummary
 
     @State private var isOpen = false
     @State private var hovered = false
-    @State private var profiles: [PiBotProfile] = []
+    @State private var profiles: [ChannelProfile] = []
     @State private var chosen: String?
     @State private var isSaving = false
     @State private var failure: String?
@@ -17,7 +17,7 @@ struct BotProfileSwitcher: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 3) {
-                Text(bot.profileName ?? "")
+                Text(channel.profileName ?? "")
                     .lineLimit(1)
                 LucideIcon(glyph: .chevronDown, size: 11)
             }
@@ -31,8 +31,8 @@ struct BotProfileSwitcher: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .accessibilityLabel("Profile for \(bot.name)")
-        .accessibilityValue(bot.profileName ?? "")
+        .accessibilityLabel("Profile for \(channel.name)")
+        .accessibilityValue(channel.profileName ?? "")
         .help("Profile")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { menu }
         .onChange(of: isOpen) { _, open in
@@ -42,8 +42,8 @@ struct BotProfileSwitcher: View {
         }
     }
 
-    private var selection: String? { chosen ?? bot.profileId }
-    private var hasChange: Bool { chosen != nil && chosen != bot.profileId }
+    private var selection: String? { chosen ?? channel.profileId }
+    private var hasChange: Bool { chosen != nil && chosen != channel.profileId }
 
     private var menu: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -88,7 +88,7 @@ struct BotProfileSwitcher: View {
         .composerPopover()
     }
 
-    private func row(_ profile: PiBotProfile) -> some View {
+    private func row(_ profile: ChannelProfile) -> some View {
         let isSelected = profile.id == selection
         return ComposerPopoverRow(action: { chosen = profile.id }) {
             HStack(spacing: 12) {
@@ -112,7 +112,7 @@ struct BotProfileSwitcher: View {
     }
 
     private func load() async {
-        do { profiles = try await bots.profiles() } catch { failure = error.localizedDescription }
+        do { profiles = try await channels.profiles() } catch { failure = error.localizedDescription }
     }
 
     private func save() async {
@@ -120,8 +120,8 @@ struct BotProfileSwitcher: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            try await bots.setProfile(botID: bot.id, profileID: chosen)
-            await bots.refresh()
+            try await channels.setProfile(channelID: channel.id, profileID: chosen)
+            await channels.refresh()
             isOpen = false
         } catch {
             failure = error.localizedDescription

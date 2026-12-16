@@ -1,65 +1,65 @@
 import Foundation
 
-// The channels (bots in code). Each channel runs on one machine, the one
-// its library row names (`SavedBot.hostMachineID`); a machine's server runs
+// The channels (channels in code). Each channel runs on one machine, the one
+// its library row names (`SavedChannel.hostMachineID`); a machine's server runs
 // a runtime for its own channels while it has any. A call about one channel
 // goes to its machine's server; any server sends it on. The runtimes share
 // their settings and the sidebar's layout through the library
-// (`bots.settings`, `bots.layout`).
+// (`channels.settings`, `channels.layout`).
 //
 // The runtime's own requests and messages are defined once, in
-// `bots/src/protocol.ts`. They pass through `BotsCall` and `SubscribeBots`
-// as JSON; `BotsWire.swift` decodes what the UI shows.
+// `channels/src/protocol.ts`. They pass through `ChannelsCall` and `SubscribeChannels`
+// as JSON; `ChannelsWire.swift` decodes what the UI shows.
 
 /// The channels runtimes' shared settings: the runtime's settings JSON
 /// (profiles, models, extraction…) with the person's `userName` and
 /// `accountNotes`. Written by the runtimes; each applies a change at once.
-public let botsSettingsSetting = "bots.settings"
-/// The sidebar's channel groups and order: a `BotsLayout`. Written by the app.
-public let botsLayoutSetting = "bots.layout"
-/// The setting that says which bots may use the Woven tools, and which
-/// groups of them: a `BotsWovenTools`.
-public let botsWovenToolsSetting = "bots.wovenTools"
+public let channelsSettingsSetting = "channels.settings"
+/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the app.
+public let channelsLayoutSetting = "channels.layout"
+/// The setting that says which channels may use the Woven tools, and which
+/// groups of them: a `ChannelsWovenTools`.
+public let channelsWovenToolsSetting = "channels.wovenTools"
 
-/// The setting `bots.wovenTools`: `{"paused": Bool, "denied": [bot identifier],
-/// "groups": [group], "botGroups": {bot identifier: [group]}}`, each part
-/// optional. Every bot may use the Woven tools unless they are paused for all
-/// or denied to it. A bot may use the groups it has its own set of, else the
-/// groups every bot may use, else `ToolGroup.standard`.
-public struct BotsWovenTools: Codable, Sendable, Hashable {
-  /// No bot may use the Woven tools.
+/// The setting `channels.wovenTools`: `{"paused": Bool, "denied": [channel identifier],
+/// "groups": [group], "channelGroups": {channel identifier: [group]}}`, each part
+/// optional. Every channel may use the Woven tools unless they are paused for all
+/// or denied to it. A channel may use the groups it has its own set of, else the
+/// groups every channel may use, else `ToolGroup.standard`.
+public struct ChannelsWovenTools: Codable, Sendable, Hashable {
+  /// No channel may use the Woven tools.
   public var paused: Bool
-  /// The bots that may not.
+  /// The channels that may not.
   public var denied: [String]
-  /// What every bot without its own set may use; nil means `ToolGroup.standard`.
+  /// What every channel without its own set may use; nil means `ToolGroup.standard`.
   public var groups: Set<ToolGroup>?
-  /// A bot's own set, in place of `groups`.
-  public var botGroups: [String: Set<ToolGroup>]
+  /// A channel's own set, in place of `groups`.
+  public var channelGroups: [String: Set<ToolGroup>]
 
   public init(paused: Bool = false, denied: [String] = [], groups: Set<ToolGroup>? = nil,
-              botGroups: [String: Set<ToolGroup>] = [:]) {
+              channelGroups: [String: Set<ToolGroup>] = [:]) {
     self.paused = paused
     self.denied = denied
     self.groups = groups
-    self.botGroups = botGroups
+    self.channelGroups = channelGroups
   }
 
-  /// The bot may use the Woven tools.
-  public func allows(_ botID: String) -> Bool { !paused && !denied.contains(botID) }
+  /// The channel may use the Woven tools.
+  public func allows(_ channelID: String) -> Bool { !paused && !denied.contains(channelID) }
 
-  /// What every bot without its own set may use.
+  /// What every channel without its own set may use.
   public var defaultGroups: Set<ToolGroup> { groups ?? ToolGroup.standard }
 
-  /// The groups the bot may use.
-  public func groups(for botID: String) -> Set<ToolGroup> { botGroups[botID] ?? defaultGroups }
+  /// The groups the channel may use.
+  public func groups(for channelID: String) -> Set<ToolGroup> { channelGroups[channelID] ?? defaultGroups }
 
-  private enum CodingKeys: String, CodingKey { case paused, denied, groups, botGroups }
+  private enum CodingKeys: String, CodingKey { case paused, denied, groups, channelGroups }
 
   /// Each part is read on its own, and a part that is there but not as written grants nothing,
   /// while the valid parts beside it keep their meaning; only a part that is absent (or null)
   /// takes its default. A `paused` that is not a Bool, or a `denied` that is not a list of
-  /// names, pauses every bot. A `groups` that is not a list of names is no group, and so is a
-  /// bot's own entry that is not; a `botGroups` that is not an object leaves every bot with no
+  /// names, pauses every channel. A `groups` that is not a list of names is no group, and so is a
+  /// channel's own entry that is not; a `channelGroups` that is not an object leaves every channel with no
   /// group. A group name this release does not know is left out. A value that is not an object
   /// fails to decode.
   public init(from decoder: any Decoder) throws {
@@ -85,9 +85,9 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
     self.paused = paused
     self.denied = denied
     self.groups = present(.groups).map(groups)
-    botGroups = [:]
-    if let value = present(.botGroups) {
-      if let entries = value.objectValue { botGroups = entries.mapValues(groups) } else { self.groups = [] }
+    channelGroups = [:]
+    if let value = present(.channelGroups) {
+      if let entries = value.objectValue { channelGroups = entries.mapValues(groups) } else { self.groups = [] }
     }
   }
 
@@ -97,13 +97,13 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
     try container.encode(paused, forKey: .paused)
     try container.encode(denied, forKey: .denied)
     try container.encodeIfPresent(groups.map(names), forKey: .groups)
-    if !botGroups.isEmpty { try container.encode(botGroups.mapValues(names), forKey: .botGroups) }
+    if !channelGroups.isEmpty { try container.encode(channelGroups.mapValues(names), forKey: .channelGroups) }
   }
 }
 
-/// The sidebar's channel groups and order, the setting `bots.layout`. A
+/// The sidebar's channel groups and order, the setting `channels.layout`. A
 /// channel it does not place is ungrouped, after those it orders, oldest first.
-public struct BotsLayout: Codable, Sendable, Hashable {
+public struct ChannelsLayout: Codable, Sendable, Hashable {
   public struct Group: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
@@ -137,7 +137,7 @@ public struct BotsLayout: Codable, Sendable, Hashable {
 }
 
 /// What a machine's channels runtime is doing.
-public enum BotsState: String, Codable, Sendable, Hashable {
+public enum ChannelsState: String, Codable, Sendable, Hashable {
   /// No channels run on the machine.
   case off
   case starting
@@ -149,14 +149,14 @@ public enum BotsState: String, Codable, Sendable, Hashable {
 }
 
 /// One machine's channels runtime.
-public struct BotsStatus: Codable, Sendable, Hashable {
+public struct ChannelsStatus: Codable, Sendable, Hashable {
   public var machineID: String
-  public var state: BotsState
+  public var state: ChannelsState
   public var message: String?
   /// A channel moving to or from this machine, while one does.
-  public var moving: BotsTransferProgress?
+  public var moving: ChannelsTransferProgress?
 
-  public init(machineID: String, state: BotsState, message: String? = nil, moving: BotsTransferProgress? = nil) {
+  public init(machineID: String, state: ChannelsState, message: String? = nil, moving: ChannelsTransferProgress? = nil) {
     self.machineID = machineID
     self.state = state
     self.message = message
@@ -165,47 +165,47 @@ public struct BotsStatus: Codable, Sendable, Hashable {
 }
 
 /// Passes one request through to a channels runtime: `request` is a request
-/// of `bots/src/protocol.ts` without its `id`. One that names a channel
-/// (`botId`) runs on its machine; any other on this machine (`bots.create`
+/// of `channels/src/protocol.ts` without its `id`. One that names a channel
+/// (`channelId`) runs on its machine; any other on this machine (`channels.create`
 /// starts its runtime when it has none). Replies with the runtime's result.
-/// `conversation.open` goes through `SubscribeBots` instead.
-public struct BotsCall: Request {
-  public static let method = "bots.call"
+/// `conversation.open` goes through `SubscribeChannels` instead.
+public struct ChannelsCall: Request {
+  public static let method = "channels.call"
   public typealias Reply = JSONValue
   public var request: JSONValue
   public init(request: JSONValue) { self.request = request }
 }
 
 /// This machine's channels runtime's messages. Without `open`, the messages
-/// for everyone (`bots.changed`, `runs.changed`…). With `open` (a
+/// for everyone (`channels.changed`, `runs.changed`…). With `open` (a
 /// `conversation.open` request), that conversation: the reply carries its
 /// snapshot and the events are its `event` messages; ending the subscription
 /// closes it in the runtime. A channel on another machine is refused with
 /// `notOwner`: the app follows each machine's server itself. Every
 /// subscription also hears status changes.
-public struct SubscribeBots: Subscription {
-  public static let method = "bots.subscribe"
-  public typealias Reply = BotsOpened
-  public typealias Event = BotsEvent
+public struct SubscribeChannels: Subscription {
+  public static let method = "channels.subscribe"
+  public typealias Reply = ChannelsOpened
+  public typealias Event = ChannelsEvent
   public var open: JSONValue?
   public init(open: JSONValue? = nil) { self.open = open }
 }
 
-public struct BotsOpened: Codable, Sendable, Hashable {
-  public var status: BotsStatus
+public struct ChannelsOpened: Codable, Sendable, Hashable {
+  public var status: ChannelsStatus
   /// The runtime's reply to `open`, when the runtime is ready.
   public var opened: JSONValue?
 
-  public init(status: BotsStatus, opened: JSONValue? = nil) {
+  public init(status: ChannelsStatus, opened: JSONValue? = nil) {
     self.status = status
     self.opened = opened
   }
 }
 
-/// An event of `SubscribeBots`. Encoded with a `type` field.
-public enum BotsEvent: Codable, Sendable, Hashable {
-  case status(BotsStatus)
-  /// One message of the runtime, as `bots/src/protocol.ts` defines it.
+/// An event of `SubscribeChannels`. Encoded with a `type` field.
+public enum ChannelsEvent: Codable, Sendable, Hashable {
+  case status(ChannelsStatus)
+  /// One message of the runtime, as `channels/src/protocol.ts` defines it.
   case message(JSONValue)
 
   private enum Key: String, CodingKey { case type, status, message }
@@ -213,7 +213,7 @@ public enum BotsEvent: Codable, Sendable, Hashable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: Key.self)
     switch try container.decode(String.self, forKey: .type) {
-    case "status": self = .status(try container.decode(BotsStatus.self, forKey: .status))
+    case "status": self = .status(try container.decode(ChannelsStatus.self, forKey: .status))
     case "message": self = .message(try container.decode(JSONValue.self, forKey: .message))
     case let other:
       throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown channels event \(other)")
@@ -234,7 +234,7 @@ public enum BotsEvent: Codable, Sendable, Hashable {
 }
 
 /// A channel as the library holds it.
-public struct SavedBot: Codable, Sendable, Hashable, Identifiable {
+public struct SavedChannel: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   /// The machine it runs on.
   public var hostMachineID: String
@@ -251,23 +251,23 @@ public struct SavedBot: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// A session that holds a bot conversation.
-public struct SavedBotChat: Codable, Sendable, Hashable {
+/// A session that holds a channel conversation.
+public struct SavedChannelChat: Codable, Sendable, Hashable {
   public enum Kind: String, Codable, Sendable, Hashable {
     case main
     case thread
   }
 
   public var session: Session
-  public var botID: String
+  public var channelID: String
   /// The runtime's conversation.
   public var conversationID: Int
   public var kind: Kind
   public var parentConversationID: Int?
 
-  public init(session: Session, botID: String, conversationID: Int, kind: Kind, parentConversationID: Int?) {
+  public init(session: Session, channelID: String, conversationID: Int, kind: Kind, parentConversationID: Int?) {
     self.session = session
-    self.botID = botID
+    self.channelID = channelID
     self.conversationID = conversationID
     self.kind = kind
     self.parentConversationID = parentConversationID
@@ -276,18 +276,18 @@ public struct SavedBotChat: Codable, Sendable, Hashable {
 
 /// The channels and their chats as the library holds them, for reading while
 /// their machine is away. Their items come from `SessionItems`.
-public struct ListSavedBots: Request {
-  public static let method = "bots.saved"
-  public typealias Reply = SavedBots
+public struct ListSavedChannels: Request {
+  public static let method = "channels.saved"
+  public typealias Reply = SavedChannels
   public init() {}
 }
 
-public struct SavedBots: Codable, Sendable, Hashable {
-  public var bots: [SavedBot]
-  public var chats: [SavedBotChat]
+public struct SavedChannels: Codable, Sendable, Hashable {
+  public var channels: [SavedChannel]
+  public var chats: [SavedChannelChat]
 
-  public init(bots: [SavedBot], chats: [SavedBotChat]) {
-    self.bots = bots
+  public init(channels: [SavedChannel], chats: [SavedChannelChat]) {
+    self.channels = channels
     self.chats = chats
   }
 }

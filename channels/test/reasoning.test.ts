@@ -8,8 +8,8 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createBotHarnessOptions } from "../src/agent.ts";
-import { BotManager } from "../src/bots.ts";
+import { createChannelHarnessOptions } from "../src/agent.ts";
+import { ChannelManager } from "../src/channels.ts";
 import { MemoryExtractor } from "../src/memory.ts";
 import { ProfileStore } from "../src/profiles.ts";
 import type { ProfilesList } from "../src/protocol.ts";
@@ -88,15 +88,15 @@ describe("reasoning levels", () => {
         { id: "b", name: "B", main: "faux/think", reasoning: "low", memoryReasoning: "medium", pool: [] },
       ],
     });
-    const db = await openSharedDatabase(join(dir.path, "bots.sqlite"));
-    const manager = await BotManager.open({
+    const db = await openSharedDatabase(join(dir.path, "channels.sqlite"));
+    const manager = await ChannelManager.open({
       db,
       profiles,
-      harnessOptions: (bot, self) =>
-        createBotHarnessOptions({
-          bot,
+      harnessOptions: (channel, self) =>
+        createChannelHarnessOptions({
+          channel,
           models: registry,
-          profile: () => profiles.resolve(self.assignedProfile(bot.id)),
+          profile: () => profiles.resolve(self.assignedProfile(channel.id)),
         }),
     });
     const level = async (id: string) =>
@@ -147,14 +147,14 @@ describe("reasoning levels", () => {
       defaultId: "a",
       profiles: [{ id: "a", name: "A", main: "faux/think", reasoning: "medium", memoryReasoning: "medium", pool: [] }],
     });
-    const db = await openSharedDatabase(join(dir.path, "bots.sqlite"));
+    const db = await openSharedDatabase(join(dir.path, "channels.sqlite"));
     const subagents: (string | undefined)[] = [];
-    const manager = await BotManager.open({
+    const manager = await ChannelManager.open({
       db,
       profiles,
-      harnessOptions: (bot) =>
-        createBotHarnessOptions({
-          bot,
+      harnessOptions: (channel) =>
+        createChannelHarnessOptions({
+          channel,
           models: registry,
           profile: () => profiles.resolve(undefined),
           onSubagent: (event) => {
@@ -163,8 +163,8 @@ describe("reasoning levels", () => {
         }),
     });
     try {
-      const bot = await manager.get((await manager.create("Alpha")).id);
-      const sent = await bot.send("What is 2 + 2?");
+      const channel = await manager.get((await manager.create("Alpha")).id);
+      const sent = await channel.send("What is 2 + 2?");
       await expect(sent.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
       // Main turn, the subagent, the main turn's follow-up.
       expect(seen).toEqual(["medium", "max", "medium"]);
@@ -194,22 +194,22 @@ describe("reasoning levels", () => {
         { id: "a", name: "A", main: "faux/think", reasoning: "high", memoryReasoning: "medium", pool: [] },
       ],
     });
-    const db = await openSharedDatabase(join(dir.path, "bots.sqlite"));
-    const manager = await BotManager.open({
+    const db = await openSharedDatabase(join(dir.path, "channels.sqlite"));
+    const manager = await ChannelManager.open({
       db,
       profiles,
-      harnessOptions: (bot) =>
-        createBotHarnessOptions({ bot, models: registry, profile: () => profiles.resolve(undefined) }),
+      harnessOptions: (channel) =>
+        createChannelHarnessOptions({ channel, models: registry, profile: () => profiles.resolve(undefined) }),
     });
     const extractor = new MemoryExtractor({ manager, models: registry, idleMs: 0 });
     try {
-      const bot = await manager.get((await manager.create("Alpha")).id);
-      await (await bot.send("I like tea.")).submission.wait(ctx);
-      await extractor.extract(bot.id);
+      const channel = await manager.get((await manager.create("Alpha")).id);
+      await (await channel.send("I like tea.")).submission.wait(ctx);
+      await extractor.extract(channel.id);
 
       await profiles.save({ id: "a", name: "A", main: "faux/think", memoryReasoning: "max" });
-      await (await bot.send("I like green tea.")).submission.wait(ctx);
-      await extractor.extract(bot.id);
+      await (await channel.send("I like green tea.")).submission.wait(ctx);
+      await extractor.extract(channel.id);
 
       expect(seen).toEqual(["medium", "max"]);
     } finally {
@@ -256,8 +256,8 @@ describe("memory extraction reasoning settings", () => {
     const app = await startTestRuntime(dir.path, { models: echoModels().models });
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": () => ({}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
     });
     try {
       const listed = await server.request<ProfilesList>("profiles.list");

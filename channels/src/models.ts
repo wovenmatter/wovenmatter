@@ -19,12 +19,12 @@ import type { ModelRef } from "./config.ts";
 import { isLocalServer, LocalServers } from "./local-servers.ts";
 import { type LiveCatalog, type LiveCatalogOptions, liveCatalog } from "./model-catalog.ts";
 
-export type BotModelsOptions = {
+export type ChannelModelsOptions = {
   /** The Claude Agent SDK runtime; `directory` defaults to a per-user temp dir (app: the data dir). */
   readonly claude?: Partial<ClaudeAgentOptions>;
   /**
    * Pi's live model catalog: where fetched catalogs are kept, and (for tests) how they are
-   * fetched. Without it bots list only the models pi-ai ships.
+   * fetched. Without it channels list only the models pi-ai ships.
    */
   readonly catalog?: { readonly store: ModelsStore } & Pick<
     LiveCatalogOptions,
@@ -53,15 +53,15 @@ function xaiApiProvider(): Provider {
 }
 
 /**
- * pi-ai models for every bot. Request auth resolves through `credentials` (asked of the server:
+ * pi-ai models for every channel. Request auth resolves through `credentials` (asked of the server:
  * provider connections in Woven settings). `claude-subscription` is Claude through the Claude Agent SDK,
  * with the models Claude Code offers.
- * With `catalog`, every provider also lists Pi's live catalog once `refreshBotModels` has loaded it.
- * This machine's local model servers join once `botLocalServers(models)` has read them.
+ * With `catalog`, every provider also lists Pi's live catalog once `refreshChannelModels` has loaded it.
+ * This machine's local model servers join once `channelLocalServers(models)` has read them.
  */
-export function createBotModels(
+export function createChannelModels(
   credentials: CredentialStore,
-  options: BotModelsOptions = {},
+  options: ChannelModelsOptions = {},
 ): MutableModels {
   const catalog = options.catalog;
   const models = createModels({ credentials, ...(catalog ? { modelsStore: catalog.store } : {}) });
@@ -90,7 +90,7 @@ export function createBotModels(
   const claude = claudeAgentProvider({
     ...options.claude,
     directory:
-      options.claude?.directory ?? join(tmpdir(), `woven-bots-claude-agent-${process.getuid?.() ?? "user"}`),
+      options.claude?.directory ?? join(tmpdir(), `woven-channels-claude-agent-${process.getuid?.() ?? "user"}`),
   });
   models.setProvider(claude.provider);
   if (catalog) restores.set(claude.provider.id, claude.restore);
@@ -103,15 +103,15 @@ export function createBotModels(
 
 const locals = new WeakMap<MutableModels, LocalServers>();
 
-/** The local model servers of the models `createBotModels` made. */
-export function botLocalServers(models: MutableModels): LocalServers | undefined {
+/** The local model servers of the models `createChannelModels` made. */
+export function channelLocalServers(models: MutableModels): LocalServers | undefined {
   return locals.get(models);
 }
 
 /** The longest a reader waits for the catalog, whatever is slow. */
 const READ_LIMIT_MS = 15_000;
 
-/** What `refreshBotModels` needs of the models `createBotModels` made with a catalog. */
+/** What `refreshChannelModels` needs of the models `createChannelModels` made with a catalog. */
 const catalogs = new WeakMap<
   MutableModels,
   { readonly store: ModelsStore; readonly restores: ReadonlyMap<string, LiveCatalog["restore"]>; reading?: Promise<string[]> }
@@ -125,7 +125,7 @@ const catalogs = new WeakMap<
  * result (the same array: report it once). Never
  * throws: a provider that could not be refreshed keeps the list it had, and is named in the result.
  */
-export async function refreshBotModels(
+export async function refreshChannelModels(
   models: MutableModels,
   options: {
     readonly network?: boolean;

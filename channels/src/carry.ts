@@ -20,18 +20,18 @@ export async function carryEngineFiles(options: {
   /** Every channel here, live or deleted. */
   readonly channels: readonly string[];
   /** The channel's folder, made when it has none. */
-  readonly folder: (botId: string) => Promise<string>;
+  readonly folder: (channelId: string) => Promise<string>;
   readonly log: (message: string) => void;
 }): Promise<boolean> {
   const engine = new Engine(options.socket);
   if (!(await engine.answers())) return false;
   const image = (await engine.json<{ Id: string }[]>("GET", "/images/json"))?.[0]?.Id;
-  for (const botId of options.channels) {
-    const volume = `woven-bot-${botId}-workspace`;
+  for (const channelId of options.channels) {
+    const volume = `woven-bot-${channelId}-workspace`;
     if ((await engine.json("GET", `/volumes/${volume}`)) === undefined) continue;
     try {
       if (!image) throw new Error("the engine has no image to read the files with");
-      const folder = await options.folder(botId);
+      const folder = await options.folder(channelId);
       const name = `woven-carry-${randomUUID().slice(0, 8)}`;
       await engine.json("POST", `/containers/create?name=${name}`, {
         Image: image,
@@ -49,9 +49,9 @@ export async function carryEngineFiles(options: {
         await engine.json("DELETE", `/containers/${container.Id}?force=true&v=true`);
       }
       await engine.json("DELETE", `/volumes/${volume}?force=true`);
-      options.log(`channel ${botId}: carried its files from the earlier engine`);
+      options.log(`channel ${channelId}: carried its files from the earlier engine`);
     } catch (error) {
-      options.log(`channel ${botId}: its files stay in the earlier engine for now: ${String(error)}`);
+      options.log(`channel ${channelId}: its files stay in the earlier engine for now: ${String(error)}`);
     }
   }
   // The rest goes once no channel's files are left in it, including a channel another store lists.

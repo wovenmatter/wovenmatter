@@ -1,5 +1,5 @@
 /**
- * Provider connections bots can use. They are Woven Matter accounts (Settings → Subscriptions & API Keys),
+ * Provider connections channels can use. They are Woven Matter accounts (Settings → Subscriptions & API Keys),
  * with the same ids as Pi Durable's; the runtime only asks the server for them.
  */
 export type AccountSpec = {

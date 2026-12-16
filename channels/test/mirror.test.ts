@@ -8,40 +8,40 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
-import { botFile } from "../src/woven-tools.ts";
-import type { BotSummary, MirrorBot } from "../src/protocol.ts";
+import { channelFile } from "../src/woven-tools.ts";
+import type { ChannelSummary, MirrorChannel } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
 
 /** The server's side of the library copy: what it stored, and its checkpoints. */
 class Library {
-  readonly bots = new Map<string, MirrorBot[]>();
+  readonly channels = new Map<string, MirrorChannel[]>();
   readonly purged: string[] = [];
-  checkpoints: { bots: Record<string, number> } = { bots: {} };
+  checkpoints: { channels: Record<string, number> } = { channels: {} };
   failPurge = false;
 
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
-      "mirror.bot": (push) => {
-        this.bots.set(push.bot.id, [...(this.bots.get(push.bot.id) ?? []), push]);
-        this.checkpoints.bots[push.bot.id] = push.upTo;
+      "mirror.channel": (push) => {
+        this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
+        this.checkpoints.channels[push.channel.id] = push.upTo;
         return {};
       },
-      "mirror.purge": ({ botId }) => {
+      "mirror.purge": ({ channelId }) => {
         if (this.failPurge) throw new Error("library busy");
-        this.purged.push(botId);
-        delete this.checkpoints.bots[botId];
+        this.purged.push(channelId);
+        delete this.checkpoints.channels[channelId];
         return {};
       },
     };
   }
 
-  /** Every item pushed for a bot, in push order. */
-  items(botId: string) {
-    return (this.bots.get(botId) ?? []).flatMap((push) => push.items);
+  /** Every item pushed for a channel, in push order. */
+  items(channelId: string) {
+    return (this.channels.get(channelId) ?? []).flatMap((push) => push.items);
   }
 }
 
@@ -65,16 +65,16 @@ describe("the library copy", () => {
     await dir.cleanup();
   });
 
-  const say = async (botId: string, text: string, answer: string) => {
-    await server.request("message.send", { botId, text });
-    await server.until(() => library.items(botId).some((item) => item.text === answer));
+  const say = async (channelId: string, text: string, answer: string) => {
+    await server.request("message.send", { channelId, text });
+    await server.until(() => library.items(channelId).some((item) => item.text === answer));
   };
 
   it("pushes a channel's finished items once, above the server's checkpoint, and resends the same keys", async () => {
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
-    await say(bot.id, "hello", "echo: hello (n1)");
-    await say(bot.id, "again", "echo: again (n2)");
-    const items = library.items(bot.id);
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await say(channel.id, "again", "echo: again (n2)");
+    const items = library.items(channel.id);
     expect(items.map((item) => [item.kind, item.text])).toEqual([
       ["user", "hello"],
       ["assistant", "echo: hello (n1)"],
@@ -82,9 +82,9 @@ describe("the library copy", () => {
       ["assistant", "echo: again (n2)"],
     ]);
     expect(new Set(items.map((item) => item.key)).size).toBe(4);
-    const last = library.bots.get(bot.id)?.at(-1);
+    const last = library.channels.get(channel.id)?.at(-1);
     expect(last).toMatchObject({
-      bot: { id: bot.id, name: "Ada", deleted: false },
+      channel: { id: channel.id, name: "Ada", deleted: false },
       conversations: [{ conversationId: 1, kind: "main" }],
     });
 
@@ -93,30 +93,30 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => server.calls("mirror.checkpoints").length > 0);
     await app.mirror.sweep();
-    expect(library.items(bot.id)).toHaveLength(4);
+    expect(library.items(channel.id)).toHaveLength(4);
 
     // A server that lost its copy gets everything again, under the same keys.
-    library.checkpoints.bots = {};
+    library.checkpoints.channels = {};
     await server.close();
     server = await FakeServer.open(app.socket, library.handlers());
-    await server.until(() => library.items(bot.id).length === 8);
-    expect(library.items(bot.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
+    await server.until(() => library.items(channel.id).length === 8);
+    expect(library.items(channel.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
   });
 
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Gone" });
-    await say(bot.id, "hello", "echo: hello (n1)");
-    await server.request("bots.delete", { botId: bot.id });
-    await server.until(() => library.bots.get(bot.id)?.at(-1)?.bot.deleted === true);
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.channels.get(channel.id)?.at(-1)?.channel.deleted === true);
 
     library.failPurge = true;
-    await server.request("bots.purge", { botId: bot.id });
+    await server.request("channels.purge", { channelId: channel.id });
     expect(library.purged).toEqual([]);
     library.failPurge = false;
     await server.close();
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
-    expect(library.purged).toEqual([bot.id]);
+    expect(library.purged).toEqual([channel.id]);
   });
 });
 
@@ -135,7 +135,7 @@ describe("a channel's turns in the library", () => {
   });
 
   /**
-   * A bot that looks something up with a Woven tool (thinking first), then answers. The server's
+   * A channel that looks something up with a Woven tool (thinking first), then answers. The server's
    * Woven tools answer from here.
    */
   const start = async (debounceMs = 10) => {
@@ -170,17 +170,17 @@ describe("a channel's turns in the library", () => {
       }),
       "tools.call": () => ({ content: [{ type: "text", text: placesText }], isError: false, structuredContent: places }),
     });
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
-    await server.until(() => server.calls("tools.list").some((call) => call.botId === bot.id));
-    return bot;
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await server.until(() => server.calls("tools.list").some((call) => call.channelId === channel.id));
+    return channel;
   };
 
   it("saves a chat turn's message, thinking, tool call with its input and output, and answer, once and in order", async () => {
-    const bot = await start();
-    await server.request("message.send", { botId: bot.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
-    await server.until(() => library.items(bot.id).some((item) => item.text === "Here it is."));
+    const channel = await start();
+    await server.request("message.send", { channelId: channel.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
+    await server.until(() => library.items(channel.id).some((item) => item.text === "Here it is."));
     await app.mirror.sweep();
-    const items = library.items(bot.id);
+    const items = library.items(channel.id);
     expect(items.map((item) => [item.kind, item.text ?? item.tool])).toEqual([
       ["user", "look it up"],
       ["thinking", "Ask Woven first."],
@@ -193,11 +193,11 @@ describe("a channel's turns in the library", () => {
   });
 
   it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {
-    const bot = await start();
-    const answers = () => library.items(bot.id).filter((item) => item.text === "Here it is.").length;
-    await server.request("message.send", { botId: bot.id, text: "look it up", fromMachine: "mac-a" });
+    const channel = await start();
+    const answers = () => library.items(channel.id).filter((item) => item.text === "Here it is.").length;
+    await server.request("message.send", { channelId: channel.id, text: "look it up", fromMachine: "mac-a" });
     await server.until(() => answers() === 1);
-    await server.request("message.send", { botId: bot.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
+    await server.request("message.send", { channelId: channel.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
     await server.until(() => answers() === 2);
     expect(server.calls("tools.call").map((call) => [call.name, call.fromMachine])).toEqual([
       ["list_places", "mac-a"],
@@ -320,13 +320,13 @@ describe("a channel's send_file", () => {
       const env = new NodeExecutionEnv({ cwd: dir.path });
       const path = join(dir.path, "out.csv");
       await writeFile(path, "a,b\n");
-      expect(await botFile(env, path, BACKGROUND_CONTEXT)).toEqual({ path, data: Buffer.from("a,b\n").toString("base64") });
-      await expect(botFile(env, dir.path, BACKGROUND_CONTEXT)).rejects.toThrow(/is a folder/);
-      await expect(botFile(env, join(dir.path, "gone"), BACKGROUND_CONTEXT)).rejects.toThrow(/no file/);
-      await expect(botFile(undefined, path, BACKGROUND_CONTEXT)).rejects.toThrow(/no files/);
+      expect(await channelFile(env, path, BACKGROUND_CONTEXT)).toEqual({ path, data: Buffer.from("a,b\n").toString("base64") });
+      await expect(channelFile(env, dir.path, BACKGROUND_CONTEXT)).rejects.toThrow(/is a folder/);
+      await expect(channelFile(env, join(dir.path, "gone"), BACKGROUND_CONTEXT)).rejects.toThrow(/no file/);
+      await expect(channelFile(undefined, path, BACKGROUND_CONTEXT)).rejects.toThrow(/no files/);
       const large = join(dir.path, "large.bin");
       await writeFile(large, Buffer.alloc(25 * 1024 * 1024 + 1));
-      await expect(botFile(env, large, BACKGROUND_CONTEXT)).rejects.toThrow(/at most 25 MB/);
+      await expect(channelFile(env, large, BACKGROUND_CONTEXT)).rejects.toThrow(/at most 25 MB/);
     } finally {
       await dir.cleanup();
     }

@@ -1,10 +1,10 @@
 import SwiftUI
 
-struct BotSettingsBots: View {
-    let state: BotSettingsState
-    @State private var live: [PiBotSummary]?
-    @State private var profiles: [PiBotProfile]?
-    @State private var deleted: [PiBotDeletedBot]?
+struct ChannelSettingsList: View {
+    let state: ChannelSettingsState
+    @State private var live: [ChannelSummary]?
+    @State private var profiles: [ChannelProfile]?
+    @State private var deleted: [DeletedChannel]?
     @State private var restoring: String?
     @State private var purging: String?
     @State private var refreshes = 0
@@ -12,29 +12,29 @@ struct BotSettingsBots: View {
     var body: some View {
         Group {
             if let live, let profiles {
-                botsSection(live, profiles: profiles)
-                BotSettingsMemory(state: state, bots: live)
+                channelsSection(live, profiles: profiles)
+                ChannelSettingsMemory(state: state, channels: live)
                 if let deleted, !deleted.isEmpty { deletedSection(deleted) }
             } else { SettingsEmpty("Loading…") }
         }
-        .task(id: "\(state.bots.isConnected):\(state.bots.settingsRevision)") {
-            guard state.bots.isConnected else { return }
+        .task(id: "\(state.channels.isConnected):\(state.channels.settingsRevision)") {
+            guard state.channels.isConnected else { return }
             await state.load { try await refresh() }
         }
     }
 
-    private var bots: BotsStore { state.bots }
+    private var channels: ChannelsStore { state.channels }
 
     private func refresh() async throws {
         refreshes += 1
         let current = refreshes
-        async let listed = bots.profiles()
-        async let removed = bots.deletedBots()
+        async let listed = channels.profiles()
+        async let removed = channels.deletedChannels()
         let result = try await (listed, removed)
         // An older read that finishes late must not undo a newer change.
         guard current == refreshes else { return }
-        live = bots.bots; profiles = result.0; deleted = result.1
-        await bots.refreshOnboarding(onError: { state.error = $0 })
+        live = channels.channels; profiles = result.0; deleted = result.1
+        await channels.refreshOnboarding(onError: { state.error = $0 })
     }
 
     private func act(_ work: @escaping @MainActor () async throws -> Void) {
@@ -42,47 +42,47 @@ struct BotSettingsBots: View {
             await state.run {
                 try await work()
                 try await refresh()
-                await bots.refresh()
+                await channels.refresh()
             }
         }
     }
 
-    private func botsSection(_ live: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
-        let layout = PiBotSidebarLayout(bots: live, groups: bots.groups)
+    private func channelsSection(_ live: [ChannelSummary], profiles: [ChannelProfile]) -> some View {
+        let layout = ChannelSidebarLayout(channels: live, groups: channels.groups)
         return SettingsSection(title: "Channels", detail: "Each channel's name and profile.") {
-            ForEach(layout.rows) { row in botRow(row.bot, profiles: profiles) }
+            ForEach(layout.rows) { row in channelRow(row.channel, profiles: profiles) }
         }
     }
 
-    private func botRow(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> some View {
-        SettingsSummaryRow(bot.name, value: profileName(bot, profiles: profiles)) {
-            BotSettingsBotName(bot: bot) { name in act { try await bots.renameBot(id: bot.id, name: name) } }
-            SettingsRow(title: "Profile") { profilePicker(bot, profiles: profiles) }
+    private func channelRow(_ channel: ChannelSummary, profiles: [ChannelProfile]) -> some View {
+        SettingsSummaryRow(channel.name, value: profileName(channel, profiles: profiles)) {
+            ChannelSettingsName(channel: channel) { name in act { try await channels.renameChannel(id: channel.id, name: name) } }
+            SettingsRow(title: "Profile") { profilePicker(channel, profiles: profiles) }
         }
     }
 
-    private func profileName(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> String {
-        bot.defaultProfile ? "Default profile" : profiles.first { $0.id == bot.profileId }?.name ?? "Default profile"
+    private func profileName(_ channel: ChannelSummary, profiles: [ChannelProfile]) -> String {
+        channel.defaultProfile ? "Default profile" : profiles.first { $0.id == channel.profileId }?.name ?? "Default profile"
     }
 
-    private func profilePicker(_ bot: PiBotSummary, profiles: [PiBotProfile]) -> some View {
-        BotSettingsReferencePicker(selection: bot.defaultProfile ? "" : bot.profileId ?? "",
+    private func profilePicker(_ channel: ChannelSummary, profiles: [ChannelProfile]) -> some View {
+        ChannelSettingsReferencePicker(selection: channel.defaultProfile ? "" : channel.profileId ?? "",
             options: [.init("", "Default (\(profiles.first(where: \.isDefault)?.name ?? "none"))")]
-                + profiles.map { .init($0.id, $0.name) }, label: "Profile for \(bot.name)") { id in
-            act { try await bots.setProfile(botID: bot.id, profileID: id.isEmpty ? nil : id) }
+                + profiles.map { .init($0.id, $0.name) }, label: "Profile for \(channel.name)") { id in
+            act { try await channels.setProfile(channelID: channel.id, profileID: id.isEmpty ? nil : id) }
         }
     }
 
-    private func deletedSection(_ deleted: [PiBotDeletedBot]) -> some View {
+    private func deletedSection(_ deleted: [DeletedChannel]) -> some View {
         SettingsSection(title: "Deleted channels", detail: "Deleted channels keep their conversations and threads until you delete them permanently.") {
-            ForEach(deleted) { bot in
-                SettingsRow(title: bot.name, detail: "Deleted \(deletedDate(bot.deletedAt))") {
-                    Button { purge(bot) } label: {
-                        BotSettingsActionLabel(title: purging == bot.id ? "Deleting…" : "Delete permanently", glyph: .trash)
-                    }.accessibilityLabel("Delete \(bot.name) permanently")
-                    Button { restore(bot) } label: {
-                        BotSettingsActionLabel(title: restoring == bot.id ? "Restoring…" : "Restore", glyph: .rotate)
-                    }.accessibilityLabel("Restore \(bot.name)")
+            ForEach(deleted) { channel in
+                SettingsRow(title: channel.name, detail: "Deleted \(deletedDate(channel.deletedAt))") {
+                    Button { purge(channel) } label: {
+                        ChannelSettingsActionLabel(title: purging == channel.id ? "Deleting…" : "Delete permanently", glyph: .trash)
+                    }.accessibilityLabel("Delete \(channel.name) permanently")
+                    Button { restore(channel) } label: {
+                        ChannelSettingsActionLabel(title: restoring == channel.id ? "Restoring…" : "Restore", glyph: .rotate)
+                    }.accessibilityLabel("Restore \(channel.name)")
                 }
             }
         }
@@ -92,27 +92,27 @@ struct BotSettingsBots: View {
         eventTime(date)
     }
 
-    private func restore(_ bot: PiBotDeletedBot) {
-        restoring = bot.id
+    private func restore(_ channel: DeletedChannel) {
+        restoring = channel.id
         Task {
             defer { restoring = nil }
             await state.run {
-                try await bots.restoreBot(bot)
+                try await channels.restoreChannel(channel)
                 try await refresh()
-                await bots.refresh()
+                await channels.refresh()
             }
         }
     }
 
-    private func purge(_ bot: PiBotDeletedBot) {
-        state.confirm("Delete \(bot.name) permanently?\n\nThis removes its conversations, threads, memory and notes, its settings, and its folder.\n\nThis can't be undone.", action: "Delete permanently") {
-            purging = bot.id
+    private func purge(_ channel: DeletedChannel) {
+        state.confirm("Delete \(channel.name) permanently?\n\nThis removes its conversations, threads, memory and notes, its settings, and its folder.\n\nThis can't be undone.", action: "Delete permanently") {
+            purging = channel.id
             Task {
                 defer { purging = nil }
                 await state.run {
-                    let result = try await bots.purgeBot(bot)
+                    let result = try await channels.purgeChannel(channel)
                     if let error = result.environmentError {
-                        state.error = "\(bot.name) was deleted permanently, but its folder was not removed: \(error)"
+                        state.error = "\(channel.name) was deleted permanently, but its folder was not removed: \(error)"
                     }
                     try await refresh()
                 }
@@ -121,8 +121,8 @@ struct BotSettingsBots: View {
     }
 }
 
-private struct BotSettingsBotName: View {
-    let bot: PiBotSummary
+private struct ChannelSettingsName: View {
+    let channel: ChannelSummary
     let onRename: (String) -> Void
     @State private var draft: String?
     @FocusState private var focused: Bool
@@ -131,7 +131,7 @@ private struct BotSettingsBotName: View {
         if let draft {
             SettingsRow(title: "Name") {
                 TextField("", text: Binding(get: { self.draft ?? "" }, set: { self.draft = String($0.prefix(80)) }))
-                    .wovenInput().frame(width: 220).accessibilityLabel("New name for \(bot.name)")
+                    .wovenInput().frame(width: 220).accessibilityLabel("New name for \(channel.name)")
                     .focused($focused).onSubmit { save() }.onExitCommand { self.draft = nil }
                 Button("Save") { save() }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel") { self.draft = nil }
@@ -143,8 +143,8 @@ private struct BotSettingsBotName: View {
             }
         } else {
             SettingsRow(title: "Name") {
-                Button("Rename") { draft = bot.name }
-                    .accessibilityLabel("Rename \(bot.name)")
+                Button("Rename") { draft = channel.name }
+                    .accessibilityLabel("Rename \(channel.name)")
             }
         }
     }
@@ -152,7 +152,7 @@ private struct BotSettingsBotName: View {
     private func save() {
         let name = (draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        if name != bot.name { onRename(name) }
+        if name != channel.name { onRename(name) }
         draft = nil
     }
 }

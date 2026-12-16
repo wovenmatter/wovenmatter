@@ -4,14 +4,14 @@ import SwiftUI
 /// channels outside groups, then the groups. A row opens the channel's main
 /// chat; its chevron shows the threads, pinned first and then newest. Thread
 /// lists start closed, and a closed row also shows what its threads are doing.
-struct BotsList: View {
-    @Bindable var bots: BotsStore
+struct ChannelsList: View {
+    @Bindable var channels: ChannelsStore
     /// The chat shown beside the list, on iPad.
-    let selected: BotTarget?
+    let selected: ChannelTarget?
     /// Some machine that can run a new channel is online.
     let canCreate: Bool
     let onNew: () -> Void
-    let onOpen: (BotTarget) -> Void
+    let onOpen: (ChannelTarget) -> Void
     @State private var expanded: Set<String> = []
 
     var body: some View {
@@ -30,19 +30,19 @@ struct BotsList: View {
                 .buttonStyle(HomeRowButtonStyle())
                 .foregroundStyle(WovenPalette.foreground)
                 .disabled(!canCreate)
-                .accessibilityIdentifier("bots-new")
-                ForEach(BotsStatusCaption.texts(bots), id: \.self) { status in
+                .accessibilityIdentifier("channels-new")
+                ForEach(ChannelsStatusCaption.texts(channels), id: \.self) { status in
                     Text(status)
                         .font(.footnote)
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 8)
-                        .accessibilityIdentifier("bots-status")
+                        .accessibilityIdentifier("channels-status")
                 }
                 // As on the Mac: the channels outside groups, then the groups.
-                ForEach(bots.layout.ungrouped) { row in botRow(row) }
-                ForEach(bots.layout.groups) { group in
+                ForEach(channels.layout.ungrouped) { row in channelRow(row) }
+                ForEach(channels.layout.groups) { group in
                     Text(group.group.name)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -50,7 +50,7 @@ struct BotsList: View {
                         .padding(.top, 14)
                         .padding(.bottom, 2)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(group.rows) { row in botRow(row) }
+                    ForEach(group.rows) { row in channelRow(row) }
                 }
             }
             .frame(maxWidth: 680)
@@ -60,53 +60,53 @@ struct BotsList: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.never)
-        .task(id: bots.bots.filter { bots.isLive($0.id) }.map(\.id)) { await loadOpenThreads() }
-        .accessibilityIdentifier("bots-list")
+        .task(id: channels.channels.filter { channels.isLive($0.id) }.map(\.id)) { await loadOpenThreads() }
+        .accessibilityIdentifier("channels-list")
     }
 
     // MARK: Rows
 
-    private func botRow(_ row: PiBotSidebarLayout.Row) -> some View {
-        let bot = row.bot
-        let isOpen = expanded.contains(bot.id)
-        let target = BotTarget(machineID: bot.machineID, botID: bot.id)
+    private func channelRow(_ row: ChannelSidebarLayout.Row) -> some View {
+        let channel = row.channel
+        let isOpen = expanded.contains(channel.id)
+        let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
         return VStack(alignment: .leading, spacing: 2) {
-            BotsListRow(glyph: .bot, title: bot.name,
-                        trailing: Self.statusLabel(bot, bots: bots),
-                        running: bots.isRunning(target) || (!isOpen && bots.isAnyThreadRunning(botID: bot.id)),
-                        unread: bots.isUnread(target) || (!isOpen && bots.isAnyThreadUnread(botID: bot.id)),
-                        expanded: isOpen, selected: selected?.botID == bot.id && selected?.conversationID == nil,
-                        onOpen: { onOpen(target) }, onToggle: { toggle(bot.id) })
-                .accessibilityIdentifier("bots-bot-\(bot.id)")
+            ChannelsListRow(glyph: .bot, title: channel.name,
+                        trailing: Self.statusLabel(channel, channels: channels),
+                        running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id)),
+                        unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id)),
+                        expanded: isOpen, selected: selected?.channelID == channel.id && selected?.conversationID == nil,
+                        onOpen: { onOpen(target) }, onToggle: { toggle(channel.id) })
+                .accessibilityIdentifier("channels-channel-\(channel.id)")
             if isOpen {
-                let threads = bots.threads(for: bot.id)
+                let threads = channels.threads(for: channel.id)
                 if threads.isEmpty {
-                    BotsListNote(text: bots.threadsByBot[bot.id] == nil ? "Loading threads…" : "No threads yet")
+                    ChannelsListNote(text: channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
                 }
                 ForEach(threads) { thread in
-                    let target = BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: thread.conversationId)
-                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, running: bots.isRunning(target),
-                                  unread: bots.isUnread(target),
-                                  selected: selected?.botID == bot.id && selected?.conversationID == thread.conversationId,
-                                  canPin: bots.isLive(bot.id), onOpen: { onOpen(target) }) {
-                        Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                    let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
+                    ChannelsThreadRow(title: thread.label, isPinned: thread.isPinned, running: channels.isRunning(target),
+                                  unread: channels.isUnread(target),
+                                  selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
+                                  canPin: channels.isLive(channel.id), onOpen: { onOpen(target) }) {
+                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
-                    .accessibilityIdentifier("bots-thread-\(bot.id)-\(thread.conversationId)")
+                    .accessibilityIdentifier("channels-thread-\(channel.id)-\(thread.conversationId)")
                 }
             }
         }
     }
 
     /// As the Mac's row says it.
-    @MainActor static func statusLabel(_ bot: PiBotSummary, bots: BotsStore) -> String? {
-        if let move = bots.moving(bot.id) {
+    @MainActor static func statusLabel(_ channel: ChannelSummary, channels: ChannelsStore) -> String? {
+        if let move = channels.moving(channel.id) {
             if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
                 return "Moving \(Int(Double(sent) / Double(total) * 100))%"
             }
             return "Moving…"
         }
-        if bot.moving { return "Moving…" }
-        return switch bot.modelStatus?.kind {
+        if channel.moving { return "Moving…" }
+        return switch channel.modelStatus?.kind {
         case .paused: "Out of usage"
         case .fallback: "Fallback"
         case .returned, nil: nil
@@ -116,13 +116,13 @@ struct BotsList: View {
     private func toggle(_ id: String) {
         if expanded.remove(id) == nil {
             expanded.insert(id)
-            Task { await bots.loadThreads(botID: id) }
+            Task { await channels.loadThreads(channelID: id) }
         }
     }
 
     private func loadOpenThreads() async {
-        for id in expanded where bots.isLive(id) && bots.threadsByBot[id] == nil {
-            await bots.loadThreads(botID: id)
+        for id in expanded where channels.isLive(id) && channels.threadsByChannel[id] == nil {
+            await channels.loadThreads(channelID: id)
         }
     }
 }
@@ -130,33 +130,33 @@ struct BotsList: View {
 /// What keeps the channels' machines from running them, once for each
 /// different reason, in the Mac sidebar's words. A machine that is away is
 /// named, since it is what is unavailable.
-enum BotsStatusCaption {
-    @MainActor static func texts(_ bots: BotsStore) -> [String] {
+enum ChannelsStatusCaption {
+    @MainActor static func texts(_ channels: ChannelsStore) -> [String] {
         var texts: [String] = []
-        for machine in bots.channelMachines {
-            if let text = text(bots, machine: machine), !texts.contains(text) { texts.append(text) }
+        for machine in channels.channelMachines {
+            if let text = text(channels, machine: machine), !texts.contains(text) { texts.append(text) }
         }
         return texts
     }
 
     /// Why one machine's channels do not answer now; nil while they do.
-    @MainActor static func text(_ bots: BotsStore, machine: String) -> String? {
-        switch bots.state(of: machine) {
+    @MainActor static func text(_ channels: ChannelsStore, machine: String) -> String? {
+        switch channels.state(of: machine) {
         case .ready: nil
         case .starting: "Starting channels…"
         case .off: "Channels are off"
-        case .unreachable: "\(bots.displayName(of: machine)) is unavailable"
+        case .unreachable: "\(channels.displayName(of: machine)) is unavailable"
         case .failed: "Channels could not start"
         }
     }
 
     /// Why one channel does not answer now; nil while it does.
-    @MainActor static func text(_ bots: BotsStore, botID: String) -> String? {
-        bots.machineID(of: botID).flatMap { text(bots, machine: $0) }
+    @MainActor static func text(_ channels: ChannelsStore, channelID: String) -> String? {
+        channels.machineID(of: channelID).flatMap { text(channels, machine: $0) }
     }
 }
 
-private struct BotsListRow: View {
+private struct ChannelsListRow: View {
     let glyph: LucideGlyph
     let title: String
     let trailing: String?
@@ -185,7 +185,7 @@ private struct BotsListRow: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                             .lineLimit(1)
                     }
-                    BotsRowMarks(running: running, unread: unread)
+                    ChannelsRowMarks(running: running, unread: unread)
                 }
                 .padding(.leading, 8)
                 .frame(minHeight: 52)
@@ -193,7 +193,7 @@ private struct BotsListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailing.map { "\(title), \($0)" } ?? title)
-            .accessibilityValue(BotsRowMarks.words(running: running, unread: unread))
+            .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
             .accessibilityAddTraits(selected ? .isSelected : [])
             Button(action: onToggle) {
                 LucideIcon(glyph: .chevronDown, size: 13)
@@ -213,7 +213,7 @@ private struct BotsListRow: View {
     }
 }
 
-private struct BotsThreadRow: View {
+private struct ChannelsThreadRow: View {
     let title: String
     let isPinned: Bool
     let running: Bool
@@ -233,7 +233,7 @@ private struct BotsThreadRow: View {
                     .font(.subheadline.weight(unread ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                BotsRowMarks(running: running, unread: unread)
+                ChannelsRowMarks(running: running, unread: unread)
                 if isPinned {
                     LucideIcon(glyph: .pin, size: 13)
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -254,13 +254,13 @@ private struct BotsThreadRow: View {
             Button(isPinned ? "Unpin thread" : "Pin thread", action: onTogglePin).disabled(!canPin)
         }
         .accessibilityLabel(isPinned ? "\(title), pinned" : title)
-        .accessibilityValue(BotsRowMarks.words(running: running, unread: unread))
+        .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 /// A row's marks: a turn running, and something the person has not seen.
-private struct BotsRowMarks: View {
+private struct ChannelsRowMarks: View {
     let running: Bool
     let unread: Bool
     @Environment(\.wovenTheme) private var theme
@@ -275,7 +275,7 @@ private struct BotsRowMarks: View {
     }
 }
 
-private struct BotsListNote: View {
+private struct ChannelsListNote: View {
     let text: String
 
     var body: some View {

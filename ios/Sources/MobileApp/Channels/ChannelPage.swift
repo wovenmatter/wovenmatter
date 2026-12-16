@@ -2,29 +2,29 @@ import SwiftUI
 
 /// A channel's main chat or one of its threads: a page that fills the
 /// screen, or on iPad the chat beside the Channels list.
-struct BotPage: View {
+struct ChannelPage: View {
     @Bindable var model: MobileModel
-    let target: BotTarget
+    let target: ChannelTarget
     /// Beside the list on iPad, with its own header; otherwise a pushed page.
     let embedded: Bool
 
-    private var bots: BotsStore { model.app.bots }
+    private var channels: ChannelsStore { model.app.channels }
 
     var body: some View {
         Group {
-            if let bot = bots.bots.first(where: { $0.id == target.botID }) {
-                if bots.isLive(bot.id), bots.onboarding?.needed == true {
-                    BotPageFrame(title: bot.name, embedded: embedded) {
-                        BotsNotice(glyph: .bot, title: "Finish setting up your channels",
+            if let channel = channels.channels.first(where: { $0.id == target.channelID }) {
+                if channels.isLive(channel.id), channels.onboarding?.needed == true {
+                    ChannelPageFrame(title: channel.name, embedded: embedded) {
+                        ChannelsNotice(glyph: .bot, title: "Finish setting up your channels",
                                    detail: "Choose their model in Settings → Channels in Woven Matter on a Mac.")
                     }
                 } else {
-                    BotChannel(model: model, bot: bot, conversationID: target.conversationID, embedded: embedded)
+                    ChannelChatView(model: model, channel: channel, conversationID: target.conversationID, embedded: embedded)
                 }
             } else {
-                BotPageFrame(title: "Channels", embedded: embedded) {
-                    if bots.hasLoadedBots {
-                        BotsNotice(glyph: .bot, title: "This channel was deleted",
+                ChannelPageFrame(title: "Channels", embedded: embedded) {
+                    if channels.hasLoadedChannels {
+                        ChannelsNotice(glyph: .bot, title: "This channel was deleted",
                                    detail: "Restore it from Settings → Channels on a Mac, or choose another channel.")
                     } else {
                         Text("Loading…").font(.callout).foregroundStyle(WovenPalette.mutedForeground)
@@ -34,13 +34,13 @@ struct BotPage: View {
             }
         }
         // A provider connected on the Mac ends first-run setup here.
-        .task(id: target.botID) { await bots.refreshOnboarding() }
+        .task(id: target.channelID) { await channels.refreshOnboarding() }
     }
 }
 
 /// A page's header: the shared detail header when pushed, its own row when
 /// it sits beside the list on iPad.
-struct BotPageFrame<Content: View, Actions: View>: View {
+struct ChannelPageFrame<Content: View, Actions: View>: View {
     let title: String
     var subtitle: String? = nil
     /// An untitled thread's placeholder name.
@@ -92,18 +92,18 @@ struct BotPageFrame<Content: View, Actions: View>: View {
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("bot-page-title")
+        .accessibilityIdentifier("channel-page-title")
     }
 }
 
-extension BotPageFrame where Actions == EmptyView {
+extension ChannelPageFrame where Actions == EmptyView {
     init(title: String, embedded: Bool, @ViewBuilder content: @escaping () -> Content) {
         self.init(title: title, embedded: embedded, actions: { EmptyView() }, content: content)
     }
 }
 
 /// A calm page in place of a conversation: its mark, a title and one line.
-struct BotsNotice: View {
+struct ChannelsNotice: View {
     let glyph: LucideGlyph
     let title: String
     var detail: String? = nil

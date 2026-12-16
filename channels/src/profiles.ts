@@ -15,7 +15,7 @@ export class ProfileError extends Error {}
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
 
-/** What a client or a bot sends to create or replace a profile. */
+/** What a client or a channel sends to create or replace a profile. */
 export type ProfileInput = {
   readonly id: string;
   readonly name: string;
@@ -48,7 +48,7 @@ export type ProfileStoreOptions = {
 /**
  * The live model profiles. Changes apply without a restart: they are written to the shared settings
  * and listeners re-apply the main model to the
- * affected bots, which takes effect from their next request.
+ * affected channels, which takes effect from their next request.
  */
 export class ProfileStore {
   #set: ProfileSet;
@@ -77,7 +77,7 @@ export class ProfileStore {
     return this.#set.profiles.find((profile) => profile.id === id);
   }
 
-  /** The profile a bot runs: its assigned one, or the default (also for a missing id). */
+  /** The profile a channel runs: its assigned one, or the default (also for a missing id). */
   resolve(id: string | undefined): Profile {
     const found = (id ? this.get(id) : undefined) ?? this.get(this.#set.defaultId);
     if (!found) throw new ProfileError("no default profile");
@@ -125,7 +125,7 @@ export class ProfileStore {
     });
   }
 
-  /** Delete a profile. The default cannot be deleted; bots on it fall back to the default. */
+  /** Delete a profile. The default cannot be deleted; channels on it fall back to the default. */
   remove(id: string): Promise<void> {
     return this.#change((set) => {
       if (id === set.defaultId) throw new ProfileError("the default profile cannot be deleted");

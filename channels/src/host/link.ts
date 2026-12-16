@@ -70,7 +70,7 @@ export class HostLink {
     return () => this.#connected.delete(listener);
   }
 
-  /** Called when the server says which Woven tools bots may use changed (`tools.refresh`). */
+  /** Called when the server says which Woven tools channels may use changed (`tools.refresh`). */
   onToolsChanged(listener: () => void): () => void {
     this.#toolsChanged.add(listener);
     return () => this.#toolsChanged.delete(listener);

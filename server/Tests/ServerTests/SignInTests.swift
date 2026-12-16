@@ -119,7 +119,7 @@ func claudeSubscriptionFollowsClaudeCodesOwnSignInWithoutAClick() async throws {
   }
   let marker = { try FileSecretStore(file: secrets).read("sign-in/claude-subscription") }
 
-  // Claude Code is signed in: Settings shows it, and its marker is saved for sessions and bots.
+  // Claude Code is signed in: Settings shows it, and its marker is saved for sessions and channels.
   #expect(try await listed("true") == true)
   #expect(try marker() != nil)
   // No answer from Claude Code says nothing: the marker stays.

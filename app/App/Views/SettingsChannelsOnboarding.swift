@@ -1,21 +1,21 @@
 import SwiftUI
 
-/// First run: bots use the accounts in Woven's settings, so setup is
-/// signing in there, then choosing the default model, which the first bot greets
+/// First run: channels use the accounts in Woven's settings, so setup is
+/// signing in there, then choosing the default model, which the first channel greets
 /// you on. Every model of every signed-in provider is listed, newest first.
-struct BotOnboardingView: View {
-    @Bindable var bots: BotsStore
+struct ChannelOnboardingView: View {
+    @Bindable var channels: ChannelsStore
     let onOpenConnections: () -> Void
-    @State private var state: BotSettingsState
-    @State private var catalog: PiBotModelCatalog?
+    @State private var state: ChannelSettingsState
+    @State private var catalog: ChannelModelCatalog?
     @State private var selection: String?
     @State private var search = ""
     /// Open provider sections; nil until the user toggles one (the selected model's is open).
     @State private var expanded: Set<String>?
 
-    init(bots: BotsStore, onOpenConnections: @escaping () -> Void) {
-        self.bots = bots; self.onOpenConnections = onOpenConnections
-        _state = State(initialValue: BotSettingsState(bots: bots))
+    init(channels: ChannelsStore, onOpenConnections: @escaping () -> Void) {
+        self.channels = channels; self.onOpenConnections = onOpenConnections
+        _state = State(initialValue: ChannelSettingsState(channels: channels))
     }
 
     var body: some View {
@@ -29,19 +29,19 @@ struct BotOnboardingView: View {
         }
         .buttonStyle(SettingsQuietButtonStyle())
         .disclosureGroupStyle(SettingsDisclosureGroupStyle())
-        .modifier(BotSettingsConfirmationPresenter(state: state))
-        .task(id: "\(bots.isConnected):\(bots.onboarding?.signedIn == true)") {
-            guard bots.isConnected, bots.onboarding?.signedIn == true else { return }
-            await state.load { catalog = try await bots.modelCatalog() }
+        .modifier(ChannelSettingsConfirmationPresenter(state: state))
+        .task(id: "\(channels.isConnected):\(channels.onboarding?.signedIn == true)") {
+            guard channels.isConnected, channels.onboarding?.signedIn == true else { return }
+            await state.load { catalog = try await channels.modelCatalog() }
         }
     }
 
     private var onboardingContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             steps
-            BotSettingsErrorNotice(state: state)
-            if !bots.isConnected { SettingsEmpty("Channels are not connected.") }
-            if bots.onboarding?.signedIn == true {
+            ChannelSettingsErrorNotice(state: state)
+            if !channels.isConnected { SettingsEmpty("Channels are not connected.") }
+            if channels.onboarding?.signedIn == true {
                 modelCard
             } else {
                 SettingsSection(title: "Sign in to get started",
@@ -56,11 +56,11 @@ struct BotOnboardingView: View {
 
     private var steps: some View {
         HStack(spacing: 20) {
-            step("Sign in", number: 1, done: bots.onboarding?.signedIn == true,
-                 current: bots.onboarding?.signedIn != true)
+            step("Sign in", number: 1, done: channels.onboarding?.signedIn == true,
+                 current: channels.onboarding?.signedIn != true)
             step("Choose a model", number: 2,
-                 done: bots.onboarding?.signedIn == true && bots.onboarding?.mainModelAvailable == true,
-                 current: bots.onboarding?.signedIn == true && bots.onboarding?.mainModelAvailable != true)
+                 done: channels.onboarding?.signedIn == true && channels.onboarding?.mainModelAvailable == true,
+                 current: channels.onboarding?.signedIn == true && channels.onboarding?.mainModelAvailable != true)
         }.accessibilityElement(children: .contain).accessibilityLabel("Setup steps")
     }
 
@@ -81,7 +81,7 @@ struct BotOnboardingView: View {
     private static let rowHeight: CGFloat = 28
 
     private var modelCard: some View {
-        SettingsSection(title: (bots.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for your channels"
+        SettingsSection(title: (channels.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for your channels"
                                                                        : "Your channels' default model isn't signed in",
                         detail: "Choose a model to default to; you can change it anytime by asking a channel or in Settings.") {
             if let catalog {
@@ -113,7 +113,7 @@ struct BotOnboardingView: View {
                     Button("Use this model") {
                         Task {
                             await state.run {
-                                try await bots.setOnboardingMainModel(selectedModel(catalog))
+                                try await channels.setOnboardingMainModel(selectedModel(catalog))
                                 await refreshStatus()
                                 selection = nil
                             }
@@ -130,19 +130,19 @@ struct BotOnboardingView: View {
     }
 
     /// Each provider's models in the server's order (newest first), narrowed by the search.
-    private func listed(_ catalog: PiBotModelCatalog) -> [PiBotProviderModels] {
+    private func listed(_ catalog: ChannelModelCatalog) -> [ChannelProviderModels] {
         let terms = search.lowercased().split(separator: " ").map(String.init)
         return catalog.providers.compactMap { provider in
             let models = provider.models.filter { model in
                 terms.allSatisfy { model.name.lowercased().contains($0) || model.id.lowercased().contains($0) }
             }
-            return models.isEmpty ? nil : PiBotProviderModels(id: provider.id, name: provider.name,
+            return models.isEmpty ? nil : ChannelProviderModels(id: provider.id, name: provider.name,
                                                                accessLabel: provider.accessLabel, models: models)
         }
     }
 
     /// Short lists show in full; long ones show about 15 rows and scroll, rows loading as they come into view.
-    @ViewBuilder private func modelList(_ provider: PiBotProviderModels) -> some View {
+    @ViewBuilder private func modelList(_ provider: ChannelProviderModels) -> some View {
         let rows = ForEach(provider.models) { model in
             modelRow("\(provider.id)/\(model.id)", name: model.name)
         }
@@ -172,7 +172,7 @@ struct BotOnboardingView: View {
     }
 
     /// Searching opens every section; otherwise the selected model's section starts open.
-    private func isExpanded(_ id: String, catalog: PiBotModelCatalog) -> Binding<Bool> {
+    private func isExpanded(_ id: String, catalog: ChannelModelCatalog) -> Binding<Bool> {
         let opened = { expanded ?? Set([selectedModel(catalog).split(separator: "/").first.map(String.init) ?? ""]) }
         return Binding(
             get: { !search.isEmpty || opened().contains(id) },
@@ -184,15 +184,15 @@ struct BotOnboardingView: View {
     }
 
     /// The user's pick, else the current default model, else the first model listed.
-    private func selectedModel(_ catalog: PiBotModelCatalog) -> String {
+    private func selectedModel(_ catalog: ChannelModelCatalog) -> String {
         if let selection { return selection }
-        if let current = bots.onboarding?.mainModel, catalog.isKnown(current) { return current }
+        if let current = channels.onboarding?.mainModel, catalog.isKnown(current) { return current }
         guard let provider = catalog.providers.first,
               let model = provider.models.first else { return "" }
         return "\(provider.id)/\(model.id)"
     }
 
     private func refreshStatus() async {
-        await bots.refreshOnboarding(onError: { state.error = $0 })
+        await channels.refreshOnboarding(onError: { state.error = $0 })
     }
 }

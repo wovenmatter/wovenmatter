@@ -189,7 +189,7 @@ struct WorkspaceView: View {
     }
 
     /// The chats the sidebar and chat lists show: each that has a message,
-    /// and each another chat or a bot started, from the moment it exists.
+    /// and each another chat or a channel started, from the moment it exists.
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
         (overview?.conversations ?? []).filter { $0.hasMessages || $0.managerID != nil }
@@ -254,8 +254,8 @@ struct WorkspaceView: View {
         .onChange(of: assets.notice) { _, message in
             if let message { showNotice(message); assets.notice = nil }
         }
-        .onChange(of: model.bots.notice) { _, message in
-            if let message { showNotice(message); model.bots.notice = nil }
+        .onChange(of: model.channels.notice) { _, message in
+            if let message { showNotice(message); model.channels.notice = nil }
         }
         .onChange(of: model.navigation.pendingDefaultAgentSettingsScope) { _, scope in
             if scope != nil { openUtility(.settings) }
@@ -287,11 +287,11 @@ struct WorkspaceView: View {
         .debugCommand("new:", startDebugChat)
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
-        // `bot:ID` opens a bot's chat; `bots-settings` Settings > Bots;
-        // `bots` the bot list in the sidebar; `project:ID` a project (`project:` All projects).
-        .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.machineID(of: $0) ?? "", botID: $0)) }
-        .debugRequest("bots-settings") { openBotSettings() }
-        .debugRequest("bots") { showPage(.bots) }
+        // `channel:ID` opens a channel's chat; `channels-settings` Settings > Channels;
+        // `channels` the channel list in the sidebar; `project:ID` a project (`project:` All projects).
+        .debugCommand("channel:") { selectChannel(ChannelTarget(machineID: model.channels.machineID(of: $0) ?? "", channelID: $0)) }
+        .debugRequest("channels-settings") { openChannelSettings() }
+        .debugRequest("channels") { showPage(.channels) }
         .debugRequest("inbox") { showPage(.inbox) }
         .debugRequest("navigation") { showSidebarNavigation() }
         // The project with the most chats, and its newest chat.
@@ -361,9 +361,9 @@ struct WorkspaceView: View {
         .environment(\.openURL, windowActions.forwarding(openURL: { openLink($0) }))
         .environment(\.openWorkspaceConversation, windowActions.forwarding(openConversation: { id in
             destination = .workspace
-            // A bot chat that started a chat opens as the bot's chat.
-            if let chat = model.bots.savedChats.first(where: { $0.session.id == id }) {
-                selectBot(botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID))
+            // A channel chat that started a chat opens as the channel's chat.
+            if let chat = model.channels.savedChats.first(where: { $0.session.id == id }) {
+                selectChannel(channelTarget(chat.kind, channelID: chat.channelID, conversationID: chat.conversationID))
             } else {
                 selectConversation(id)
             }
@@ -429,14 +429,14 @@ struct WorkspaceView: View {
                 model.workspace.markConversationRead(id: conversationID)
             }
         }
-        .onChange(of: chatPanels.activeBotTarget) { _, target in
+        .onChange(of: chatPanels.activeChannelTarget) { _, target in
             if let target {
-                model.bots.markRead(target)
+                model.channels.markRead(target)
             }
         }
-        .onChange(of: chatPanels.activeBotTarget.map { model.bots.isUnread($0) }) { _, unread in
-            if unread == true, let target = chatPanels.activeBotTarget {
-                model.bots.markRead(target)
+        .onChange(of: chatPanels.activeChannelTarget.map { model.channels.isUnread($0) }) { _, unread in
+            if unread == true, let target = chatPanels.activeChannelTarget {
+                model.channels.markRead(target)
             }
         }
     }
@@ -617,8 +617,8 @@ struct WorkspaceView: View {
             selectedProjectID: selectedProjectID,
             selection: sidebarSelection,
             selectedNoteID: selectedNoteID,
-            bots: model.bots,
-            selectedBotTarget: chatPanels.activeBotTarget,
+            channels: model.channels,
+            selectedChannelTarget: chatPanels.activeChannelTarget,
             workspaceContent: sidebarNavigation.content,
             shownPage: sidebarNavigation.shownContent(style: sidebarStyle),
             destination: destination,
@@ -652,8 +652,8 @@ struct WorkspaceView: View {
                 onNoteAction: handleNoteAction,
                 onUnavailableMutation: showUnavailableMutation,
                 onShowPage: showPage,
-                onSelectBot: selectBot,
-                onOpenBotSettings: openBotSettings
+                onSelectChannel: selectChannel,
+                onOpenChannelSettings: openChannelSettings
             ))
         )
         // Choosing another chat changes only the two rows that show it.
@@ -737,11 +737,11 @@ struct WorkspaceView: View {
                         startingChats: $startingChats,
                         preparedConversationID: preparedConversationID,
                         newChat: newChatPresentation(in:),
-                        onBotRoute: { target, panelID in
-                            _ = chatPanels.setBot(target, in: panelID)
+                        onChannelRoute: { target, panelID in
+                            _ = chatPanels.setChannel(target, in: panelID)
                         },
                         onOpenLink: { url, panelID in openLink(url, from: panelID) },
-                        onOpenBotSettings: openBotSettings
+                        onOpenChannelSettings: openChannelSettings
                     )
                 case .scheduledTasks:
                     ScheduledTasksSurface(
@@ -789,7 +789,7 @@ struct WorkspaceView: View {
                             compactWorkspacePane = .note
                         }
                     } label: {
-                        // As tall as the rail buttons, so it stays centred on a bot's header row with or without them.
+                        // As tall as the rail buttons, so it stays centred on a channel's header row with or without them.
                         Image(systemName: "rectangle.on.rectangle").font(.system(size: 16))
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
@@ -834,8 +834,8 @@ struct WorkspaceView: View {
     }
 
     private func selectDefaults() {
-        // A bot's main chat is a complete selection; there is no chat to restore.
-        if chatPanels.activeBotTarget != nil { return }
+        // A channel's main chat is a complete selection; there is no chat to restore.
+        if chatPanels.activeChannelTarget != nil { return }
         // A successful creation may arrive before the read projection. Keep its
         // selected ID until the next snapshot instead of restoring an older chat.
         if selectedConversationID != nil && selectedConversation == nil { return }
@@ -846,14 +846,14 @@ struct WorkspaceView: View {
         // A panel without a chat shows its new chat.
     }
 
-    /// Opens the chat or bot chat a Library item was sent in, at
+    /// Opens the chat or channel chat a Library item was sent in, at
     /// its message; a chat no longer in the sidebar shows the message alone.
     private func showInConversation(_ item: WorkspaceLibraryItem) {
-        if let chat = item.item.bot {
-            let target = botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID)
-            model.bots.pendingMessage = BotMessageTarget(botID: target.botID, conversationID: chat.conversationID,
+        if let chat = item.item.channel {
+            let target = channelTarget(chat.kind, channelID: chat.channelID, conversationID: chat.conversationID)
+            model.channels.pendingMessage = ChannelMessageTarget(channelID: target.channelID, conversationID: chat.conversationID,
                                                          entry: chat.entry, sequence: item.item.sequence)
-            selectBot(target)
+            selectChannel(target)
         } else if overview?.conversations.contains(where: { $0.id == item.conversationID }) == true {
             model.navigation.libraryMessageTarget = item
             destination = .workspace
@@ -864,44 +864,44 @@ struct WorkspaceView: View {
     }
 
     /// Where a channel chat opens, on the machine that runs the channel.
-    private func botTarget(_ kind: SavedBotChat.Kind, botID: String, conversationID: Int) -> BotTarget {
-        let host = model.bots.machineID(of: botID) ?? ""
+    private func channelTarget(_ kind: SavedChannelChat.Kind, channelID: String, conversationID: Int) -> ChannelTarget {
+        let host = model.channels.machineID(of: channelID) ?? ""
         switch kind {
-        case .main: return BotTarget(machineID: host, botID: botID)
-        case .thread: return BotTarget(machineID: host, botID: botID, conversationID: conversationID)
+        case .main: return ChannelTarget(machineID: host, channelID: channelID)
+        case .thread: return ChannelTarget(machineID: host, channelID: channelID, conversationID: conversationID)
         }
     }
 
-    private func selectBot(_ target: BotTarget) {
-        _ = chatPanels.replaceActiveBot(with: target)
+    private func selectChannel(_ target: ChannelTarget) {
+        _ = chatPanels.replaceActiveChannel(with: target)
         selectedAgentID = nil
         destination = .workspace
         compactWorkspacePane = .chat
     }
 
-    private func openBotSettings() {
-        model.navigation.pendingBotsSettings = true
+    private func openChannelSettings() {
+        model.navigation.pendingChannelsSettings = true
         openUtility(.settings)
     }
 
     private func openLink(_ url: URL, from panelID: ChatPanelID? = nil) -> OpenURLAction.Result {
         let panel = panelID.flatMap { chatPanels.panel(id: $0) }
         if let page = WovenAppLink(url) {
-            guard let target = panel?.botTarget else { return .discarded }
+            guard let target = panel?.channelTarget else { return .discarded }
             switch page {
             case .accounts:
-                // Bots use the sign-ins of the machine they run on.
-                model.navigation.pendingConnectionsScope = model.bots.machineID(of: target.botID) ?? target.machineID
-            case .botProfiles:
-                model.navigation.pendingBotProfiles = true
-                openBotSettings()
+                // Channels use the sign-ins of the machine they run on.
+                model.navigation.pendingConnectionsScope = model.channels.machineID(of: target.channelID) ?? target.machineID
+            case .channelProfiles:
+                model.navigation.pendingChannelProfiles = true
+                openChannelSettings()
             }
             return .handled
         }
 
         // A chat's link opens on the chat's machine, so its localhost is that
         // machine's own, which only the in-app browser reaches.
-        let machine = panel.flatMap { panel in panel.botTarget == nil ? chatMachine(panel.conversationID) : nil }
+        let machine = panel.flatMap { panel in panel.channelTarget == nil ? chatMachine(panel.conversationID) : nil }
         let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
             && url.host.map(isLoopbackHost) == true
         guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
@@ -911,8 +911,8 @@ struct WorkspaceView: View {
         }
         // The browser sits beside the primary panel. Keep the chat the link came from beside it.
         if let panel, panel.id != .primary {
-            if let target = panel.botTarget {
-                chatPanels.setBot(target, in: .primary)
+            if let target = panel.channelTarget {
+                chatPanels.setChannel(target, in: .primary)
             } else {
                 chatPanels.setConversation(panel.conversationID, in: .primary)
             }
@@ -941,7 +941,7 @@ struct WorkspaceView: View {
         selectedProjectID = list.first { !previous.folderIDs.isDisjoint(with: $0.folderIDs) }?.id
     }
 
-    /// Opens the Inbox, the bots, notes or apps where a project's chats open.
+    /// Opens the Inbox, the channels, notes or apps where a project's chats open.
     private func showPage(_ content: SidebarWorkspaceContent) {
         sidebarNavigation.show(content)
         showWorkspacePage()
@@ -1434,7 +1434,7 @@ struct WorkspaceView: View {
                 attachmentDraftsByConversation[conversationID] = attachmentDraftsByConversation.removeValue(forKey: key)
                 // The next new chat starts from what this one started with.
                 newChatDrafts[panelID] = nil
-                if chatPanels.panel(id: panelID)?.conversationID == nil, chatPanels.panel(id: panelID)?.botTarget == nil {
+                if chatPanels.panel(id: panelID)?.conversationID == nil, chatPanels.panel(id: panelID)?.channelTarget == nil {
                     // It shows at once, as the new chat it is, until its first view arrives.
                     let agent = model.workspace.agents.first {
                         $0.machineID == draft.machineID && $0.runtimeKind.runtime == draft.runtime
@@ -1550,7 +1550,7 @@ struct WorkspaceView: View {
                 }
             }
             return
-        } else if chatPanels.panel(id: panelID)?.botTarget == nil {
+        } else if chatPanels.panel(id: panelID)?.channelTarget == nil {
             sendNewChat(from: panelID)
         }
     }
@@ -1730,11 +1730,11 @@ struct WorkspaceSurface: View {
     let preparedConversationID: String?
     /// A panel's new chat, shown while it has no chat.
     let newChat: (ChatPanelID) -> NewChatPresentation
-    let onBotRoute: (BotTarget, ChatPanelID) -> Void
+    let onChannelRoute: (ChannelTarget, ChatPanelID) -> Void
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
     /// One for the surface's life.
     @State private var linkActions = ChatPanelLinkActions()
-    let onOpenBotSettings: () -> Void
+    let onOpenChannelSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
     /// The chat each panel showed last. Not observed: recording what was just
     /// drawn draws nothing again.
@@ -1818,7 +1818,7 @@ struct WorkspaceSurface: View {
     }
 
     /// Open artifacts and browser tabs at send time, from the same snapshot regular chats use.
-    private func botContext(for panelID: ChatPanelID) -> String? {
+    private func channelContext(for panelID: ChatPanelID) -> String? {
         guard panelID == .primary else { return nil }
         _ = assets.pageRevision
         let notes = model.workspace.workspaceOverview?.notes ?? []
@@ -1830,8 +1830,8 @@ struct WorkspaceSurface: View {
         showNoteButton: Bool
     ) -> some View {
         Group {
-            if let target = chatPanels.panel(id: panelID)?.botTarget {
-                botPanel(panelID, target: target, showNoteButton: showNoteButton)
+            if let target = chatPanels.panel(id: panelID)?.channelTarget {
+                channelPanel(panelID, target: target, showNoteButton: showNoteButton)
             } else {
                 conversationPanel(panelID, showNoteButton: showNoteButton)
             }
@@ -1840,50 +1840,50 @@ struct WorkspaceSurface: View {
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
-    private func botHeaderInsets(for panelID: ChatPanelID) -> BotHeaderInsets {
+    private func channelHeaderInsets(for panelID: ChatPanelID) -> ChannelHeaderInsets {
         let reachesLeadingEdge = panelID == .primary && !(assets.tabs.isPresented && noteOnLeft)
         let reachesTrailingEdge = panelID == .primary ? !chatPanels.hasAuxiliaryPanels && !(assets.tabs.isPresented && !noteOnLeft) : true
-        return BotHeaderInsets(
+        return ChannelHeaderInsets(
             left: reachesLeadingEdge && reservesLeadingRailControlSpace ? 44 : 0,
             right: !reachesTrailingEdge ? 0 : (reservesTrailingRailControlSpace ? 88 : 44)
         )
     }
 
-    private func botPanel(
+    private func channelPanel(
         _ panelID: ChatPanelID,
-        target: BotTarget,
+        target: ChannelTarget,
         showNoteButton: Bool
     ) -> some View {
-        let inputs = BotPanelInputs(
+        let inputs = ChannelPanelInputs(
             panelID: panelID,
             target: target,
             isActive: chatPanels.activePanelID == panelID,
-            context: botContext(for: panelID),
-            headerInsets: botHeaderInsets(for: panelID),
+            context: channelContext(for: panelID),
+            headerInsets: channelHeaderInsets(for: panelID),
             focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
             startsComposerCollapsed: panelID != .primary,
             showsClosePanel: chatPanels.canClosePanel(panelID),
             showsAddPanel: chatPanels.canAddPanel(from: panelID)
         )
-        let bots = model.bots
+        let channels = model.channels
         return ZStack(alignment: .topTrailing) {
-            ChatPanelHost(inputs: inputs, makeActions: BotPanelActions.init, updateActions: { actions, _ in
+            ChatPanelHost(inputs: inputs, makeActions: ChannelPanelActions.init, updateActions: { actions, _ in
                 actions.activate = { onActivatePanel(panelID) }
                 actions.close = { onClosePanel(panelID) }
                 actions.add = { onAddPanel(panelID) }
-                actions.route = { onBotRoute($0, panelID) }
-                actions.openSettings = onOpenBotSettings
+                actions.route = { onChannelRoute($0, panelID) }
+                actions.openSettings = onOpenChannelSettings
                 actions.openConnections = {
-                    // Bots use the sign-ins of the machine they run on.
-                    model.navigation.pendingConnectionsScope = model.bots.machineID(of: target.botID) ?? target.machineID
+                    // Channels use the sign-ins of the machine they run on.
+                    model.navigation.pendingConnectionsScope = model.channels.machineID(of: target.channelID) ?? target.machineID
                 }
                 actions.openProfiles = {
-                    model.navigation.pendingBotProfiles = true
-                    onOpenBotSettings()
+                    model.navigation.pendingChannelProfiles = true
+                    onOpenChannelSettings()
                 }
             }, navigate: navigatePanels) { inputs, actions in
-                BotConversationSurface(
-                    bots: bots,
+                ChannelConversationSurface(
+                    channels: channels,
                     panelID: inputs.panelID,
                     target: inputs.target,
                     isActive: inputs.isActive,

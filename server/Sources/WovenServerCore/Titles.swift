@@ -51,7 +51,7 @@ package final class Titles: Sendable {
   }
 
   private func name(_ sessionID: String, from text: String) async {
-    guard var session = try? await library.session(sessionID), session.runtime != .bots else { return }
+    guard var session = try? await library.session(sessionID), session.runtime != .channels else { return }
     if ConversationTitles.isUntitled(session.title), let words = ConversationTitles.firstWords(text),
        let named = try? await library.updateSession(sessionID, title: words) {
       session = named

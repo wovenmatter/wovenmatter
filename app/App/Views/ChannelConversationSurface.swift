@@ -2,21 +2,21 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Where a failed reply's fix lives: provider sign-ins and keys, or the bot's model settings.
-struct BotIssueActions {
+/// Where a failed reply's fix lives: provider sign-ins and keys, or the channel's model settings.
+struct ChannelIssueActions {
     var openConnections: () -> Void = {}
     var openSettings: () -> Void = {}
 }
 
 extension EnvironmentValues {
-    @Entry var botIssueActions = BotIssueActions()
+    @Entry var channelIssueActions = ChannelIssueActions()
 }
 
-/// The fixes for a failed reply: sign in (Subscriptions & API Keys) or change the model (Bot settings).
-struct BotIssueButtons: View {
+/// The fixes for a failed reply: sign in (Subscriptions & API Keys) or change the model (Channel settings).
+struct ChannelIssueButtons: View {
     enum Issue { case signIn, limit }
     let issue: Issue
-    @Environment(\.botIssueActions) private var actions
+    @Environment(\.channelIssueActions) private var actions
 
     var body: some View {
         HStack(spacing: 8) {
@@ -37,15 +37,15 @@ struct BotIssueButtons: View {
     }
 }
 
-/// A bot's main chat or thread in a chat panel, from the channel's machine.
-struct BotConversationSurface: View {
-    @Bindable var bots: BotsStore
+/// A channel's main chat or thread in a chat panel, from the channel's machine.
+struct ChannelConversationSurface: View {
+    @Bindable var channels: ChannelsStore
     let panelID: ChatPanelID
-    let target: BotTarget
+    let target: ChannelTarget
     /// The window's active panel, whose chats are read as they show.
     let isActive: Bool
     let context: String?
-    let headerInsets: BotHeaderInsets
+    let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
@@ -53,39 +53,39 @@ struct BotConversationSurface: View {
     let onActivate: () -> Void
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
-    let onRoute: (BotTarget) -> Void
+    let onRoute: (ChannelTarget) -> Void
     let onOpenSettings: () -> Void
     var onOpenConnections: () -> Void = {}
-    /// This machine's Profiles page, where a bot's model changes; Bot settings when unset.
+    /// This machine's Profiles page, where a channel's model changes; Channel settings when unset.
     var onOpenProfiles: (() -> Void)?
 
-    private var bot: PiBotSummary? { bots.bots.first { $0.id == target.botID } }
+    private var channel: ChannelSummary? { channels.channels.first { $0.id == target.channelID } }
 
     var body: some View {
         Group {
-            if bots.isLive(target.botID) || bots.isReadingSaved(target.botID) || (bot == nil && bots.hasLoadedBots) {
+            if channels.isLive(target.channelID) || channels.isReadingSaved(target.channelID) || (channel == nil && channels.hasLoadedChannels) {
                 content
             } else {
                 unavailable
             }
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
-        .environment(\.botIssueActions, BotIssueActions(openConnections: onOpenConnections,
+        .environment(\.channelIssueActions, ChannelIssueActions(openConnections: onOpenConnections,
                                                         openSettings: onOpenProfiles ?? onOpenSettings))
         // A provider connected in Settings, or by another client, ends first-run setup here.
-        .task(id: target.botID) { await bots.refreshOnboarding() }
+        .task(id: target.channelID) { await channels.refreshOnboarding() }
     }
 
     @ViewBuilder private var content: some View {
-            if bots.onboarding?.needed == true {
+            if channels.onboarding?.needed == true {
                 ZStack {
-                    BotOnboardingView(bots: bots, onOpenConnections: onOpenConnections)
+                    ChannelOnboardingView(channels: channels, onOpenConnections: onOpenConnections)
                     controls
                 }
-            } else if let bot {
-                BotConversationWorkspace(
-                    bots: bots,
-                    bot: bot,
+            } else if let channel {
+                ChannelConversationWorkspace(
+                    channels: channels,
+                    channel: channel,
                     target: target,
                     isActive: isActive,
                     context: context,
@@ -99,7 +99,7 @@ struct BotConversationSurface: View {
                     onAddPanel: onAddPanel,
                     onRoute: onRoute
                 )
-            } else if bots.hasLoadedBots {
+            } else if channels.hasLoadedChannels {
                 ZStack {
                     ConversationEmptyState(icon: .bot, title: "This channel was deleted",
                         detail: "Restore it from Settings → Channels, or choose another channel.")
@@ -112,7 +112,7 @@ struct BotConversationSurface: View {
 
     private var unavailable: some View {
         ZStack {
-            BotsUnavailableView(bots: bots, machineID: bots.machineID(of: target.botID), onOpenSettings: onOpenSettings)
+            ChannelsUnavailableView(channels: channels, machineID: channels.machineID(of: target.channelID), onOpenSettings: onOpenSettings)
             controls
         }
     }
@@ -139,7 +139,7 @@ struct BotConversationSurface: View {
 }
 
 /// A thread beside its main chat: where the split starts and how far the divider moves.
-enum BotThreadSplit {
+enum ChannelThreadSplit {
     static let wideWidth: CGFloat = 760
     static let minimumThreadWidth: CGFloat = 340
     static let minimumMainWidth: CGFloat = 360
@@ -150,7 +150,7 @@ enum BotThreadSplit {
 }
 
 /// The divider between a main chat and the thread beside it.
-struct BotThreadResizer: View {
+struct ChannelThreadResizer: View {
     @Binding var threadWidth: CGFloat
     let available: CGFloat
     @State private var dragStartWidth: CGFloat?
@@ -166,46 +166,46 @@ struct BotThreadResizer: View {
                     .pointerStyle(.columnResize)
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
-                            let start = dragStartWidth ?? BotThreadSplit.clamped(threadWidth, available: available)
+                            let start = dragStartWidth ?? ChannelThreadSplit.clamped(threadWidth, available: available)
                             dragStartWidth = start
-                            threadWidth = BotThreadSplit.clamped(start - value.translation.width, available: available)
+                            threadWidth = ChannelThreadSplit.clamped(start - value.translation.width, available: available)
                         }
                         .onEnded { _ in dragStartWidth = nil })
             }
             .accessibilityElement()
             .accessibilityLabel("Resize thread pane")
-            .accessibilityValue("\(Int(BotThreadSplit.clamped(threadWidth, available: available))) points")
+            .accessibilityValue("\(Int(ChannelThreadSplit.clamped(threadWidth, available: available))) points")
             .accessibilityAdjustableAction { direction in
                 let step: CGFloat = direction == .increment ? 24 : -24
-                threadWidth = BotThreadSplit.clamped(threadWidth + step, available: available)
+                threadWidth = ChannelThreadSplit.clamped(threadWidth + step, available: available)
             }
     }
 }
 
 /// Marks a main chat read while it shows beside a thread in the active panel.
 /// The panel's own target, the thread, is marked by `WorkspaceView` as a chat is.
-struct MarksBotChatRead: ViewModifier {
-    let bots: BotsStore
-    let target: BotTarget
+struct MarksChannelChatRead: ViewModifier {
+    let channels: ChannelsStore
+    let target: ChannelTarget
     let active: Bool
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if active { bots.markRead(target) } }
-            .onChange(of: active) { _, active in if active { bots.markRead(target) } }
+            .onAppear { if active { channels.markRead(target) } }
+            .onChange(of: active) { _, active in if active { channels.markRead(target) } }
             // A reply that arrives while it shows is seen as it arrives.
-            .onChange(of: bots.isUnread(target)) { _, unread in if unread, active { bots.markRead(target) } }
+            .onChange(of: channels.isUnread(target)) { _, unread in if unread, active { channels.markRead(target) } }
     }
 }
 
 /// The main chat and, on wide panels, a thread beside it. Narrow panels show one at a time.
-private struct BotConversationWorkspace: View {
-    @Bindable var bots: BotsStore
-    let bot: PiBotSummary
-    let target: BotTarget
+private struct ChannelConversationWorkspace: View {
+    @Bindable var channels: ChannelsStore
+    let channel: ChannelSummary
+    let target: ChannelTarget
     let isActive: Bool
     let context: String?
-    let headerInsets: BotHeaderInsets
+    let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
@@ -213,22 +213,22 @@ private struct BotConversationWorkspace: View {
     let onActivate: () -> Void
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
-    let onRoute: (BotTarget) -> Void
+    let onRoute: (ChannelTarget) -> Void
     @State private var threadWidth: CGFloat = 440
 
     var body: some View {
         GeometryReader { geometry in
-            let wide = geometry.size.width >= BotThreadSplit.wideWidth
+            let wide = geometry.size.width >= ChannelThreadSplit.wideWidth
             let split = target.conversationID != nil && target.showsThreadBesideMain && wide
             HStack(spacing: 0) {
                 if split {
-                    pane(conversationID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
+                    pane(conversationID: nil, insets: ChannelHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
-                        .modifier(MarksBotChatRead(bots: bots, target: BotTarget(machineID: bot.machineID, botID: bot.id),
+                        .modifier(MarksChannelChatRead(channels: channels, target: ChannelTarget(machineID: channel.machineID, channelID: channel.id),
                                                    active: isActive))
-                    BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
-                    threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
-                        .frame(width: BotThreadSplit.clamped(threadWidth, available: geometry.size.width))
+                    ChannelThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
+                    threadPane(wide: wide, split: true, insets: ChannelHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
+                        .frame(width: ChannelThreadSplit.clamped(threadWidth, available: geometry.size.width))
                 } else if target.conversationID != nil {
                     threadPane(wide: wide, split: false, insets: headerInsets, showsClose: showsClosePanel, showsAdd: showsAddPanel)
                 } else {
@@ -238,12 +238,12 @@ private struct BotConversationWorkspace: View {
         }
     }
 
-    private func pane(conversationID: Int?, insets: BotHeaderInsets, showsClose: Bool, showsAdd: Bool,
-                      actions: [BotPaneAction] = []) -> some View {
-        BotConversationPane(
-            bots: bots,
-            bot: bot,
-            controller: bots.conversation(botID: bot.id, conversationID: conversationID),
+    private func pane(conversationID: Int?, insets: ChannelHeaderInsets, showsClose: Bool, showsAdd: Bool,
+                      actions: [ChannelPaneAction] = []) -> some View {
+        ChannelConversationPane(
+            channels: channels,
+            channel: channel,
+            controller: channels.conversation(channelID: channel.id, conversationID: conversationID),
             context: context,
             headerInsets: insets,
             headerActions: actions,
@@ -254,28 +254,28 @@ private struct BotConversationWorkspace: View {
             onActivate: onActivate,
             onClosePanel: onClosePanel,
             onAddPanel: onAddPanel,
-            onOpenThread: { onRoute(BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: $0, showsThreadBesideMain: true)) }
+            onOpenThread: { onRoute(ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: $0, showsThreadBesideMain: true)) }
         )
-        .id(BotConversationKey(machineID: bot.machineID, botID: bot.id, conversationID: conversationID))
+        .id(ChannelConversationKey(machineID: channel.machineID, channelID: channel.id, conversationID: conversationID))
     }
 
-    private func threadPane(wide: Bool, split: Bool, insets: BotHeaderInsets, showsClose: Bool, showsAdd: Bool) -> some View {
+    private func threadPane(wide: Bool, split: Bool, insets: ChannelHeaderInsets, showsClose: Bool, showsAdd: Bool) -> some View {
         let conversationID = target.conversationID
-        var actions: [BotPaneAction] = []
+        var actions: [ChannelPaneAction] = []
         if wide {
-            actions.append(BotPaneAction(glyph: split ? .maximize : .columns,
+            actions.append(ChannelPaneAction(glyph: split ? .maximize : .columns,
                 title: split ? "Expand thread" : "Show beside Main") {
-                onRoute(BotTarget(machineID: bot.machineID, botID: bot.id, conversationID: conversationID, showsThreadBesideMain: !split))
+                onRoute(ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: conversationID, showsThreadBesideMain: !split))
             })
         }
-        actions.append(BotPaneAction(glyph: .close, title: "Back to Main") {
-            onRoute(BotTarget(machineID: bot.machineID, botID: bot.id))
+        actions.append(ChannelPaneAction(glyph: .close, title: "Back to Main") {
+            onRoute(ChannelTarget(machineID: channel.machineID, channelID: channel.id))
         })
         return pane(conversationID: conversationID, insets: insets, showsClose: showsClose, showsAdd: showsAdd, actions: actions)
     }
 }
 
-struct BotPaneAction: Identifiable {
+struct ChannelPaneAction: Identifiable {
     let glyph: LucideGlyph
     let title: String
     let action: () -> Void
@@ -283,22 +283,22 @@ struct BotPaneAction: Identifiable {
 }
 
 /// Room for native controls floating over the header at the window's edges.
-struct BotHeaderInsets: Equatable {
+struct ChannelHeaderInsets: Equatable {
     var left: CGFloat
     var right: CGFloat
 }
 
-private struct BotConversationPane: View {
+private struct ChannelConversationPane: View {
     /// The window of recent messages rendered at once, like a regular chat's message page.
     private static let messagePage = 60
-    private static let endID = "bot-chat-end"
+    private static let endID = "channel-chat-end"
 
-    @Bindable var bots: BotsStore
-    let bot: PiBotSummary
-    let controller: BotChatStore
+    @Bindable var channels: ChannelsStore
+    let channel: ChannelSummary
+    let controller: ChannelChatStore
     let context: String?
-    let headerInsets: BotHeaderInsets
-    let headerActions: [BotPaneAction]
+    let headerInsets: ChannelHeaderInsets
+    let headerActions: [ChannelPaneAction]
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
@@ -310,34 +310,34 @@ private struct BotConversationPane: View {
 
     @Environment(\.wovenTheme) private var theme
     @State private var copyScope = UUID()
-    @State private var attached: BotChatStore?
+    @State private var attached: ChannelChatStore?
     @State private var following = true
     /// The newest content is out of view or behind the composer stack.
     @State private var endObscured = false
     @State private var isUserScrolling = false
-    @State private var shownMessages = BotConversationPane.messagePage
+    @State private var shownMessages = ChannelConversationPane.messagePage
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var dismissedStatus: String?
     /// The message the Library asked to show, marked for a moment.
     @State private var highlightedID: Int?
 
-    private var key: BotConversationKey { controller.key }
-    private var threads: [PiBotThread] { bots.threads(for: bot.id) }
-    private var thread: PiBotThread? { threads.first { $0.conversationId == controller.viewedID } }
+    private var key: ChannelConversationKey { controller.key }
+    private var threads: [ChannelThread] { channels.threads(for: channel.id) }
+    private var thread: ChannelThread? { threads.first { $0.conversationId == controller.viewedID } }
     private var isThread: Bool { controller.isThread }
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
-    private var entries: [PiBotDisplayEntry] { controller.visibleEntries }
-    private var state: PiBotConversationState { controller.state }
+    private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
+    private var state: ChannelConversationState { controller.state }
     private var isEmpty: Bool { entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { key.conversationID != nil && isEmpty }
-    private var startingMessage: PiBotDisplayEntry? {
+    private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
         return controller.origin ?? thread.flatMap { thread in state.entries.first { $0.id == thread.forkedAt } }
     }
 
     /// Threads hang off the message they were forked from, like replies.
-    private func replies(to entry: PiBotDisplayEntry) -> [PiBotThread] {
+    private func replies(to entry: ChannelDisplayEntry) -> [ChannelThread] {
         threads.filter { candidate in
             (candidate.parentConversationId == controller.viewedID || candidate.parentConversationId == entry.conversationId)
                 && candidate.forkedAt == entry.id && candidate.conversationId != controller.viewedID
@@ -347,8 +347,8 @@ private struct BotConversationPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let status = bot.modelStatus, let statusKey = statusKey(status), statusKey != dismissedStatus {
-                BotModelStatusBanner(text: PiBotModelStatusText(status: status, botName: bot.name),
+            if let status = channel.modelStatus, let statusKey = statusKey(status), statusKey != dismissedStatus {
+                ChannelModelStatusBanner(text: ChannelModelStatusText(status: status, channelName: channel.name),
                                      showsFixes: status.kind == .paused || status.kind == .fallback) { dismissedStatus = statusKey }
                     .frame(maxWidth: ConversationMetrics.column)
                     .padding(.horizontal, 32)
@@ -371,27 +371,27 @@ private struct BotConversationPane: View {
         }
     }
 
-    private func statusKey(_ status: PiBotSummary.ModelStatus) -> String? {
-        "\(bot.id):\(status.kind):\(status.at ?? 0)"
+    private func statusKey(_ status: ChannelSummary.ModelStatus) -> String? {
+        "\(channel.id):\(status.kind):\(status.at ?? 0)"
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(isThread ? (thread?.label ?? "Untitled thread") : bot.name)
+            Text(isThread ? (thread?.label ?? "Untitled thread") : channel.name)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isThread && thread?.title?.isEmpty != false ? WovenPalette.mutedForeground : WovenPalette.foreground)
                 .lineLimit(1)
             if isThread {
-                Text(fromThread ? "in a thread" : "in \(bot.name)")
+                Text(fromThread ? "in a thread" : "in \(channel.name)")
                     .font(.system(size: 12))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if let profile = bot.profileName, !profile.isEmpty {
-                BotProfileSwitcher(bots: bots, bot: bot)
+            if let profile = channel.profileName, !profile.isEmpty {
+                ChannelProfileSwitcher(channels: channels, channel: channel)
             }
             ForEach(headerActions) { item in
                 Button(action: item.action) {
@@ -417,7 +417,7 @@ private struct BotConversationPane: View {
             ScrollView {
                 VStack(spacing: 0) {
                     if let startingMessage {
-                        BotThreadOrigin(entry: startingMessage, botName: bot.name)
+                        ChannelThreadOrigin(entry: startingMessage, channelName: channel.name)
                             .padding(.bottom, 20)
                     }
                     transcriptContent(proxy)
@@ -470,7 +470,7 @@ private struct BotConversationPane: View {
                 following = true
                 jumpToEnd(proxy)
             }
-            .task(id: BotPendingJump(target: bots.pendingMessage, loading: controller.loading)) {
+            .task(id: ChannelPendingJump(target: channels.pendingMessage, loading: controller.loading)) {
                 await showPendingMessage(proxy)
             }
         }
@@ -480,7 +480,7 @@ private struct BotConversationPane: View {
     /// Scrolls to the message the Library chose, once this conversation has
     /// loaded, paging in earlier saved messages until it is there.
     private func showPendingMessage(_ proxy: ScrollViewProxy) async {
-        guard let target = bots.pendingMessage, target.botID == key.botID, !controller.loading,
+        guard let target = channels.pendingMessage, target.channelID == key.channelID, !controller.loading,
               target.conversationID == controller.viewedID, let id = controller.shownID(of: target) else { return }
         var pages = 0
         while !entries.contains(where: { $0.id == id }), controller.hasEarlierSaved, pages < 50, !Task.isCancelled {
@@ -488,7 +488,7 @@ private struct BotConversationPane: View {
             pages += 1
         }
         guard !Task.isCancelled else { return }
-        bots.pendingMessage = nil
+        channels.pendingMessage = nil
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         following = false
         shownMessages = max(shownMessages, entries.count - index)
@@ -528,7 +528,7 @@ private struct BotConversationPane: View {
         } else if isEmpty {
             ConversationEmptyState(
                 icon: isThread ? .gitBranch : .bot,
-                title: isThread ? "New thread" : "Say hello to \(bot.name)",
+                title: isThread ? "New thread" : "Say hello to \(channel.name)",
                 detail: isThread ? "It picks up from the message you chose." : "This is its main conversation. Start a thread from any message."
             )
         } else {
@@ -548,9 +548,9 @@ private struct BotConversationPane: View {
             }
             VStack(spacing: 12) {
                 ForEach(entries[hidden...]) { entry in
-                    BotMessageRow(
+                    ChannelMessageRow(
                         entry: entry,
-                        botName: bot.name,
+                        channelName: channel.name,
                         replies: replies(to: entry),
                         canStartThread: controller.isReady,
                         onStartThread: { startThread(from: entry) },
@@ -561,16 +561,16 @@ private struct BotConversationPane: View {
                     .id(entry.id)
                 }
                 ForEach(state.pending) { item in
-                    BotPendingMessage(text: item.text)
+                    ChannelPendingMessage(text: item.text)
                 }
                 if state.streaming != nil || state.running {
-                    BotStreamingMessage(botName: bot.name, text: state.streaming)
+                    ChannelStreamingMessage(channelName: channel.name, text: state.streaming)
                 }
             }
         }
     }
 
-    private func startThread(from entry: PiBotDisplayEntry) {
+    private func startThread(from entry: ChannelDisplayEntry) {
         Task {
             if let thread = await controller.startThread(from: entry) {
                 onOpenThread(thread.conversationId)
@@ -588,7 +588,7 @@ private struct BotConversationPane: View {
         VStack(spacing: 8) {
             // A failed reply already shows its error on the message itself.
             if let error = controller.error, error != entries.last?.error {
-                BotDismissibleError(text: error) { controller.error = nil }
+                ChannelDismissibleError(text: error) { controller.error = nil }
                     .frame(maxWidth: ConversationMetrics.column)
             }
             composer
@@ -612,12 +612,12 @@ private struct BotConversationPane: View {
 
     private var draftBinding: Binding<String> {
         let key = key
-        let drafts = bots.drafts
+        let drafts = channels.drafts
         return Binding(get: { drafts[key].text }, set: { drafts[key].text = $0 })
     }
 
     private var composerAttachments: [AgentMessageAttachmentDraft] {
-        bots.drafts[key].images.map(AgentMessageAttachmentDraft.file) + bots.drafts[key].attachments.map { file in
+        channels.drafts[key].images.map(AgentMessageAttachmentDraft.file) + channels.drafts[key].attachments.map { file in
             .file(AgentFileAttachmentDraft(id: file.id, kind: .file, fileName: file.name, mimeType: "text/plain",
                 sizeBytes: Int64(file.text.utf8.count), contentHash: "", localURL: file.url))
         }
@@ -638,8 +638,8 @@ private struct BotConversationPane: View {
 
     private var composer: some View {
         let ready = controller.isReady
-        let placeholder = !ready ? (bots.isReadingSaved(bot.id) ? "\(bots.displayName(of: bot.machineID)) is unavailable" : "Connecting…")
-            : isThread ? "Reply in thread…" : "Message \(bot.name)…"
+        let placeholder = !ready ? (channels.isReadingSaved(channel.id) ? "\(channels.displayName(of: channel.machineID)) is unavailable" : "Connecting…")
+            : isThread ? "Reply in thread…" : "Message \(channel.name)…"
         return ConversationComposer(
             placeholder: placeholder,
             draft: draftBinding,
@@ -663,8 +663,8 @@ private struct BotConversationPane: View {
             onSelectPermission: nil,
             onAttachmentAction: { _ in chooseFiles() },
             onRemoveAttachment: { id in
-                bots.drafts[key].attachments.removeAll { $0.id == id }
-                bots.drafts[key].images.removeAll { $0.id == id }
+                channels.drafts[key].attachments.removeAll { $0.id == id }
+                channels.drafts[key].images.removeAll { $0.id == id }
             },
             onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
             onDropFiles: attach,
@@ -680,7 +680,7 @@ private struct BotConversationPane: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = PiBotAttachmentDraft.choosableTypes
+        panel.allowedContentTypes = ChannelAttachmentDraft.choosableTypes
         panel.message = "Choose images, or text or code files each smaller than 80 KB."
         panel.begin { response in
             guard response == .OK else { return }
@@ -689,13 +689,13 @@ private struct BotConversationPane: View {
     }
 
     private func attach(_ urls: [URL]) -> Bool {
-        let drafts = bots.drafts
+        let drafts = channels.drafts
         let key = key
         let controller = controller
-        let server = bots.server(for: bot.id)
+        let server = channels.server(for: channel.id)
         Task {
             do {
-                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                let added = try await ChannelAttachmentDraft.stage(urls, server: server)
                 try drafts[key].add(text: added.text, images: added.images)
                 controller.error = nil
             } catch {
@@ -707,13 +707,13 @@ private struct BotConversationPane: View {
     }
 
     private func send() {
-        let draft = bots.drafts[key]
-        let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
+        let draft = channels.drafts[key]
+        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
         guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
-        bots.drafts[key] = BotDraftStore.Draft()
-        let drafts = bots.drafts
+        channels.drafts[key] = ChannelDraftStore.Draft()
+        let drafts = channels.drafts
         let key = key
         Task {
             let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
@@ -732,10 +732,10 @@ private struct BotConversationPane: View {
     }
 }
 
-private struct BotMessageRow: View {
-    let entry: PiBotDisplayEntry
-    let botName: String
-    let replies: [PiBotThread]
+private struct ChannelMessageRow: View {
+    let entry: ChannelDisplayEntry
+    let channelName: String
+    let replies: [ChannelThread]
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
@@ -748,7 +748,7 @@ private struct BotMessageRow: View {
             VStack(alignment: entry.isUser ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
                 // A visual reply on its own continues the reply above it.
                 if !entry.isUser && !visualReplyOnly {
-                    Text(botName)
+                    Text(channelName)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(WovenPalette.foreground)
                 }
@@ -763,7 +763,7 @@ private struct BotMessageRow: View {
                         ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
                     }
                 }
-                // The files the bot handed back with `send_file`.
+                // The files the channel handed back with `send_file`.
                 if !entry.isUser, !entry.attachments.isEmpty {
                     ConversationHandedFiles(files: entry.attachments)
                 }
@@ -777,11 +777,11 @@ private struct BotMessageRow: View {
                 }
                 if let error = entry.error {
                     InlineError(text: error)
-                    if entry.needsSignIn { BotIssueButtons(issue: .signIn) }
-                    else if entry.hitLimit { BotIssueButtons(issue: .limit) }
+                    if entry.needsSignIn { ChannelIssueButtons(issue: .signIn) }
+                    else if entry.hitLimit { ChannelIssueButtons(issue: .limit) }
                 }
                 if !replies.isEmpty {
-                    BotThreadReplies(replies: replies, onOpen: onOpenThread)
+                    ChannelThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
                 ConversationMessageActions(
                     text: visualReplyOnly ? nil : entry.text,
@@ -801,8 +801,8 @@ private struct BotMessageRow: View {
     }
 }
 
-private struct BotThreadReplies: View {
-    let replies: [PiBotThread]
+private struct ChannelThreadReplies: View {
+    let replies: [ChannelThread]
     let onOpen: (Int) -> Void
 
     var body: some View {
@@ -827,9 +827,9 @@ private struct BotThreadReplies: View {
     }
 }
 
-private struct BotThreadOrigin: View {
-    let entry: PiBotDisplayEntry
-    let botName: String
+private struct ChannelThreadOrigin: View {
+    let entry: ChannelDisplayEntry
+    let channelName: String
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -842,7 +842,7 @@ private struct BotThreadOrigin: View {
                     .font(.system(size: 13))
                     .textSelection(.enabled)
             } else {
-                Text(botName).font(.system(size: 12, weight: .medium))
+                Text(channelName).font(.system(size: 12, weight: .medium))
                 ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
             }
         }
@@ -852,7 +852,7 @@ private struct BotThreadOrigin: View {
     }
 }
 
-struct BotPendingMessage: View {
+struct ChannelPendingMessage: View {
     let text: String
 
     var body: some View {
@@ -864,13 +864,13 @@ struct BotPendingMessage: View {
     }
 }
 
-private struct BotStreamingMessage: View {
-    let botName: String
+private struct ChannelStreamingMessage: View {
+    let channelName: String
     let text: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.labelGap) {
-            Text(botName)
+            Text(channelName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(WovenPalette.foreground)
             if let text, !text.isEmpty {
@@ -886,8 +886,8 @@ private struct BotStreamingMessage: View {
     }
 }
 
-struct BotModelStatusBanner: View {
-    let text: PiBotModelStatusText
+struct ChannelModelStatusBanner: View {
+    let text: ChannelModelStatusText
     var showsFixes = false
     let onDismiss: () -> Void
 
@@ -912,7 +912,7 @@ struct BotModelStatusBanner: View {
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if showsFixes { BotIssueButtons(issue: .limit).padding(.top, 4) }
+                if showsFixes { ChannelIssueButtons(issue: .limit).padding(.top, 4) }
             }
             Spacer(minLength: 8)
             Button("Dismiss", action: onDismiss)
@@ -926,7 +926,7 @@ struct BotModelStatusBanner: View {
     }
 }
 
-struct BotDismissibleError: View {
+struct ChannelDismissibleError: View {
     let text: String
     let onDismiss: () -> Void
 
@@ -953,13 +953,13 @@ struct BotDismissibleError: View {
     }
 }
 
-struct BotsUnavailableView: View {
-    let bots: BotsStore
+struct ChannelsUnavailableView: View {
+    let channels: ChannelsStore
     /// The channel's machine, when it is known.
     let machineID: String?
     let onOpenSettings: () -> Void
 
-    private var state: BotsState? { machineID.map(bots.state(of:)) }
+    private var state: ChannelsState? { machineID.map(channels.state(of:)) }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -985,16 +985,16 @@ struct BotsUnavailableView: View {
         case .off: return "Channels are off"
         case .starting: return "Starting channels…"
         case .ready: return "Connecting…"
-        case .unreachable: return "\(bots.displayName(of: machineID)) is unavailable"
+        case .unreachable: return "\(channels.displayName(of: machineID)) is unavailable"
         case .failed: return "Channels could not start"
         }
     }
 
-    private var detail: String? { machineID.flatMap(bots.message(of:)) }
+    private var detail: String? { machineID.flatMap(channels.message(of:)) }
 }
 
 /// What a pane waits on to show a message the Library chose.
-struct BotPendingJump: Equatable {
-    let target: BotMessageTarget?
+struct ChannelPendingJump: Equatable {
+    let target: ChannelMessageTarget?
     let loading: Bool
 }

@@ -6,14 +6,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalBotEnvironment } from "../src/env.ts";
+import { LocalChannelEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
 import type {
   AccountsSummary,
-  BotSummary,
+  ChannelSummary,
   HostMethods,
   HostRequest,
-  MirrorBot,
+  MirrorChannel,
   Replies,
 } from "../src/protocol.ts";
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
@@ -39,8 +39,8 @@ describe("the host interface", () => {
       credentials: ({ provider }) => ({
         credential: provider === "openai" ? { type: "apiKey", key: "sk-test" } : null,
       }),
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": () => ({}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
     });
     try {
       const { accounts } = await server.request<AccountsSummary>("settings.accounts");
@@ -58,12 +58,12 @@ describe("the host interface", () => {
     const ada = await app.manager.get((await app.manager.create("Ada")).id);
     const grace = await app.manager.get((await app.manager.create("Grace")).id);
     const ctx = BACKGROUND_CONTEXT;
-    const fork = async (bot: typeof ada) => {
-      const { conversation, submission } = await bot.send("Start here.");
+    const fork = async (channel: typeof ada) => {
+      const { conversation, submission } = await channel.send("Start here.");
       await submission.wait(ctx);
       const entry = (await conversation.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
       if (!entry) throw new Error("no message to fork from");
-      return bot.fork({ entryId: entry.id });
+      return channel.fork({ entryId: entry.id });
     };
     const thread = await fork(ada);
     const graceThread = await fork(grace);
@@ -95,9 +95,9 @@ describe("the host interface", () => {
     await (await ada.send("Ask Grace.", thread.conversationId)).submission.wait(ctx);
     await (await grace.conversation(graceThread.conversationId)).waitForIdle(ctx);
     await (await ada.conversation(thread.conversationId)).waitForIdle(ctx);
-    const inputs = async (bot: typeof ada, id: number) => {
+    const inputs = async (channel: typeof ada, id: number) => {
       const messages: string[] = [];
-      for await (const entry of bot.ownEntries(id)) {
+      for await (const entry of channel.ownEntries(id)) {
         const shown = displayEntry(entry);
         if (shown?.role === "user") messages.push(shown.text);
       }
@@ -118,8 +118,8 @@ describe("the host interface", () => {
     // The Woven MCP's runtime request uses the same destination validation.
     const server = await FakeServer.open(app.socket);
     try {
-      await server.request("thread.delete", { botId: ada.id, conversationId: thread.conversationId });
-      const request = { botId: ada.id, conversationId: thread.conversationId, text: "Session report." };
+      await server.request("thread.delete", { channelId: ada.id, conversationId: thread.conversationId });
+      const request = { channelId: ada.id, conversationId: thread.conversationId, text: "Session report." };
       await expect(server.request("message.send", { ...request, routing: "thread" })).rejects.toThrow(/no thread/);
       await expect(server.request<Replies["message.send"]>("message.send", { ...request, routing: "reply" }))
         .resolves.toMatchObject({ conversationId: (await ada.main()).id });
@@ -153,23 +153,23 @@ describe("the host interface", () => {
     const models = createModels();
     models.setProvider(faux.provider);
     app = await startTestRuntime(dir.path, { models });
-    const bots: MirrorBot[] = [];
+    const channels: MirrorChannel[] = [];
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
       "content.file": ({ digest: asked }) => {
         if (asked !== digest) throw new Error("That attachment is not on this machine.");
         return { path: file };
       },
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": (push) => (bots.push(push), {}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": (push) => (channels.push(push), {}),
     });
     try {
-      const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
       // An image alone is a message; the model gets the image itself.
-      await server.request("message.send", { botId: bot.id, text: "", attachments: [attachment] });
+      await server.request("message.send", { channelId: channel.id, text: "", attachments: [attachment] });
       await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
       expect(seen[0]?.images).toEqual([png.toString("base64")]);
-      const ada = await app.manager.get(bot.id);
+      const ada = await app.manager.get(channel.id);
       const shown: DisplayEntry[] = [];
       for await (const entry of ada.ownEntries((await ada.main()).id)) {
         const display = displayEntry(entry);
@@ -177,10 +177,10 @@ describe("the host interface", () => {
       }
       expect(shown.map((entry) => entry.attachments)).toEqual([[attachment]]);
       await vi.waitFor(() =>
-        expect(bots.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
+        expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
       { timeout: 5000 });
 
-      await expect(server.request("message.send", { botId: bot.id, text: " " })).rejects.toThrow(/text or an image/);
+      await expect(server.request("message.send", { channelId: channel.id, text: " " })).rejects.toThrow(/text or an image/);
     } finally {
       await server.close();
     }
@@ -188,24 +188,24 @@ describe("the host interface", () => {
 
   it("moves one channel to another machine's runtime and leaves the others", async () => {
     const handlers = {
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": () => ({}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
       "mirror.purge": () => ({}),
     };
     const folders = { a: join(dir.path, "a-folders"), b: join(dir.path, "b-folders") };
-    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalBotEnvironment(folders.a) });
+    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalChannelEnvironment(folders.a) });
     const there = await startTestRuntime(join(dir.path, "b"), {
       models: echoModels().models,
-      env: new LocalBotEnvironment(folders.b),
+      env: new LocalChannelEnvironment(folders.b),
     });
     const here = await FakeServer.open(app.socket, handlers);
     const away = await FakeServer.open(there.socket, handlers);
-    type Bot = { bot: BotSummary };
+    type Channel = { channel: ChannelSummary };
     const names = async (server: FakeServer) =>
-      (await server.request<{ bots: BotSummary[] }>("bots.list")).bots.map((bot) => bot.name);
+      (await server.request<{ channels: ChannelSummary[] }>("channels.list")).channels.map((channel) => channel.name);
     try {
-      const ada = (await here.request<Bot>("bots.create", { name: "Ada" })).bot;
-      await here.request<Bot>("bots.create", { name: "Bo" });
+      const ada = (await here.request<Channel>("channels.create", { name: "Ada" })).channel;
+      await here.request<Channel>("channels.create", { name: "Bo" });
       // Each channel has a folder of its own, named after it.
       const folder = join(folders.a, "Ada");
       expect((await app.manager.record(ada.id)).folder).toBe(folder);
@@ -214,16 +214,16 @@ describe("the host interface", () => {
       await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
 
       // Stopped here while it moves: listed as moving, never opened.
-      await here.request("bots.suspend", { botId: ada.id });
-      const moving = (await here.request<{ bots: BotSummary[] }>("bots.list")).bots.find((bot) => bot.id === ada.id);
+      await here.request("channels.suspend", { channelId: ada.id });
+      const moving = (await here.request<{ channels: ChannelSummary[] }>("channels.list")).channels.find((channel) => channel.id === ada.id);
       expect(moving?.moving).toBe(true);
-      await expect(here.request("message.send", { botId: ada.id, text: "hi" })).rejects.toThrow(/moving/);
+      await expect(here.request("message.send", { channelId: ada.id, text: "hi" })).rejects.toThrow(/moving/);
 
       const out = join(dir.path, "move");
       await mkdir(out);
-      await here.request("bots.export", { botId: ada.id, dir: out });
-      expect(await away.request("bots.import", { dir: out })).toEqual({ botId: ada.id });
-      await here.request("bots.remove", { botId: ada.id });
+      await here.request("channels.export", { channelId: ada.id, dir: out });
+      expect(await away.request("channels.import", { dir: out })).toEqual({ channelId: ada.id });
+      await here.request("channels.remove", { channelId: ada.id });
 
       expect(await names(here)).toEqual(["Bo"]);
       expect(await names(away)).toEqual(["Ada"]);
@@ -252,7 +252,7 @@ describe("the host interface", () => {
   const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 
   /**
-   * A runtime whose server lists Woven tools with `list`, and one bot, Ada: how often the bot has
+   * A runtime whose server lists Woven tools with `list`, and one channel, Ada: how often the channel has
    * asked, and a check that its next turn offers the Woven tools expected.
    */
   const withWovenTools = async (list: () => Listing, extra: HostHandlers = {}) => {
@@ -276,17 +276,17 @@ describe("the host interface", () => {
     app = await startTestRuntime(dir.path, { models });
     const server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "mirror.checkpoints": () => ({ bots: {} }),
-      "mirror.bot": () => ({}),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
       "mirror.purge": () => ({}),
       "tools.list": () => list(),
       ...extra,
     });
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
-    const asked = () => server.calls("tools.list").filter((call) => call.botId === bot.id).length;
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const asked = () => server.calls("tools.list").filter((call) => call.channelId === channel.id).length;
     const turn = async () => {
       const before = offered.length;
-      await server.request("message.send", { botId: bot.id, text: "again" });
+      await server.request("message.send", { channelId: channel.id, text: "again" });
       await vi.waitFor(() => expect(offered.length).toBeGreaterThan(before), { timeout: 5000 });
       // The Woven tools, and the gateway's (`<server>__<tool>`).
       return (offered.at(-1) ?? []).filter((name) => name.startsWith("woven_") || name.includes("__"));
@@ -294,7 +294,7 @@ describe("the host interface", () => {
     // The list is installed once its reply arrives, so a turn may start just before.
     const offers = (expected: string[]) =>
       vi.waitFor(async () => expect(await turn()).toEqual(expected), { timeout: 5000, interval: 50 });
-    return { server, bot, asked, offers };
+    return { server, channel, asked, offers };
   };
 
   it("offers a channel the Woven tools the server lists, again when the server says they changed", async () => {
@@ -335,7 +335,7 @@ describe("the host interface", () => {
 
   it("asks again after a failed list, and a closed harness asks for nothing more", async () => {
     let failing = true;
-    const { server, bot, asked, offers } = await withWovenTools(() => {
+    const { server, channel, asked, offers } = await withWovenTools(() => {
       if (failing) throw new Error("library busy");
       return { allowed: true, instructions: "", tools: [tool("list_places")] };
     });
@@ -353,9 +353,9 @@ describe("the host interface", () => {
       failing = false;
       await offers(["woven_list_places"]);
 
-      // Deleting the bot closes its harness; restoring and using it opens a new one.
-      await server.request("bots.delete", { botId: bot.id });
-      await server.request("bots.restore", { botId: bot.id });
+      // Deleting the channel closes its harness; restoring and using it opens a new one.
+      await server.request("channels.delete", { channelId: channel.id });
+      await server.request("channels.restore", { channelId: channel.id });
       await offers(["woven_list_places"]);
       const before = asked();
       await server.request("tools.refresh");
@@ -372,18 +372,18 @@ describe("the host interface", () => {
     link.attach((request) =>
       queueMicrotask(() => link.deliver({ type: "host.error", id: request.id, message: "No such channel." })),
     );
-    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow("No such channel.");
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow("No such channel.");
   });
 
   it("fails plainly with no server, without an answer in time, and when the server goes away", async () => {
     const link = new HostLink({ timeoutMs: 50 });
-    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow(
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow(
       "The Woven server is not connected.",
     );
     const sent: HostRequest[] = [];
     const detach = link.attach((request) => sent.push(request));
-    await expect(link.call("mirror.purge", { botId: "x" })).rejects.toThrow(/did not answer mirror.purge in time/);
-    const waiting = link.call("mirror.purge", { botId: "y" });
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow(/did not answer mirror.purge in time/);
+    const waiting = link.call("mirror.purge", { channelId: "y" });
     detach();
     await expect(waiting).rejects.toThrow("The Woven server disconnected.");
     expect(sent.map((request) => request.method)).toEqual(["mirror.purge", "mirror.purge"]);

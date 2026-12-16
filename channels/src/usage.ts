@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 
-/** One model call's usage, as `bot_usage` keeps it. */
+/** One model call's usage, as `channel_usage` keeps it. */
 export type ModelCallUsage = {
   readonly provider: string;
   readonly model: string;

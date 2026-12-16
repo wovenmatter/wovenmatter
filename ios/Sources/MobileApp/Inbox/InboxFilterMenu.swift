@@ -18,8 +18,8 @@ struct InboxFilterMenu: View {
     /// Every project, in the sidebar's order.
     let projects: [ProjectRecord]
     /// The channels, or nil while there are none.
-    let bots: [PiBotSummary]?
-    let groups: [PiBotGroup]
+    let channels: [ChannelSummary]?
+    let groups: [ChannelGroup]
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -27,10 +27,10 @@ struct InboxFilterMenu: View {
             section("Show") {
                 check("Chats and channels", chosen: filter.show == .all) { filter.show = .all }
                 check("Chats", chosen: filter.show == .chats) { filter.chooseChats { $0.show = .chats } }
-                check("Channels", chosen: filter.show == .bots) { filter.chooseBots { $0.show = .bots } }
+                check("Channels", chosen: filter.show == .channels) { filter.chooseChannels { $0.show = .channels } }
             }
-            if filter.show != .bots { chatChoices }
-            if filter.show != .chats, let bots { botChoices(bots) }
+            if filter.show != .channels { chatChoices }
+            if filter.show != .chats, let channels { channelChoices(channels) }
             if filter.isFiltering {
                 Divider()
                 Button("Clear filters") { filter.clear() }
@@ -80,18 +80,18 @@ struct InboxFilterMenu: View {
 
     // MARK: Channels
 
-    @ViewBuilder private func botChoices(_ bots: [PiBotSummary]) -> some View {
+    @ViewBuilder private func channelChoices(_ channels: [ChannelSummary]) -> some View {
         section("Channel") {
-            check("All channels", chosen: filter.botID == nil) { filter.chooseBots { $0.botID = nil } }
-            ForEach(bots) { bot in
-                check(bot.name, chosen: filter.botID == bot.id) { filter.chooseBots { $0.botID = bot.id } }
+            check("All channels", chosen: filter.channelID == nil) { filter.chooseChannels { $0.channelID = nil } }
+            ForEach(channels) { channel in
+                check(channel.name, chosen: filter.channelID == channel.id) { filter.chooseChannels { $0.channelID = channel.id } }
             }
         }
         if !groups.isEmpty {
             section("Group") {
-                check("All groups", chosen: filter.groupID == nil) { filter.chooseBots { $0.groupID = nil } }
+                check("All groups", chosen: filter.groupID == nil) { filter.chooseChannels { $0.groupID = nil } }
                 ForEach(groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                    check(group.name, chosen: filter.groupID == group.id) { filter.chooseBots { $0.groupID = group.id } }
+                    check(group.name, chosen: filter.groupID == group.id) { filter.chooseChannels { $0.groupID = group.id } }
                 }
             }
         }

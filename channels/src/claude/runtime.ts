@@ -98,7 +98,7 @@ export class ClaudeAgentRuntime {
     }
     return {
       ...env,
-      CLAUDE_AGENT_SDK_CLIENT_APP: "wovenmatter-bots",
+      CLAUDE_AGENT_SDK_CLIENT_APP: "wovenmatter-channels",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_TELEMETRY: "1",
       DISABLE_ERROR_REPORTING: "1",

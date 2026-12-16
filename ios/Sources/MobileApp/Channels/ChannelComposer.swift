@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 /// Channels take photos as images, staged in the content store of the
 /// channel's machine (`server`), and text and code files as message text.
 /// There are no model controls.
-struct BotComposer: View {
-    @Binding var draft: BotDraftStore.Draft
+struct ChannelComposer: View {
+    @Binding var draft: ChannelDraftStore.Draft
     let server: ServerConnection?
     /// Keeps dictation with this conversation's draft.
     let identity: String
@@ -44,7 +44,7 @@ struct BotComposer: View {
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                    .accessibilityIdentifier("bot-composer")
+                    .accessibilityIdentifier("channel-composer")
                 MobileDictationMicrophone(editor: dictationEditor)
             }
             HStack(spacing: 2) {
@@ -57,7 +57,7 @@ struct BotComposer: View {
                 .buttonStyle(WovenIconButtonStyle())
                 .disabled(!canSend || staging)
                 .accessibilityLabel("Attach photos or files")
-                .accessibilityIdentifier("bot-attach")
+                .accessibilityIdentifier("channel-attach")
                 Spacer(minLength: 0)
                 if let onStop {
                     Button(action: onStop) {
@@ -65,15 +65,15 @@ struct BotComposer: View {
                     }
                     .buttonStyle(WovenIconButtonStyle())
                     .accessibilityLabel("Stop")
-                    .accessibilityIdentifier("bot-stop")
+                    .accessibilityIdentifier("channel-stop")
                 }
                 MobileSendButton(enabled: sendable, label: "Send message", action: onSend)
-                    .accessibilityIdentifier("bot-send")
+                    .accessibilityIdentifier("channel-send")
             }
             .foregroundStyle(WovenPalette.foreground)
         }
         .mobileComposerSurface()
-        .fileImporter(isPresented: $importing, allowedContentTypes: PiBotAttachmentDraft.choosableTypes,
+        .fileImporter(isPresented: $importing, allowedContentTypes: ChannelAttachmentDraft.choosableTypes,
                       allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): attach { urls }
@@ -128,7 +128,7 @@ struct BotComposer: View {
                     for url in scoped { url.stopAccessingSecurityScopedResource() }
                     if temporary { MobilePhotos.remove(urls) }
                 }
-                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                let added = try await ChannelAttachmentDraft.stage(urls, server: server)
                 try draft.add(text: added.text, images: added.images)
             } catch {
                 onAttachFailed(error.localizedDescription)

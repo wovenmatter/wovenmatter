@@ -33,8 +33,8 @@ import { claudeFacts, claudeModelName, noteReportedModel } from "./window.ts";
  * Matter's `default-agent/src/claude-provider.mjs`. Pi owns the loop: each request replays the
  * canonical history into a fresh SDK process (`shouldQuery: false` frames), runs exactly one model
  * turn (`maxTurns: 1`, no built-in tools, no settings, no skills), and returns the reply to Pi.
- * The request declares the bot's tools under their own names, so the model sees exactly the names
- * the bot's prompts use; Claude Code has no tools of its own and runs none. Pi executes the calls.
+ * The request declares the channel's tools under their own names, so the model sees exactly the names
+ * the channel's prompts use; Claude Code has no tools of its own and runs none. Pi executes the calls.
  */
 
 export const CLAUDE_SUBSCRIPTION_PROVIDER = "claude-subscription";
@@ -43,7 +43,7 @@ export const CLAUDE_AGENT_BASE_URL = "process://claude-agent-sdk";
 export const MAX_EXTRA_BODY = 120 * 1024;
 
 /**
- * The cache lifetime of a bot's conversation: Claude Code's own for a subscription. Breakpoints of
+ * The cache lifetime of a channel's conversation: Claude Code's own for a subscription. Breakpoints of
  * one request must not mix a shorter lifetime before a longer one, so Claude Code is told to use
  * this one too (`CLAUDE_CODE_PROMPT_CACHE_TTL`).
  */
@@ -55,17 +55,17 @@ const CACHEABLE = new Set(["text", "tool_use"]);
 const RESULTS_END = "<system-reminder>End of tool results.</system-reminder>";
 
 /** Set on a compaction request (`Models.stream` options); the summary comes back on the result. */
-export type ClaudeCompactOptions = { readonly botCompact?: { readonly instructions?: string } };
+export type ClaudeCompactOptions = { readonly channelCompact?: { readonly instructions?: string } };
 export type ClaudeCompaction = { readonly summary: string; readonly preTokens?: number };
 export type ClaudeCompactedMessage = AssistantMessage & {
-  botCompaction?: ClaudeCompaction;
+  channelCompaction?: ClaudeCompaction;
   /** The usage limit Claude Code reported for a failed request (see limits.ts). */
-  botLimit?: LimitClass;
+  channelLimit?: LimitClass;
   /** Claude Code is not signed in (see issues.ts). */
-  botIssue?: ErrorIssue;
+  channelIssue?: ErrorIssue;
 };
 
-/** Claude Code's own sign-in failure ("Not logged in · Please run /login"), which bots can't run. */
+/** Claude Code's own sign-in failure ("Not logged in · Please run /login"), which channels can't run. */
 const NOT_LOGGED_IN = /not logged in|please run \/login/i;
 
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
@@ -308,7 +308,7 @@ export class ClaudeAgentStream {
         "No Claude connection. Sign in with Claude in Woven Matter Settings → Subscriptions & API Keys.",
       );
     }
-    const compact = options.botCompact;
+    const compact = options.channelCompact;
     const request = claudeRequest(messages, model, compact !== undefined);
     const workspace = await this.#runtime.workspace();
 
@@ -547,7 +547,7 @@ export class ClaudeAgentStream {
     message.usage = usageOf(replyUsage ?? (compact !== undefined ? resultUsage : undefined));
     if (failure) {
       const limit = claudeLimit(rateLimit, assistantError, failure);
-      if (limit) message.botLimit = limit;
+      if (limit) message.channelLimit = limit;
     }
     if (timedOut) throw new ClaudeAgentError("The Claude request timed out.");
 
@@ -555,11 +555,11 @@ export class ClaudeAgentStream {
       if (!boundary || !summary) {
         throw new ClaudeAgentError(failure ?? "Claude Code did not compact this conversation.");
       }
-      message.botCompaction = { summary, preTokens: boundary.compact_metadata?.pre_tokens };
+      message.channelCompaction = { summary, preTokens: boundary.compact_metadata?.pre_tokens };
       return;
     }
     if (assistantError === "authentication_failed" || (failure && NOT_LOGGED_IN.test(failure))) {
-      message.botIssue = "signIn";
+      message.channelIssue = "signIn";
       throw new ClaudeAgentError("Not logged in to Claude.");
     }
     if (failure) throw new ClaudeAgentError(failure);

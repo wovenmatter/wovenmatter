@@ -16,7 +16,7 @@ export function parseSettings(input: unknown, source = "settings"): RawSettings 
 }
 
 /**
- * The settings every machine's channels share, as the library holds them (`bots.settings`): read
+ * The settings every machine's channels share, as the library holds them (`channels.settings`): read
  * from the runtime's config at start, then every change is a serialized read-modify-write that
  * `persist` saves in the library before it applies, so concurrent edits (profiles, context windows)
  * never lose each other here. A change made on another machine arrives with `replace`. Without

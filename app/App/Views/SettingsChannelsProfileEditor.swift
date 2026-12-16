@@ -1,19 +1,19 @@
 import SwiftUI
 
-struct BotSettingsProfileEditor: View {
-    let profile: PiBotProfile?
-    let providers: [PiBotProviderModels]
+struct ChannelSettingsProfileEditor: View {
+    let profile: ChannelProfile?
+    let providers: [ChannelProviderModels]
     let reasoningLevels: [String]
-    let onSave: (PiBotProfileDraft) async -> Bool
+    let onSave: (ChannelProfileDraft) async -> Bool
     let onCancel: () -> Void
-    @State private var draft: PiBotProfileDraft
+    @State private var draft: ChannelProfileDraft
     @State private var saving = false
 
-    init(profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String],
-         onSave: @escaping (PiBotProfileDraft) async -> Bool, onCancel: @escaping () -> Void) {
+    init(profile: ChannelProfile?, providers: [ChannelProviderModels], reasoningLevels: [String],
+         onSave: @escaping (ChannelProfileDraft) async -> Bool, onCancel: @escaping () -> Void) {
         self.profile = profile; self.providers = providers; self.reasoningLevels = reasoningLevels
         self.onSave = onSave; self.onCancel = onCancel
-        _draft = State(initialValue: PiBotProfileDraft(profile: profile))
+        _draft = State(initialValue: ChannelProfileDraft(profile: profile))
     }
 
     var body: some View {
@@ -27,9 +27,9 @@ struct BotSettingsProfileEditor: View {
                     TextField("e.g. coding", text: $draft.id).wovenInput().frame(width: 260).accessibilityLabel("Id")
                 }
             }
-            BotSettingsEditorSection(title: "Main model", summary: draft.main.isEmpty ? "Not set" : "\(draft.main) · \(draft.reasoning.capitalized)", open: true) {
+            ChannelSettingsEditorSection(title: "Main model", summary: draft.main.isEmpty ? "Not set" : "\(draft.main) · \(draft.reasoning.capitalized)", open: true) {
                 SettingsNote("Runs the main chat and every thread.")
-                BotSettingsModelPicker(providers: providers, selection: $draft.main, label: "Main model")
+                ChannelSettingsModelPicker(providers: providers, selection: $draft.main, label: "Main model")
                 SettingsRow(title: "Reasoning") {
                     SettingsPicker("Main model reasoning", selection: $draft.reasoning, options: reasoningLevels) { $0.capitalized }
                 }
@@ -37,9 +37,9 @@ struct BotSettingsProfileEditor: View {
             fallbacks
             memory
             pool
-            BotSettingsEditorSection(title: "Model preferences", summary: draft.guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "None" : draft.guidance) {
+            ChannelSettingsEditorSection(title: "Model preferences", summary: draft.guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "None" : draft.guidance) {
                 SettingsNote("Describe your preferences and experiences with these models. The main model uses this guidance when choosing models for subagents.")
-                BotSettingsTextEditor(text: $draft.guidance, label: "Model preferences",
+                ChannelSettingsTextEditor(text: $draft.guidance, label: "Model preferences",
                     placeholder: "e.g. Opus writes nicer code. Sol is thorough. Check Astra's work.")
             }
             HStack(spacing: 8) {
@@ -60,12 +60,12 @@ struct BotSettingsProfileEditor: View {
     }
 
     private var fallbacks: some View {
-        BotSettingsEditorSection(title: "Fallbacks", summary: draft.fallbackModels.isEmpty ? "None: out of usage at a limit" : draft.fallbackModels.joined(separator: " → "), problem: draft.fallbackProblem) {
+        ChannelSettingsEditorSection(title: "Fallbacks", summary: draft.fallbackModels.isEmpty ? "None: out of usage at a limit" : draft.fallbackModels.joined(separator: " → "), problem: draft.fallbackProblem) {
             SettingsNote("Up to 5, tried in order when the main model hits a usage limit or runs out of credits. The channel switches back once it resets.")
             ForEach(Array(draft.fallbacks.enumerated()), id: \.element.id) { index, entry in
                 HStack(spacing: 6) {
                     Text("\(index + 1).").font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
-                    BotSettingsModelPicker(providers: providers, selection: Binding(
+                    ChannelSettingsModelPicker(providers: providers, selection: Binding(
                         get: { draft.fallbacks.first { $0.id == entry.id }?.model ?? "" },
                         set: { value in if let at = draft.fallbacks.firstIndex(where: { $0.id == entry.id }) { draft.fallbacks[at].model = value } }),
                         label: "Fallback \(index + 1)")
@@ -78,17 +78,17 @@ struct BotSettingsProfileEditor: View {
                 }
             }
             if let problem = draft.fallbackProblem { SettingsError(problem) }
-            if draft.fallbacks.count < PiBotProfileDraft.maxFallbacks {
-                Button { draft.fallbacks.append(.init()) } label: { BotSettingsActionLabel(title: "Add fallback", glyph: .plus) }
+            if draft.fallbacks.count < ChannelProfileDraft.maxFallbacks {
+                Button { draft.fallbacks.append(.init()) } label: { ChannelSettingsActionLabel(title: "Add fallback", glyph: .plus) }
             }
         }
     }
 
     private var memory: some View {
-        BotSettingsEditorSection(title: "Memory extraction", summary: "\(draft.memoryModel.isEmpty ? PiBotProfileDraft.activeMainModel : draft.memoryModel) · \(draft.memoryReasoning.capitalized)") {
+        ChannelSettingsEditorSection(title: "Memory extraction", summary: "\(draft.memoryModel.isEmpty ? ChannelProfileDraft.activeMainModel : draft.memoryModel) · \(draft.memoryReasoning.capitalized)") {
             SettingsNote("Reviews new conversation messages and saves useful facts into the channel's memory, on the extraction schedule and when the channel goes idle, if memory extraction is enabled. Doesn't affect chat or subagents.")
-            BotSettingsModelPicker(providers: providers, selection: $draft.memoryModel, label: "Memory extraction model", emptyLabel: PiBotProfileDraft.activeMainModel)
-            if !draft.memoryModel.isEmpty { BotSettingsModelFacts(providers: providers, model: draft.memoryModel) }
+            ChannelSettingsModelPicker(providers: providers, selection: $draft.memoryModel, label: "Memory extraction model", emptyLabel: ChannelProfileDraft.activeMainModel)
+            if !draft.memoryModel.isEmpty { ChannelSettingsModelFacts(providers: providers, model: draft.memoryModel) }
             SettingsRow(title: "Reasoning") {
                 SettingsPicker("Memory extraction reasoning", selection: $draft.memoryReasoning, options: reasoningLevels) { $0.capitalized }
             }
@@ -96,36 +96,36 @@ struct BotSettingsProfileEditor: View {
     }
 
     private var pool: some View {
-        BotSettingsEditorSection(title: "Model pool", summary: draft.poolModels.isEmpty ? "Main model only" : "Main model + " + draft.poolModels.joined(separator: ", ")) {
+        ChannelSettingsEditorSection(title: "Model pool", summary: draft.poolModels.isEmpty ? "Main model only" : "Main model + " + draft.poolModels.joined(separator: ", ")) {
             SettingsNote("Additional models available for subagents. The main model can always spawn subagents using itself, even when this list is empty.")
             if !draft.main.isEmpty {
                 Text("Main model \(draft.main)").font(.settingsBody)
-                BotSettingsModelFacts(providers: providers, model: draft.main)
+                ChannelSettingsModelFacts(providers: providers, model: draft.main)
             }
             ForEach(Array(draft.pool.enumerated()), id: \.element.id) { index, entry in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        BotSettingsModelPicker(providers: providers, selection: Binding(
+                        ChannelSettingsModelPicker(providers: providers, selection: Binding(
                             get: { draft.pool.first { $0.id == entry.id }?.model ?? "" },
                             set: { value in if let at = draft.pool.firstIndex(where: { $0.id == entry.id }) { draft.pool[at].model = value } }),
                             label: "Pool model \(index + 1)")
                         Button { draft.pool.removeAll { $0.id == entry.id } } label: { LucideIcon(glyph: .trash, size: 13) }
                             .accessibilityLabel("Remove pool model \(index + 1)")
                     }
-                    BotSettingsModelFacts(providers: providers, model: entry.model)
+                    ChannelSettingsModelFacts(providers: providers, model: entry.model)
                     TextField("Notes (optional)", text: Binding(
                         get: { draft.pool.first { $0.id == entry.id }?.useFor ?? "" },
                         set: { value in if let at = draft.pool.firstIndex(where: { $0.id == entry.id }) { draft.pool[at].useFor = value } }))
                         .wovenInput().accessibilityLabel("Notes on pool model \(index + 1)")
                 }
             }
-            Button { draft.pool.append(.init()) } label: { BotSettingsActionLabel(title: "Add pool model", glyph: .plus) }
+            Button { draft.pool.append(.init()) } label: { ChannelSettingsActionLabel(title: "Add pool model", glyph: .plus) }
         }
     }
 }
 
 /// One part of the editor: its current value, opened on request or when it has a problem.
-private struct BotSettingsEditorSection<Content: View>: View {
+private struct ChannelSettingsEditorSection<Content: View>: View {
     let title: String
     let summary: String
     let problem: String?

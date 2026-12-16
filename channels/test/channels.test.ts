@@ -2,13 +2,13 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Bot, BotRuleError, NotFoundError } from "../src/bots.ts";
+import { type Channel, ChannelRuleError, NotFoundError } from "../src/channels.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import {
-  BotRegistry,
-  BOTS_TABLE,
-  botPrefix,
-  FIRST_BOT_NOTE,
+  ChannelRegistry,
+  CHANNELS_TABLE,
+  channelPrefix,
+  FIRST_CHANNEL_NOTE,
   MEMORY_TABLE,
   NOTES_TABLE,
   prefixedObjects,
@@ -29,17 +29,17 @@ describe("channel lifecycle", () => {
   });
 
   it("forks old messages with the channel's current model and reasoning", async () => {
-    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    const t = await openTestManager(join(dir.path, "channels.sqlite"));
     try {
-      const bot = await t.manager.get((await t.manager.create("Ada")).id);
-      await (await bot.send("hello")).submission.wait(ctx);
-      const main = await bot.main();
+      const channel = await t.manager.get((await t.manager.create("Ada")).id);
+      await (await channel.send("hello")).submission.wait(ctx);
+      const main = await channel.main();
       const [last] = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items;
       if (!last) throw new Error("empty main");
       const model = { provider: "faux", modelId: "replacement" };
-      await bot.applyModel(model, "low");
-      const thread = await bot.fork({ entryId: Number(last.id) });
-      const agent = await (await bot.conversation(thread.conversationId)).agent(ctx);
+      await channel.applyModel(model, "low");
+      const thread = await channel.fork({ entryId: Number(last.id) });
+      const agent = await (await channel.conversation(thread.conversationId)).agent(ctx);
       expect(agent.model).toEqual(model);
       expect(agent.thinkingLevel).toBe("low");
     } finally {
@@ -48,13 +48,13 @@ describe("channel lifecycle", () => {
   });
 
   it("creates and lists channels, each with a main-chat conversation", async () => {
-    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    const t = await openTestManager(join(dir.path, "channels.sqlite"));
     try {
       expect(await t.manager.list()).toEqual([]);
       const alpha = await t.manager.create("  Alpha ");
       const beta = await t.manager.create("Beta");
       expect(alpha.name).toBe("Alpha");
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Alpha", "Beta"]);
+      expect((await t.manager.list()).map((channel) => channel.name)).toEqual(["Alpha", "Beta"]);
       expect(beta.id).not.toBe(alpha.id);
 
       const main = await (await t.manager.get(alpha.id)).main();
@@ -68,23 +68,23 @@ describe("channel lifecycle", () => {
 
   it("soft-deletes: closes and evicts the harness, releases the env once, refuses messages", async () => {
     const released: string[] = [];
-    const t = await openTestManager(join(dir.path, "bots.sqlite"), {
-      onBotDeleted: async (record) => {
+    const t = await openTestManager(join(dir.path, "channels.sqlite"), {
+      onChannelDeleted: async (record) => {
         released.push(record.id);
       },
     });
     try {
       const record = await t.manager.create("Alpha");
-      const bot = await t.manager.get(record.id);
+      const channel = await t.manager.get(record.id);
       expect(await t.manager.delete(record.id)).toBe(true);
-      await expect(bot.harness.closed).resolves.toBeDefined();
+      await expect(channel.harness.closed).resolves.toBeDefined();
       expect(released).toEqual([record.id]);
       await expect(t.manager.get(record.id)).rejects.toThrow(NotFoundError);
       await expect(t.manager.get(record.id)).rejects.toThrow(`channel ${record.id} was deleted`);
       expect(await t.manager.list()).toEqual([]);
       expect(await t.manager.delete(record.id)).toBe(false);
       expect(released).toEqual([record.id]);
-      // Unknown bots keep their own error.
+      // Unknown channels keep their own error.
       await expect(t.manager.get("00000000-0000-4000-8000-000000000000")).rejects.toThrow(/no channel/);
     } finally {
       await t.close();
@@ -92,7 +92,7 @@ describe("channel lifecycle", () => {
   });
 
   it("restores a soft-deleted channel with its history and threads, ready to message", async () => {
-    const path = join(dir.path, "bots.sqlite");
+    const path = join(dir.path, "channels.sqlite");
     const t = await openTestManager(path);
     let alphaId: string;
     let threadId: number;
@@ -100,17 +100,17 @@ describe("channel lifecycle", () => {
       const alpha = await t.manager.create("Alpha");
       const beta = await t.manager.create("Beta");
       alphaId = alpha.id;
-      const bot = await t.manager.get(alpha.id);
-      const hello = await bot.send("hello");
+      const channel = await t.manager.get(alpha.id);
+      const hello = await channel.send("hello");
       await expect(hello.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
-      const main = await bot.main();
+      const main = await channel.main();
       const last = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
       if (!last) throw new Error("empty main");
-      threadId = (await bot.fork({ entryId: last.id as unknown as number })).conversationId;
-      const inThread = await bot.send("side note", threadId);
+      threadId = (await channel.fork({ entryId: last.id as unknown as number })).conversationId;
+      const inThread = await channel.send("side note", threadId);
       await inThread.submission.wait(ctx);
 
-      // Live bots are not restorable and never listed as deleted.
+      // Live channels are not restorable and never listed as deleted.
       expect(await t.manager.listDeleted()).toEqual([]);
       expect(await t.manager.restore(beta.id)).toBeUndefined();
       expect(await t.manager.restore("00000000-0000-4000-8000-000000000000")).toBeUndefined();
@@ -127,7 +127,7 @@ describe("channel lifecycle", () => {
       expect((await t.manager.list()).map((record) => record.name)).toEqual(["Alpha", "Beta"]);
 
       const restored = await t.manager.get(alpha.id);
-      expect(restored.harness).not.toBe(bot.harness);
+      expect(restored.harness).not.toBe(channel.harness);
       expect(await texts(restored)).toEqual(["hello", "echo: hello (n1)"]);
       expect((await restored.threads()).map((thread) => thread.conversationId)).toEqual([threadId]);
       expect(await texts(restored, threadId)).toEqual([
@@ -142,67 +142,67 @@ describe("channel lifecycle", () => {
     } finally {
       await t.close();
     }
-    // A restored bot loads at startup like any other.
+    // A restored channel loads at startup like any other.
     const reopened = await openTestManager(path);
     try {
       expect((await reopened.manager.list()).map((record) => record.id)).toContain(alphaId);
-      const bot = await reopened.manager.get(alphaId);
-      expect((await texts(bot)).at(-1)).toBe("echo: welcome back (n2)");
-      expect(await texts(bot, threadId)).toHaveLength(4);
+      const channel = await reopened.manager.get(alphaId);
+      expect((await texts(channel)).at(-1)).toBe("echo: welcome back (n2)");
+      expect(await texts(channel, threadId)).toHaveLength(4);
     } finally {
       await reopened.close();
     }
   });
 
   it("deletes a thread at the source: its turn stops and a restart does not bring it back", async () => {
-    const path = join(dir.path, "bots.sqlite");
+    const path = join(dir.path, "channels.sqlite");
     // 2 tokens/s: the thread's reply is still running when it is deleted.
     const t = await openTestManager(path, { tokensPerSecond: 2 });
-    let botId: string;
+    let channelId: string;
     let threadId: number;
     try {
       const record = await t.manager.create("Alpha");
-      botId = record.id;
-      const bot = await t.manager.get(record.id);
-      const main = await bot.main();
-      await bot.send("hello");
-      await bot.abort();
+      channelId = record.id;
+      const channel = await t.manager.get(record.id);
+      const main = await channel.main();
+      await channel.send("hello");
+      await channel.abort();
       const last = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
       if (!last) throw new Error("empty main");
-      threadId = (await bot.fork({ entryId: last.id as unknown as number })).conversationId;
-      const sent = await bot.send("side note", threadId);
+      threadId = (await channel.fork({ entryId: last.id as unknown as number })).conversationId;
+      const sent = await channel.send("side note", threadId);
       for (let tries = 0; ; tries += 1) {
-        const live = await bot.harness.inspect(ctx);
+        const live = await channel.harness.inspect(ctx);
         if (live.tasks.some((task) => task.record.conversationId === threadId)) break;
         if (tries > 200) throw new Error("the thread's turn never started");
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
 
-      await expect(bot.deleteThread(main.id)).rejects.toThrow(BotRuleError);
-      await bot.deleteThread(threadId);
+      await expect(channel.deleteThread(main.id)).rejects.toThrow(ChannelRuleError);
+      await channel.deleteThread(threadId);
       await expect(sent.submission.wait(ctx)).resolves.toMatchObject({ status: "unanswered" });
-      expect(await bot.threads()).toEqual([]);
-      await expect(bot.conversation(threadId)).rejects.toThrow(NotFoundError);
-      await expect(bot.deleteThread(threadId)).rejects.toThrow(NotFoundError);
+      expect(await channel.threads()).toEqual([]);
+      await expect(channel.conversation(threadId)).rejects.toThrow(NotFoundError);
+      await expect(channel.deleteThread(threadId)).rejects.toThrow(NotFoundError);
     } finally {
       await t.close();
     }
     // Pi Durable still holds the fork; startup reconciliation must not adopt it again.
     const reopened = await openTestManager(path);
     try {
-      const bot = await reopened.manager.get(botId);
-      expect(await bot.threads()).toEqual([]);
-      await expect(bot.conversation(threadId)).rejects.toThrow(NotFoundError);
+      const channel = await reopened.manager.get(channelId);
+      expect(await channel.threads()).toEqual([]);
+      await expect(channel.conversation(threadId)).rejects.toThrow(NotFoundError);
     } finally {
       await reopened.close();
     }
   });
 
-  it("purges only a deleted bot: every row and table of it, nothing of the others", async () => {
+  it("purges only a deleted channel: every row and table of it, nothing of the others", async () => {
     const purged: string[] = [];
-    const t = await openTestManager(join(dir.path, "bots.sqlite"), {
-      onBotPurged: async (botId) => {
-        purged.push(botId);
+    const t = await openTestManager(join(dir.path, "channels.sqlite"), {
+      onChannelPurged: async (channelId) => {
+        purged.push(channelId);
         return { removed: true };
       },
     });
@@ -230,8 +230,8 @@ describe("channel lifecycle", () => {
       const betaObjects = await prefixedObjects(t.db, b.prefix);
       const betaThreads = await t.manager.registry.listThreads(b.id);
 
-      // Live bots are refused; nothing is touched.
-      await expect(t.manager.purge(a.id)).rejects.toThrow(BotRuleError);
+      // Live channels are refused; nothing is touched.
+      await expect(t.manager.purge(a.id)).rejects.toThrow(ChannelRuleError);
       expect((await prefixedObjects(t.db, a.prefix)).length).toBeGreaterThan(0);
 
       await t.manager.delete(a.id);
@@ -241,22 +241,22 @@ describe("channel lifecycle", () => {
         environment: { removed: true },
       });
       expect(purged).toEqual([a.id]);
-      expect(await t.db.all(`SELECT * FROM ${MEMORY_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
+      expect(await t.db.all(`SELECT * FROM ${MEMORY_TABLE} WHERE channel_id = ?`, a.id)).toEqual([]);
       expect((await t.manager.registry.memory(b.id)).facts).toEqual(["Beta memory"]);
 
       // Every table under its prefix, its thread rows and its registry row are gone.
       expect(await prefixedObjects(t.db, a.prefix)).toEqual([]);
-      expect(await t.db.all(`SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
-      expect(await t.db.all(`SELECT * FROM ${BOTS_TABLE} WHERE id = ?`, a.id)).toEqual([]);
+      expect(await t.db.all(`SELECT * FROM ${THREADS_TABLE} WHERE channel_id = ?`, a.id)).toEqual([]);
+      expect(await t.db.all(`SELECT * FROM ${CHANNELS_TABLE} WHERE id = ?`, a.id)).toEqual([]);
       expect(await t.manager.listDeleted()).toEqual([]);
       await expect(t.manager.get(a.id)).rejects.toThrow(NotFoundError);
       expect(await t.manager.restore(a.id)).toBeUndefined();
       await expect(t.manager.purge(a.id)).rejects.toThrow(NotFoundError);
 
-      // Other bots and shared tables are untouched, and Beta still works.
+      // Other channels and shared tables are untouched, and Beta still works.
       expect(await prefixedObjects(t.db, b.prefix)).toEqual(betaObjects);
       expect(await t.manager.registry.listThreads(b.id)).toEqual(betaThreads);
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Beta"]);
+      expect((await t.manager.list()).map((channel) => channel.name)).toEqual(["Beta"]);
       expect(await t.manager.registry.note("account")).toMatchObject({ text: "plans" });
       expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 1 });
       const again = await beta.send("still here?");
@@ -267,18 +267,18 @@ describe("channel lifecycle", () => {
   });
 
   it("makes a first channel that greets once, an ordinary channel that never comes back", async () => {
-    const path = join(dir.path, "bots.sqlite");
+    const path = join(dir.path, "channels.sqlite");
     let t = await openTestManager(path);
     await t.manager.create("Channel", { first: true });
-    const first = await t.manager.firstBot();
+    const first = await t.manager.firstChannel();
     try {
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Channel"]);
+      expect((await t.manager.list()).map((channel) => channel.name)).toEqual(["Channel"]);
       if (!first) throw new Error("no first channel");
-      const bot = await t.manager.get(first.id);
-      expect(await bot.greet()).toBe(true);
-      expect(await bot.greet()).toBe(false);
+      const channel = await t.manager.get(first.id);
+      expect(await channel.greet()).toBe(true);
+      expect(await channel.greet()).toBe(false);
       // The greeting's input reaches the model, never the chat.
-      expect(await bot.firstUserText((await bot.main()).id)).toBeUndefined();
+      expect(await channel.firstUserText((await channel.main()).id)).toBeUndefined();
 
       // Nothing about it is fixed: it is renamed and deleted.
       const helper = await t.manager.create("Helper");
@@ -291,76 +291,76 @@ describe("channel lifecycle", () => {
     } finally {
       await t.close();
     }
-    // A restart with no bots left makes none.
+    // A restart with no channels left makes none.
     t = await openTestManager(path);
     try {
       expect(await t.manager.list()).toEqual([]);
-      expect(await t.manager.firstBot()).toBeUndefined();
+      expect(await t.manager.firstChannel()).toBeUndefined();
     } finally {
       await t.close();
     }
   });
 
   it("opens a first channel whose start stopped before it opened, rather than making another", async () => {
-    const path = join(dir.path, "bots.sqlite");
+    const path = join(dir.path, "channels.sqlite");
     const id = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
     const stopped = await openSharedDatabase(path);
-    const registry = new BotRegistry(stopped);
+    const registry = new ChannelRegistry(stopped);
     await registry.createTables();
-    await registry.insertFirstBot({
+    await registry.insertFirstChannel({
       id,
       name: "Channel",
-      prefix: botPrefix(id),
+      prefix: channelPrefix(id),
       createdAt: new Date().toISOString(),
     });
     await stopped.close();
     const t = await openTestManager(path);
     try {
-      expect((await t.manager.list()).map((bot) => bot.id)).toEqual([id]);
-      expect((await t.manager.firstBot())?.id).toBe(id);
+      expect((await t.manager.list()).map((channel) => channel.id)).toEqual([id]);
+      expect((await t.manager.firstChannel())?.id).toBe(id);
       expect(await (await t.manager.get(id)).greet()).toBe(true);
     } finally {
       await t.close();
     }
   });
 
-  it("turns an earlier release's Admin Bot into an ordinary first channel", async () => {
-    const path = join(dir.path, "bots.sqlite");
+  it("turns an earlier release's Admin Channel into an ordinary first channel", async () => {
+    const path = join(dir.path, "channels.sqlite");
     const admin = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
     const ada = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
     const earlier = await openSharedDatabase(path);
     await earlier.exec(`
-      CREATE TABLE bot_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL) STRICT;
-      CREATE TABLE ${BOTS_TABLE} (
+      CREATE TABLE channel_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL) STRICT;
+      CREATE TABLE ${CHANNELS_TABLE} (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL, deleted_at TEXT, kind TEXT NOT NULL DEFAULT 'bot',
+        created_at TEXT NOT NULL, deleted_at TEXT, kind TEXT NOT NULL DEFAULT 'channel',
         is_manager INTEGER NOT NULL DEFAULT 0, manager_id TEXT, profile TEXT,
-        group_id TEXT REFERENCES bot_groups(id) ON DELETE SET NULL,
+        group_id TEXT REFERENCES channel_groups(id) ON DELETE SET NULL,
         is_orchestrator INTEGER NOT NULL DEFAULT 0
       ) STRICT;
-      CREATE UNIQUE INDEX bot_bots_one_admin ON ${BOTS_TABLE}(kind) WHERE kind = 'admin';
+      CREATE UNIQUE INDEX channels_one_admin ON ${CHANNELS_TABLE}(kind) WHERE kind = 'admin';
     `);
     await earlier.run(
-      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, kind) VALUES (?, 'Admin Bot', ?, '2026-11-01T00:00:00.000Z', 'admin'), (?, 'Ada', ?, '2026-11-02T00:00:00.000Z', 'bot')`,
+      `INSERT INTO ${CHANNELS_TABLE} (id, name, schema_prefix, created_at, kind) VALUES (?, 'Admin Channel', ?, '2026-11-01T00:00:00.000Z', 'admin'), (?, 'Ada', ?, '2026-11-02T00:00:00.000Z', 'channel')`,
       admin,
-      botPrefix(admin),
+      channelPrefix(admin),
       ada,
-      botPrefix(ada),
+      channelPrefix(ada),
     );
     await earlier.close();
 
     const t = await openTestManager(path);
     try {
-      expect((await t.manager.list()).map((bot) => [bot.id, bot.name])).toEqual([
-        [admin, "Admin Bot"],
+      expect((await t.manager.list()).map((channel) => [channel.id, channel.name])).toEqual([
+        [admin, "Admin Channel"],
         [ada, "Ada"],
       ]);
-      expect(await t.manager.registry.note(FIRST_BOT_NOTE)).toMatchObject({ text: admin });
+      expect(await t.manager.registry.note(FIRST_CHANNEL_NOTE)).toMatchObject({ text: admin });
       expect(
-        await t.db.all(`SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`),
+        await t.db.all(`SELECT name FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = 'kind'`),
       ).toEqual([]);
       expect(
-        await t.db.all("SELECT name FROM sqlite_master WHERE name = 'bot_bots_one_admin'"),
+        await t.db.all("SELECT name FROM sqlite_master WHERE name = 'channels_one_admin'"),
       ).toEqual([]);
       expect((await t.manager.rename(admin, "Juniper")).name).toBe("Juniper");
     } finally {
@@ -369,8 +369,8 @@ describe("channel lifecycle", () => {
   });
 });
 
-async function texts(bot: Bot, conversationId?: number): Promise<string[]> {
-  const conversation = await bot.conversation(conversationId);
+async function texts(channel: Channel, conversationId?: number): Promise<string[]> {
+  const conversation = await channel.conversation(conversationId);
   const page = await conversation.entries({ order: "ascending" }, 200, undefined, ctx);
   return page.items.flatMap((entry) => {
     const shown = displayEntry(entry);

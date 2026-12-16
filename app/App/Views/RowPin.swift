@@ -26,7 +26,7 @@ struct PinnedMoveButtons: View {
     }
 }
 
-/// A row's pin where it is listed: a chat's in its project, or a chat's or bot
+/// A row's pin where it is listed: a chat's in its project, or a chat's or channel
 /// chat's in the Inbox, which is another.
 struct RowPin {
     let isPinned: Bool

@@ -9,7 +9,7 @@ enum InboxRowActivity: Equatable {
     case waiting
 }
 
-/// One Inbox row: its agent's logo or the bot's glyph, the title (stronger
+/// One Inbox row: its agent's logo or the channel's glyph, the title (stronger
 /// while unread) with a short time at the trailing edge, and under it where
 /// the thread lives with its marks: pinned, running or waiting, and unread.
 struct InboxRow<Icon: View>: View {
@@ -126,15 +126,15 @@ struct InboxTime: View {
 }
 
 /// How a channel chat names itself and where it lives, as the Mac's Inbox rows say it.
-struct InboxBotChatLabel {
+struct InboxChannelChatLabel {
     let title: String
     let place: String
     let glyph: LucideGlyph
 
-    init(_ chat: BotChatSummary) {
+    init(_ chat: ChannelChatSummary) {
         let (place, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
         case .main: ("Main chat", .bot, "Channel")
-        case .thread: (chat.botName ?? "Channel", .messageSquare, "Untitled thread")
+        case .thread: (chat.channelName ?? "Channel", .messageSquare, "Untitled thread")
         }
         self.place = place
         self.glyph = glyph

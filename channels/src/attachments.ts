@@ -26,12 +26,12 @@ export type MessageAttachment = z.infer<typeof messageAttachment>;
 
 export const messageAttachments = z.array(messageAttachment).max(MAX_ATTACHMENTS);
 
-/** The most a file a bot hands back with `send_file` may hold: the server's limit. */
+/** The most a file a channel hands back with `send_file` may hold: the server's limit. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /**
  * A file on a message or post: an image the person attached (a `MessageAttachment`), or any file a
- * bot handed back with `send_file`. Its bytes are in its machine's server's content store under `digest`.
+ * channel handed back with `send_file`. Its bytes are in its machine's server's content store under `digest`.
  */
 export const fileAttachment = z.strictObject({
   name: z.string().trim().min(1).max(255),

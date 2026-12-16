@@ -10,22 +10,22 @@ import Foundation
 // again. The channel's other machine-wide parts (settings, profiles, the
 // sidebar) are the library's and do not move.
 
-/// Moves channel `botID` to `targetMachineID`. Sent to the channel's
+/// Moves channel `channelID` to `targetMachineID`. Sent to the channel's
 /// machine's server; replies once the channel runs there, or fails with what
 /// went wrong (the channel then runs where it was again). Progress is in
-/// `BotsStatus.moving`.
+/// `ChannelsStatus.moving`.
 public struct MoveChannel: Request {
-  public static let method = "bots.move"
+  public static let method = "channels.move"
   public typealias Reply = Done
-  public var botID: String
+  public var channelID: String
   public var targetMachineID: String
-  public init(botID: String, targetMachineID: String) {
-    self.botID = botID
+  public init(channelID: String, targetMachineID: String) {
+    self.channelID = channelID
     self.targetMachineID = targetMachineID
   }
 }
 
-public enum BotsTransferPhase: String, Codable, Sendable, Hashable {
+public enum ChannelsTransferPhase: String, Codable, Sendable, Hashable {
   /// Stopping the channel on its machine.
   case stopping
   /// Writing the channel out.
@@ -38,19 +38,19 @@ public enum BotsTransferPhase: String, Codable, Sendable, Hashable {
   case removing
 }
 
-public struct BotsTransferProgress: Codable, Sendable, Hashable {
-  public var botID: String
+public struct ChannelsTransferProgress: Codable, Sendable, Hashable {
+  public var channelID: String
   public var targetMachineID: String
-  public var phase: BotsTransferPhase
+  public var phase: ChannelsTransferPhase
   /// Bytes sent and to send, while copying.
   public var bytesSent: Int64?
   public var bytesTotal: Int64?
   /// What the move waits for, when it waits.
   public var message: String?
 
-  public init(botID: String, targetMachineID: String, phase: BotsTransferPhase, bytesSent: Int64? = nil,
+  public init(channelID: String, targetMachineID: String, phase: ChannelsTransferPhase, bytesSent: Int64? = nil,
               bytesTotal: Int64? = nil, message: String? = nil) {
-    self.botID = botID
+    self.channelID = channelID
     self.targetMachineID = targetMachineID
     self.phase = phase
     self.bytesSent = bytesSent
@@ -63,7 +63,7 @@ public struct BotsTransferProgress: Codable, Sendable, Hashable {
 
 /// One file of a move, by its name (`channel.sqlite`, the channel's rows;
 /// `files.tar`, its folder).
-public struct BotsTransferFile: Codable, Sendable, Hashable {
+public struct ChannelsTransferFile: Codable, Sendable, Hashable {
   public var path: String
   public var size: Int64
   /// SHA-256, lowercase hex.
@@ -78,15 +78,15 @@ public struct BotsTransferFile: Codable, Sendable, Hashable {
 
 /// What the target must hold before it becomes the channel's machine, as the
 /// old machine's library had it when the channel stopped.
-public struct BotsTransferExpected: Codable, Sendable, Hashable {
+public struct ChannelsTransferExpected: Codable, Sendable, Hashable {
   public struct Chat: Codable, Sendable, Hashable {
-    public var botID: String
+    public var channelID: String
     public var conversationID: Int
     /// The old machine's session for it, whose state the new machine's session takes on.
     public var session: CarriedSession
 
-    public init(botID: String, conversationID: Int, session: CarriedSession) {
-      self.botID = botID
+    public init(channelID: String, conversationID: Int, session: CarriedSession) {
+      self.channelID = channelID
       self.conversationID = conversationID
       self.session = session
     }
@@ -124,33 +124,33 @@ public struct BotsTransferExpected: Codable, Sendable, Hashable {
     }
   }
 
-  public var bots: [String]
+  public var channels: [String]
   public var chats: [Chat]
-  /// How far the old machine's library held the channel's entries (`bot:<id>`).
+  /// How far the old machine's library held the channel's entries (`channel:<id>`).
   public var checkpoints: [String: Int64]
 
-  public init(bots: [String], chats: [Chat], checkpoints: [String: Int64]) {
-    self.bots = bots
+  public init(channels: [String], chats: [Chat], checkpoints: [String: Int64]) {
+    self.channels = channels
     self.chats = chats
     self.checkpoints = checkpoints
   }
 }
 
 /// The channel's machine opens a move on the target's server: the files that follow and what to expect.
-public struct ReceiveBots: Request {
-  public static let method = "bots.move.receive"
+public struct ReceiveChannels: Request {
+  public static let method = "channels.move.receive"
   public typealias Reply = Done
   public var transferID: String
-  public var botID: String
-  public var files: [BotsTransferFile]
-  public var expected: BotsTransferExpected
+  public var channelID: String
+  public var files: [ChannelsTransferFile]
+  public var expected: ChannelsTransferExpected
   /// Where the old machine had counted the channel's part of its store to:
   /// the target counts what comes after it.
   public var usagePlace: String?
-  public init(transferID: String, botID: String, files: [BotsTransferFile], expected: BotsTransferExpected,
+  public init(transferID: String, channelID: String, files: [ChannelsTransferFile], expected: ChannelsTransferExpected,
               usagePlace: String? = nil) {
     self.transferID = transferID
-    self.botID = botID
+    self.channelID = channelID
     self.files = files
     self.expected = expected
     self.usagePlace = usagePlace
@@ -158,8 +158,8 @@ public struct ReceiveBots: Request {
 }
 
 /// The next piece of one file, written at `offset`.
-public struct ReceiveBotsPiece: Request {
-  public static let method = "bots.move.piece"
+public struct ReceiveChannelsPiece: Request {
+  public static let method = "channels.move.piece"
   public typealias Reply = Done
   public var transferID: String
   public var path: String
@@ -176,24 +176,24 @@ public struct ReceiveBotsPiece: Request {
 /// Every file is sent: the target checks them, reads the channel in, starts
 /// it and replies once it holds every expected chat. Until the commit, the
 /// target removes the channel again if the old machine goes away.
-public struct StartReceivedBots: Request {
-  public static let method = "bots.move.start"
+public struct StartReceivedChannels: Request {
+  public static let method = "channels.move.start"
   public typealias Reply = Done
   public var transferID: String
   public init(transferID: String) { self.transferID = transferID }
 }
 
 /// The switch: the target makes itself the channel's machine.
-public struct CommitReceivedBots: Request {
-  public static let method = "bots.move.commit"
+public struct CommitReceivedChannels: Request {
+  public static let method = "channels.move.commit"
   public typealias Reply = Done
   public var transferID: String
   public init(transferID: String) { self.transferID = transferID }
 }
 
 /// The old machine gives up: the target removes what it received.
-public struct AbortReceivedBots: Request {
-  public static let method = "bots.move.abort"
+public struct AbortReceivedChannels: Request {
+  public static let method = "channels.move.abort"
   public typealias Reply = Done
   public var transferID: String
   public init(transferID: String) { self.transferID = transferID }
@@ -203,14 +203,14 @@ public struct AbortReceivedBots: Request {
 /// that lost the commit's reply. While the channel starts on the target
 /// before the switch, the old machine also sends it every few seconds: a
 /// target that hears nothing of its move for a minute gives it back.
-public struct ReceivedBotsState: Request {
-  public static let method = "bots.move.state"
-  public typealias Reply = ReceivedBotsOutcome
+public struct ReceivedChannelsState: Request {
+  public static let method = "channels.move.state"
+  public typealias Reply = ReceivedChannelsOutcome
   public var transferID: String
   public init(transferID: String) { self.transferID = transferID }
 }
 
-public enum ReceivedBotsOutcome: String, Codable, Sendable, Hashable {
+public enum ReceivedChannelsOutcome: String, Codable, Sendable, Hashable {
   /// The target is the channel's machine.
   case committed
   /// The target still holds the move, not yet committed, or is still giving it back.

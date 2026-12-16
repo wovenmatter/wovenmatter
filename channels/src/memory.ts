@@ -1,12 +1,12 @@
 import type { Api, AssistantMessage, Model, Models } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import type { BotManager } from "./bots.ts";
+import type { ChannelManager } from "./channels.ts";
 import { DEFAULT_MEMORY_REASONING, parseModelRef } from "./config.ts";
 import { type CronSchedule, parseCron, zonedParts } from "./cron.ts";
 import { displayEntry } from "./transcript.ts";
 import { replyUsage } from "./usage.ts";
 
-/** Facts kept per bot; the oldest are dropped beyond this. */
+/** Facts kept per channel; the oldest are dropped beyond this. */
 export const MAX_FACTS = 200;
 /** New facts taken from one extraction. */
 const MAX_NEW_FACTS = 20;
@@ -16,7 +16,7 @@ const MAX_TRANSCRIPT_CHARS = 60_000;
 const MAX_MESSAGE_CHARS = 4_000;
 
 /**
- * The bot's memory as its prompt section. It changes only when an extraction adds facts or the
+ * The channel's memory as its prompt section. It changes only when an extraction adds facts or the
  * user edits them, so the system prompt stays cacheable in between.
  */
 export function memorySection(facts: readonly string[]): string | undefined {
@@ -81,7 +81,7 @@ export function mergeFacts(
 /** The longest fact the user can save (extracted facts are shorter). */
 export const MAX_EDITED_FACT_CHARS = 1000;
 
-/** A user's change to a bot's memory (Settings → Bots → Memory). Facts are named by their text. */
+/** A user's change to a channel's memory (Settings → Channels → Memory). Facts are named by their text. */
 export type MemoryEdit =
   | { readonly kind: "add"; readonly text: string }
   | { readonly kind: "update"; readonly fact: string; readonly text: string }
@@ -119,17 +119,17 @@ export function editFacts(facts: readonly string[], edit: MemoryEdit): string[] 
 }
 
 export type MemoryExtractorOptions = {
-  readonly manager: BotManager;
+  readonly manager: ChannelManager;
   /** Models for extraction requests (the app's credential-backed models). */
   readonly models: Models | (() => Models);
   /** `[extraction] schedule`; omitted: idle extraction only. */
   readonly schedule?: string;
   /** `[extraction] timezone` the schedule is read in. */
   readonly timeZone?: string;
-  /** A bot idle this long after new messages is extracted; 0: never on idle. */
+  /** A channel idle this long after new messages is extracted; 0: never on idle. */
   readonly idleMs: number;
-  /** An extraction added facts to this bot's memory. */
-  readonly onChanged?: (botId: string) => void;
+  /** An extraction added facts to this channel's memory. */
+  readonly onChanged?: (channelId: string) => void;
   readonly log?: (message: string) => void;
   readonly now?: () => number;
   readonly timeoutMs?: number;
@@ -139,18 +139,18 @@ const replyText = (message: AssistantMessage) =>
   message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 
 /**
- * Scheduled memory extraction. Each tick (a minute) queues every bot when the cron schedule fires,
- * and any bot idle `idleMs` since its newest unprocessed message. Queued bots run one at a time:
- * new user and assistant messages since the bot's checkpoint go to its profile's memory extraction
+ * Scheduled memory extraction. Each tick (a minute) queues every channel when the cron schedule fires,
+ * and any channel idle `idleMs` since its newest unprocessed message. Queued channels run one at a time:
+ * new user and assistant messages since the channel's checkpoint go to its profile's memory extraction
  * model (else its active main model, quietly trying that next on failure), and new facts are appended to its memory with
  * the checkpoint in one transaction, merged into the memory as it is then (so the user's edits
- * made meanwhile stay). Nothing touches the bots' conversations, so user turns never wait.
+ * made meanwhile stay). Nothing touches the channels' conversations, so user turns never wait.
  */
 export class MemoryExtractor {
   readonly #options: MemoryExtractorOptions;
   readonly #schedule: CronSchedule | undefined;
   readonly #queue = new Set<string>();
-  /** Per bot: the newest entry id seen and since when (idle detection). */
+  /** Per channel: the newest entry id seen and since when (idle detection). */
   readonly #seen = new Map<string, { id: number; since: number }>();
   readonly #failedAt = new Map<string, number>();
   readonly #abort = new AbortController();
@@ -187,24 +187,24 @@ export class MemoryExtractor {
     this.#options.log?.(message);
   }
 
-  /** Queue the bots that are due: all of them when the schedule fires, plus idle ones. */
+  /** Queue the channels that are due: all of them when the schedule fires, plus idle ones. */
   async tick(): Promise<void> {
     if (this.#abort.signal.aborted) return;
     const now = this.#now();
     const { manager } = this.#options;
-    const bots = await manager.list();
+    const channels = await manager.list();
     const timeZone = this.#options.timeZone ?? "UTC";
     const minute = zonedParts(now, timeZone).join(":");
     if (this.#schedule?.matches(now, timeZone) && this.#lastMinute !== minute) {
       this.#lastMinute = minute;
-      for (const bot of bots) this.request(bot.id);
+      for (const channel of channels) this.request(channel.id);
     }
     const idleMs = this.#options.idleMs;
     if (idleMs <= 0) return;
-    for (const record of bots) {
-      const bot = await manager.get(record.id).catch(() => undefined);
-      if (!bot) continue;
-      const latest = await bot.latestEntryId();
+    for (const record of channels) {
+      const channel = await manager.get(record.id).catch(() => undefined);
+      if (!channel) continue;
+      const latest = await channel.latestEntryId();
       const seen = this.#seen.get(record.id);
       if (seen?.id !== latest) this.#seen.set(record.id, { id: latest, since: now });
       const since = Math.max(
@@ -217,27 +217,27 @@ export class MemoryExtractor {
     }
   }
 
-  /** Queue one bot's extraction (deduplicated; one runs at a time). */
-  request(botId: string): void {
+  /** Queue one channel's extraction (deduplicated; one runs at a time). */
+  request(channelId: string): void {
     if (this.#abort.signal.aborted) return;
-    this.#queue.add(botId);
+    this.#queue.add(channelId);
     this.#worker ??= this.#drain();
   }
 
   async #drain(): Promise<void> {
     try {
       // A Set iterates entries added while it runs, so later requests join this loop.
-      for (const botId of this.#queue) {
-        this.#queue.delete(botId);
+      for (const channelId of this.#queue) {
+        this.#queue.delete(channelId);
         if (this.#abort.signal.aborted) return;
         try {
-          const added = await this.extract(botId);
-          this.#failedAt.delete(botId);
-          if (added) this.#log(`memory: channel ${botId}: ${added} new fact(s)`);
+          const added = await this.extract(channelId);
+          this.#failedAt.delete(channelId);
+          if (added) this.#log(`memory: channel ${channelId}: ${added} new fact(s)`);
         } catch (error) {
-          this.#failedAt.set(botId, this.#now());
+          this.#failedAt.set(channelId, this.#now());
           if (!this.#abort.signal.aborted) {
-            this.#log(`memory: channel ${botId}: ${error instanceof Error ? error.message : error}`);
+            this.#log(`memory: channel ${channelId}: ${error instanceof Error ? error.message : error}`);
           }
         }
       }
@@ -247,17 +247,17 @@ export class MemoryExtractor {
   }
 
   /**
-   * Extract one bot now: returns how many facts were added. Without new messages nothing is sent;
+   * Extract one channel now: returns how many facts were added. Without new messages nothing is sent;
    * without new chat text only the checkpoint moves. A model failure leaves the checkpoint as is.
    */
-  async extract(botId: string): Promise<number> {
+  async extract(channelId: string): Promise<number> {
     const { manager } = this.#options;
-    const bot = await manager.get(botId);
-    const memory = await manager.registry.memory(botId);
+    const channel = await manager.get(channelId);
+    const memory = await manager.registry.memory(channelId);
     let checkpoint = memory.checkpoint;
     const lines: { id: number; text: string }[] = [];
-    for (const { conversationId } of await bot.memoryConversations()) {
-      for await (const entry of bot.ownEntries(conversationId, memory.checkpoint)) {
+    for (const { conversationId } of await channel.memoryConversations()) {
+      for await (const entry of channel.ownEntries(conversationId, memory.checkpoint)) {
         checkpoint = Math.max(checkpoint, entry.id);
         const shown = displayEntry(entry);
         const text = shown?.text.trim();
@@ -270,7 +270,7 @@ export class MemoryExtractor {
     if (checkpoint === memory.checkpoint) return 0;
     // Saves merge into the memory as it is then: the user may have edited it meanwhile.
     if (lines.length === 0) {
-      await manager.registry.updateMemory(botId, (current) => ({
+      await manager.registry.updateMemory(channelId, (current) => ({
         facts: current.facts,
         checkpoint,
       }));
@@ -284,27 +284,27 @@ export class MemoryExtractor {
       kept.unshift(line.text);
       size += line.text.length + 1;
     }
-    const reply = await this.#ask(botId, extractionPrompt(memory.facts, kept.join("\n")));
+    const reply = await this.#ask(channelId, extractionPrompt(memory.facts, kept.join("\n")));
     const found = parseFacts(reply);
     let added = 0;
-    await manager.registry.updateMemory(botId, (current) => {
+    await manager.registry.updateMemory(channelId, (current) => {
       const merged = mergeFacts(current.facts, found);
       added = merged.added;
       return { facts: merged.facts, checkpoint };
     });
-    if (added) this.#options.onChanged?.(botId);
+    if (added) this.#options.onChanged?.(channelId);
     return added;
   }
 
   /** The reply of the first memory extraction model that answers. */
-  async #ask(botId: string, prompt: string): Promise<string> {
+  async #ask(channelId: string, prompt: string): Promise<string> {
     const source = this.#options.models;
     const models = typeof source === "function" ? source() : source;
-    const candidates = this.#options.manager.memoryModels(botId);
+    const candidates = this.#options.manager.memoryModels(channelId);
     if (candidates.length === 0) throw new Error("no model available for memory extraction");
     // The profile's level, on whichever model extracts.
     const reasoning =
-      this.#options.manager.profileOf(botId)?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+      this.#options.manager.profileOf(channelId)?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
     let failure: unknown;
     for (const ref of candidates) {
       const { provider, modelId } = parseModelRef(ref);
@@ -325,9 +325,9 @@ export class MemoryExtractor {
             },
           )
           .result();
-        // The bot's own extraction: saved with its main conversation. A failed save does not fail it.
+        // The channel's own extraction: saved with its main conversation. A failed save does not fail it.
         await this.#options.manager.registry
-          .recordUsage(botId, ROOT_CONVERSATION_ID as unknown as number, "memory", replyUsage(reply))
+          .recordUsage(channelId, ROOT_CONVERSATION_ID as unknown as number, "memory", replyUsage(reply))
           .catch(() => {});
         if (reply.stopReason === "error" || reply.stopReason === "aborted") {
           throw new Error(reply.errorMessage ?? `request ${reply.stopReason}`);

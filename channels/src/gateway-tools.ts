@@ -6,7 +6,7 @@ import type { GatewayTool, HostMethods } from "./protocol.ts";
 const GATEWAY = "gateway";
 
 /**
- * Where the MCP gateway's tools go in a bot's extensions until the server lists them, as with
+ * Where the MCP gateway's tools go in a channel's extensions until the server lists them, as with
  * the Woven tools: what is installed later under this name replaces it in place.
  */
 export const gatewayToolsSlot: Extension = defineExtension({ name: GATEWAY });
@@ -16,17 +16,17 @@ const RETRY_MS = [1_000, 5_000, 15_000];
 
 /**
  * Longer than the server gives each server's handshake and answer (60 seconds, then 30 to list
- * or an hour to call), so the server answers first and a call never runs on after the bot was
+ * or an hour to call), so the server answers first and a call never runs on after the channel was
  * told it failed.
  */
 const LIST_TIMEOUT_MS = 100_000;
 const CALL_TIMEOUT_MS = 3_700_000;
 
 /**
- * The tools of the MCP gateway's servers, which every bot gets: set up once in Woven Matter and
+ * The tools of the MCP gateway's servers, which every channel gets: set up once in Woven Matter and
  * reached through the server, which holds their keys and sign-ins. Asked every time the server
  * connects and on `tools.refresh` (the gateway or a server's tools changed); what it lists replaces
- * what the bot was offered. Returns what stops it, for when the bot's harness closes.
+ * what the channel was offered. Returns what stops it, for when the channel's harness closes.
  */
 export function gatewayTools(host: HostLink, install: (extension: Extension) => void): () => void {
   let offered = "";
@@ -114,7 +114,7 @@ function extension(host: HostLink, servers: { server: string; tools: GatewayTool
 
 type Output = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-/** MCP content as a bot's tool output: text and images as they are, anything else as its JSON. */
+/** MCP content as a channel's tool output: text and images as they are, anything else as its JSON. */
 function output(result: HostMethods["gateway.call"]["data"]): Output[] {
   const blocks: Output[] = (result.content ?? []).map((block) => {
     if (block.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {

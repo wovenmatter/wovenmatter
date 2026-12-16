@@ -1,12 +1,12 @@
 import Foundation
 import WovenProtocol
 
-/// Each session or bot has its own disposable browser. The registry lives on
+/// Each session or channel has its own disposable browser. The registry lives on
 /// the caller's server. Tab identifiers never become ordinary CEF tabs.
 actor BackgroundBrowsers {
   private enum Owner: Hashable {
-    case session(String), bot(String)
-    var bot: String? { if case .bot(let id) = self { id } else { nil } }
+    case session(String), channel(String)
+    var channel: String? { if case .channel(let id) = self { id } else { nil } }
   }
   nonisolated let machineID: String
   private let store: BrowserStore
@@ -20,8 +20,8 @@ actor BackgroundBrowsers {
   }
 
   func permits(_ caller: ToolCaller) async -> Bool {
-    guard !stopped, caller.machineID == machineID, caller.sessionID != nil || caller.botID != nil else { return false }
-    return (try? await store.allowed(bot: caller.botID)) == true
+    guard !stopped, caller.machineID == machineID, caller.sessionID != nil || caller.channelID != nil else { return false }
+    return (try? await store.allowed(channel: caller.channelID)) == true
   }
 
   func run(_ caller: ToolCaller, input: JSONValue) async throws -> ToolResult {
@@ -29,14 +29,14 @@ actor BackgroundBrowsers {
       throw ToolFailure("Allow background browsing for this machine and caller in Settings → Browser.")
     }
     let owner: Owner
-    if let bot = caller.botID { owner = .bot(bot) }
+    if let channel = caller.channelID { owner = .channel(channel) }
     else if let session = caller.sessionID { owner = .session(session) }
     else { throw ToolFailure("A background browser needs a session or channel.") }
     if workers[owner] == nil {
       if input["action"]?.string == "tabs" { return .text("[]") }
       guard input["action"]?.string == "open" else { throw ToolFailure("The background tab is gone. Open a new one.") }
       guard workers.count < 6 else { throw ToolFailure("Close an idle background browser first.") }
-      let worker = try BrowserWorker(store: store, bot: owner.bot)
+      let worker = try BrowserWorker(store: store, channel: owner.channel)
       workers[owner] = worker
       startMaintenance()
     }
@@ -50,7 +50,7 @@ actor BackgroundBrowsers {
     var tabs: [LiveBrowserTab] = []
     for (owner, worker) in workers {
       if command.action != .list, let id = command.tab, !id.hasPrefix(worker.prefix) { continue }
-      guard try await store.allowed(bot: owner.bot) else { continue }
+      guard try await store.allowed(channel: owner.channel) else { continue }
       if command.action != .list {
         guard let tab = command.tab, tab.hasPrefix(worker.prefix) else { break }
         return try await worker.view(command, viewer: viewer)
@@ -118,7 +118,7 @@ private actor BrowserWorker {
   }
   nonisolated let prefix = "live-" + UUID().uuidString.lowercased() + "-"
   private let process: ChildProcess
-  private let bot: String?
+  private let channel: String?
   private let store: BrowserStore
   private var waiting: [UUID: CheckedContinuation<Answer, any Error>] = [:]
   private var reader: Task<Void, Never>?
@@ -131,8 +131,8 @@ private actor BrowserWorker {
   private var last = Set<BrowserCookie.Key>()
   private var used = ContinuousClock.now
 
-  init(store: BrowserStore, bot: String?) throws {
-    self.bot = bot
+  init(store: BrowserStore, channel: String?) throws {
+    self.channel = channel
     self.store = store
     guard let node = Resources.node else { throw ToolFailure("Bundled Node is unavailable.") }
     let root = Resources.defaultAgent
@@ -189,7 +189,7 @@ private actor BrowserWorker {
         _ = try await request(Message(kind: "read"))
         let enabled = await store.enabled()
         shared = enabled
-        guard try await store.allowed(bot: bot) else { throw ToolFailure("Access revoked.") }
+        guard try await store.allowed(channel: channel) else { throw ToolFailure("Access revoked.") }
         if enabled {
           let held = try await store.cookies()
           let applied = try await request(Message(kind: "apply", setting: held))
@@ -217,7 +217,7 @@ private actor BrowserWorker {
   }
 
   private func authorized() async -> Bool {
-    guard !stopped, (try? await store.allowed(bot: bot)) == true else { return false }
+    guard !stopped, (try? await store.allowed(channel: channel)) == true else { return false }
     let enabled = await store.enabled()
     return shared == nil || shared == enabled
   }

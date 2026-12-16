@@ -29,7 +29,7 @@ const windowsOf = (model: object): readonly number[] =>
   (model as { contextWindows?: readonly number[] }).contextWindows ?? [];
 
 /**
- * Backs the Bots settings the runtime still owns (model catalog, context windows) and read-only
+ * Backs the Channels settings the runtime still owns (model catalog, context windows) and read-only
  * connection status. Sign-ins and keys belong to Woven settings; nothing here writes a secret.
  */
 export class SettingsService {
@@ -141,7 +141,7 @@ export class SettingsService {
           : {}),
       });
     }
-    // Every list of models a person or a bot reads comes from here, newest first.
+    // Every list of models a person or a channel reads comes from here, newest first.
     const providers = [...byProvider.values()].map((provider) => ({
       ...provider,
       models: newestFirst(provider.models),

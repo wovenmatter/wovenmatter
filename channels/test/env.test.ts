@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { EnvTarget } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LocalBotEnvironment } from "../src/env.ts";
+import { LocalChannelEnvironment } from "../src/env.ts";
 import { tempDir } from "./helpers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -18,7 +18,7 @@ describe("local channel environment", () => {
 
   it("makes each channel a folder named after it and runs its tools there", async () => {
     const root = join(dir.path, "Woven Matter");
-    const env = new LocalBotEnvironment(root);
+    const env = new LocalChannelEnvironment(root);
     const folder = await env.make("Notes: home/work");
     expect(folder).toBe(join(root, "Notes- home-work"));
     expect(await env.make("Notes: home/work")).toBe(join(root, "Notes- home-work 2"));
@@ -31,14 +31,14 @@ describe("local channel environment", () => {
   });
 
   it("writes a folder's files out and back, and removes only folders it made", async () => {
-    const env = new LocalBotEnvironment(join(dir.path, "here"));
+    const env = new LocalChannelEnvironment(join(dir.path, "here"));
     const archive = join(dir.path, "files.tar");
     const folder = await env.make("Helper");
     expect(await env.exportFiles(folder, archive)).toBe(false);
     await writeFile(join(folder, "notes.md"), "kept");
     expect(await env.exportFiles(folder, archive)).toBe(true);
 
-    const other = new LocalBotEnvironment(join(dir.path, "there"));
+    const other = new LocalChannelEnvironment(join(dir.path, "there"));
     const moved = await other.make("Helper");
     await other.importFiles(moved, archive);
     expect(await readFile(join(moved, "notes.md"), "utf8")).toBe("kept");

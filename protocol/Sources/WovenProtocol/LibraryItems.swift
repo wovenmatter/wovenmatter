@@ -1,7 +1,7 @@
 import Foundation
 
 // The Library page: the links, images and files the person and their agents
-// exchanged in chats and bot chats. Each machine's library keeps
+// exchanged in chats and channel chats. Each machine's library keeps
 // an index of them, written with each message it saves or receives.
 
 /// What the Library sorts items into. An image is any attachment of an
@@ -14,28 +14,28 @@ public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
 /// Where a chat is, as the Library's Project filter names it.
 public struct LibraryPlace: Codable, Sendable, Hashable {
   /// The project that holds the chat; empty for chats in no project. Nil: the
-  /// bots' chats, on whichever machine each runs.
+  /// channels' chats, on whichever machine each runs.
   public var projectID: String?
 
   public init(projectID: String?) {
     self.projectID = projectID
   }
 
-  /// The bots' chats.
-  public static let bots = LibraryPlace(projectID: nil)
+  /// The channels' chats.
+  public static let channels = LibraryPlace(projectID: nil)
 }
 
-/// The bot chat an item was sent in, for going to it.
-public struct LibraryBotChat: Codable, Sendable, Hashable {
-  public var botID: String
-  /// The bots runtime's conversation.
+/// The channel chat an item was sent in, for going to it.
+public struct LibraryChannelChat: Codable, Sendable, Hashable {
+  public var channelID: String
+  /// The channels runtime's conversation.
   public var conversationID: Int
-  public var kind: SavedBotChat.Kind
-  /// The bots runtime's entry the item was in.
+  public var kind: SavedChannelChat.Kind
+  /// The channels runtime's entry the item was in.
   public var entry: Int?
 
-  public init(botID: String, conversationID: Int, kind: SavedBotChat.Kind, entry: Int?) {
-    self.botID = botID
+  public init(channelID: String, conversationID: Int, kind: SavedChannelChat.Kind, entry: Int?) {
+    self.channelID = channelID
     self.conversationID = conversationID
     self.kind = kind
     self.entry = entry
@@ -56,9 +56,9 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   public var runtime: RuntimeKind
   /// The project its chat is in.
   public var projectID: String?
-  /// Set when the session is a bot chat.
-  public var bot: LibraryBotChat?
-  /// Sent by the person; otherwise sent to them by an agent or a bot.
+  /// Set when the session is a channel chat.
+  public var channel: LibraryChannelChat?
+  /// Sent by the person; otherwise sent to them by an agent or a channel.
   public var fromPerson: Bool
   public var kind: LibraryItemKind
   /// A link's text, or an attachment's file name.
@@ -70,7 +70,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   public var sentAt: Date
 
   public init(id: String, sessionID: String, sessionItemID: String, sequence: Int, sessionTitle: String,
-              machineID: String, runtime: RuntimeKind, projectID: String?, bot: LibraryBotChat?, fromPerson: Bool,
+              machineID: String, runtime: RuntimeKind, projectID: String?, channel: LibraryChannelChat?, fromPerson: Bool,
               kind: LibraryItemKind, title: String, url: String?, attachment: Attachment?, sentAt: Date) {
     self.id = id
     self.sessionID = sessionID
@@ -80,7 +80,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
     self.machineID = machineID
     self.runtime = runtime
     self.projectID = projectID
-    self.bot = bot
+    self.channel = channel
     self.fromPerson = fromPerson
     self.kind = kind
     self.title = title
@@ -105,7 +105,7 @@ public struct LibraryItemsPage: Codable, Sendable, Hashable {
   public var items: [LibraryItem]
   /// More items match beyond this page.
   public var more: Bool
-  /// Every place with items, whatever the filters: the bots, and each
+  /// Every place with items, whatever the filters: the channels, and each
   /// project (empty for chats in no project).
   public var places: [LibraryPlace]
   /// The names of the projects in `places`.

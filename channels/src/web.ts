@@ -9,7 +9,7 @@ import { run } from "./tools.ts";
 
 /**
  * How `fetch_url` names itself to the sites it reads: the product and a public page about it, in
- * the form user-triggered fetchers use. No version: bots have none of their own, they come with
+ * the form user-triggered fetchers use. No version: channels have none of their own, they come with
  * Woven Matter. It never carries anything about the user.
  */
 export const FETCH_USER_AGENT =
@@ -492,12 +492,12 @@ export async function fetchUrl(
 }
 
 /**
- * `web_search` and `fetch_url`, offered to every bot (and its subagents) whatever is configured,
+ * `web_search` and `fetch_url`, offered to every channel (and its subagents) whatever is configured,
  * so the tool list stays stable; keys are checked when a tool is called.
  */
 export function webTools(options: WebToolsOptions): Extension {
   return defineExtension({
-    name: "bot-web",
+    name: "channel-web",
     tools: [
       defineTool({
         name: "web_search",

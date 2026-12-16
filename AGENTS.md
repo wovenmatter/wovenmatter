@@ -18,9 +18,9 @@
   instance's server on the tailnet; `--plan` prints the instance's profile
   without building.
 - Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” in UI, prompts
-  and docs. Keep internal `bots/` paths, wire names and storage keys.
+  and docs. Keep internal `channels/` paths, wire names and storage keys.
 - Validate: `scripts/test-changes.sh`. It checks the tree and tests the server
-  (including `library/` and `protocol/`), Pi Durable and channels (`bots/`).
+  (including `library/` and `protocol/`), Pi Durable and channels (`channels/`).
   Macs also build the iOS server core and run iOS package tests. See
   CONTRIBUTING.md for Linux CI scope. Set `WOVEN_SWIFT_SCRATCH_PATH` for
   a separate Swift build folder. Tests must not consume provider services.

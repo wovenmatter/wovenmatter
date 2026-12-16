@@ -102,7 +102,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   node:
-    name: Pi Durable and bots
+    name: Pi Durable and channels
     needs: checks
     if: github.event_name == 'pull_request' && needs.checks.outputs.suites == 'full'
     runs-on: ubuntu-latest

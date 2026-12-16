@@ -4,15 +4,15 @@
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { describe, expect, it } from "vitest";
-import type { Bot, RecoveryReport } from "../src/bots.ts";
+import type { Channel, RecoveryReport } from "../src/channels.ts";
 import { ProfileStore } from "../src/profiles.ts";
 import { displayEntry } from "../src/transcript.ts";
 import { openTestManager, profileOf, tempDir } from "./helpers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
-async function transcript(bot: Bot, conversationId?: number) {
-  const conversation = await bot.conversation(conversationId);
+async function transcript(channel: Channel, conversationId?: number) {
+  const conversation = await channel.conversation(conversationId);
   const page = await conversation.entries({ order: "ascending" }, 200, undefined, ctx);
   return page.items.flatMap((entry) => {
     const shown = displayEntry(entry);
@@ -32,14 +32,14 @@ describe("crash recovery", () => {
   it("resumes an interrupted run on startup without a new submit", async () => {
     const dir = await tempDir();
     try {
-      const path = join(dir.path, "bots.sqlite");
+      const path = join(dir.path, "channels.sqlite");
       // 2 tokens/s: the reply takes seconds, so the close lands mid-stream.
       const first = await openTestManager(path, { tokensPerSecond: 2 });
       const created = await first.manager.create("Ada");
-      const bot = await first.manager.get(created.id);
-      await bot.send("are you there");
+      const channel = await first.manager.get(created.id);
+      await channel.send("are you there");
       await until(async () => {
-        const live = await bot.harness.inspect(ctx);
+        const live = await channel.harness.inspect(ctx);
         return live.tasks.some((task) => task.state.kind === "running");
       });
       await first.close();
@@ -49,7 +49,7 @@ describe("crash recovery", () => {
       const profile = profileOf({ provider: "faux", modelId: "replacement" });
       const second = await openTestManager(path, {
         profiles: new ProfileStore({ defaultId: profile.id, profiles: [profile] }),
-        onRecovered: (_bot, report) => reports.push(report),
+        onRecovered: (_channel, report) => reports.push(report),
       });
       try {
         const reopened = await second.manager.get(created.id);

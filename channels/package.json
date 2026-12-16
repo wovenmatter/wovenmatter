@@ -1,15 +1,15 @@
 {
-  "name": "wovenmatter-bots",
+  "name": "wovenmatter-channels",
   "version": "0.1.0",
   "private": true,
-  "description": "Woven Matter bots runtime: every bot in one Node process on Pi Durable, its tools on this machine in its own folder",
+  "description": "Woven Matter channels runtime: every channel in one Node process on Pi Durable, its tools on this machine in its own folder",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=26"
   },
   "bin": {
-    "wovenmatter-bots": "./src/cli.ts"
+    "wovenmatter-channels": "./src/cli.ts"
   },
   "scripts": {
     "start": "node src/cli.ts serve",

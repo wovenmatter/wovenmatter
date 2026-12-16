@@ -33,7 +33,7 @@ describe("an earlier engine's files", () => {
       if (call.startsWith("GET /volumes/")) return reply.writeHead(404).end();
       if (call.startsWith("POST /containers/create")) return reply.writeHead(201).end("{}");
       if (call.includes("/archive?path=/workspace")) return reply.end(archive);
-      if (call.startsWith("GET /containers/json?all=true&filters=")) return send([{ Id: "bot" }]);
+      if (call.startsWith("GET /containers/json?all=true&filters=")) return send([{ Id: "channel" }]);
       if (call === "GET /containers/json?all=true") return send([]);
       if (call === "GET /volumes") return send({ Volumes: volumes.map((Name) => ({ Name })) });
       if (call.startsWith("DELETE /volumes/")) volumes = volumes.filter((name) => !call.includes(name));
@@ -58,7 +58,7 @@ describe("an earlier engine's files", () => {
       expect(await readFile(join(folder, "notes.md"), "utf8")).toBe("kept");
       expect(asked.filter((call) => call.startsWith("DELETE"))).toEqual([
         expect.stringMatching(/^DELETE \/containers\/woven-carry-/),
-        "DELETE /containers/bot?force=true&v=true",
+        "DELETE /containers/channel?force=true&v=true",
         `DELETE /volumes/woven-bot-${ADA}-workspace?force=true`,
         "DELETE /images/image?force=true",
       ]);

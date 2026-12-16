@@ -40,15 +40,15 @@ import WovenProtocol
   try await library.put("machines", id: desktop, ["platform": .text("mac")])
   let publicKey = try #require(try await library.row("machines", id: desktop)?.values["public_key"])
   try await library.put("machines", id: host, ["name": .text("Background"), "platform": .text("linux"), "public_key": publicKey])
-  func allow(_ machine: String, _ enabled: Bool, bot: String? = nil) async throws {
-    try await store.grant(SetBackgroundAccess(key: "", machine: machine, bot: bot, enabled: enabled))
+  func allow(_ machine: String, _ enabled: Bool, channel: String? = nil) async throws {
+    try await store.grant(SetBackgroundAccess(key: "", machine: machine, channel: channel, enabled: enabled))
     await store.libraryChanged()
   }
   try await allow(desktop, true)
   #expect(try await store.allowed())
-  #expect(try await !store.allowed(bot: "bot"))
-  try await allow(desktop, true, bot: "bot")
-  #expect(try await store.allowed(bot: "bot"))
+  #expect(try await !store.allowed(channel: "channel"))
+  try await allow(desktop, true, channel: "channel")
+  #expect(try await store.allowed(channel: "channel"))
   let cookie = BrowserCookie(name: "sid", value: "fixture", domain: "example.test", path: "/", secure: true, httpOnly: true)
   _ = try await store.save([BrowserCookieChange(key: cookie.key, cookie: cookie, was: nil)])
   func copies() async throws -> [SyncRow] {

@@ -213,7 +213,7 @@ enum GitFiles {
   static func installCLI(in folder: URL, resources: URL = Resources.root, node: String? = Resources.node) throws {
     let bin = folder.appendingPathComponent("bin", isDirectory: true)
     try makePrivateFolder(bin)
-    let helper = resources.appendingPathComponent("bots/helper")
+    let helper = resources.appendingPathComponent("channels/helper")
     if let ssh = try? Data(contentsOf: helper.appendingPathComponent("bin/ssh")) {
       try install(ssh, as: bin.appendingPathComponent("ssh"))
     }

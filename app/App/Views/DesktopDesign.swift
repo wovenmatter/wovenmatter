@@ -83,11 +83,11 @@ enum SidebarPage: Hashable, Sendable {
 }
 
 /// What the content-rail page lists: the selected project's chats, notes and apps,
-/// the Inbox or the bots.
+/// the Inbox or the channels.
 enum SidebarWorkspaceContent: Hashable, Sendable {
     case project
     case inbox
-    case bots
+    case channels
 }
 
 struct SidebarNavigationState: Equatable, Sendable {
@@ -95,7 +95,7 @@ struct SidebarNavigationState: Equatable, Sendable {
     private(set) var adaptiveWorkspaceVisible = false
     private(set) var content = SidebarWorkspaceContent.project
 
-    /// A project's contents, the Inbox or the bots, each in the content-rail page in
+    /// A project's contents, the Inbox or the channels, each in the content-rail page in
     /// place of the others.
     mutating func show(_ next: SidebarWorkspaceContent) {
         open(next)

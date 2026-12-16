@@ -4,7 +4,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 import { MAX_FILE_BYTES } from "./attachments.ts";
 import type { HostLink } from "./host/link.ts";
-import type { BotConversation } from "./protocol.ts";
+import type { ChannelConversation } from "./protocol.ts";
 
 /** One Woven tool as the server's catalog describes it (MCP's `tools/list` shape). */
 type CatalogTool = {
@@ -22,26 +22,26 @@ const WOVEN = "woven";
 const CALL_TIMEOUT_MS = 100_000;
 
 /**
- * Where the Woven tools go in a bot's extensions until the server lists them: conversations select
+ * Where the Woven tools go in a channel's extensions until the server lists them: conversations select
  * extensions by name from the harness's list, so the tools installed later under this name replace
  * it in place and are offered.
  */
 export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 
-/** What a bot's Woven tools need to know of its conversations. */
+/** What a channel's Woven tools need to know of its conversations. */
 export type WovenChats = {
   /** The originating chat of a call. */
-  chat(conversationId: number): Promise<BotConversation | undefined>;
+  chat(conversationId: number): Promise<ChannelConversation | undefined>;
   /** The machine whose app the person sent the message the conversation's turn answers from. */
   sendingMachine(conversationId: number): Promise<string | undefined>;
 };
 
 /**
- * The file a bot's `send_file` names, read from the bot's files through its environment, as its own
- * read tool reads them: only a regular file the bot can read, of at most the server's limit. The
+ * The file a channel's `send_file` names, read from the channel's files through its environment, as its own
+ * read tool reads them: only a regular file the channel can read, of at most the server's limit. The
  * server makes the attachment from these bytes and checks them again.
  */
-export async function botFile(
+export async function channelFile(
   env: ExecutionEnv | undefined,
   path: unknown,
   context: Context,
@@ -68,17 +68,17 @@ export async function botFile(
 const RETRY_MS = [1_000, 5_000, 15_000];
 
 /**
- * A bot's Woven tools: the server's one catalog, carried out by the server. The server says
- * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off) and
- * which of them (the groups the bot may use), and it is asked again every time the server
+ * A channel's Woven tools: the server's one catalog, carried out by the server. The server says
+ * whether the channel may use them (`channels.wovenTools`: paused for all, or this channel switched off) and
+ * which of them (the groups the channel may use), and it is asked again every time the server
  * connects and whenever that setting changes (`tools.refresh`): what it lists then replaces what
- * the bot was offered, and none at all leaves the empty slot. A failed ask (the server could not
- * read the setting) empties the slot and is tried again a few times. The server checks the same setting on every call, so a call a bot may no longer make is
- * refused even before its list changes. Returns what stops it, for when the bot's harness closes:
+ * the channel was offered, and none at all leaves the empty slot. A failed ask (the server could not
+ * read the setting) empties the slot and is tried again a few times. The server checks the same setting on every call, so a call a channel may no longer make is
+ * refused even before its list changes. Returns what stops it, for when the channel's harness closes:
  * no ask is made after that, and a reply that arrives late is dropped.
  */
 export function wovenTools(
-  botId: string,
+  channelId: string,
   host: HostLink,
   install: (extension: Extension) => void,
   chats: WovenChats,
@@ -93,11 +93,11 @@ export function wovenTools(
     if (closed || !host.connected) return;
     const asked = ++asks;
     try {
-      const reply = await host.call("tools.list", { botId });
+      const reply = await host.call("tools.list", { channelId });
       if (closed || asked !== asks) return;
       const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
       if (listing === offered) return;
-      install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, chats) : wovenToolsSlot);
+      install(reply.allowed ? extension(channelId, host, reply.tools, reply.instructions, chats) : wovenToolsSlot);
       offered = listing;
     } catch {
       if (closed || asked !== asks) return;
@@ -126,13 +126,13 @@ export function wovenTools(
 /**
  * A call's result's `_meta` becomes the result's details: a visual reply `render_html` published
  * (`wovenVisualReply`), which the chat and the library copy show in its place, and a file
- * `send_file` handed back (`wovenAttachment`, with `wovenCaption`), which they show as the bot's
+ * `send_file` handed back (`wovenAttachment`, with `wovenCaption`), which they show as the channel's
  * message with it. A success's
- * value (`structuredContent`) comes as its first text block too, which is what the bot reads: bots
+ * value (`structuredContent`) comes as its first text block too, which is what the channel reads: channels
  * have no code mode to hand the value to.
  */
 function extension(
-  botId: string,
+  channelId: string,
   host: HostLink,
   tools: CatalogTool[],
   instructions: string,
@@ -152,11 +152,11 @@ function extension(
             const conversationId = Number(api.conversationId);
             const sends = tool.name === "send_file";
             const conversation = await chats.chat(conversationId);
-            // The file is read from the bot's environment and goes with the call.
-            const file = sends ? await botFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
+            // The file is read from the channel's environment and goes with the call.
+            const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
             const result = await host.call("tools.call", {
-              botId,
+              channelId,
               name: tool.name,
               arguments: args ?? {},
               conversation,

@@ -535,25 +535,48 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 @Test func settlingOrdersChatsAcrossMachinesIndependentlyOfActivity() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b")
   let chat = try await a.createSession(runtime: .codex, title: "Older chat")
-  let botChat = BotMirror.Chat(sessionID: "bot:a:b1:1", botID: "b1", conversationID: 1, kind: .main,
+  let channelChat = ChannelMirror.Chat(sessionID: "channel:a:b1:1", channelID: "b1", conversationID: 1, kind: .main,
                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date().addingTimeInterval(60))
-  try await a.saveBotMirror(BotMirror(bot: nil, chats: [botChat], items: [], checkpoint: "bot:b1", upTo: 0))
-  let first = try #require(try await a.updateSession(botChat.sessionID, settled: true).settledOrder)
+  try await a.saveChannelMirror(ChannelMirror(channel: nil, chats: [channelChat], items: [], checkpoint: "channel:b1", upTo: 0))
+  let first = try #require(try await a.updateSession(channelChat.sessionID, settled: true).settledOrder)
   try await sync(b, from: a)
   let second = try #require(try await b.updateSession(chat.id, settled: true).settledOrder)
   #expect(second > first)
   try await sync(a, from: b)
   #expect(try await a.session(chat.id)?.settledOrder == second)
-  #expect(try await a.updateSession(botChat.sessionID, title: "Renamed", read: true).settledOrder == first)
-  #expect(try await a.updateSession(botChat.sessionID, settled: false).settledOrder == nil)
-  let again = try #require(try await a.updateSession(botChat.sessionID, settled: true).settledOrder)
+  #expect(try await a.updateSession(channelChat.sessionID, title: "Renamed", read: true).settledOrder == first)
+  #expect(try await a.updateSession(channelChat.sessionID, settled: false).settledOrder == nil)
+  let again = try #require(try await a.updateSession(channelChat.sessionID, settled: true).settledOrder)
   #expect(again > second)
 
   // Settling a chat again moves it ahead even without an intervening un-settle.
   let latest = try #require(try await a.updateSession(chat.id, settled: true).settledOrder)
   #expect(latest > again)
 
-  let move = try await a.botsTransferExpected("b1")
-  try await b.carryBotChats(move, sessions: "b")
-  #expect(try await b.session("bot:b:b1:1")?.settledOrder == again)
+  let move = try await a.channelsTransferExpected("b1")
+  try await b.carryChannelChats(move, sessions: "b")
+  #expect(try await b.session("channel:b:b1:1")?.settledOrder == again)
+}
+
+/// A channel moving here is not ready until this library holds it, its chats
+/// and its entries up to where the old machine had saved them.
+@Test func aMovedChannelWaitsForItsEntries() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  let chat = ChannelMirror.Chat(sessionID: "channel:a:b1:1", channelID: "b1", conversationID: 1, kind: .main,
+                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date())
+  try await a.saveChannelMirror(ChannelMirror(channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
+                                              chats: [chat], items: [], checkpoint: "channel:b1", upTo: 5))
+  var move = try await a.channelsTransferExpected("b1")
+  #expect(move.checkpoints == ["channel:b1": 5])
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == "channel b1")
+  try await sync(b, from: a)
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == "chat channel:b:b1:1")
+  // This machine's runtime saves the chat under its own session.
+  var here = chat
+  here.sessionID = "channel:b:b1:1"
+  try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [here], items: [], checkpoint: "channel:b1", upTo: 5))
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
+  // The old machine had saved further than this library holds.
+  move.checkpoints["channel:b1"] = 9
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == "the entries of channel:b1")
 }

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Removes the bots runtime's own copy of Pi Durable's SDK from an installed bots/node_modules.
+"""Removes the channels runtime's own copy of Pi Durable's SDK from an installed channels/node_modules.
 
-Bots load the SDK copy the machine's Pi Durable runs (`bots/src/pi-durable-sdk.ts`), so the
+Channels load the SDK copy the machine's Pi Durable runs (`channels/src/pi-durable-sdk.ts`), so the
 packages Pi Durable's SDK update installs, and whatever only they depend on, are never loaded
-from bots/node_modules. This keeps every package that bots' other dependencies reach, by the
+from channels/node_modules. This keeps every package that channels' other dependencies reach, by the
 committed lockfile's graph and Node's resolution, and deletes the rest. Usage:
-prune-bots-sdk.py <bots directory>
+prune-channels-sdk.py <channels directory>
 """
 import json, shutil, sys
 from pathlib import Path
 
-# The packages Pi Durable's SDK update (`default-agent/src/sdk.mjs`) installs (bots use all but pi-coding-agent).
+# The packages Pi Durable's SDK update (`default-agent/src/sdk.mjs`) installs (channels use all but pi-coding-agent).
 SDK = {'@earendil-works/pi-durable', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent',
        '@earendil-works/chord', '@anthropic-ai/claude-agent-sdk'}
 
@@ -49,21 +49,21 @@ def kept(lock):
     return reached
 
 
-def prune(bots):
-    bots = Path(bots)
-    lock = json.loads((bots / 'package-lock.json').read_text())
+def prune(channels):
+    channels = Path(channels)
+    lock = json.loads((channels / 'package-lock.json').read_text())
     keep = kept(lock)
     removed = []
     # Deepest first, so a removed package's nested node_modules goes with it.
     for key in sorted((k for k in lock['packages'] if k.startswith('node_modules/')), key=len, reverse=True):
         if key in keep:
             continue
-        path = bots / key
+        path = channels / key
         if path.is_symlink() or not path.exists():
             continue
         shutil.rmtree(path)
         removed.append(key)
-    modules = bots / 'node_modules'
+    modules = channels / 'node_modules'
     for scope in modules.glob('@*'):
         if scope.is_dir() and not scope.is_symlink() and not any(scope.iterdir()):
             scope.rmdir()
@@ -74,11 +74,11 @@ def prune(bots):
                 link.unlink()
     for name in SDK:
         if (modules / name).exists():
-            raise SystemExit('The bots runtime still carries ' + name + '.')
+            raise SystemExit('The channels runtime still carries ' + name + '.')
     return removed
 
 
 if __name__ == '__main__':
     if len(sys.argv) != 2:
-        raise SystemExit('usage: prune-bots-sdk.py <bots directory>')
+        raise SystemExit('usage: prune-channels-sdk.py <channels directory>')
     prune(sys.argv[1])

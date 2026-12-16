@@ -4,7 +4,7 @@
  */
 export const MAX_CONTEXT_LENGTH = 4000;
 
-/** Host context is attached to one user turn; bot messages cannot supply it. */
+/** Host context is attached to one user turn; channel messages cannot supply it. */
 export function contextNote(context: string): string {
   if (context.length > MAX_CONTEXT_LENGTH) {
     throw new Error(`message context exceeds ${MAX_CONTEXT_LENGTH} characters`);

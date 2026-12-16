@@ -38,7 +38,7 @@ struct SettingsHarnessScope: Equatable {
 
 /// Pages other pages link to. Each returns to the page that opened it.
 private enum CrossLinkedPage: Hashable {
-    case accounts, permissions, wovenMCP, bots, updates
+    case accounts, permissions, wovenMCP, channels, updates
 }
 
 private enum SettingsRoute: Equatable {
@@ -56,14 +56,14 @@ private enum SettingsRoute: Equatable {
     case mcp
     case mcpGateway
     case wovenMCP
-    /// A bot's own Woven MCP page.
+    /// A channel's own Woven MCP page.
     case wovenMCPBot(String)
     case devices(String?)
     case backgroundServer
     case dictation
     case analytics
-    case bots
-    case botsSection(PiBotSettingsSection)
+    case channels
+    case channelsSection(ChannelSettingsSection)
 }
 
 struct SettingsView: View {
@@ -176,15 +176,15 @@ struct SettingsView: View {
                     backTitle: backTitle(.wovenMCP),
                     onBack: { back(from: .wovenMCP) },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) },
-                    onOpenBot: { route = .wovenMCPBot($0) }
+                    onOpenChannel: { route = .wovenMCPBot($0) }
                 )
-            case .wovenMCPBot(let botID):
-                SettingsBotWovenMCPView(
-                    bots: model.bots,
-                    botID: botID,
+            case .wovenMCPBot(let channelID):
+                SettingsChannelWovenMCPView(
+                    channels: model.channels,
+                    channelID: channelID,
                     reservesRailControlSpace: reservesRailControlSpace,
                     onBack: { route = .wovenMCP },
-                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(channelID)) }
                 )
             case .devices(let machineID):
                 SettingsDevicesView(
@@ -205,23 +205,23 @@ struct SettingsView: View {
                     onOpenPermissions: { open(.permissions, .permissions, from: .dictation) })
             case .analytics:
                 SettingsAnalyticsView(model: model, reservesRailControlSpace: reservesRailControlSpace, onBack: { route = .landing })
-            case .bots:
-                SettingsBotsView(
+            case .channels:
+                SettingsChannelsView(
                     model: model,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: backTitle(.bots),
-                    onBack: { back(from: .bots) },
-                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
-                    onOpenUpdates: { open(.updates, .updates, from: .bots) },
-                    onOpenSection: { route = .botsSection($0) }
+                    backTitle: backTitle(.channels),
+                    onBack: { back(from: .channels) },
+                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .channels) },
+                    onOpenUpdates: { open(.updates, .updates, from: .channels) },
+                    onOpenSection: { route = .channelsSection($0) }
                 )
-            case .botsSection(let botSection):
-                SettingsBotsSectionPage(
-                    bots: model.bots,
-                    section: botSection,
+            case .channelsSection(let channelSection):
+                SettingsChannelsSectionPage(
+                    channels: model.channels,
+                    section: channelSection,
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: "Channels",
-                    onBack: { route = .bots }
+                    onBack: { route = .channels }
                 )
             }
         }
@@ -229,8 +229,8 @@ struct SettingsView: View {
         .environment(\.wovenTheme, theme)
         .preferredColorScheme(theme.colorScheme)
         .tint(WovenPalette.primary)
-        .onAppear { openPendingDefaultAgentSettings(); openPendingConnections(); openPendingBotsSettings() }
-        .onChange(of: model.navigation.pendingBotsSettings) { _, _ in openPendingBotsSettings() }
+        .onAppear { openPendingDefaultAgentSettings(); openPendingConnections(); openPendingChannelsSettings() }
+        .onChange(of: model.navigation.pendingChannelsSettings) { _, _ in openPendingChannelsSettings() }
         .onChange(of: model.navigation.pendingConnectionsScope) { _, _ in openPendingConnections() }
         // Links inside Settings post these too; Back returns to the page that posted them.
         .onReceive(NotificationCenter.default.publisher(for: .init("wovenmatter.open-connections"))) { event in
@@ -249,14 +249,14 @@ struct SettingsView: View {
         model.navigation.pendingDefaultAgentSettingsScope = nil
     }
 
-    private func openPendingBotsSettings() {
+    private func openPendingChannelsSettings() {
         let navigation = model.navigation
-        guard navigation.pendingBotsSettings else { return }
-        if navigation.pendingBotProfiles {
-            route = .botsSection(.profiles)
-            navigation.pendingBotProfiles = false
-        } else if route != .bots { open(.bots, .bots, from: .landing) }
-        navigation.pendingBotsSettings = false
+        guard navigation.pendingChannelsSettings else { return }
+        if navigation.pendingChannelProfiles {
+            route = .channelsSection(.profiles)
+            navigation.pendingChannelProfiles = false
+        } else if route != .channels { open(.channels, .channels, from: .landing) }
+        navigation.pendingChannelsSettings = false
     }
 
     /// Requests from outside Settings open their page with Back returning to the landing list.
@@ -327,13 +327,13 @@ struct SettingsView: View {
         case .mcp: "MCP"
         case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
-        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Channel"
+        case .wovenMCPBot(let channelID): model.channels.channels.first { $0.id == channelID }?.name ?? "Channel"
         case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
-        case .bots: "Channels"
-        case .botsSection(let section): section.title
+        case .channels: "Channels"
+        case .channelsSection(let section): section.title
         }
     }
 
@@ -409,7 +409,7 @@ struct SettingsView: View {
                     title: "Channels",
                     detail: "Where your channels run and their models.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
-                    action: { open(.bots, .bots, from: .landing) }
+                    action: { open(.channels, .channels, from: .landing) }
                 )
                 SettingsDestinationRow(
                     title: "Browser",

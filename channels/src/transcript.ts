@@ -21,9 +21,9 @@ export type DisplayEntry = {
   readonly issue?: ErrorIssue;
   /** An assistant reply the user stopped part-way (`conversation.abort`). */
   readonly stopped?: true;
-  /** Visual replies the bot published here with `render_html`, shown above the text. */
+  /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
-  /** Images the person attached to their message, or the files the bot handed back with `send_file`. */
+  /** Images the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
 };
 
@@ -65,11 +65,11 @@ export function messageText(message: Message): string {
 }
 
 /** Chat-visible user and assistant messages; tool results and bookkeeping entries are skipped. */
-/** Hidden inputs (the first bot's greeting trigger) reach the model, never the chat. */
+/** Hidden inputs (the first channel's greeting trigger) reach the model, never the chat. */
 export function hiddenInput(entry: EntryRecord): boolean {
   const data = entry.data;
   return (
-    entry.kind === "bot.input" &&
+    entry.kind === "channel.input" &&
     !!data &&
     typeof data === "object" &&
     !Array.isArray(data) &&
@@ -77,10 +77,10 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
-/** The images the person attached to a chat message, as its entry records them (`Bot.send`). */
+/** The images the person attached to a chat message, as its entry records them (`Channel.send`). */
 export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
   const data = entry.data;
-  if (entry.kind !== "bot.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
+  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
   return attachmentsOf(data.attachments);
 }
 
@@ -125,7 +125,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...shown,
     };
   }
-  // The files the bot handed back show with their captions when the entry says nothing else.
+  // The files the channel handed back show with their captions when the entry says nothing else.
   return publicationTime !== undefined
     ? {
         id: entry.id,

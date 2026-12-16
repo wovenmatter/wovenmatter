@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The chat transcript's one spacing scale. Every gap, inset and width in a
-/// conversation comes from here, in agent chats and bot chats alike;
+/// conversation comes from here, in agent chats and channel chats alike;
 /// font sizes stay with their views.
 enum ConversationMetrics {
     /// Between turns, in both directions: a message → the reply, the reply's
@@ -178,7 +178,7 @@ extension View {
     }
     #endif
 
-    /// The edges of a transcript, the same in agent chats and bot chats. It uses the panel's whole height: rows scroll up to the top edge,
+    /// The edges of a transcript, the same in agent chats and channel chats. It uses the panel's whole height: rows scroll up to the top edge,
     /// fading out over its last `labelGap`, and down behind the glass composer
     /// stack, which shows them through it. While the reader is away from the end
     /// (`jumpLabel` set), a round button to the end sits centred just above the

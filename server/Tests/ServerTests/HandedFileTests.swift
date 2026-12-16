@@ -89,7 +89,7 @@ func aFileAnAgentHandsBackIsSavedOnceOnItsMessageAndFetchedOnAnotherMachine() as
 }
 
 /// Only one regular file the agent can read, of at most 25 MiB, with a name
-/// that is one path component; a bot's comes from its own files, never this
+/// that is one path component; a channel's comes from its own files, never this
 /// machine's disk.
 @Test
 func onlyAFileTheAgentCanReadAndOfAtMost25MiBIsHandedBack() throws {
@@ -105,9 +105,9 @@ func onlyAFileTheAgentCanReadAndOfAtMost25MiBIsHandedBack() throws {
   try handle.truncate(atOffset: UInt64(HandedFiles.limit + 1))
   try handle.close()
 
-  func handed(_ fields: [String: JSONValue], bot: BotFile? = nil, fromBot: Bool = false) -> String {
+  func handed(_ fields: [String: JSONValue], channel: ChannelFile? = nil, fromChannel: Bool = false) -> String {
     do {
-      let file = try HandedFiles.file(Arguments(value: .object(fields)), botFile: bot, fromBot: fromBot)
+      let file = try HandedFiles.file(Arguments(value: .object(fields)), channelFile: channel, fromChannel: fromChannel)
       return "\(file.name) \(file.mimeType) \(file.data.count)"
     } catch { return "\(error)" }
   }
@@ -118,28 +118,28 @@ func onlyAFileTheAgentCanReadAndOfAtMost25MiBIsHandedBack() throws {
   #expect(handed(["path": .string("capture.bin")]).contains("absolute"))
   #expect(handed(["path": .string(shot.path + ".gone")]).hasPrefix("There is no file"))
   #expect(handed([:]) == "Give `path`.")
-  // A bot's file is the bytes its runtime read at the path it gave; this machine's disk is never read for it.
-  #expect(handed(["path": .string("/workspace/out.csv")], bot: BotFile(path: "/workspace/out.csv", data: Data("a,b\n".utf8)),
-                 fromBot: true) == "out.csv text/csv 4")
-  #expect(handed(["path": .string(shot.path)], fromBot: true).contains("could not be read from your files"))
-  #expect(handed(["path": .string(shot.path)], bot: BotFile(path: "/workspace/other", data: png), fromBot: true)
+  // A channel's file is the bytes its runtime read at the path it gave; this machine's disk is never read for it.
+  #expect(handed(["path": .string("/workspace/out.csv")], channel: ChannelFile(path: "/workspace/out.csv", data: Data("a,b\n".utf8)),
+                 fromChannel: true) == "out.csv text/csv 4")
+  #expect(handed(["path": .string(shot.path)], fromChannel: true).contains("could not be read from your files"))
+  #expect(handed(["path": .string(shot.path)], channel: ChannelFile(path: "/workspace/other", data: png), fromChannel: true)
     .contains("could not be read from your files"))
 }
 
-/// A bot's file reaches its runtime with the call's result, to be shown in
+/// A channel's file reaches its runtime with the call's result, to be shown in
 /// its own chat; a caller in no chat is refused.
 @Test(.timeLimit(.minutes(1)))
-func aBotsHandedFileComesBackWithTheResultAndACallerInNoChatIsRefused() async throws {
+func aChannelsHandedFileComesBackWithTheResultAndACallerInNoChatIsRefused() async throws {
   let machine = try await server(tailnet: StandInTailnet())
   defer { machine.server.stopLater() }
-  let tools = try #require(await machine.server.bots.toolsForTests)
-  let offered: [String] = tools.listing(forBots: true).compactMap { $0["name"]?.string }
+  let tools = try #require(await machine.server.channels.toolsForTests)
+  let offered: [String] = tools.listing(forChannels: true).compactMap { $0["name"]?.string }
   #expect(offered.contains("send_file"))
 
   let csv = Data("month,total\nOct,12\n".utf8)
-  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1")
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1")
   let result = await tools.call("send_file", arguments: .object(["path": .string("/workspace/sales.csv"), "caption": .string("Sales")]),
-                                caller: bot, botFile: BotFile(path: "/workspace/sales.csv", data: csv))
+                                caller: channel, channelFile: ChannelFile(path: "/workspace/sales.csv", data: csv))
   #expect(!result.isError)
   #expect(result.structuredContent?["sentIn"]?.string == "chat")
   let attachment = try #require(try result.meta?["wovenAttachment"]?.decode(Attachment.self))

@@ -3,10 +3,10 @@ import UIKit
 import QuickLook
 import WovenProtocol
 
-/// A bot conversation's scrolling transcript. It opens at the newest message
+/// A channel conversation's scrolling transcript. It opens at the newest message
 /// (a new thread at its top, with its starting message in view), follows new
 /// output only while the reader is at the end, and offers a way back there.
-struct BotTranscriptScroll<Content: View>: View {
+struct ChannelTranscriptScroll<Content: View>: View {
     /// A new thread opens at its top.
     let startsAtTop: Bool
     let loading: Bool
@@ -14,7 +14,7 @@ struct BotTranscriptScroll<Content: View>: View {
     @ViewBuilder var content: (ScrollViewProxy) -> Content
     @State private var isUserScrolling = false
 
-    static var endID: String { "bot-transcript-end" }
+    static var endID: String { "channel-transcript-end" }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -76,13 +76,13 @@ struct BotTranscriptScroll<Content: View>: View {
     }
 }
 
-/// One message of a bot's chat: the person's in the shared user bubble, the
-/// bot's under its name in the shared transcript text, with its visual
+/// One message of a channel's chat: the person's in the shared user bubble, the
+/// channel's under its name in the shared transcript text, with its visual
 /// replies, a stop or failure, and the threads started from it.
-struct BotEntryRow: View {
-    let entry: PiBotDisplayEntry
-    let botName: String
-    let replies: [PiBotThread]
+struct ChannelEntryRow: View {
+    let entry: ChannelDisplayEntry
+    let channelName: String
+    let replies: [ChannelThread]
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
@@ -90,14 +90,14 @@ struct BotEntryRow: View {
     private var visualReplyOnly: Bool { entry.text.isEmpty && entry.attachments.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
 
     var body: some View {
-        BotMessageLayout(isUser: entry.isUser) {
+        ChannelMessageLayout(isUser: entry.isUser) {
             // A visual reply on its own continues the reply above it.
-            if !entry.isUser && !visualReplyOnly { BotAuthorName(name: botName) }
+            if !entry.isUser && !visualReplyOnly { ChannelAuthorName(name: channelName) }
             if !entry.text.isEmpty || !entry.attachments.isEmpty {
                 if entry.isUser {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
                                            hasAttachments: !entry.attachments.isEmpty) {
-                        BotFiles(files: entry.attachments)
+                        ChannelFiles(files: entry.attachments)
                     }
                         .contextMenu { menu }
                 } else {
@@ -105,23 +105,23 @@ struct BotEntryRow: View {
                         ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
                             .padding(.horizontal, 4)
                     }
-                    BotFiles(files: entry.attachments)
+                    ChannelFiles(files: entry.attachments)
                 }
             }
             ForEach(entry.visualReplies, id: \.id) { reply in
                 ConversationHTMLRenderView(reference: reply).padding(.horizontal, 4)
             }
-            if entry.isStopped { BotQuietLine(text: "Stopped") }
-            if let error = entry.error { BotInlineError(text: error) }
+            if entry.isStopped { ChannelQuietLine(text: "Stopped") }
+            if let error = entry.error { ChannelInlineError(text: error) }
             if !replies.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(replies) { reply in
-                        BotThreadLink(title: reply.label, isTitled: reply.title?.isEmpty == false) { onOpenThread(reply.conversationId) }
+                        ChannelThreadLink(title: reply.label, isTitled: reply.title?.isEmpty == false) { onOpenThread(reply.conversationId) }
                     }
                 }
             }
             if !entry.isUser && !entry.text.isEmpty {
-                BotMessageActions(text: entry.text, threadTitle: canStartThread ? "Start thread" : nil,
+                ChannelMessageActions(text: entry.text, threadTitle: canStartThread ? "Start thread" : nil,
                                   threadGlyph: .gitBranch, onThread: onStartThread)
             }
         }
@@ -139,20 +139,20 @@ struct BotEntryRow: View {
     }
 }
 
-/// The reply being written: the bot's name, its text so far or a static
+/// The reply being written: the channel's name, its text so far or a static
 /// Thinking label, and the running dots under it.
-struct BotStreamingRow: View {
-    let botName: String
+struct ChannelStreamingRow: View {
+    let channelName: String
     let text: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            BotAuthorName(name: botName)
+            ChannelAuthorName(name: channelName)
             if let text, !text.isEmpty {
                 ConversationResponse(content: text, isStreaming: true, showsCopyButton: false)
                     .padding(.horizontal, 4)
             } else {
-                BotThinkingLabel(text: "Thinking…")
+                ChannelThinkingLabel(text: "Thinking…")
             }
             ConversationRunningDots().padding(.horizontal, 4)
         }
@@ -162,7 +162,7 @@ struct BotStreamingRow: View {
 }
 
 /// The person’s message on its way, before the channel records it.
-struct BotPendingRow: View {
+struct ChannelPendingRow: View {
     let text: String
 
     var body: some View {
@@ -174,8 +174,8 @@ struct BotPendingRow: View {
     }
 }
 
-/// A message's place: the person's on the trailing side, a bot's full width.
-struct BotMessageLayout<Content: View>: View {
+/// A message's place: the person's on the trailing side, a channel's full width.
+struct ChannelMessageLayout<Content: View>: View {
     let isUser: Bool
     @ViewBuilder var content: () -> Content
 
@@ -189,7 +189,7 @@ struct BotMessageLayout<Content: View>: View {
     }
 }
 
-struct BotAuthorName: View {
+struct ChannelAuthorName: View {
     let name: String
 
     var body: some View {
@@ -200,7 +200,7 @@ struct BotAuthorName: View {
     }
 }
 
-struct BotThinkingLabel: View {
+struct ChannelThinkingLabel: View {
     let text: String
 
     var body: some View {
@@ -212,7 +212,7 @@ struct BotThinkingLabel: View {
     }
 }
 
-struct BotQuietLine: View {
+struct ChannelQuietLine: View {
     let text: String
 
     var body: some View {
@@ -221,7 +221,7 @@ struct BotQuietLine: View {
 }
 
 /// A failed reply's own words, on the message it ended.
-struct BotInlineError: View {
+struct ChannelInlineError: View {
     let text: String
 
     var body: some View {
@@ -239,7 +239,7 @@ struct BotInlineError: View {
 }
 
 /// A thread hanging off the message it started from.
-struct BotThreadLink: View {
+struct ChannelThreadLink: View {
     let title: String
     /// Titled threads, and threads with replies, read as links; others stay quiet.
     let isTitled: Bool
@@ -261,9 +261,9 @@ struct BotThreadLink: View {
     }
 }
 
-/// Under a bot's reply: copy it, and start or open its thread. On a phone they
+/// Under a channel's reply: copy it, and start or open its thread. On a phone they
 /// stay in view, where the Mac shows them on hover.
-struct BotMessageActions: View {
+struct ChannelMessageActions: View {
     let text: String
     let threadTitle: String?
     let threadGlyph: LucideGlyph
@@ -303,7 +303,7 @@ struct BotMessageActions: View {
 }
 
 /// The message a thread started from, above its own messages.
-struct BotThreadOrigin<Origin: View>: View {
+struct ChannelThreadOrigin<Origin: View>: View {
     @ViewBuilder var content: () -> Origin
     @Environment(\.wovenTheme) private var theme
 
@@ -320,7 +320,7 @@ struct BotThreadOrigin<Origin: View>: View {
 }
 
 /// "New thread" and what it picks up from, before a thread's first message.
-struct BotNewThreadNote: View {
+struct ChannelNewThreadNote: View {
     let detail: String
 
     var body: some View {
@@ -334,10 +334,10 @@ struct BotNewThreadNote: View {
     }
 }
 
-/// A bot on a fallback model, out of usage, or back on its main model, in the
+/// A channel on a fallback model, out of usage, or back on its main model, in the
 /// words the Mac's banner uses. It can be dismissed until the status changes.
-struct BotModelStatusBanner: View {
-    let text: PiBotModelStatusText
+struct ChannelModelStatusBanner: View {
+    let text: ChannelModelStatusText
     let onDismiss: () -> Void
 
     private var tint: Color {
@@ -349,14 +349,14 @@ struct BotModelStatusBanner: View {
     }
 
     var body: some View {
-        BotBanner(glyph: text.tone == .success ? .circleCheck : .alertCircle, tint: tint, title: text.title, lines: text.lines,
+        ChannelBanner(glyph: text.tone == .success ? .circleCheck : .alertCircle, tint: tint, title: text.title, lines: text.lines,
                   actionTitle: "Dismiss", action: onDismiss)
-            .accessibilityIdentifier("bot-model-status")
+            .accessibilityIdentifier("channel-model-status")
     }
 }
 
 /// A tinted note at the top of a conversation, with one action.
-struct BotBanner: View {
+struct ChannelBanner: View {
     let glyph: LucideGlyph
     let tint: Color
     let title: String
@@ -400,7 +400,7 @@ struct BotBanner: View {
 
 /// The quiet lines above a channel composer: what the channel is doing when it
 /// cannot take a message, and a send that failed.
-struct BotComposerNotes: View {
+struct ChannelComposerNotes: View {
     let caption: String?
     let error: String?
     let onDismissError: () -> Void
@@ -411,7 +411,7 @@ struct BotComposerNotes: View {
                 if let caption {
                     Text(caption).font(.caption).foregroundStyle(WovenPalette.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("bot-composer-caption")
+                        .accessibilityIdentifier("channel-composer-caption")
                 }
                 if let error {
                     Button(action: onDismissError) {
@@ -427,7 +427,7 @@ struct BotComposerNotes: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Dismisses this message")
-                    .accessibilityIdentifier("bot-composer-error")
+                    .accessibilityIdentifier("channel-composer-error")
                 }
             }
             .padding(.horizontal, 6)
@@ -436,7 +436,7 @@ struct BotComposerNotes: View {
 }
 
 /// Preview from the synced library, including messages sent with only a photo.
-struct BotFiles: View {
+struct ChannelFiles: View {
     let files: [Attachment]
     @Environment(\.workspaceApplicationModel) private var app
     @State private var preview: URL?

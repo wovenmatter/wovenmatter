@@ -21,7 +21,7 @@ import {
   modelFacts,
 } from "./model-info.ts";
 
-export const SUBAGENT_EXTENSION = "bot-subagent";
+export const SUBAGENT_EXTENSION = "channel-subagent";
 
 /** The `run_subagent` model name for the model the calling conversation runs right now. */
 export const SELF = "self";
@@ -36,18 +36,18 @@ export type SubagentLog = (event: {
 }) => void;
 
 export type SubagentOptions = {
-  /** The bot's live profile: the pool is read at every call. */
+  /** The channel's live profile: the pool is read at every call. */
   readonly profile: () => Profile;
-  /** The bot's models (catalog facts and auth state for the model list). */
+  /** The channel's models (catalog facts and auth state for the model list). */
   readonly models?: () => Models;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the model list. */
   readonly limit?: (ref: string) => LimitEntry | undefined;
-  /** The bot can message other bots (`message_channel`); subagents never replace that. */
-  readonly botMessaging?: boolean;
-  /** Extensions the child must not have, besides this one (bot tools, the bot's own preamble). */
+  /** The channel can message other channels (`message_channel`); subagents never replace that. */
+  readonly channelMessaging?: boolean;
+  /** Extensions the child must not have, besides this one (channel tools, the channel's own preamble). */
   readonly removeFromChild?: readonly Extension[];
   /**
-   * Names of the tools a subagent keeps (the bot's coding tools when it has an environment, and its
+   * Names of the tools a subagent keeps (the channel's coding tools when it has an environment, and its
    * web tools), for the prompt and tool description. Omitted: described without names.
    */
   readonly childTools?: readonly string[];
@@ -150,8 +150,8 @@ async function describeAllowed(
 }
 
 /**
- * What a subagent has and lacks. It never gets the bot tools (messaging and managing other bots,
- * settings and config, account notes, history search and reading), the bot's identity,
+ * What a subagent has and lacks. It never gets the channel tools (messaging and managing other channels,
+ * settings and config, account notes, history search and reading), the channel's identity,
  * memory or conversation.
  */
 export function childToolsText(tools: readonly string[] | undefined): string {
@@ -216,7 +216,7 @@ export async function poolSection(
     "Reasoning: low for lookups and mechanical work, medium for routine tasks, high for judgment, design, research or debugging; xhigh only for the hardest problems. A level a model lacks runs at its nearest supported one.",
     'If a subagent fails, or its model hit a usage limit, ran out of credits or is rate limited, quietly use another listed model (or do the work yourself) and tell the user in one short line, e.g. "I couldn\'t use <model>, so I used <other model> instead." Say only what the error said; do not guess when a limit resets.',
   );
-  if (options.botMessaging) {
+  if (options.channelMessaging) {
     lines.push(
       "Subagents are separate from other channels: you can still give work to other channels with message_channel whenever that fits better.",
     );
@@ -226,8 +226,8 @@ export async function poolSection(
 
 /**
  * `run_subagent`: run one task on the calling conversation's own current model ("self") or a model
- * from the bot's profile pool, in a child conversation owned by the call, and return its answer.
- * The child is a separate conversation without `run_subagent`, the bot's tools or preamble, so the
+ * from the channel's profile pool, in a child conversation owned by the call, and return its answer.
+ * The child is a separate conversation without `run_subagent`, the channel's tools or preamble, so the
  * main model's context and prompt cache are untouched. No fallback: a failure is returned as a
  * tool error and the main model picks another model.
  */

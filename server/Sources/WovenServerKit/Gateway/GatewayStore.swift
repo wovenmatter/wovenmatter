@@ -163,7 +163,7 @@ actor GatewayStore {
 
   /// Writes the setting; a sign-in is kept only for a server still in it.
   /// Each write is new (`written`), even one that changed only a secret, so
-  /// every machine's bots ask for their tools again.
+  /// every machine's channels ask for their tools again.
   private func write(isEnabled: Bool, servers: [GatewayServer], signIns: [String: String]? = nil) async throws {
     let encoded = try servers.map { try JSONValue(encoding: Self.stored($0)) }
     var kept: [String: String]

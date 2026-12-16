@@ -1,5 +1,5 @@
 {
-  "BotSummary": {
+  "ChannelSummary": {
     "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "name": "Ada",
     "createdAt": "2026-11-19T09:30:00.000Z",
@@ -22,7 +22,7 @@
       ]
     }
   },
-  "DeletedBotSummary": {
+  "DeletedChannelSummary": {
     "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "name": "Max",
     "createdAt": "2026-11-19T09:30:00.000Z",
@@ -74,7 +74,7 @@
   },
   "ConversationSnapshot": {
     "subscriptionId": "s-1",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "mainConversationId": 1,
     "threadOrigin": {
@@ -277,7 +277,7 @@
   },
   "message.event.run": {
     "type": "event",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "event": {
       "kind": "run",
@@ -286,7 +286,7 @@
   },
   "message.event.assistant_start": {
     "type": "event",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "event": {
       "kind": "assistant_start",
@@ -295,7 +295,7 @@
   },
   "message.event.delta": {
     "type": "event",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "event": {
       "kind": "delta",
@@ -304,7 +304,7 @@
   },
   "message.event.entry": {
     "type": "event",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "event": {
       "kind": "entry",
@@ -330,38 +330,38 @@
   },
   "message.event.error": {
     "type": "event",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "event": {
       "kind": "error",
       "message": "retrying: overloaded"
     }
   },
-  "message.bots.changed": {
-    "type": "bots.changed"
+  "message.channels.changed": {
+    "type": "channels.changed"
   },
   "message.threads.changed": {
     "type": "threads.changed",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
   },
   "message.memory.changed": {
     "type": "memory.changed",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
   },
   "message.user.changed": {
     "type": "user.changed"
   },
   "message.runs.changed": {
     "type": "runs.changed",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "main": true,
     "threads": [
       4,
       9
     ]
   },
-  "reply.bots.list": {
-    "bots": [
+  "reply.channels.list": {
+    "channels": [
       {
         "id": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
         "name": "Channel",
@@ -395,8 +395,8 @@
       }
     ]
   },
-  "reply.bots.create": {
-    "bot": {
+  "reply.channels.create": {
+    "channel": {
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
@@ -420,11 +420,11 @@
       }
     }
   },
-  "reply.bots.delete": {
+  "reply.channels.delete": {
     "deleted": true
   },
-  "reply.bots.listDeleted": {
-    "bots": [
+  "reply.channels.listDeleted": {
+    "channels": [
       {
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Max",
@@ -451,9 +451,9 @@
       }
     ]
   },
-  "reply.bots.restore": {
+  "reply.channels.restore": {
     "restored": true,
-    "bot": {
+    "channel": {
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
@@ -477,7 +477,7 @@
       }
     }
   },
-  "reply.bots.purge": {
+  "reply.channels.purge": {
     "purged": true,
     "tables": 9,
     "environment": {
@@ -485,8 +485,8 @@
       "error": "permission denied"
     }
   },
-  "reply.bots.rename": {
-    "bot": {
+  "reply.channels.rename": {
+    "channel": {
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
@@ -510,19 +510,19 @@
       }
     }
   },
-  "reply.bots.suspend": {
+  "reply.channels.suspend": {
     "suspended": true
   },
-  "reply.bots.resume": {
+  "reply.channels.resume": {
     "resumed": true
   },
-  "reply.bots.export": {
+  "reply.channels.export": {
     "exported": true
   },
-  "reply.bots.import": {
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
+  "reply.channels.import": {
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b"
   },
-  "reply.bots.remove": {
+  "reply.channels.remove": {
     "removed": true
   },
   "reply.settings.changed": {
@@ -652,8 +652,8 @@
       }
     ]
   },
-  "reply.bots.setProfile": {
-    "bot": {
+  "reply.channels.setProfile": {
+    "channel": {
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
@@ -704,7 +704,7 @@
   },
   "reply.conversation.open": {
     "subscriptionId": "s-1",
-    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "conversationId": 4,
     "mainConversationId": 1,
     "threadOrigin": {
@@ -946,7 +946,7 @@
   "reply.runs.list": {
     "runs": [
       {
-        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "main": false,
         "threads": [
           4
@@ -1056,17 +1056,17 @@
     "type": "host.result",
     "id": "h-mirror.checkpoints",
     "data": {
-      "bots": {
+      "channels": {
         "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b": 12
       }
     }
   },
-  "host.mirror.bot": {
+  "host.mirror.channel": {
     "type": "host",
-    "id": "h-mirror.bot",
-    "method": "mirror.bot",
+    "id": "h-mirror.channel",
+    "method": "mirror.channel",
     "params": {
-      "bot": {
+      "channel": {
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
         "deleted": false,
@@ -1149,9 +1149,9 @@
       "upTo": 15
     }
   },
-  "host.mirror.bot.result": {
+  "host.mirror.channel.result": {
     "type": "host.result",
-    "id": "h-mirror.bot",
+    "id": "h-mirror.channel",
     "data": {}
   },
   "host.mirror.purge": {
@@ -1159,7 +1159,7 @@
     "id": "h-mirror.purge",
     "method": "mirror.purge",
     "params": {
-      "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
     }
   },
   "host.mirror.purge.result": {
@@ -1240,8 +1240,8 @@
     "method": "channels.call",
     "params": {
       "request": {
-        "type": "bots.rename",
-        "botId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "type": "channels.rename",
+        "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Maxine"
       }
     }
@@ -1250,7 +1250,7 @@
     "type": "host.result",
     "id": "h-channels.call",
     "data": {
-      "bot": {
+      "channel": {
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Maxine"
       }
