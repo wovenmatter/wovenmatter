@@ -11,8 +11,17 @@ extension BotsStore {
         PiBotProfile.list(try await call("profiles.list", as: BotsWire.ProfilesList.self))
     }
 
+    /// The models a profile can name. Profiles are every machine's, but sign-ins and local model
+    /// servers are each machine's own: the list is the settings machine's, with what only another
+    /// machine that runs channels has. One that does not answer leaves its models out.
     func modelCatalog() async throws -> PiBotModelCatalog {
-        PiBotModelCatalog(try await call("models.catalog", as: BotsWire.ModelCatalog.self))
+        guard let home = settingsMachineID else { throw BotsCallError.notConnected }
+        var catalog = PiBotModelCatalog(try await call(on: home, "models.catalog", as: BotsWire.ModelCatalog.self))
+        for machine in channelMachines where machine != home && state(of: machine) == .ready {
+            guard let other = try? await call(on: machine, "models.catalog", as: BotsWire.ModelCatalog.self) else { continue }
+            catalog.add(PiBotModelCatalog(other), machine: displayName(of: machine))
+        }
+        return catalog
     }
 
     /// Returns the profiles after the save.

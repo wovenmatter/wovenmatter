@@ -218,6 +218,29 @@
             }
           }
         ]
+      },
+      {
+        "id": "local-server-0190a000-0000-7000-8000-000000000001",
+        "name": "127.0.0.1:10100",
+        "access": {
+          "kind": "api_key",
+          "label": "Local model server"
+        },
+        "models": [
+          {
+            "id": "hf:magnitudedev/Qwen4-35B-A3B-GGUF",
+            "name": "Qwen4 35B-A3B",
+            "reasoning": false,
+            "contextWindow": 0,
+            "input": [
+              "text"
+            ],
+            "pricing": {
+              "status": "zero",
+              "source": "pi-ai catalog"
+            }
+          }
+        ]
       }
     ],
     "reasoningLevels": [
@@ -877,6 +900,29 @@
             }
           }
         ]
+      },
+      {
+        "id": "local-server-0190a000-0000-7000-8000-000000000001",
+        "name": "127.0.0.1:10100",
+        "access": {
+          "kind": "api_key",
+          "label": "Local model server"
+        },
+        "models": [
+          {
+            "id": "hf:magnitudedev/Qwen4-35B-A3B-GGUF",
+            "name": "Qwen4 35B-A3B",
+            "reasoning": false,
+            "contextWindow": 0,
+            "input": [
+              "text"
+            ],
+            "pricing": {
+              "status": "zero",
+              "source": "pi-ai catalog"
+            }
+          }
+        ]
       }
     ],
     "reasoningLevels": [
@@ -892,6 +938,9 @@
     "saved": true
   },
   "reply.tools.refresh": {
+    "refreshing": true
+  },
+  "reply.localServers.changed": {
     "refreshing": true
   },
   "reply.runs.list": {
@@ -952,6 +1001,50 @@
     "type": "host.result",
     "id": "h-credentials.update",
     "data": {}
+  },
+  "host.localServers": {
+    "type": "host",
+    "id": "h-localServers",
+    "method": "localServers",
+    "params": {}
+  },
+  "host.localServers.result": {
+    "type": "host.result",
+    "id": "h-localServers",
+    "data": {
+      "servers": [
+        {
+          "id": "local-server-0190a000-0000-7000-8000-000000000001",
+          "url": "http://127.0.0.1:10100/inference/v1",
+          "models": [
+            "qwen",
+            "flash"
+          ],
+          "contextWindows": {
+            "qwen": 65536
+          },
+          "maxOutputTokens": {
+            "qwen": 16384
+          },
+          "names": {
+            "qwen": "Qwen4 35B-A3B",
+            "flash": "flash"
+          },
+          "reasoning": {
+            "qwen": {
+              "efforts": [
+                "none",
+                "low",
+                "high"
+              ],
+              "defaultEffort": "high",
+              "defaultEnabled": true,
+              "mandatory": false
+            }
+          }
+        }
+      ]
+    }
   },
   "host.mirror.checkpoints": {
     "type": "host",

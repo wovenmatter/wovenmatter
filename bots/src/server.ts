@@ -422,6 +422,9 @@ class Connection {
       case "tools.refresh":
         this.#server.host.toolsChanged();
         return { refreshing: true };
+      case "localServers.changed":
+        this.#server.host.localServersChanged();
+        return { refreshing: true };
       case "threads.list": {
         const target = await manager.get(request.botId);
         return { threads: (await target.threads(request.query)).map(thread) };

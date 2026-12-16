@@ -1,6 +1,7 @@
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import { parseModelRef, REASONING } from "../config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "../limits.ts";
+import { isLocalServer, isMissingLocalModel } from "../local-servers.ts";
 import { newestFirst } from "../model-catalog.ts";
 import { modelAccess, modelFacts } from "../model-info.ts";
 import type { AccountStatus, AccountsSummary, ModelCatalog, ProviderModels } from "../protocol.ts";
@@ -55,9 +56,10 @@ export class SettingsService {
     };
   }
 
-  /** True once any model provider connection is available. */
+  /** True once any model provider connection is available. A local model server's models need no sign-in. */
   async signedIn(): Promise<boolean> {
-    return (await this.accounts()).accounts.some((account) => account.configured);
+    if ((await this.accounts()).accounts.some((account) => account.configured)) return true;
+    return (await this.#options.models.getAvailable()).some((model) => isLocalServer(model.provider));
   }
 
   /** Whether `ref` is a model of a provider with a working connection. */
@@ -73,7 +75,12 @@ export class SettingsService {
     );
   }
 
-  /** Throws unless `ref` (`provider/modelId`) is a known model. */
+  /**
+   * Throws unless `ref` (`provider/modelId`) is a known model. Local model servers are saved per
+   * machine and profiles are shared by every machine's channels, so a model of a local server this
+   * machine doesn't have is taken as another machine's: a channel that runs it where the server is
+   * missing fails saying so (`LocalServers`). One of a server here must be one it lists.
+   */
   checkModel(ref: string): void {
     let parsed: ReturnType<typeof parseModelRef>;
     try {
@@ -81,7 +88,10 @@ export class SettingsService {
     } catch {
       throw new SettingsError(`invalid model "${ref}": expected provider/modelId`);
     }
-    if (!this.#options.models.getModel(parsed.provider, parsed.modelId)) {
+    const models = this.#options.models;
+    if (isLocalServer(parsed.provider) && !models.getProvider(parsed.provider)) return;
+    const model = models.getModel(parsed.provider, parsed.modelId);
+    if (!model || isMissingLocalModel(model)) {
       throw new SettingsError(`unknown model "${ref}"`);
     }
   }
@@ -112,7 +122,8 @@ export class SettingsService {
         id: model.id,
         name: model.name,
         reasoning: model.reasoning,
-        contextWindow: model.contextWindow,
+        // A local model whose window is neither set nor reported has none (0: not shown).
+        contextWindow: model.contextWindow ?? 0,
         ...(contextWindows.length ? { contextWindows: [...contextWindows] } : {}),
         ...(facts.maxTokens ? { maxTokens: facts.maxTokens } : {}),
         ...(facts.input ? { input: [...facts.input] } : {}),

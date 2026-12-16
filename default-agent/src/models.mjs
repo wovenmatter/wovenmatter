@@ -4,7 +4,10 @@ import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import { registerClaude } from './claude.mjs';
+import { isLocalServer, localServer, localStreams, tokenLimit } from './local-servers.mjs';
 import { Speeds } from './speed.mjs';
+
+export { localLimitError, localThinking } from './local-servers.mjs';
 
 export const subscriptions = [
   { id: 'openai-codex', name: 'ChatGPT', kind: 'subscription' },
@@ -87,89 +90,21 @@ export async function refreshCatalogs({ runtime, credentials }) {
   return before !== JSON.stringify(ids.map(id => runtime.getModels(id).map(model => model.id)));
 }
 
-function tokenLimit(value) {
-  return Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1 ? value : undefined;
-}
-
-// Keep incomplete models selectable so a saved choice never silently routes to another provider.
-export function localLimitError(model) {
-  if (!model.provider.startsWith('local-server-')) return;
-  const missing = [];
-  if (!tokenLimit(model.contextWindow)) missing.push('context window');
-  if (!tokenLimit(model.maxTokens)) missing.push('maximum output tokens');
-  if (missing.length) return `Before using ${model.name}, enter the ${missing.join(' and ')} in Settings → Subscriptions & API Keys or have the server report ${missing.length === 1 ? 'it' : 'both'} and check again.`;
-}
-
-const responses = openAIResponsesApi();
-function streamLocal(model, context, options) {
-  const error = localLimitError(model);
-  if (error) throw new Error(error);
-  // Count the last measured prefix plus new messages and tools, just as Pi does.
-  // A compaction request can ask for less than the model's output ceiling.
-  const remaining = model.contextWindow - estimateContextTokens(context).tokens;
-  if (remaining <= 0) throw new Error(`No room for a reply in ${model.name}'s context window. Shorten the input or start a new chat.`);
-  const maxTokens = Math.min(model.maxTokens, remaining, options?.maxTokens ?? model.maxTokens);
-  // The Responses adapter can omit the field or raise a small budget to its own
-  // minimum. Set the final payload explicitly, including on summary calls.
-  return responses.streamSimple(model, context, { ...options, maxTokens,
-    async onPayload(payload, target) {
-      const body = await options?.onPayload?.(payload, target) ?? payload;
-      return { ...body, max_output_tokens: maxTokens };
-    },
-  });
-}
-
-// OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
-// a provider `local-server-<uuid>` whose API key comes with the other credentials.
-// `contextWindows` and `maxOutputTokens` give the limits the person set, else those
-// the server's catalog reported. `names` gives the name to show per model id, as Settings
-// shows it. `reasoning` gives what each model's catalog entry
-// reported about reasoning (`reportedReasoning`); a model without it does not reason
-// as far as Pi Durable knows, so its requests name no effort and the server uses its own.
+// OpenAI Responses-compatible model servers on this machine or the tailnet
+// (`local-servers.mjs`, which the channels runtime shares). A server no longer
+// saved is removed.
+const localServerStreams = localStreams({ responses: openAIResponsesApi(), estimateContextTokens });
 export function registerLocalServers(runtime, servers = []) {
   if (!Array.isArray(servers)) return;
   for (const { id } of runtime.getProviders()) {
-    if (id.startsWith('local-server-') && !servers.some(server => server?.id === id)) runtime.unregisterProvider(id);
+    if (isLocalServer(id) && !servers.some(server => server?.id === id)) runtime.unregisterProvider(id);
   }
   for (const server of servers) {
-    if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
-    const limit = (values, id) => values && typeof values === 'object' && Object.hasOwn(values, id) ? tokenLimit(values[id]) : undefined;
-    const names = server.names && typeof server.names === 'object' ? server.names : {};
-    const nameOf = id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].trim() ? names[id].trim() : id;
-    const reasoning = server.reasoning && typeof server.reasoning === 'object' ? server.reasoning : {};
-    runtime.registerProvider(server.id, {
-      name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true, streamSimple: streamLocal,
-      models: server.models.map(id => {
-        const thinking = localThinking(Object.hasOwn(reasoning, id) ? reasoning[id] : undefined);
-        return { id, name: nameOf(id), reasoning: Boolean(thinking), ...thinking, input: ['text'],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: limit(server.contextWindows, id), maxTokens: limit(server.maxOutputTokens, id) };
-      }),
-    });
+    const provider = localServer(server);
+    if (!provider) continue;
+    runtime.registerProvider(provider.id, { name: provider.name, baseUrl: provider.baseUrl, api: 'openai-responses', authHeader: true,
+      streamSimple: localServerStreams.streamSimple, models: provider.models });
   }
-}
-
-// Pi Durable's thinking levels, lowest first, each with the reasoning effort an OpenAI
-// Responses-compatible server takes for it. Off is `none`.
-const levelEfforts = { off: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
-
-// How Pi Durable reasons with a model whose server reported `reported` (`reportedReasoning`):
-// each level the server takes, sent with the effort's name as the server spells it, and
-// every other level left out. The levels need not be contiguous. Off is offered only when
-// the server takes `none` and reasoning is not mandatory. A chat starts on the server's own
-// default (Off when the model does not reason unasked). Efforts with no matching level are
-// left out. Undefined when no level remains.
-export function localThinking(reported) {
-  const efforts = Array.isArray(reported?.efforts) ? reported.efforts.filter(effort => typeof effort === 'string') : [];
-  const thinkingLevelMap = Object.fromEntries(Object.entries(levelEfforts)
-    .map(([level, effort]) => [level, efforts.find(name => name.toLowerCase() === effort) ?? null]));
-  if (reported?.mandatory === true) thinkingLevelMap.off = null;
-  const levels = Object.keys(thinkingLevelMap).filter(level => thinkingLevelMap[level] !== null);
-  if (!levels.length) return undefined;
-  const named = levels.find(level => thinkingLevelMap[level] === reported.defaultEffort);
-  const defaultThinkingLevel = reported.defaultEnabled === false && levels.includes('off') ? 'off'
-    : named ?? (levels.includes('medium') ? 'medium' : levels.find(level => level !== 'off') ?? levels[0]);
-  return { thinkingLevelMap, defaultThinkingLevel };
 }
 
 // The context window a model server's catalog entry reports: the smallest of the windows it
@@ -279,7 +214,7 @@ export const modelReference = model => `${model.provider}/${model.id}`;
 // (every one when none is listed).
 export function offeredModels(available, settings = {}) {
   const providers = Array.isArray(settings.providers) ? new Set(settings.providers) : undefined;
-  const enabled = providers ? available.filter(model => providers.has(model.provider) || model.provider.startsWith('local-server-')) : available;
+  const enabled = providers ? available.filter(model => providers.has(model.provider) || isLocalServer(model.provider)) : available;
   const listed = [settings.defaultModel, ...(Array.isArray(settings.models) ? settings.models : [])].filter(Boolean);
   if (!listed.length) return enabled;
   const byReference = new Map(enabled.map(model => [modelReference(model), model]));

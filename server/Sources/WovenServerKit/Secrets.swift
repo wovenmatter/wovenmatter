@@ -130,12 +130,32 @@ enum Sealing {
   }
 }
 
+/// Signals that something kept in `Secrets` changed, to each listener: one
+/// signal waits for a listener that is busy, however many changes came meanwhile.
+final class SecretChanges: Sendable {
+  private let listeners = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+
+  func stream() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let id = UUID()
+    listeners.withLock { $0[id] = continuation }
+    continuation.onTermination = { [weak self] _ in _ = self?.listeners.withLock { $0.removeValue(forKey: id) } }
+    return stream
+  }
+
+  func send() {
+    for continuation in listeners.withLock({ Array($0.values) }) { continuation.yield() }
+  }
+}
+
 /// This machine's keys and secrets: its private key, its own subscription
 /// sign-ins, and the synced API keys it can open.
 actor Secrets {
   private let library: Library
   private let store: any SecretStore
   private let privateKey: Curve25519.KeyAgreement.PrivateKey
+  /// Signals each change to this machine's local model servers, for the channels runtime.
+  nonisolated let localModelServersChanged = SecretChanges()
 
   private init(library: Library, store: any SecretStore, privateKey: Curve25519.KeyAgreement.PrivateKey) {
     self.library = library
@@ -309,6 +329,7 @@ actor Secrets {
     let result = try change(&servers)
     guard servers != original else { return result }
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
+    localModelServersChanged.send()
     return result
   }
 

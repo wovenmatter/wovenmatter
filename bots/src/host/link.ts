@@ -31,6 +31,7 @@ export class HostLink {
   readonly #pending = new Map<string, Pending>();
   readonly #connected = new Set<() => void>();
   readonly #toolsChanged = new Set<() => void>();
+  readonly #localServersChanged = new Set<() => void>();
   #send: ((request: HostRequest) => void) | undefined;
 
   constructor(options: { readonly timeoutMs?: number } = {}) {
@@ -77,6 +78,16 @@ export class HostLink {
 
   toolsChanged(): void {
     for (const listener of this.#toolsChanged) listener();
+  }
+
+  /** Called when the server says this machine's local model servers changed (`localServers.changed`). */
+  onLocalServersChanged(listener: () => void): () => void {
+    this.#localServersChanged.add(listener);
+    return () => this.#localServersChanged.delete(listener);
+  }
+
+  localServersChanged(): void {
+    for (const listener of this.#localServersChanged) listener();
   }
 
   /** A `host.result` or `host.error` from the server. */
