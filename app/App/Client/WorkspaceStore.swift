@@ -9,9 +9,13 @@ import WovenProtocol
 @MainActor
 @Observable
 final class WorkspaceStore {
+    /// Observed by the opening window only until the first successful read.
+    private(set) var hasLoaded = false
+
     /// Projects, sessions and notes of every machine; nil until the server has answered.
     private(set) var workspaceOverview: WorkspaceOverview? {
         didSet {
+            if !hasLoaded, workspaceOverview != nil { hasLoaded = true }
             let projects = workspaceOverview?.projects ?? []
             if projects != projectList { projectList = projects }
             let subagents = Dictionary(grouping: (workspaceOverview?.conversations ?? [])

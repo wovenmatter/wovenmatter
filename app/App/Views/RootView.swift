@@ -12,13 +12,16 @@ struct RootView: View {
     var body: some View {
         Group {
             switch model.state {
+            case .opening:
+                ProgressView("Opening Woven Matter…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
                 WorkspaceView(model: model)
             case .failed(let message):
                 failureView(message: message)
             }
         }
-        .task(id:model.state) {
+        .task(id: model.state) {
             guard model.state == .ready else { return }
             if HarnessSetupPresentation.shared.takeAutomaticPresentation() {
                 openWindow(id: HarnessSetupPresentation.windowID)

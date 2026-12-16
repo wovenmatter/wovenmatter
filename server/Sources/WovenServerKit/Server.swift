@@ -83,6 +83,7 @@ public final class WovenServer: Sendable {
     }
   }
 
+  let control: LocalServerControl
   private let core: ServerCore
   var library: Library { core.library }
   public var hello: Hello { core.hello }
@@ -235,8 +236,9 @@ public final class WovenServer: Sendable {
     let install: LinuxInstall? = nil
     #endif
     registerMachineInstall(&routes, library: library, peers: peers, tailnet: options.tailnet, install: install)
-    registerServerControl(&routes, library: library, sessions: sessions, peers: peers, tailnet: options.tailnet,
-                          dataFolder: options.dataFolder, instance: options.instance, install: install)
+    let control = LocalServerControl(instance: options.instance, removed: { library.isRemoved })
+    registerServerControl(&routes, control: control, library: library, sessions: sessions, peers: peers, tailnet: options.tailnet,
+                          dataFolder: options.dataFolder, install: install)
     let keepAwake = KeepAwake(library: library)
     let stores: [(kind: PiStoreKind, url: URL)] = [
       (.piDurable, options.dataFolder.appendingPathComponent("pi-durable/pi-durable.sqlite")),
@@ -312,7 +314,7 @@ public final class WovenServer: Sendable {
       await library.close()
       throw error
     }
-    let server = WovenServer(core: core, dataFolder: options.dataFolder, socketPath: options.socketPath,
+    let server = WovenServer(core: core, control: control, dataFolder: options.dataFolder, socketPath: options.socketPath,
                              port: listeners.compactMap(\.port).first, fixedHost: options.listen?.host,
                              peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener, following: following,
@@ -330,7 +332,7 @@ public final class WovenServer: Sendable {
     return server
   }
 
-  private init(core: ServerCore, dataFolder: URL, socketPath: String?, port: Int?, fixedHost: String?,
+  private init(core: ServerCore, control: LocalServerControl, dataFolder: URL, socketPath: String?, port: Int?, fixedHost: String?,
                peers: PeerSync, secrets: Secrets, github: GitHub, bots: BotsHost, listeners: [Listener],
                tailnetListener: TailnetListener?, following: Task<Void, Never>?,
                endpoint: MCPEndpoint, scheduler: Scheduler, keepAwake: KeepAwake, usage: UsageScanner?,
@@ -339,6 +341,7 @@ public final class WovenServer: Sendable {
     self.loopback = loopback
     self.browser = browser
     self.core = core
+    self.control = control
     self.keepAwake = keepAwake
     self.subagents = subagents
     self.usage = usage
@@ -386,6 +389,7 @@ public final class WovenServer: Sendable {
   /// Stops listening, closes every connection, stops every runtime process,
   /// and closes the library.
   public func stop() async {
+    await control.close()
     watcher.withLock { $0?.cancel() }
     await scheduler.stop()
     await subagents.stop()
