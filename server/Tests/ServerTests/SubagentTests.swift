@@ -301,7 +301,7 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   // A bot with no chat here gives its sessions no parent, and its tool list has none of the new tools.
   let tools = try await machine.tools
   let byBot = await tools.call("start_session", arguments: .object([
-    "runtime": .string("crewA"), "title": .string("For a bot"), "message": .string("Done")]),
+    "runtime": .string("crewA"), "title": .string("For a channel"), "message": .string("Done")]),
     caller: ToolCaller(machineID: machine.server.machineID, botID: "bot"), forwarded: true)
   let botChild = try #require(byBot.structuredContent?["sessionID"]?.string, "\(text(byBot))")
   #expect(try await machine.server.library.session(botChild)?.parentID == nil)
@@ -1339,7 +1339,7 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let prefix = "bot:\(UUID().uuidString):b1"
   let threadID = "\(prefix):7", mainID = "\(prefix):1"
   try await machine.server.library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
+    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
                            pinned: false, createdAt: Date()),
             BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
@@ -1361,6 +1361,9 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let started = await call("start_session", ["runtime": .string("crewA"), "title": .string("Asker"),
                                              "message": .string("Ask me: which colour?")])
   let child = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
+  // A managed session of the thread it was started from, never its subagent.
+  let managed = try #require(try await machine.server.library.session(child))
+  #expect(managed.parentID == threadID && managed.independent == true && managed.subagentParentID == nil)
 
   // Its question reaches the bot in its thread once, saved there.
   #expect(try await eventually { sent.withLock { $0.count } == 1 })
@@ -1401,8 +1404,83 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let allowed = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("once")])
   #expect(!allowed.isError, "\(text(allowed))")
   #expect(try await eventually { sent.withLock { $0.count } == 6 })
+  // Deleting the thread detaches it, and it stays.
   try await machine.server.library.deleteSession(threadID)
-  #expect(try await machine.server.library.session(child) == nil)
+  let detached = try #require(try await machine.server.library.session(child))
+  #expect(detached.parentID == nil && !detached.archived)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let site = try await machine.client.call(CreateFolder(name: "Site"))
+  let prefix = "bot:\(UUID().uuidString):b1"
+  let threadID = "\(prefix):7", mainID = "\(prefix):1"
+  try await library.saveBotMirror(BotMirror(
+    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
+    chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
+                           pinned: false, createdAt: Date()),
+            BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
+                           title: "Site", pinned: false, createdAt: Date())],
+    items: [], checkpoint: "bot:b1", upTo: 0))
+  let tools = try await machine.tools
+  let sent = Mutex<[JSONValue]>([])
+  await tools.subagents.setBotDelivery { request in
+    sent.withLock { sent in
+      if !sent.contains(where: { $0["deliveryId"] == request["deliveryId"] }) { sent.append(request) }
+    }
+    return .object([:])
+  }
+  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Site"))
+  func start(_ more: [String: JSONValue]) async -> ToolResult {
+    await tools.call("start_session", arguments: .object([
+      "runtime": .string("crewA"), "title": .string("Build"), "message": .string("hold:build reply:Built"),
+      "projectID": .string(site.projectID)].merging(more) { _, given in given }), caller: bot)
+  }
+
+  // In a project, even asked for a subagent, it is a managed session of the thread it was started from.
+  let started = await start(["independent": .bool(false)])
+  let id = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
+  #expect(started.structuredContent?["independent"] == .bool(true), "\(text(started))")
+  #expect(started.structuredContent?["next"]?.string?.contains("comes to this chat") == true, "\(text(started))")
+  let session = try #require(try await library.session(id))
+  #expect(session.parentID == threadID && session.independent == true && session.subagentParentID == nil)
+  #expect(session.folderID == site.id && session.wakesParent)
+  #expect(try await library.subagents(of: threadID).isEmpty)
+  // The same start again, asked for either way, is the one it started.
+  for asked in [nil, JSONValue.bool(false), .bool(true)] {
+    let again = await start(asked.map { ["independent": $0] } ?? [:])
+    #expect(again.structuredContent?["sessionID"]?.string == id && again.structuredContent?["alreadyStarted"] == .bool(true),
+            "\(text(again))")
+    #expect(again.structuredContent?["independent"] == .bool(true))
+  }
+
+  // A chat in the same project still starts a subagent, and so does the managed session.
+  let lead = try await machine.client.call(CreateSession(runtime: crew.kind, title: "Lead", folderID: site.id))
+  let sub = try await machine.start(crew, from: lead.id, title: "Sub", message: "reply:Done", more: ["independent": .bool(false)])
+  let subagent = try #require(try await library.session(sub))
+  #expect(subagent.subagentParentID == lead.id && subagent.independent != true && subagent.folderID == site.id)
+  let own = try await machine.start(crew, from: id, title: "Helper", message: "hold:help", more: ["wake": .bool(false)])
+  #expect(try await library.session(own)?.subagentParentID == id)
+
+  // The Stop cascade from the thread passes it by; its result still reaches the thread.
+  #expect(try await eventually { machine.isRunning(id) && machine.isRunning(own) })
+  _ = await tools.subagents.cascade(from: threadID)
+  try await settle()
+  #expect(machine.isRunning(id) && machine.isRunning(own))
+  await crew.release("help")
+  #expect(try await eventually { try await library.finishedTurn(of: own) != nil })
+  await crew.release("build")
+  #expect(try await eventually { sent.withLock { $0.contains { $0["text"]?.string?.contains("Built") == true } } })
+  let report = try #require(sent.withLock { $0.first { $0["text"]?.string?.contains("Built") == true } })
+  #expect(report["conversationId"] == .integer(7) && report["from"]?["sessionId"]?.string == id, "\(report)")
+
+  // Stop on it is its starter's to give.
+  let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(id)]), caller: bot)
+  #expect(!stopped.isError, "\(text(stopped))")
 }
 
 // MARK: Instructions
@@ -1410,7 +1488,9 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
 @Test
 func chatSessionsAloneAreTaughtSubagents() {
   #expect(WovenInstructions.text.contains("Within a project always start subagents"))
-  #expect(WovenInstructions.forBots.contains("independent session"))
+  // A channel starts managed sessions only, and keeps its own subagents to hand off its own work.
+  #expect(!WovenInstructions.forBots.contains("start subagents") && !WovenInstructions.forBots.contains("start a subagent"))
+  #expect(WovenInstructions.forBots.contains("managed session") && WovenInstructions.forBots.contains("`run_subagent`"))
   // What chats alone are taught (subagents, the simulator, pull requests) stays short.
   #expect(WovenInstructions.text.utf8.count - WovenInstructions.forBots.utf8.count < 1_500)
 }
@@ -1557,7 +1637,7 @@ func privateCardsKeepSecretsOutOfAnswersAndBindReferencesToTheirSession() async 
   #expect(!applied.isError)
   #expect(!text(applied).contains(value))
   #expect(try await node.call("use_secret", as: chat.id, args).isError)
-  let store = try #require(await node.server.sessions.gateway?.store)
+  let store = GatewayStore(library: node.server.library, secrets: node.server.secretsForTests)
   #expect(await store.saved(server.name, for: server.transport).values["Authorization"] == "Bearer " + value)
   let items = try await node.items(chat.id)
   #expect(!String(decoding: try JSONEncoder().encode(items), as: UTF8.self).contains(value))
@@ -1638,7 +1718,7 @@ func privateCardRetriesRejoinOnlyTheSameDestination() async throws {
   #expect(!prompt.text.contains(card.label))
   #expect(!Subagents.question(prompt, mayApprove: true).contains(card.label))
   await #expect(throws: ToolFailure.self) {
-    try await host.requestSecret(card: card, destination: .certificate("/example.p12", Data([2])),
+    try await host.requestSecret(card: card, destination: SecretDestination.certificate("/example.p12", Data([2])),
                                  timeout: 30000, retryKey: key)
   }
   let again = try await host.requestSecret(card: card, destination: target, timeout: 30000, retryKey: key,

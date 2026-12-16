@@ -9,9 +9,13 @@ import WovenProtocol
 @MainActor
 @Observable
 final class WorkspaceStore {
+    /// Observed by the opening window only until the first successful read.
+    private(set) var hasLoaded = false
+
     /// Projects, sessions and notes of every machine; nil until the server has answered.
     private(set) var workspaceOverview: WorkspaceOverview? {
         didSet {
+            if !hasLoaded, workspaceOverview != nil { hasLoaded = true }
             let projects = workspaceOverview?.projects ?? []
             if projects != projectList { projectList = projects }
             let subagents = Dictionary(grouping: (workspaceOverview?.conversations ?? [])
@@ -225,7 +229,7 @@ final class WorkspaceStore {
         chat.isQuiet && chat.inboxPinOrder == 0
     }
 
-    /// A bot chat or Forum room by its session id.
+    /// A bot chat by its session id.
     func botChat(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.botChats.first { $0.id == id }
@@ -252,7 +256,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
+            // Bot chats show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
@@ -374,7 +378,7 @@ final class WorkspaceStore {
             agentID: kind.map { WorkspaceAgent.id(machineID: session.machineID, runtime: $0) }, runtimeKind: kind,
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
-            lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
+            lastMessageAt: session.lastActivityAt, scheduleID: session.scheduleID, folderID: session.folderID,
             pinOrder: session.pinOrder, isArchived: session.archived, settledOrder: session.settledOrder,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
@@ -383,14 +387,14 @@ final class WorkspaceStore {
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.subagentParentID, managerID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
-            subagent: session.subagent, pullRequests: session.pullRequests ?? [])
+            subagent: session.subagent, pullRequests: session.pullRequests ?? [], createdAt: session.createdAt)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the
     /// name a machine's server gives it (the dev instance's stand-in, say).
     private func runtimeName(_ runtime: RuntimeKind) -> String {
         if let kind = AgentRuntimeKind(runtime: runtime) { return kind.displayName }
-        if runtime == .bots { return "Bots" }
+        if runtime == .bots { return "Channels" }
         return machines?.machineRuntimes.values.joined().first { $0.runtime == runtime }?.name ?? runtime.rawValue
     }
 
@@ -602,7 +606,7 @@ final class WorkspaceStore {
                     show(&record, update)
                     workspaceOverview?.botChats[index] = record
                 }
-                // The bots' host also writes the thread as its runtime changes it, so it records
+                // The channel's machine also writes the thread as its runtime changes it, so it records
                 // this too, and a later change there keeps it.
                 saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
             }

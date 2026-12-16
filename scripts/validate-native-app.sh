@@ -16,24 +16,12 @@ esac
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMultipleInstancesProhibited' "$info_plist")" = true
 # The app's own program is this Mac's background server (app/App/ServerEntry.swift).
 # grep reads all input (no -q): an early exit would SIGPIPE nm under pipefail.
-nm -j "$main_executable" | grep WovenServerKit >/dev/null
-
-# The Woven VM helper exists on Apple silicon builds only (the guest is arm64).
-vm_helper="${app}/Contents/Helpers/WovenMatterVMHelper"
-if lipo -archs "$main_executable" | grep -qw arm64; then
-  test -x "$vm_helper"
-  codesign --verify --strict "$vm_helper"
-  # grep reads all input (no -q): an early exit would SIGPIPE codesign under pipefail.
-  codesign -d --entitlements :- "$vm_helper" 2>/dev/null | grep com.apple.security.virtualization >/dev/null
-  # Signed with the hardened runtime by build-vm-helper.sh, like every shipped executable.
-  codesign -dvv "$vm_helper" 2>&1 | grep -E 'flags=0x[0-9a-f]*\(.*runtime' >/dev/null
-  # The guest files are sealed resources: exactly the committed copies, one pin for the guest.
-  cmp "$repo_root/app/VMHelper/guest-version.json" "${app}/Contents/Resources/WovenVM/guest-version.json"
-  for file in agent.py provision.sh egress.sh disk-cap.sh docker-archive-keyring.asc \
-      woven-agent.service woven-provision.service woven-egress.service; do
-    cmp "$repo_root/app/VMHelper/Guest/$file" "${app}/Contents/Resources/WovenVM/$file"
-  done
+# Xcode links the server into the debug dylib for development instances.
+server_code="$main_executable"
+if [[ "$bundle_id" == wovenmatter.desktop.dev.* && -f "$main_executable.debug.dylib" ]]; then
+  server_code="$main_executable.debug.dylib"
 fi
+nm -j "$server_code" | grep WovenServerKit >/dev/null
 
 frameworks="$app/Contents/Frameworks"
 cef="$frameworks/Chromium Embedded Framework.framework"
@@ -62,6 +50,13 @@ subprocess.run(['codesign', '--verify', '--strict', str(root / 'cua-driver')], c
 PY
 python3 "$(cd "$(dirname "$0")" && pwd)/validate-cua.py" "${resources}/Cua/cua-driver"
 test -x "${resources}/default-agent/bin/node"
+test -x "${resources}/default-agent/bin/browser/chrome-headless-shell"
+test -s "${resources}/default-agent/bin/browser/LICENSE.headless_shell"
+# A Linux machine downloads its own Chromium at install.
+test ! -e "${resources}/default-agent/browser-x86_64"
+test ! -e "${resources}/default-agent/browser-aarch64"
+codesign --verify --strict "${resources}/default-agent/bin/browser/chrome-headless-shell"
+test -f "${resources}/default-agent/src/background-browser.mjs"
 test -f "${resources}/default-agent/src/main.mjs"
 test -f "${resources}/default-agent/node_modules/@earendil-works/pi-coding-agent/package.json"
 test -f "${resources}/default-agent/node_modules/@earendil-works/pi-durable/package.json"
@@ -95,7 +90,7 @@ test -z "$engines" || { printf 'Claude engine packages in the app:\n%s\n' "$engi
 # The bots runtime (Resources/bots): its sources and production dependencies only. It
 # loads the default agent's SDK copy above (prepare-bots.sh), so it carries no copy of its own.
 bots="${resources}/bots"
-for file in package.json package-lock.json src/cli.ts helper/supervisor.mjs helper/agent.mjs helper/github-cli.mjs image/Dockerfile; do
+for file in package.json package-lock.json src/cli.ts helper/github-cli.mjs helper/bin/ssh; do
   test -f "$bots/$file"
 done
 test ! -e "$bots/test"
@@ -107,6 +102,8 @@ test ! -e "$bots/node_modules/@earendil-works"
 # The bundled Node runs the bots CLI (bots have no version of their own).
 "${resources}/default-agent/bin/node" "$bots/src/cli.ts" --help | grep '^Usage: ' >/dev/null
 test -f "${resources}/harnesses/catalog.json"
+test -x "${resources}/harnesses/codex-app-server.sh"
+test -f "${resources}/harnesses/codex-app-server.mjs"
 test -f "${resources}/harnesses/woven-mcp.mjs"
 test -f "${resources}/default-agent/.node-version"
 

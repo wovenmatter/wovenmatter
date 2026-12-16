@@ -4,11 +4,9 @@ Thank you for helping improve Woven Matter.
 
 ## Build from source
 
-Development requires an Apple silicon Mac with macOS 26 and Xcode 27, and the
-Node.js release recorded in `default-agent/.node-version`. No provider
-credentials are needed to build or test. Read the
-[architecture](docs/ARCHITECTURE.md) first: it describes the parts below and
-the rules every change keeps.
+Use an Apple silicon Mac with macOS 26, Xcode 27 and the Node.js release
+in `default-agent/.node-version`. Builds and tests need no provider credentials.
+Read the [architecture](docs/ARCHITECTURE.md) first.
 
 | Path | What it is |
 | --- | --- |
@@ -16,8 +14,9 @@ the rules every change keeps.
 | `library/` | The library: schema, writer, reads and sync |
 | `server/` | The background server, for macOS and Linux |
 | `app/` | The Mac app (`app/WovenMatter.xcodeproj`) |
-| `default-agent/` | Pi Durable, a Node child process of the server |
-| `bots/` | The bots runtime, a Node child process of the server |
+| `ios/` | [iPhone and iPad app](ios/README.md) |
+| `default-agent/` | Pi Durable, a Node child of the server |
+| `bots/` | Channel runtime, a Node child of the server |
 | `harnesses/` | The harness catalog and adapters |
 
 Build and launch a development instance:
@@ -54,11 +53,12 @@ never publish or notarize a release. Follow the
 scripts/test-changes.sh
 ```
 
-It runs the static checks, the server package's tests (which cover the
-library and the protocol) and the Pi Durable and bots tests. Tests must be
-deterministic, use a stand-in runtime, need no provider credentials, and make
-no real model calls. Keep the suite small: one test for each behaviour that
-would hurt if it broke. Pull request CI always runs static checks. If the
+It checks the tree and tests the server (including the library and protocol),
+Pi Durable and channels. Macs also build the iOS server core and run iOS
+package tests. Use deterministic stand-ins without provider credentials or
+model calls. Keep one test per critical behavior.
+
+Pull request CI always runs static checks. If the
 merge changes only Swift files under `app/App/` or Markdown at the root or
 under `docs/`, the Linux check ends there. Otherwise Swift and Node run in
 parallel on separate runners. The CI gate requires every selected job to

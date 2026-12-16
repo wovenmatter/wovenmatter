@@ -15,7 +15,7 @@ final class PiCredentialSource: Sendable {
 /// session, spoken to over ACP like the other harnesses. Its SDK keeps its
 /// stock SQLite storage in `pi-durable/pi-durable.sqlite` under the data
 /// folder, a file of its own; it is never given the library.
-public final class PiDurableRuntime: Runtime {
+public final class PiDurableRuntime: LocalModelDiscovery {
   public var kind: RuntimeKind { .piDurable }
   /// The Claude subscription: Claude Code's own sign-in on this machine, which
   /// Pi Durable runs Claude Code with. ChatGPT and Grok are Codex's and Grok
@@ -195,7 +195,7 @@ public final class PiDurableRuntime: Runtime {
 
   /// A catalog with no models can be intentional. An enabled provider that
   /// failed to answer should leave its last good catalog in place instead.
-  func noProvidersEnabled() async -> Bool {
+  package func noProvidersEnabled() async -> Bool {
     guard let secrets = credentials.current else { return false }
     let settings = await secrets.piSettings()
     guard settings["localServers"]?.array?.isEmpty == true, let allowed = settings["providers"]?.array,

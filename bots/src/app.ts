@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createBotHarnessOptions } from "./agent.ts";
 import { BotManager } from "./bots.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
@@ -13,48 +14,40 @@ import {
   profilesToRaw,
   type RuntimeConfig,
 } from "./config.ts";
-import type { BotEnvironmentAdapter } from "./env.ts";
-import { BotEnvironment } from "./environment/container.ts";
-import { DockerEngineAPI } from "./environment/engine-api.ts";
-import { hostImages } from "./attachments.ts";
-import { type Forum, openForum, USER_NAME } from "./forum.ts";
+import { type BotEnvironmentAdapter, LocalBotEnvironment } from "./env.ts";
 import { gatewayTools } from "./gateway-tools.ts";
-import { HostChannel } from "./host/channel.ts";
+import { HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
-import { HostGitSource } from "./host/git.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
 import { LibraryMirror } from "./mirror.ts";
+import { exportChannel, importChannel, removeChannel } from "./move.ts";
 import { FileModelsStore } from "./model-catalog.ts";
-import { checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
+import { isLocalServer } from "./local-servers.ts";
+import { botLocalServers, checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
 import { wovenTools } from "./woven-tools.ts";
-import { RuntimeOperations } from "./operations.ts";
 import { ProfileStore } from "./profiles.ts";
 import { BotRuns } from "./runs.ts";
-import { type BotServer, startServer } from "./server.ts";
+import { type BotServer, type ChannelMoves, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
-import { SettingsStore } from "./settings/store.ts";
+import { SettingsStore, startingSettings } from "./settings/store.ts";
 import { openSharedDatabase } from "./storage/database.ts";
-import { ForumStore } from "./storage/forum.ts";
-import { BotRegistry } from "./storage/registry.ts";
+import { ACCOUNT_NOTE, BotRegistry, USER_NAME } from "./storage/registry.ts";
 import { TitleGenerator } from "./titles.ts";
+import { carryEngineFiles, EARLIER_ENGINE_EMPTIED } from "./carry.ts";
 import { type BotPlatform, checkUserName, forgetBotMessages } from "./tools.ts";
 
 export type BotsRuntime = {
   readonly db: SqliteDatabase;
   readonly models: Models;
   readonly manager: BotManager;
-  readonly host: HostChannel;
+  readonly host: HostLink;
   readonly availability: ModelAvailability;
   readonly server: BotServer;
-  readonly operations: RuntimeOperations;
   readonly env?: BotEnvironmentAdapter;
   readonly mirror: LibraryMirror;
-  readonly forum: Forum;
   readonly settings: SettingsStore;
-  /** Startup environment reconcile (in the background; never rejects). */
-  readonly reconciled: Promise<void>;
   idleForUpdate(): Promise<boolean>;
   close(): Promise<void>;
 };
@@ -62,7 +55,7 @@ export type BotsRuntime = {
 export type StartOptions = {
   /** Override the pi-ai models (tests use the faux provider). */
   readonly models?: Models;
-  /** Where bots' tools run; defaults to containers on the configured engine. `null`: no tools. */
+  /** Where bots' tools run; defaults to each bot's folder on this machine. `null`: no tools. */
   readonly env?: BotEnvironmentAdapter | null;
   /** Settings store override (tests keep settings in memory). */
   readonly settings?: SettingsStore;
@@ -73,27 +66,7 @@ export type StartOptions = {
   /** Library copy timing (tests shorten it). */
   readonly mirror?: { readonly debounceMs?: number; readonly sweepMs?: number };
   readonly log?: (message: string) => void;
-  /** Options for the default container environment (tests shorten the idle period). */
-  readonly environment?: Partial<ConstructorParameters<typeof BotEnvironment>[0]>;
 };
-
-async function reconcileWithRetry(
-  env: BotEnvironmentAdapter,
-  bots: () => Promise<{ active: string[]; deleted: string[] }>,
-  log: (message: string) => void,
-  attempts = 6,
-): Promise<void> {
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      const { active, deleted } = await bots();
-      await env.reconcile?.(active, deleted);
-      return;
-    } catch (error) {
-      log(`environment reconcile (attempt ${attempt}/${attempts}): ${String(error)}`);
-      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-    }
-  }
-}
 
 /** Open the database, settings, models and every bot, then listen. */
 export async function startRuntime(
@@ -106,10 +79,28 @@ export async function startRuntime(
   let manager: BotManager | undefined;
   let memory: MemoryExtractor | undefined;
   let mirror: LibraryMirror | undefined;
-  let forum: Forum | undefined;
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
-  const settings = options.settings ?? (await SettingsStore.open(config.paths.settings));
-  const host = new HostChannel(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
+  let loadLocalServers: () => Promise<void> = async () => {};
+  const stopLocalServers: (() => void)[] = [];
+  const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
+  const db = await openSharedDatabase(config.paths.database);
+  const registry = new BotRegistry(db);
+  await registry.createTables();
+  // The library's settings, or this machine's from an earlier release, carried over once the
+  // server is reached.
+  let carrySettings = false;
+  const settings =
+    options.settings ??
+    (await (async () => {
+      const start = await startingSettings(config.settings, config.paths.settings, async () => ({
+        userName: (await registry.note(USER_NAME))?.text.trim(),
+        accountNotes: (await registry.note(ACCOUNT_NOTE))?.text,
+      }));
+      carrySettings = start.carry;
+      return new SettingsStore(start.settings, async (value) => {
+        await host.call("settings.write", { settings: value });
+      });
+    })());
   const runs = new BotRuns({
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
@@ -117,12 +108,11 @@ export async function startRuntime(
   // A new key or sign-in ends what the old one's usage limits said.
   let limits: ModelAvailability | undefined;
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
-  const git = new HostGitSource((botId) => host.call("git.setup", { botId }));
   const searchProvider = async (): Promise<SearchProviderId | undefined> =>
     (await host.call("credentials", { provider: "web-search" }).catch(() => undefined))?.searchProvider;
   const platform: BotPlatform = {
     manager: () => {
-      if (!manager) throw new Error("bots are still starting");
+      if (!manager) throw new Error("channels are still starting");
       return manager;
     },
     settings: () => settingsService,
@@ -132,48 +122,22 @@ export async function startRuntime(
     get maxRoundsPerRequest() {
       return settings.current.bot_to_bot.max_rounds_per_request;
     },
-    forum: () => forum,
-    userName: async () => (await registry.note(USER_NAME))?.text.trim() || undefined,
+    userName: async () => settings.current.userName.trim() || undefined,
     setUserName: async (name) => {
       const saved = checkUserName(name);
-      await registry.setNote(USER_NAME, saved);
+      await settings.update((current) => ({ ...current, userName: saved }));
       server?.broadcast({ type: "user.changed" });
       return saved;
     },
+    accountNotes: () => settings.current.accountNotes,
+    setAccountNotes: async (notes) => {
+      await settings.update((current) => ({ ...current, accountNotes: notes }));
+    },
+    channels: async () => (await host.call("channels.list", {})).channels,
+    elsewhere: (request) => host.call("channels.call", { request }),
   };
-  const db = await openSharedDatabase(config.paths.database);
-  const registry = new BotRegistry(db);
-  await registry.createTables();
-  const installationId = await registry.installationId();
-  const forumStore = new ForumStore(db);
-  let env: BotEnvironmentAdapter | undefined;
-  // The runtime-side half of the idle rule (the container side is checked inside it).
-  const probe = async (botId: string) => {
-    const bot = await manager?.get(botId).catch(() => undefined);
-    if (bot) {
-      const live = await bot.harness.inspect(BACKGROUND_CONTEXT);
-      if (live.tasks.length || live.submissions.length) return { busy: "a turn is running" };
-    }
-    if (server?.viewing(botId)) return { busy: "someone has its chat open" };
-    return {};
-  };
-  if (options.env !== null) {
-    env =
-      options.env ??
-      new BotEnvironment({
-        engine: new DockerEngineAPI(config.engine.socket),
-        kind: config.engine.kind,
-        imageName: config.image.tag,
-        memoryBytes: config.limits.botMemoryBytes,
-        installationId,
-        probe,
-        log,
-        git: (botId: string) => git.current(botId),
-        sshAgent: async (botId: string, message: Buffer) =>
-          Buffer.from((await host.call("git.agent", { botId, message: message.toString("base64") })).message, "base64"),
-        ...options.environment,
-      });
-  }
+  const env: BotEnvironmentAdapter | undefined =
+    options.env === null ? undefined : (options.env ?? new LocalBotEnvironment(config.paths.folders));
   try {
     const live = options.models
       ? undefined
@@ -186,8 +150,23 @@ export async function startRuntime(
             store: new FileModelsStore(join(config.paths.dataDir, "provider-models")),
             ...(options.catalog ?? {}),
           },
+          onLocalServersChanged: (ids) => log(`local model servers: ${ids.join(", ")} changed`),
         });
     const models = options.models ?? (live as NonNullable<typeof live>);
+    // This machine's local model servers, from the server: on every connection, when it says they
+    // changed, and when someone opens a model list. Their keys are asked for again each time.
+    const localServers = live ? botLocalServers(live) : undefined;
+    loadLocalServers = async () => {
+      if (!live || !localServers || !host.connected) return;
+      await localServers
+        .load(() => host.call("localServers", {}))
+        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`));
+      for (const provider of live.getProviders()) if (isLocalServer(provider.id)) credentials.invalidate(provider.id);
+    };
+    stopLocalServers.push(
+      host.onConnected(() => void loadLocalServers()),
+      host.onLocalServersChanged(() => void loadLocalServers()),
+    );
     /** Load Pi's live catalog; a provider that can't be refreshed keeps the list it had. */
     const reported = new WeakSet<string[]>();
     refreshModels = async (how = {}) => {
@@ -205,8 +184,6 @@ export async function startRuntime(
     const profileSet = normalizeProfiles(settings.current);
     if (!options.models) {
       const refs: Record<string, ModelRef> = {};
-      const titleModel = settings.current.titles.model;
-      if (titleModel) refs["titles.model"] = parseModelRef(titleModel);
       for (const profile of profileSet.profiles) {
         if (profile.main) refs[`profiles.${profile.id}.main`] = parseModelRef(profile.main);
       }
@@ -240,45 +217,38 @@ export async function startRuntime(
         `usage limit (from before the restart): ${entry.model} (${entry.account}): ${entry.kind}, retry ${new Date(entry.retryAt).toISOString()}`,
       );
     }
-    const titles = new TitleGenerator({
-      models,
-      // The title model, or else the default profile's main model; neither: no titles yet.
-      model: () => {
-        const ref = settings.current.titles.model ?? profiles.resolve(undefined).main;
-        return ref ? parseModelRef(ref) : undefined;
-      },
-      reasoning: () => settings.current.titles.reasoning,
-    });
-    forum = await openForum({
-      store: forumStore,
-      registry,
-      manager: platform.manager,
-      titles,
-      images: hostImages(host.call),
-      events: {
-        post: (post) => {
-          server?.forumPost(post);
-          mirror?.scheduleForum();
-        },
-        thinking: (roomId, botIds) => server?.forumThinking(roomId, botIds),
-        running: (roomIds) => server?.broadcast({ type: "runs.forumChanged", roomIds }),
-        changed: () => {
-          server?.broadcast({ type: "forum.changed" });
-          mirror?.scheduleForum();
-        },
-      },
-      log,
-    });
-    const room = forum;
+    // The server's title runtime may take up to 90 seconds.
+    const titles = new TitleGenerator(
+      async (text) => (await host.call("titles.generate", { text }, { timeoutMs: 120_000 })).title,
+    );
     const images = await createNodePiImages();
+    if (env && config.earlierEngine) {
+      const channels = [...(await registry.list()), ...(await registry.listDeleted())];
+      const emptied = await carryEngineFiles({
+        socket: config.earlierEngine,
+        channels: channels.map((bot) => bot.id),
+        folder: async (botId) => {
+          const bot = channels.find((entry) => entry.id === botId);
+          if (bot?.folder) return bot.folder;
+          const folder = await env.make(bot?.name ?? botId);
+          await registry.setFolder(botId, folder);
+          return folder;
+        },
+        log,
+      }).catch((error: unknown) => {
+        log(`earlier engine: ${String(error)}`);
+        return false;
+      });
+      // The server removes a Mac's earlier VM once this is here.
+      if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
+    }
     const opened = await BotManager.open({
       db,
-      createFirstBot: true,
+      suspended: config.suspended,
       onBotsChanged: () => {
         server?.botsChanged();
         void mirror?.sweep();
       },
-      onGroupsChanged: () => server?.groupsChanged(),
       onThreadsChanged: (botId) => {
         server?.threadsChanged(botId);
         mirror?.schedule(botId);
@@ -294,26 +264,16 @@ export async function startRuntime(
           bot,
           wovenTools: (install) =>
             wovenTools(bot.id, host, install, {
-              seated: async (conversationId) =>
-                Boolean(await forumStore.seatOfConversation(bot.id, conversationId)),
               chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
-              sendingMachine: async (conversationId, inForum) =>
-                inForum
-                  ? room.sendingMachine(bot.id, conversationId)
-                  : (await self.get(bot.id)).sendingMachine(conversationId),
-              check: async (conversationId) =>
-                void (await room.visualReplyRoom(bot.id, conversationId)),
-              publish: async (conversationId, visualReply) =>
-                void (await room.postVisualReply(bot.id, conversationId, visualReply)),
-              publishFile: async (conversationId, attachment, caption) =>
-                void (await room.postFile(bot.id, conversationId, attachment, caption)),
+              sendingMachine: async (conversationId) =>
+                (await self.get(bot.id)).sendingMachine(conversationId),
             }),
           gatewayTools: (install) => gatewayTools(host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(bot.id)),
           onSubagent: (event) =>
             log(
-              `bot ${bot.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
+              `channel ${bot.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
             ),
           modelLimit: (ref) => availability.limit(ref),
           platform,
@@ -322,7 +282,7 @@ export async function startRuntime(
           contextWindows: settings.current.contextWindows,
           ...(env ? { env } : {}),
           images,
-          onReport: (error) => log(`bot ${bot.id}: ${String(error)}`),
+          onReport: (error) => log(`channel ${bot.id}: ${String(error)}`),
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(bot.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(bot.id, conversationId),
@@ -330,35 +290,35 @@ export async function startRuntime(
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
               .recordUsage(bot.id, conversationId, purpose, usage)
-              .catch((error: unknown) => log(`bot ${bot.id}: usage not saved: ${String(error)}`)),
+              .catch((error: unknown) => log(`channel ${bot.id}: usage not saved: ${String(error)}`)),
         });
       },
       onBotOpened: (bot) => {
         mirror?.attach(bot);
         void runs.attach(bot);
-        void room.botOpened(bot).catch((error: unknown) => log(`forum: ${String(error)}`));
       },
-      forumConversations: (botId) => room.conversationsOf(botId),
       onBotClosed: (bot, reason) => {
         runs.forget(bot.id);
-        if (reason !== "closed") log(`bot ${bot.id} harness ${reason}`);
+        if (reason !== "closed") log(`channel ${bot.id} harness ${reason}`);
       },
       onBotDeleted: async (bot) => {
         runs.forget(bot.id);
-        await room.botDeleted(bot.id).catch((error: unknown) => log(`forum: ${String(error)}`));
         mirror?.schedule(bot.id);
-        await env?.dispose(bot.id);
       },
-      onBotPurged: async (botId) => {
+      onBotPurged: async (botId, folder) => {
         runs.forget(botId);
         forgetBotMessages(platform, botId);
-        await room.botPurged(botId).catch((error: unknown) => log(`forum: ${String(error)}`));
         await mirror?.purged(botId);
-        if (!env) return undefined;
-        if (!env.purge) return { removed: false, error: `the ${env.kind} environment can't remove storage` };
-        await env.purge(botId);
-        return { removed: true };
+        if (!env || !folder) return undefined;
+        return { removed: await env.remove(folder) };
       },
+      onBotRemoved: async (botId, folder) => {
+        runs.forget(botId);
+        forgetBotMessages(platform, botId);
+        mirror?.forget(botId);
+        if (env && folder) await env.remove(folder);
+      },
+      ...(env ? { makeFolder: (name: string) => env.make(name) } : {}),
       titles,
       onReport: (error) => log(`thread title: ${String(error)}`),
       onRecovered: (bot, report) => {
@@ -370,12 +330,46 @@ export async function startRuntime(
           report.missingThreads.length &&
             `threads ${report.missingThreads.join(", ")} have no stored conversation`,
         ].filter(Boolean);
-        if (parts.length) log(`bot ${bot.id} recovery: ${parts.join("; ")}`);
+        if (parts.length) log(`channel ${bot.id} recovery: ${parts.join("; ")}`);
       },
     });
     manager = opened;
-    mirror = new LibraryMirror({ manager: opened, forum: forumStore, host, log, ...options.mirror });
-    for (const record of await opened.list()) mirror.attach(await opened.get(record.id));
+    mirror = new LibraryMirror({ manager: opened, host, log, ...options.mirror });
+    for (const record of await opened.list()) {
+      if (!opened.isSuspended(record.id)) mirror.attach(await opened.get(record.id));
+    }
+    // Another machine changed the shared settings.
+    settings.onReplace(async (next, previous) => {
+      const profilesBefore = JSON.stringify(profilesToRaw(normalizeProfiles(previous)));
+      if (JSON.stringify(profilesToRaw(normalizeProfiles(next))) !== profilesBefore) {
+        profiles.replace(normalizeProfiles(next));
+      }
+      if (next.userName !== previous.userName) server?.broadcast({ type: "user.changed" });
+      server?.botsChanged();
+    });
+    const moves: ChannelMoves = {
+      export: async (botId, dir) => {
+        await exportChannel(config.paths.database, botId, join(dir, "channel.sqlite"));
+        const folder = await registry.folder(botId);
+        if (env && folder) await env.exportFiles(folder, join(dir, "files.tar"));
+      },
+      import: async (dir) => {
+        const botId = await importChannel(config.paths.database, join(dir, "channel.sqlite"));
+        // The channel gets a folder of its own here, with the files it had there.
+        if (env) {
+          const record = (await opened.listDeleted()).find((entry) => entry.id === botId) ?? (await registry.get(botId));
+          if (record) {
+            const folder = await env.make(record.name);
+            await registry.setFolder(botId, folder);
+            const files = join(dir, "files.tar");
+            if (existsSync(files)) await env.importFiles(folder, files);
+          }
+        }
+        await opened.adopt(botId);
+        return botId;
+      },
+      remove: (botId) => opened.remove(botId, () => removeChannel(config.paths.database, botId)),
+    };
     const extraction = settings.current.extraction;
     memory = extraction.enabled
       ? new MemoryExtractor({
@@ -395,39 +389,49 @@ export async function startRuntime(
       searchProvider,
       modelLimit: (ref) => availability.limit(ref),
       // Whoever opens a model list sees Pi's current one (fetched when the stored one is over
-      // four hours old); a slow catalog never holds the list up long.
-      refreshModels: () => refreshModels(),
-    });
-    const operations = new RuntimeOperations({
-      manager: opened,
-      ...(env ? { env } : {}),
-      notify: (message) => server?.broadcast(message),
-      forum: room,
-      log,
+      // four hours old) and this machine's local model servers; a slow catalog never holds the
+      // list up long.
+      refreshModels: async () => {
+        await Promise.all([refreshModels(), loadLocalServers()]);
+      },
     });
     server = await startServer({
       manager: opened,
       settings: settingsService,
-      operations,
       socket: config.socket,
       host,
-      environment: env?.kind ?? "none",
-      onActivity: (botId) => env?.touch?.(botId),
-      forum: room,
       runs,
       user: {
         name: async () => (await platform.userName?.()) ?? "",
         setName: (name) => platform.setUserName?.(name) ?? Promise.resolve(""),
       },
+      shared: settings,
+      moves,
       log,
     });
-    await room.start();
     memory?.start();
-    const activeIds = async () => ({
-      active: (await opened.list()).map((bot) => bot.id),
-      deleted: (await opened.listDeleted()).map((bot) => bot.id),
-    });
-    const reconciled = env?.reconcile ? reconcileWithRetry(env, activeIds, log) : Promise.resolve();
+    // What an earlier release kept on this machine alone moves to the library once: its settings,
+    // and its sidebar groups and order.
+    let carrying: Promise<void> | undefined;
+    const carry = () => {
+      carrying ??= (async () => {
+        if (carrySettings) {
+          await host.call("settings.write", { settings: settings.current });
+          carrySettings = false;
+        }
+        const layout = await registry.carriedLayout();
+        if (layout) {
+          await host.call("layout.carry", layout);
+          await registry.clearCarriedLayout();
+        }
+      })()
+        .catch((error: unknown) => log(`carry-over: ${String(error)}`))
+        .finally(() => {
+          carrying = undefined;
+        });
+    };
+    const stopCarry = host.onConnected(carry);
+    carry();
     return {
       db,
       models,
@@ -435,43 +439,37 @@ export async function startRuntime(
       host,
       availability,
       server,
-      operations,
       ...(env ? { env } : {}),
       mirror,
-      forum: room,
       settings,
-      reconciled,
       async idleForUpdate() {
         const stillIdle = server!.idleCheckpoint();
-        await room.idle();
         const active = await opened.activeWork();
-        return !active && stillIdle() && !host.pending && !room.busy && !memory?.busy && !opened.titles?.busy;
+        return !active && stillIdle() && !host.pending && !memory?.busy && !opened.titles?.busy;
       },
       async close() {
+        stopCarry();
+        for (const stop of stopLocalServers) stop();
         await server?.close();
         runs.close();
-        await room.close();
         await mirror?.close();
         await memory?.close();
         await opened.close();
-        // Every model call's usage is saved before the store closes, the Forum's titles' too.
+        // Every model call's usage is saved before the store closes.
         await opened.registry.usageSaved();
         await registry.usageSaved();
         availability.close();
         await availability.flushed();
-        if (env?.shutdown) await env.shutdown();
-        else env?.close?.();
         await db.close();
       },
     };
   } catch (error) {
+    for (const stop of stopLocalServers) stop();
     await server?.close().catch(() => {});
-    await forum?.close().catch(() => {});
     await mirror?.close().catch(() => {});
     runs.close();
     await memory?.close().catch(() => {});
     await manager?.close().catch(() => {});
-    env?.close?.();
     await db.close().catch(() => {});
     throw error;
   }

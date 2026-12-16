@@ -6,8 +6,7 @@ import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { hostImages } from "./attachments.ts";
 import type { BotManager, ModelStatus } from "./bots.ts";
 import { NotFoundError } from "./bots.ts";
-import type { Forum } from "./forum.ts";
-import type { HostChannel } from "./host/channel.ts";
+import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
@@ -15,7 +14,6 @@ import {
   type BotRun,
   type BotSummary,
   type ConversationSnapshot,
-  type ForumPost,
   type HostReply,
   type OnboardingStatus,
   type ProfilesList,
@@ -27,35 +25,41 @@ import {
   type StreamEvent,
   type ThreadSummary,
 } from "./protocol.ts";
-import type { RuntimeOperations } from "./operations.ts";
 import type { SettingsService } from "./settings/service.ts";
+import type { SettingsStore } from "./settings/store.ts";
 import type { BotRecord, ThreadRecord } from "./storage/registry.ts";
-import { ACCOUNT_NOTES } from "./tools.ts";
 import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
 
 export type BotServerOptions = {
-  /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */
-  readonly environment?: string;
   /** The Unix socket to listen on; its directory keeps others out. */
   readonly socket: string;
   /** The host interface, carried on the server's connection. */
-  readonly host: HostChannel;
-  readonly operations?: RuntimeOperations;
-  /** A client used a bot (opened its chat, sent a message): restart its idle clock. */
-  readonly onActivity?: (botId: string) => void;
+  readonly host: HostLink;
   readonly manager: BotManager;
   readonly log?: (message: string) => void;
   /** Settings backend; without it the settings requests fail. */
   readonly settings?: SettingsService;
-  /** The Forum; without it the `forum.*` requests fail. */
-  readonly forum?: Forum;
   /** What bots call the user ("" for none); without it the `user.*` requests fail. */
   readonly user?: { name(): Promise<string>; setName(name: string): Promise<string> };
   /** Bots' chats with a turn running; without it `runs.list` fails. */
   readonly runs?: { list(): BotRun[] };
+  /** The shared settings; without them the account notes requests fail. */
+  readonly shared?: SettingsStore;
+  /** Moving a channel to or from another machine; without it the move requests fail. */
+  readonly moves?: ChannelMoves;
+};
+
+/** What a move asks of this runtime (`move.ts`). */
+export type ChannelMoves = {
+  /** Writes the stopped channel and its files into `dir`. */
+  export(botId: string, dir: string): Promise<void>;
+  /** Reads a channel written by `export` from `dir` and opens it. Returns its id. */
+  import(dir: string): Promise<string>;
+  /** Drops the channel: it runs on the other machine now. */
+  remove(botId: string): Promise<void>;
 };
 
 export type BotServer = {
@@ -63,18 +67,11 @@ export type BotServer = {
   idleCheckpoint(): () => boolean;
   /** Tell every client the bot list changed. */
   botsChanged(): void;
-  groupsChanged(): void;
   /** Tell every client a bot's thread list changed (a thread was titled). */
   threadsChanged(botId: string): void;
   /** Tell every client a bot's memory changed (an extraction added facts). */
   memoryChanged(botId: string): void;
   broadcast(message: ServerMessage): void;
-  /** Tell the clients that have the post's Forum room open about a new or changed post. */
-  forumPost(post: ForumPost): void;
-  /** Tell the clients that have a Forum room open which bots are working there. */
-  forumThinking(roomId: number, botIds: string[]): void;
-  /** Whether any client has one of the bot's conversations open now. */
-  viewing(botId: string): boolean;
   close(): Promise<void>;
 };
 
@@ -83,16 +80,14 @@ const botSummary = (
   record: BotRecord,
   profiles: ProfileStore | undefined,
   status?: ModelStatus,
+  moving?: boolean,
 ): BotSummary => {
   const profile = profiles?.resolve(record.profile);
   return {
     id: record.id,
     name: record.name,
     createdAt: record.createdAt,
-    manager: record.manager,
-    ...(record.managerId ? { managerId: record.managerId } : {}),
-    orchestrator: record.orchestrator,
-    ...(record.groupId ? { groupId: record.groupId } : {}),
+    ...(moving ? { moving: true as const } : {}),
     profileId: profile?.id ?? record.profile ?? "",
     profileName: profile?.name ?? "",
     defaultProfile: !record.profile || !profiles?.get(record.profile),
@@ -170,16 +165,14 @@ export function streamEvents(
 type SubscriptionId = string | number;
 
 /**
- * One server connection. The server multiplexes its clients onto it, so a conversation or Forum
- * room may be open for several subscriptions at once: it stays open until the last one closes.
+ * One server connection. The server multiplexes its clients onto it, so a conversation may be
+ * open for several subscriptions at once: it stays open until the last one closes.
  */
 class Connection {
   readonly #socket: WebSocket;
   readonly #server: Server;
   /** `<botId>:<conversationId>` → its watch and the subscriptions that have it open. */
   readonly #subscriptions = new Map<string, { stream: ConversationWatch; ids: Set<SubscriptionId> }>();
-  /** Forum rooms this connection has open, with the subscriptions that opened each. */
-  readonly #forumRooms = new Map<number, Set<SubscriptionId>>();
   readonly #detachHost: () => void;
 
   constructor(socket: WebSocket, server: Server) {
@@ -204,20 +197,8 @@ class Connection {
     this.#detachHost();
     const streams = [...this.#subscriptions.values()];
     this.#subscriptions.clear();
-    this.#forumRooms.clear();
     this.#server.connections.delete(this);
     await Promise.all(streams.map(({ stream }) => stream.stop().catch(() => {})));
-  }
-
-  /** Whether this connection has one of the bot's conversations open. */
-  watching(botId: string): boolean {
-    for (const key of this.#subscriptions.keys()) if (key.startsWith(`${botId}:`)) return true;
-    return false;
-  }
-
-  /** Whether this client has the Forum room open. */
-  inForumRoom(roomId: number): boolean {
-    return this.#forumRooms.has(roomId);
   }
 
   async unsubscribeBot(botId: string): Promise<void> {
@@ -256,12 +237,6 @@ class Connection {
     }
   }
 
-  #operations(): RuntimeOperations {
-    const operations = this.#server.operations;
-    if (!operations) throw new Error("bot environments are not available on this server");
-    return operations;
-  }
-
   #settings(): SettingsService {
     const settings = this.#server.settings;
     if (!settings) throw new Error("settings are not available on this server");
@@ -280,16 +255,20 @@ class Connection {
     return user;
   }
 
-  #forum(): Forum {
-    const forum = this.#server.forum;
-    if (!forum) throw new Error("the Forum is not available on this server");
-    return forum;
-  }
-
   async #handle(request: Request, afterReply: (() => void)[]): Promise<Replies[RequestType]> {
     const manager = this.#server.manager;
     const bot = (record: BotRecord) =>
-      botSummary(record, manager.profiles, manager.modelStatus(record.id));
+      botSummary(record, manager.profiles, manager.modelStatus(record.id), manager.isSuspended(record.id));
+    const moves = () => {
+      const found = this.#server.moves;
+      if (!found) throw new Error("channels cannot move on this server");
+      return found;
+    };
+    const shared = () => {
+      const found = this.#server.shared;
+      if (!found) throw new Error("the shared settings are not available on this server");
+      return found;
+    };
     const profiles = () => {
       const store = manager.profiles;
       if (!store) throw new Error("model profiles are not available on this server");
@@ -303,33 +282,29 @@ class Connection {
       };
     };
     switch (request.type) {
-      case "groups.list":
-        return { groups: await manager.listGroups() };
-      case "groups.create":
-        return { group: await manager.createGroup(request.name) };
-      case "groups.rename":
-        return { group: await manager.renameGroup(request.groupId, request.name) };
-      case "groups.delete":
-        await manager.deleteGroup(request.groupId);
-        return { deleted: true };
-      case "groups.reorder":
-        return { groups: await manager.reorderGroups(request.groupIds) };
-      case "bots.setGroup":
-        return { bot: bot(await manager.setGroup(request.botId, request.groupId)) };
-      case "bots.reorder":
-        return { bots: (await manager.reorder(request.botIds)).map(bot) };
-
       case "bots.list":
         return { bots: (await manager.list()).map(bot) };
       case "bots.create":
-        return {
-          bot: bot(
-            await manager.create(
-              request.name,
-              request.managerId ? { managerId: request.managerId } : {},
-            ),
-          ),
-        };
+        return { bot: bot(await manager.create(request.name, { first: request.first === true })) };
+      case "bots.suspend":
+        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
+        await manager.suspend(request.botId);
+        return { suspended: true };
+      case "bots.resume":
+        await manager.resume(request.botId);
+        return { resumed: true };
+      case "bots.export":
+        if (!manager.isSuspended(request.botId)) throw new Error("only a stopped channel can be written out");
+        await moves().export(request.botId, request.dir);
+        return { exported: true };
+      case "bots.import":
+        return { botId: await moves().import(request.dir) };
+      case "bots.remove":
+        for (const connection of this.#server.connections) await connection.unsubscribeBot(request.botId);
+        await moves().remove(request.botId);
+        return { removed: true };
+      case "settings.changed":
+        return { applied: await shared().replace(request.settings) };
       case "bots.delete": {
         for (const connection of this.#server.connections) {
           await connection.unsubscribeBot(request.botId);
@@ -351,14 +326,6 @@ class Connection {
         return { purged: true, ...(await manager.purge(request.botId)) };
       case "bots.rename":
         return { bot: bot(await manager.rename(request.botId, request.name)) };
-      case "bots.setTeam":
-        return { bot: bot(await manager.setTeam(request.botId, request.managerId ?? undefined)) };
-      case "bots.replaceManager":
-        return { bot: bot(await manager.replaceManager(request.managerId, request.newManagerId)) };
-      case "bots.setOrchestrator": {
-        const orchestrator = await manager.setOrchestrator(request.botId ?? undefined);
-        return { bot: orchestrator ? bot(orchestrator) : null };
-      }
       case "onboarding.status": {
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
@@ -386,7 +353,7 @@ class Connection {
           .then(async (first) => {
             if (first) await (await manager.get(first.id)).greet();
           })
-          .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
+          .catch((error: unknown) => this.#server.log(`first channel greeting: ${String(error)}`));
         return { profile: describeProfile(saved, store.defaultId) };
       }
       case "profiles.list":
@@ -440,66 +407,24 @@ class Connection {
         this.#server.memoryChanged(request.botId);
         return { facts: [...saved.facts] };
       }
-      case "account.notes": {
-        const note = await manager.registry.note(ACCOUNT_NOTES);
-        return note ? { notes: note.text, updatedAt: note.updatedAt } : { notes: "" };
-      }
+      case "account.notes":
+        return { notes: shared().current.accountNotes };
       case "account.setNotes":
-        await manager.registry.setNote(ACCOUNT_NOTES, request.notes);
+        await shared().update((current) => ({ ...current, accountNotes: request.notes }));
         return { saved: true };
       case "settings.accounts":
         return this.#settings().accounts();
       case "models.catalog":
         return this.#settings().modelCatalog();
-      case "models.setRoles": {
-        const { id: _id, type: _type, ...roles } = request;
-        return { roles: await this.#settings().setRoles(roles), restartRequired: false };
-      }
       case "models.setContextWindow":
         await this.#settings().setContextWindow(request.model, request.contextWindow);
         return { saved: true };
-      case "bots.environment":
-        return { environment: await this.#operations().environment(request.botId) };
-      case "bots.rebuild":
-        await this.#operations().rebuild(request.botId);
-        return { rebuilt: true };
-      case "bots.stop":
-        await this.#operations().stop(request.botId);
-        return { stopped: true };
-      case "runtime.update": {
-        const operations = this.#operations();
-        // The update runs past this reply; progress arrives as `runtime.update` pushes.
-        afterReply.push(() => {
-          void operations.update(request.botIds).catch((error: unknown) =>
-            this.#server.broadcast({
-              type: "runtime.update",
-              phase: "done",
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        });
-        return { started: true };
-      }
       case "tools.refresh":
         this.#server.host.toolsChanged();
         return { refreshing: true };
-      case "runtime.status": {
-        const image = await this.#operations().imageStatus();
-        return {
-          environment: this.#server.environment,
-          bots: (await manager.list()).length,
-          ...(image
-            ? {
-                image: {
-                  tag: image.tag,
-                  ...image.tools,
-                  staleBots: image.staleBots.length,
-                  outdatedBots: image.outdatedBots.length,
-                },
-              }
-            : {}),
-        };
-      }
+      case "localServers.changed":
+        this.#server.host.localServersChanged();
+        return { refreshing: true };
       case "threads.list": {
         const target = await manager.get(request.botId);
         return { threads: (await target.threads(request.query)).map(thread) };
@@ -539,7 +464,6 @@ class Connection {
       }
       case "message.send": {
         const target = await manager.get(request.botId);
-        this.#server.onActivity?.(request.botId);
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
         }
@@ -567,6 +491,14 @@ class Connection {
         };
         return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
       }
+      case "message.fromChannel": {
+        const target = await manager.get(request.botId);
+        const { conversation } = await target.send(request.text, request.conversationId, request.round, undefined, {
+          routing: request.routing,
+          fromBot: request.fromBot,
+        });
+        return { conversationId: conversation.id, name: target.record.name };
+      }
       case "conversation.abort": {
         const target = await manager.get(request.botId);
         const conversation = await target.abort(request.conversationId);
@@ -587,89 +519,8 @@ class Connection {
       case "conversation.open":
         return this.#open(request.botId, request.conversationId, afterReply, request.id);
 
-      case "forum.get":
-        return this.#forum().state();
-      case "forum.open": {
-        const forum = this.#forum();
-        const roomId = request.roomId ?? (await forum.store.mainRoom()).id;
-        // Subscribed before the snapshot is read: a post made meanwhile arrives as a push, and
-        // clients merge posts by id.
-        const ids = this.#forumRooms.get(roomId) ?? new Set<SubscriptionId>();
-        const added = !ids.has(request.id);
-        ids.add(request.id);
-        this.#forumRooms.set(roomId, ids);
-        try {
-          return { ...(await forum.snapshot(roomId)), subscriptionId: request.id };
-        } catch (error) {
-          if (added) ids.delete(request.id);
-          if (!ids.size) this.#forumRooms.delete(roomId);
-          throw error;
-        }
-      }
-      case "forum.abort":
-        return { roomId: request.roomId, stopped: await this.#forum().stopRoom(request.roomId) };
-      case "forum.close": {
-        const ids = this.#forumRooms.get(request.roomId);
-        if (!ids) return { closed: false };
-        if (request.subscriptionId !== undefined) {
-          if (!ids.delete(request.subscriptionId)) return { closed: false };
-          if (ids.size) return { closed: true };
-        }
-        this.#forumRooms.delete(request.roomId);
-        return { closed: true };
-      }
-      case "forum.posts":
-        return this.#forum().posts(request.roomId, request.before, request.limit);
-      case "forum.post": {
-        const forum = this.#forum();
-        const submit = async () => ({
-          post: await forum.postAsUser({
-            ...(request.roomId !== undefined ? { roomId: request.roomId } : {}),
-            text: request.text,
-            ...(request.attachments?.length ? { attachments: request.attachments } : {}),
-            ...(request.mentions ? { mentions: request.mentions } : {}),
-            ...(request.everyone ? { everyone: true } : {}),
-            ...(request.context ? { context: request.context } : {}),
-            ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
-          }),
-        });
-        return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
-      }
-      case "forum.thread.create":
-        return { thread: await this.#forum().createThread(request.postId) };
-      case "forum.thread.setTitle":
-        return { thread: await this.#forum().setThreadTitle(request.roomId, request.title) };
-      case "forum.thread.setPinned":
-        return { thread: await this.#forum().setThreadPinned(request.roomId, request.pinned) };
-      case "forum.thread.delete":
-        await this.#forum().deleteThread(request.roomId);
-        return { deleted: true };
-      case "forum.setPaused":
-        return this.#forum().setPaused(request.paused);
-      case "forum.setBotActive":
-        return this.#forum().setBotActive(request.botId, request.active);
-      case "forum.schedules.list":
-        return { schedules: await this.#forum().schedules() };
-      case "forum.schedules.save": {
-        const { schedule } = request;
-        return {
-          schedules: await this.#forum().saveSchedule({
-            ...(schedule.id !== undefined ? { id: schedule.id } : {}),
-            text: schedule.text,
-            ...(schedule.mentions ? { mentions: schedule.mentions } : {}),
-            ...(schedule.everyone ? { everyone: true } : {}),
-            repeat: schedule.repeat,
-            ...(schedule.time !== undefined ? { time: schedule.time } : {}),
-            ...(schedule.weekday !== undefined ? { weekday: schedule.weekday } : {}),
-            ...(schedule.at !== undefined ? { at: schedule.at } : {}),
-            timeZone: schedule.timeZone,
-          }),
-        };
-      }
-      case "forum.schedules.delete":
-        return { schedules: await this.#forum().deleteSchedule(request.scheduleId) };
       case "runs.list":
-        return { runs: this.#runs().list(), forumRoomIds: this.#server.forum?.running() ?? [] };
+        return { runs: this.#runs().list() };
       case "user.get":
         return { name: await this.#user().name() };
       case "user.setName":
@@ -684,7 +535,6 @@ class Connection {
     subscriptionId: string | number,
   ): Promise<ConversationSnapshot> {
     const target = await this.#server.manager.get(botId);
-    this.#server.onActivity?.(botId);
     const main = await target.main();
     const conversation = await target.conversation(requested);
     const key = `${botId}:${conversation.id}`;
@@ -833,40 +683,31 @@ class Server {
   }
 
   readonly manager: BotManager;
-  readonly host: HostChannel;
+  readonly host: HostLink;
   readonly settings: SettingsService | undefined;
-  readonly operations: RuntimeOperations | undefined;
-  readonly onActivity: ((botId: string) => void) | undefined;
-  readonly environment: string;
   requests = 0;
   received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
-  readonly forum: Forum | undefined;
   readonly user: BotServerOptions["user"];
   readonly runs: BotServerOptions["runs"];
+  readonly shared: BotServerOptions["shared"];
+  readonly moves: BotServerOptions["moves"];
   readonly log: (message: string) => void;
 
   constructor(options: BotServerOptions) {
     this.manager = options.manager;
     this.host = options.host;
     this.settings = options.settings;
-    this.operations = options.operations;
-    this.onActivity = options.onActivity;
-    this.environment = options.environment ?? "none";
-    this.forum = options.forum;
     this.user = options.user;
     this.runs = options.runs;
+    this.shared = options.shared;
+    this.moves = options.moves;
     this.log = options.log ?? (() => {});
   }
 
   broadcast(message: ServerMessage): void {
     for (const connection of this.connections) connection.send(message);
-  }
-
-  viewing(botId: string): boolean {
-    for (const connection of this.connections) if (connection.watching(botId)) return true;
-    return false;
   }
 
   threadsChanged(botId: string): void {
@@ -908,7 +749,7 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
     });
   });
   await chmod(options.socket, 0o600);
-  log(`bots runtime listening on ${options.socket}`);
+  log(`channels runtime listening on ${options.socket}`);
 
   return {
     socket: options.socket,
@@ -918,21 +759,9 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
       return () => idle && state.received === before;
     },
     botsChanged: () => state.broadcast({ type: "bots.changed" }),
-    groupsChanged: () => state.broadcast({ type: "groups.changed" }),
     threadsChanged: (botId) => state.threadsChanged(botId),
     memoryChanged: (botId) => state.memoryChanged(botId),
     broadcast: (message) => state.broadcast(message),
-    forumPost(post) {
-      for (const connection of state.connections) {
-        if (connection.inForumRoom(post.roomId)) connection.send({ type: "forum.post", post });
-      }
-    },
-    forumThinking(roomId, botIds) {
-      for (const connection of state.connections) {
-        if (connection.inForumRoom(roomId)) connection.send({ type: "forum.thinking", roomId, botIds });
-      }
-    },
-    viewing: (botId) => state.viewing(botId),
     async close() {
       await Promise.all([...state.connections].map((connection) => connection.dispose()));
       for (const client of wss.clients) client.terminate();

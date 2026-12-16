@@ -136,7 +136,7 @@ private func response(_ id: String, session: String = "s", model: String = "m", 
 @Test func botUsageIsFiledOnlyUnderThisMachinesChat() async throws {
   let a = try await usageLibrary("a"), b = try await usageLibrary("b")
   try await b.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Ada", manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: BotMirror.Bot(id: "b1", name: "Ada", trashed: false,
                        createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: "chat-on-b", botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                            title: "Ada", pinned: false, createdAt: Date())],

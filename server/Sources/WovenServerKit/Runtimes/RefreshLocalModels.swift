@@ -4,7 +4,7 @@ import WovenProtocol
 extension PiDurableRuntime {
   /// Repeat only the catalog GET. A saved server may predate reported reasoning,
   /// or may have changed the models it serves since the last connection check.
-  func refreshLocalModels() async throws {
+  package func refreshLocalModels() async throws {
     guard let secrets = credentials.current else { return }
     let saved = try await secrets.localModelServers()
     guard !saved.isEmpty else { return }

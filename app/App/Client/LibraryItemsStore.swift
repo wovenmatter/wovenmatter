@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -103,7 +107,11 @@ final class LibraryItemsStore {
     /// Opens a link in the browser, or an image or file in the preview.
     func open(_ item: WorkspaceLibraryItem, onOpenFile: @escaping @MainActor (URL, String?) -> Void) {
         if let url = item.webURL {
+            #if os(macOS)
             NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
             return
         }
         Task {
@@ -112,6 +120,7 @@ final class LibraryItemsStore {
         }
     }
 
+    #if os(macOS)
     /// Saves a copy of an image or file where the person chooses, Downloads first.
     func download(_ item: WorkspaceLibraryItem) {
         Task {
@@ -136,6 +145,7 @@ final class LibraryItemsStore {
             }
         }
     }
+    #endif
 
     /// A local copy of an image's or file's content, fetched through this Mac's
     /// server (which fetches it from another machine when it lacks it), or nil
@@ -177,9 +187,9 @@ final class LibraryItemsStore {
 
     // MARK: Names
 
-    /// A place's name in the filters: a project, No project or Bots.
+    /// A place's name in the filters: a project, No project or Channels.
     func placeName(_ place: LibraryPlace) -> String {
-        guard let projectID = place.projectID else { return "Bots" }
+        guard let projectID = place.projectID else { return "Channels" }
         if projectID.isEmpty { return "No project" }
         return projects.first { $0.id == projectID }?.name ?? "Project"
     }
@@ -187,7 +197,7 @@ final class LibraryItemsStore {
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
         let place: String
         if item.runtime == .bots {
-            place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Bots"
+            place = "Channels"
         } else {
             place = item.projectID.flatMap { id in projects.first { $0.id == id }?.name } ?? "No project"
         }

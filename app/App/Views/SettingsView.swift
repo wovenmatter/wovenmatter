@@ -63,9 +63,7 @@ private enum SettingsRoute: Equatable {
     case dictation
     case analytics
     case bots
-    case botsMachine(String)
-    case botsSection(machineID: String, PiBotSettingsSection)
-    case botsResources(machineID: String)
+    case botsSection(PiBotSettingsSection)
 }
 
 struct SettingsView: View {
@@ -100,7 +98,7 @@ struct SettingsView: View {
                     onOpenUpdates: { open(.updates, .updates, from: .general) }
                 )
             case .browser:
-                SettingsBrowserView(settings: model.settings, reservesRailControlSpace: reservesRailControlSpace,
+                SettingsBrowserView(model: model, reservesRailControlSpace: reservesRailControlSpace,
                                     onBack: { route = .landing })
             case .updates:
                 SettingsUpdatesView(
@@ -213,33 +211,16 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(.bots),
                     onBack: { back(from: .bots) },
-                    onOpenMachine: { route = .botsMachine($0) },
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
-                    onOpenSection: { route = .botsSection(machineID: $0, $1) },
-                    onOpenResources: { route = .botsResources(machineID: $0) },
-                    onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
+                    onOpenSection: { route = .botsSection($0) }
                 )
-            case .botsMachine(let machineID):
-                SettingsBotsMachineView(
-                    bots: model.bots,
-                    machineID: machineID,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    onBack: { route = .bots }
-                )
-            case .botsSection(_, let botSection):
+            case .botsSection(let botSection):
                 SettingsBotsSectionPage(
                     bots: model.bots,
                     section: botSection,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
-                    onBack: { route = .bots }
-                )
-            case .botsResources(let machineID):
-                SettingsBotsResourcesView(
-                    bots: model.bots, machineID: machineID,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
+                    backTitle: "Channels",
                     onBack: { route = .bots }
                 )
             }
@@ -271,9 +252,9 @@ struct SettingsView: View {
     private func openPendingBotsSettings() {
         let navigation = model.navigation
         guard navigation.pendingBotsSettings else { return }
-        if let machineID = navigation.pendingBotProfilesMachine {
-            route = .botsSection(machineID: machineID, .profiles)
-            navigation.pendingBotProfilesMachine = nil
+        if navigation.pendingBotProfiles {
+            route = .botsSection(.profiles)
+            navigation.pendingBotProfiles = false
         } else if route != .bots { open(.bots, .bots, from: .landing) }
         navigation.pendingBotsSettings = false
     }
@@ -307,7 +288,7 @@ struct SettingsView: View {
         case "github": route = .github
         case "dictation": route = .dictation
         case "analytics": route = .analytics
-        case "devices": route = .devices(nil)
+        case "devices", "apple-devices": route = .devices(nil)
         case "background-server": route = .backgroundServer
         #endif
         case "permissions": if route != .permissions { open(.permissions, .permissions, from: .landing) }
@@ -346,20 +327,14 @@ struct SettingsView: View {
         case .mcp: "MCP"
         case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
-        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
+        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Channel"
         case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
-        case .bots: "Bots"
-        case .botsMachine(let id): machineTitle(id)
-        case .botsSection(_, let section): section.title
-        case .botsResources: "Resources"
+        case .bots: "Channels"
+        case .botsSection(let section): section.title
         }
-    }
-
-    private func machineTitle(_ machineID: String) -> String {
-        model.machines.machine(id: machineID)?.name ?? "Bots"
     }
 
     private func backTitle(_ origin: HarnessSettingsOrigin) -> String {
@@ -415,7 +390,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "GitHub",
-                    detail: "Your SSH key, access token, and commit identity for agents and bots.",
+                    detail: "Your SSH key, access token, and commit identity for agents and channels.",
                     status: model.settings.github.map { github in
                         if github.hasToken { github.key == nil ? "Token added" : "Key and token added" }
                         else { github.key == nil ? "No credentials" : "Key added" }
@@ -431,8 +406,8 @@ struct SettingsView: View {
                     action: { route = .agents }
                 )
                 SettingsDestinationRow(
-                    title: "Bots",
-                    detail: "Where your bots run, their models, and their resources.",
+                    title: "Channels",
+                    detail: "Where your channels run and their models.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
                     action: { open(.bots, .bots, from: .landing) }
                 )
@@ -450,7 +425,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "Devices",
-                    detail: "This Mac and your other machines, where chats run.",
+                    detail: "Your Macs, Linux machines and the iOS beta.",
                     icon: { LucideIcon(glyph: .container, size: 15) },
                     action: { route = .devices(nil) }
                 )
@@ -478,8 +453,10 @@ struct SettingsView: View {
             macAccess.refresh()
             updates.loadIfNeeded()
             await model.settings.loadGitHub()
+            await model.devices.reload()
         }
     }
+
 }
 
 private struct SettingsAgentsView: View {

@@ -59,7 +59,7 @@ struct ACPProfile: Sendable {
   var tools: ToolAccess?
 
   /// The name Woven gives itself to an agent.
-  static let clientName = "Woven Matter"
+  static let clientName = wovenClientName
 }
 
 /// The ACP extension a runtime takes mid-turn input through.
@@ -413,10 +413,18 @@ actor ACPState {
   private enum Waiting {
     case permission(id: JSONValue, options: [PromptOption])
     case form(id: JSONValue, fields: [PromptField])
+    case appAccess(id: JSONValue, options: [PromptOption])
 
     var requestID: JSONValue {
       switch self {
-      case .permission(let id, _), .form(let id, _): id
+      case .permission(let id, _), .form(let id, _), .appAccess(let id, _): id
+      }
+    }
+
+    var cancellation: JSONValue {
+      switch self {
+      case .permission: .object(["outcome": .object(["outcome": .string("cancelled")])])
+      case .form, .appAccess: .object(["action": .string("cancel")])
       }
     }
   }
@@ -584,7 +592,12 @@ actor ACPState {
       guard options.contains(where: { $0.id == optionID }) else { throw RuntimeError.failed("That is not one of the answers offered.") }
       result = .object(["outcome": .object(["outcome": .string("selected"), "optionId": .string(optionID)])])
     case (.permission, .declined):
-      result = .object(["outcome": .object(["outcome": .string("cancelled")])])
+      result = request.cancellation
+    case (.appAccess(_, let options), .option(let scope)):
+      guard options.contains(where: { $0.id == scope }) else { throw RuntimeError.failed("That is not one of the answers offered.") }
+      var response: [String: JSONValue] = ["action": .string("accept"), "content": .object(["approval": .string(scope)])]
+      if scope == "session" || scope == "always" { response["_meta"] = .object(["persist": .string(scope)]) }
+      result = .object(response)
     case (.form(_, let fields), .values(let values)):
       try PromptForms.check(values, against: fields)
       result = .object(["action": .string("accept"), "content": .object(values)])
@@ -592,7 +605,7 @@ actor ACPState {
          (.form(_, let fields), .text(let value)) where fields.count == 1:
       try PromptForms.check([fields[0].id: .string(value)], against: fields)
       result = .object(["action": .string("accept"), "content": .object([fields[0].id: .string(value)])])
-    case (.form, .declined):
+    case (.form, .declined), (.appAccess, .declined):
       result = .object(["action": .string("decline")])
     default:
       throw RuntimeError.failed("That answer does not fit what was asked.")
@@ -606,11 +619,7 @@ actor ACPState {
     let open = waiting
     waiting.removeAll()
     for (promptID, request) in open {
-      let result: JSONValue = switch request {
-      case .permission: .object(["outcome": .object(["outcome": .string("cancelled")])])
-      case .form: .object(["action": .string("cancel")])
-      }
-      Task { await connection.respond(request.requestID, result: result) }
+      Task { await connection.respond(request.requestID, result: request.cancellation) }
       emit.yield(.promptResolved(id: promptID))
     }
   }
@@ -776,7 +785,7 @@ actor ACPState {
     return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [])
   }
 
-  static let standardSpeed = SessionOption(id: "standard", name: "Standard")
+  static let standardSpeed = SessionChoices.standardSpeed
 
   /// Takes in whatever configuration a response or update carries.
   func capture(_ value: JSONValue) {
@@ -849,9 +858,7 @@ actor ACPState {
       guard let requestID = params["requestId"] ?? params["id"],
             let (promptID, request) = waiting.first(where: { $0.value.requestID == requestID }) else { return }
       waiting[promptID] = nil
-      let result: JSONValue = if case .form = request { .object(["action": .string("cancel")]) }
-        else { .object(["outcome": .object(["outcome": .string("cancelled")])]) }
-      await connection.respond(requestID, result: result)
+      await connection.respond(requestID, result: request.cancellation)
       emit.yield(.promptResolved(id: promptID))
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
@@ -1061,7 +1068,7 @@ actor ACPState {
   }
 
   private func permissionRequest(id: JSONValue, _ params: JSONValue) {
-    let options = (params["options"]?.array ?? []).compactMap { option -> PromptOption? in
+    var options = (params["options"]?.array ?? []).compactMap { option -> PromptOption? in
       guard let optionID = option["optionId"]?.string else { return nil }
       return PromptOption(id: optionID, name: option["name"]?.string ?? optionID,
                           allowsOnce: option["kind"]?.string == "allow_once")
@@ -1071,8 +1078,21 @@ actor ACPState {
       return
     }
     let promptID = UUID().uuidString.lowercased()
+    let call = params["toolCall"]
+    var title = call?["title"]?.string ?? "The agent asks for permission."
+    // The Mac launcher keeps Computer Use separate from the JavaScript
+    // call. codex-acp puts its question and risk warning in rawInput.
+    if profile.kind == .codex, let input = call?["rawInput"],
+       input["schema"]?["title"]?.string == "Computer Use" || input["serverName"]?.string == "cua_repl" {
+      title = input["description"]?.string ?? title
+      // Only the person can grant app access. An allowsOnce option also
+      // permits a Full Access parent to grant it through answer_session.
+      for index in options.indices where options[index].allowsOnce {
+        options[index].allowsOnce = false
+        options[index].name = "Allow once"
+      }
+    }
     waiting[promptID] = .permission(id: id, options: options)
-    let title = params["toolCall"]?["title"]?.string ?? "The agent asks for permission."
     emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
   }
 
@@ -1085,8 +1105,37 @@ actor ACPState {
       return
     }
     let promptID = UUID().uuidString.lowercased()
+    let message = params["message"]?.string ?? ""
+    // The choice form supported by T3 Code carries the scope in both
+    // content and metadata. Never delegate an app form to a parent as
+    // an ordinary question, even when its schema is unfamiliar.
+    let meta = params["_meta"]
+    let app = meta?["app_name"]?.string ?? meta?["appName"]?.string ?? meta?["app"]?.string ?? meta?["target"]?["app"]?.string
+    let computer = meta?["connector_id"]?.string == "computer-use" || meta?["connector_name"]?.string == "Computer Use"
+    let scopes = ["once", "session", "always"]
+    let approval = fields.first { $0.id == "approval" }
+    let scopeChoice = approval?.options.contains { scopes.contains($0.id) } == true
+    if profile.kind == .codex, computer || scopeChoice || (approval != nil && app != nil) {
+      let persist = meta?["persist"]
+      let options = (approval?.options ?? []).filter { option in
+        guard scopes.contains(option.id) else { return false }
+        guard option.id != "once", let persist else { return true }
+        return persist.string == option.id || persist.array?.contains(.string(option.id)) == true
+      }
+      guard fields.count == 1, approval?.kind == .choice, !options.isEmpty else {
+        await connection.respond(id, result: .object(["action": .string("decline")]))
+        return
+      }
+      let target = app ?? meta?["tool_params"]?["app_name"]?.string ?? meta?["tool_params"]?["app"]?.string
+      var title = message
+      if let target, !target.isEmpty, !message.contains(target) { title = "\(target)\n\(message)" }
+      if let warning = meta?["subtitle"]?.string, !warning.isEmpty { title += "\n\(warning)" }
+      waiting[promptID] = .appAccess(id: id, options: options)
+      emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
+      return
+    }
     waiting[promptID] = .form(id: id, fields: fields)
-    emit.yield(.prompt(PromptForms.prompt(id: promptID, message: params["message"]?.string ?? "", fields: fields)))
+    emit.yield(.prompt(PromptForms.prompt(id: promptID, message: message, fields: fields)))
   }
 
   // MARK: Shapes

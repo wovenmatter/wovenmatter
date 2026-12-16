@@ -6,9 +6,11 @@ import hashlib
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -32,7 +34,17 @@ def mounted_app(dmg):
         yield apps[0]
     finally:
         if devices:
-            run('hdiutil', 'detach', devices[0])
+            detach(devices[0])
+
+
+def detach(device):
+    # A build stopped at its time limit stops its tools at the same moment, and
+    # one still exiting may hold the image's files open for a moment.
+    for wait in (0, 1, 2, 4):
+        time.sleep(wait)
+        if subprocess.run(['hdiutil', 'detach', device], stdout=subprocess.DEVNULL).returncode == 0:
+            return
+    run('hdiutil', 'detach', '-force', device)
 
 
 def tree(app):
@@ -64,7 +76,9 @@ def trust(app, notarized):
         run('spctl', '--assess', '--type', 'execute', app)
 
 
-def verify(folder, notarized=True):
+def verify(folder, notarized=True, keep=None):
+    """With keep, the verified copy of the app is left in that folder, so the
+    assembled update reads it rather than the compressed image again."""
     items = ET.parse(folder / 'appcast.xml').findall('./channel/item')
     if len(items) != 1:
         raise ValueError('Expected one update item')
@@ -88,11 +102,17 @@ def verify(folder, notarized=True):
         trust(rebuilt, notarized)
         if tree(rebuilt) != expected:
             raise ValueError('Full update does not reconstruct the complete signed app')
+        if keep:
+            # The tree leaves out the app's own folder, whose mode the assembled update records.
+            if stat.S_IMODE(rebuilt.lstat().st_mode) != stat.S_IMODE(full.lstat().st_mode):
+                raise ValueError("The copy's app folder mode differs from the signed app's")
+            shutil.move(str(rebuilt), str(keep / full.name))
     print('Full update reconstruction verified' + (', with Apple trust checks.' if notarized else ', with fixture signatures.'))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--keep', type=Path, help='an empty folder to leave the verified copy of the app in')
     args = parser.parse_args()
-    verify(args.folder)
+    verify(args.folder, keep=args.keep)

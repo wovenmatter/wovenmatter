@@ -5,9 +5,6 @@ import type {
   BotRun,
   BotSummary,
   ConversationSnapshot,
-  ForumPost,
-  ForumState,
-  ForumThreadSummary,
   ServerMessage,
   ThreadSummary,
 } from "../src/protocol.ts";
@@ -39,7 +36,6 @@ describe("running chats", () => {
     app = await startTestRuntime(dir.path, { models });
     server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
-      "tools.access": () => ({ allowed: false }),
     });
   });
   afterEach(async () => {
@@ -56,12 +52,8 @@ describe("running chats", () => {
         : [],
     );
   const listed = async () => (await server.request<{ runs: BotRun[] }>("runs.list")).runs;
-  const forumPushed = () =>
-    server.messages.flatMap((message: ServerMessage) => (message.type === "runs.forumChanged" ? [message.roomIds] : []));
-  const forumListed = async () =>
-    (await server.request<{ forumRoomIds: number[] }>("runs.list")).forumRoomIds;
 
-  it("says when a bot's main channel or one of its threads has a turn running, and when it ends", async () => {
+  it("says when a channel's main chat or one of its threads has a turn running, and when it ends", async () => {
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
     const idle = { botId: bot.id, main: false, threads: [] };
 
@@ -89,43 +81,5 @@ describe("running chats", () => {
     await server.until(() => pushed(bot.id).length === 4);
     expect(pushed(bot.id)[3]).toEqual(idle);
     await expect.poll(() => app.idleForUpdate()).toBe(true);
-  });
-
-  it("says which Forum room has a bot's turn running, and never as the bot's own chats", async () => {
-    // Only the first bot the runtime makes: another bot would take a turn on its replies.
-    let bots: BotSummary[] = [];
-    for (let tries = 0; bots.length === 0; tries += 1) {
-      if (tries > 300) throw new Error("the first bot never appeared");
-      bots = (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
-      if (bots.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(bots).toHaveLength(1);
-    const bot = bots[0] as BotSummary;
-    const { mainRoomId } = await server.request<ForumState>("forum.get");
-
-    hold();
-    const { post } = await server.request<{ post: ForumPost }>("forum.post", { text: "@Bot hello", mentions: [bot.id] });
-    await server.until(() => forumPushed().length === 1);
-    expect(forumPushed()).toEqual([[mainRoomId]]);
-    expect(await forumListed()).toEqual([mainRoomId]);
-    // Its seat is not one of its own chats: its row shows nothing running.
-    expect(await listed()).toEqual([]);
-    letGo();
-    await server.until(() => forumPushed().length === 2);
-    expect(forumPushed()[1]).toEqual([]);
-    expect(await forumListed()).toEqual([]);
-
-    const { thread } = await server.request<{ thread: ForumThreadSummary }>("forum.thread.create", { postId: post.id });
-    hold();
-    await server.request("forum.post", { roomId: thread.roomId, text: "@Bot aside", mentions: [bot.id] });
-    await server.until(() => forumPushed().length === 3);
-    expect(await app.idleForUpdate()).toBe(false);
-    expect(forumPushed()[2]).toEqual([thread.roomId]);
-    expect(await forumListed()).toEqual([thread.roomId]);
-    expect(await listed()).toEqual([]);
-    letGo();
-    await server.until(() => forumPushed().length === 4);
-    expect(forumPushed()[3]).toEqual([]);
-    expect(pushed(bot.id).filter((run) => run.main || run.threads.length)).toEqual([]);
   });
 });

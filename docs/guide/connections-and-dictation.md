@@ -12,32 +12,31 @@ shared with every machine.
 
 Each subscription is the sign-in of a harness on that machine: ChatGPT is
 Codex's, Claude is Claude Code's and Grok is Grok Build's. When the harness is
-not installed there, its row offers to install it. **Sign in with ChatGPT**
-opens ChatGPT's sign-in in your browser when you sign in on this Mac; for
-another machine it shows a link and a one-time code beneath the row. If ChatGPT
-refuses the code, turn on device code sign-in in ChatGPT's security settings
-(for a workspace account, its admin allows it) and sign in again. **Sign in
-with Grok** shows a link and a one-time code, and **Sign in with Claude** opens
-Anthropic's sign-in, after which you paste the code it returns and choose
-**Continue**. Signing in also signs that harness in on the machine, and
-**Remove** signs it out there, after you confirm. Where the harness is signed in
-with an API key, signing in replaces that, after you confirm. A sign-in that has
-ended shows **Sign in again**, and one that couldn't be checked or renewed, for
-example while offline, shows **Retry** beside the sign-in. A sign-in you cancel
-or that doesn't finish leaves the harness signed in as before. Saved rows show the account or key label, never the secret.
+not installed there, its row offers to install it. **Sign in with ChatGPT** uses
+a browser when you sign in on this Mac and a one-time code for another machine.
+If ChatGPT refuses the code, turn on device code sign-in in ChatGPT's security
+settings (for a workspace account, its admin allows it) and sign in again.
+**Sign in with Grok** shows a one-time code. **Sign in with Claude** uses Claude
+Code on the selected machine: paste the returned code and choose **Continue**.
+Where the harness is signed in with an API key, signing in replaces that, after
+you confirm. A sign-in you cancel or that doesn't finish leaves the harness
+signed in as before.
 
-Pi Durable, the bots, Usage and the harnesses themselves use these sign-ins.
-OpenCode keeps its own.
+Pi Durable, channels, Usage and the harnesses themselves use these sign-ins.
+**Remove** disconnects an account or key; removing a subscription also signs
+its harness out on that machine, after you confirm. A sign-in that has ended
+shows **Sign in again**, and one that couldn't be checked or renewed, for
+example while offline, shows **Retry**. OpenCode keeps its own sign-ins.
 
 ## GitHub
 
 **Settings → GitHub** holds a shared SSH key, access token, and Git identity
-for your agents and bots. **Generate a key** makes one, or **Paste an existing
+for your agents and channels. **Generate a key** makes one, or **Paste an existing
 private key**, then **Add key on GitHub** with the public key. The server uses
-the SSH key on behalf of agents and bots.
+the SSH key on behalf of agents and channels.
 
 Under **Access token**, choose **Create token on GitHub** to open the
-fine-grained token page. Select the repositories the agents and bots need,
+fine-grained token page. Select the repositories the agents and channels need,
 grant **Pull requests** read and write access to open and update pull
 requests, and grant **Contents** read and write access if they need to push
 over HTTPS. Back in Woven, choose **Add token** and paste the token.
@@ -47,14 +46,13 @@ invalidate any copies.
 
 GitHub CLI (`gh`) uses the token for commands such as `gh pr create`. Run
 `gh api user` to check the account it reaches. Install GitHub CLI on each Mac
-or Linux machine where agents need it. Bots get it with
-their container image. Update existing bot containers to pick up the new
-image. Git uses the token for GitHub HTTPS remotes and the SSH key for SSH
-remotes. Without a token, the SSH key also handles GitHub HTTPS remotes.
+or Linux machine where agents or channels need it. Git uses the token for
+GitHub HTTPS remotes and the SSH key for SSH remotes. Without a token, the SSH
+key also handles GitHub HTTPS remotes.
 
-**Where credentials go** controls access for each machine and bot. An enabled
-agent or bot can read the token, so use a token limited to the repositories
-and permissions it needs.
+**Where credentials go** controls access for each machine. Agents and channels
+on an enabled machine can read the token, so use a token limited to the
+repositories and permissions they need.
 
 ## Mac permissions
 

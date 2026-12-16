@@ -81,14 +81,14 @@ func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
 
 #if os(macOS)
 /// What an install sends (only a Mac installs Linux machines): the server for that architecture and this Mac's
-/// resources without its Node, npm, tests or any Claude engine package, while
+/// resources without its Node, npm, Chromium, tests or any Claude engine package, while
 /// the packages' own lib and .bin folders stay.
 @Test
 func installSendsTheServerWithThisMacsResources() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-payload-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bundle = folder.appendingPathComponent("linux-server"), resources = folder.appendingPathComponent("Resources")
-  let files = ["woven-server", "default-agent/bin/node", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
+  let files = ["woven-server", "default-agent/bin/node", "default-agent/bin/browser/chrome-headless-shell", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
                "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js", "default-agent/node_modules/.bin/a",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
@@ -114,3 +114,81 @@ func installSendsTheServerWithThisMacsResources() async throws {
                    "bots/src/cli.ts", "harnesses/catalog.json"])
 }
 #endif
+
+/// The install's Chromium step downloads the recorded archive only when that
+/// version is missing there, stops with its own message on a failed download
+/// or a wrong SHA-256, and links the release's browser to the version's folder.
+@Test
+func theInstallDownloadsChromiumOnlyWhenItsVersionIsMissing() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-chromium-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let root = folder.appendingPathComponent("root"), stubs = folder.appendingPathComponent("stubs")
+  let node = root.appendingPathComponent("node/v1"), log = folder.appendingPathComponent("downloads.log")
+  let release = root.appendingPathComponent("release.next")
+  // Stand-ins for curl, sha256sum and Node, which unpacks an executable shell.
+  let tools = [
+    stubs.appendingPathComponent("curl"): """
+      #!/bin/sh
+      echo "$@" >> "$STUB_LOG"
+      [ -z "$STUB_CURL_FAILS" ] || exit 22
+      out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+      printf zip > "$out"
+      """,
+    stubs.appendingPathComponent("sha256sum"): """
+      #!/bin/sh
+      echo "$STUB_SHA  $1"
+      """,
+    node.appendingPathComponent("bin/node"): """
+      #!/bin/sh
+      [ -f "$4" ] && mkdir -p "$5/chrome-headless-shell-linux64" && printf shell > "$5/chrome-headless-shell-linux64/chrome-headless-shell" \\
+        && chmod 0755 "$5/chrome-headless-shell-linux64/chrome-headless-shell"
+      """,
+  ]
+  for (url, text) in tools {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data((text + "\n").utf8).write(to: url)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+  }
+  let pinned = String(repeating: "a", count: 64)
+  let step = LinuxInstall.chromiumStep(version: "1.2.3", platform: "linux64", sha256: pinned)
+  func run(sha: String = pinned, curlFails: Bool = false) async throws -> (status: Int32, errors: String) {
+    // Each install unpacks a fresh release.
+    try? FileManager.default.removeItem(at: release)
+    try FileManager.default.createDirectory(at: release.appendingPathComponent("resources/default-agent"), withIntermediateDirectories: true)
+    let script = "set -eu\nroot=\"\(root.path)\"\nnode=\"\(node.path)\"\n" + step
+    let result = await ChildProcess.run("/bin/sh", ["-c", script], environment: [
+      "PATH": stubs.path + ":/usr/bin:/bin", "STUB_LOG": log.path, "STUB_SHA": sha, "STUB_CURL_FAILS": curlFails ? "1" : "",
+    ], mergeErrors: false)
+    return (result.status, result.errors)
+  }
+  let shell = root.appendingPathComponent("browser/1.2.3/chrome-headless-shell")
+  let linked = release.appendingPathComponent("resources/default-agent/bin/browser/chrome-headless-shell")
+  func downloads() -> [String] {
+    ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+  }
+
+  let failed = try await run(curlFails: true)
+  #expect(failed.status != 0 && failed.errors.contains("Chromium could not be downloaded from cdn.playwright.dev."))
+  #expect(!FileManager.default.fileExists(atPath: shell.path))
+
+  let wrong = try await run(sha: String(repeating: "b", count: 64))
+  #expect(wrong.status != 0 && wrong.errors.contains("The Chromium download from cdn.playwright.dev does not match its SHA-256."))
+  #expect(!FileManager.default.fileExists(atPath: shell.path))
+  #expect(!FileManager.default.fileExists(atPath: linked.path))
+
+  try FileManager.default.removeItem(at: log)
+  let installed = try await run()
+  #expect(installed.status == 0, "\(installed.errors)")
+  #expect(downloads().count == 1)
+  #expect(downloads().first?.hasSuffix(" https://cdn.playwright.dev/builds/cft/1.2.3/linux64/chrome-headless-shell-linux64.zip") == true)
+  // A stalled transfer fails on its own, well within the SSH command's time limit.
+  #expect(downloads().first?.contains("--connect-timeout 20 --speed-limit 10000 --speed-time 60") == true)
+  #expect(FileManager.default.isExecutableFile(atPath: shell.path))
+  #expect(FileManager.default.isExecutableFile(atPath: linked.path))
+  #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("browser.next").path))
+
+  let again = try await run()
+  #expect(again.status == 0, "\(again.errors)")
+  #expect(downloads().count == 1)
+  #expect(FileManager.default.isExecutableFile(atPath: linked.path))
+}

@@ -5,7 +5,7 @@ import type {
   CredentialStore,
 } from "@earendil-works/pi-ai";
 import type { HostCredential } from "../protocol.ts";
-import type { HostCall } from "./channel.ts";
+import type { HostCall } from "./link.ts";
 
 /** Woven's provider connection ids, the same ids Pi Durable uses. */
 export const MODEL_PROVIDERS = [

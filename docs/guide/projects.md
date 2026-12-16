@@ -12,6 +12,7 @@ That device must be online.
 
 - **Create New** makes an empty directory with the project's name in
   `~/Woven Matter` on that machine. A number is added when the name is taken.
+  `Channels` is kept for channels' folders.
 - **Link Existing** uses a directory that is already on that machine. Its
   files and project instructions are kept as they are. For another machine,
   you browse its directories through its own server.
@@ -43,13 +44,11 @@ never deleted. Its chats, notes and apps stay, under **All projects**.
 ## Chats without a project
 
 A chat started without a project gets its own empty working directory in the
-server's data folder on its device. Before the first message, the composer's
-project and device selectors can still move the chat. After the first message
-the project, device and working directory are fixed; start a new chat to work
-somewhere else.
+server's data folder on its device. Use the composer's project and
+device menus to change where you work, even after the first message.
 
-Project files do not sync between machines. Copy them yourself when you move
-work from one machine to another.
+Project files don't sync. [Moving a chat](conversations.md) can carry Git
+changes when the original machine is online. Copy other files separately.
 
 ## Where your work lives
 

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import type { HostCall } from "./host/channel.ts";
+import type { HostCall } from "./host/link.ts";
 
 /** Images on one message or post. */
 export const MAX_ATTACHMENTS = 8;
@@ -12,8 +12,8 @@ export const MAX_ATTACHMENTS = 8;
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
 /**
- * An image the person attached to a chat message or a Forum post. Its bytes are in the host
- * server's content store under `digest`; the runtime keeps only this reference and reads the bytes
+ * An image the person attached to a chat message. Its bytes are in its machine's server's content
+ * store under `digest`; the runtime keeps only this reference and reads the bytes
  * through the server (`content.file`) whenever a model is to see the image.
  */
 export const messageAttachment = z.strictObject({
@@ -31,7 +31,7 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /**
  * A file on a message or post: an image the person attached (a `MessageAttachment`), or any file a
- * bot handed back with `send_file`. Its bytes are in the host server's content store under `digest`.
+ * bot handed back with `send_file`. Its bytes are in its machine's server's content store under `digest`.
  */
 export const fileAttachment = z.strictObject({
   name: z.string().trim().min(1).max(255),
@@ -73,9 +73,4 @@ export function attachmentsOf(value: unknown): MessageAttachment[] {
     const parsed = messageAttachment.safeParse(item);
     return parsed.success ? [parsed.data] : [];
   });
-}
-
-/** How the model is told which image is which, in the text before them. */
-export function imageMarkers(attachments: readonly MessageAttachment[], first = 1): string {
-  return attachments.map((attachment, index) => `[image ${first + index}: ${attachment.name}]`).join(" ");
 }

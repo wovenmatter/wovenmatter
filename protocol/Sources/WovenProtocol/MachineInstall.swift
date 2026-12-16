@@ -36,7 +36,7 @@ public enum InstallStage: String, Codable, Sendable, CaseIterable {
   case packing
   /// Uploading and unpacking it there.
   case sending
-  /// Downloading Node there; skipped when it is already there.
+  /// Downloading Node and Chromium there; skipped when both are already there.
   case node
   /// Writing and starting the unit, and waiting for the server to come up.
   case starting

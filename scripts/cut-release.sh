@@ -82,7 +82,7 @@ build() {
   local app="$work/build/DerivedData/Build/Products/Release/Woven Matter.app"
 
   # Includes the Linux server for x86_64 and aarch64 and the Linux Node record, Pi Durable,
-  # the bots and the VM helper.
+  # and the bots.
   step 'Checking the app'
   python3 scripts/validate-release-metadata.py verify "$version" "$build_number" "$revision" \
     --plist "$app/Contents/Info.plist"

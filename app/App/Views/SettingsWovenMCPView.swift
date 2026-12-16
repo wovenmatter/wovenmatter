@@ -20,7 +20,7 @@ struct SettingsWovenMCPView: View {
             onBack: onBack
         ) {
             WorkspaceToolDefaultsCard(tools: model.agentTools, onOpenPermissions: onOpenPermissions)
-            if model.bots.hostMachine != nil {
+            if model.bots.hasChannels {
                 SettingsBotsMCPAccessSection(bots: model.bots, onOpenBot: onOpenBot, onOpenPermissions: onOpenPermissions)
             }
             SettingsMCPAccessSection(settings: model.settings)

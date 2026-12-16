@@ -27,7 +27,6 @@ import {
   type ThreadRecord,
 } from "./storage/registry.ts";
 import type { TitleGenerator } from "./titles.ts";
-import { replyUsage } from "./usage.ts";
 import { displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -48,33 +47,27 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
-/** A request that breaks a bot rule (teams are one level deep; one orchestrator). */
+/** A request that breaks a bot rule. */
 export class BotRuleError extends Error {
   override name = "BotRuleError";
 }
 
-/** The name of the bot made at first start, until the user names it. */
-export const FIRST_BOT_NAME = "Bot";
-
 /** A new bot's record, under a new id. */
-function newRecord(name: string, managerId?: string): BotRecord {
+function newRecord(name: string): BotRecord {
   const id = randomUUID();
   return {
     id,
     name: checkName(name),
     prefix: botPrefix(id),
     createdAt: new Date().toISOString(),
-    manager: false,
-    orchestrator: false,
-    ...(managerId ? { managerId } : {}),
   };
 }
 
 /** A bot name: trimmed, 1-80 characters. */
 function checkName(name: string): string {
   const trimmed = name.trim();
-  if (!trimmed) throw new Error("bot name is required");
-  if (trimmed.length > 80) throw new Error("bot name is too long");
+  if (!trimmed) throw new Error("channel name is required");
+  if (trimmed.length > 80) throw new Error("channel name is too long");
   return trimmed;
 }
 
@@ -91,12 +84,6 @@ export class Bot {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
-  /**
-   * The conversations this bot hears the Forum through (set by the app). They are its own, like
-   * the main channel and threads, but never listed with them: no client opens one.
-   */
-  forumConversations: () => Promise<readonly number[]> = async () => [];
-
   constructor(
     record: BotRecord,
     harness: Harness,
@@ -119,13 +106,13 @@ export class Bot {
     return this.record.id;
   }
 
-  /** The main channel: the session's root conversation, one long-lived conversation. */
+  /** The main chat: the session's root conversation, one long-lived conversation. */
   main(): Promise<Conversation> {
     return this.harness.root(ctx);
   }
 
   /**
-   * Point the main channel, every thread and the Forum seats at `model` (a profile's main model)
+   * Point the main chat and every thread at `model` (a profile's main model)
    * at `reasoning`. Conversations already on both are left alone; a change
    * applies from each one's next request. Returns how many conversations changed.
    */
@@ -134,7 +121,6 @@ export class Bot {
     for (const thread of await this.#registry.listThreads(this.id)) {
       ids.push(toConversationId(thread.conversationId));
     }
-    for (const seat of await this.forumConversations()) ids.push(toConversationId(seat));
     let changed = 0;
     for (const id of ids) {
       const conversation = await this.harness.conversation(id, ctx);
@@ -162,7 +148,7 @@ export class Bot {
     const conversation = thread && (await this.harness.conversation(toConversationId(conversationId), ctx));
     if (conversation) return conversation;
     if (routing === "reply") return main;
-    throw new NotFoundError(`no thread ${conversationId} on bot "${this.record.name}" (${this.id})`);
+    throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
   }
 
   /** The sender's chat as it was when it sent a message. */
@@ -187,11 +173,11 @@ export class Bot {
 
   /**
    * Round metadata belongs to the placed input, not a later queued follow-up. Any conversation of
-   * the bot may ask (a Forum seat too): an input that is not a bot's message starts at round 0.
+   * the bot may ask: an input that is not a bot's message starts at round 0.
    */
   async round(conversationId: number): Promise<number> {
     const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
-    if (!conversation) throw new NotFoundError(`no conversation ${conversationId} on bot ${this.id}`);
+    if (!conversation) throw new NotFoundError(`no conversation ${conversationId} on channel ${this.id}`);
     let cursor: import("@earendil-works/pi-durable").Cursor | undefined;
     do {
       const page = await conversation.entries({ order: "descending" }, 100, cursor, ctx);
@@ -213,7 +199,7 @@ export class Bot {
   }
 
   /**
-   * Send a message to the main channel or a thread: a user message (round 0), or with `round` a
+   * Send a message to the main chat or a thread: a user message (round 0), or with `round` a
    * bot-to-bot message. While the bot works, it steers that turn, joining it after the current
    * tool round. The first message of an untitled thread also starts its title generation,
    * as Woven titles a conversation from its first prompt. While the bot runs a fallback main model,
@@ -291,7 +277,7 @@ export class Bot {
   }
 
   /**
-   * Stop the main channel's or a thread's reply with Pi Durable's `Conversation.abort()`: queued
+   * Stop the main chat's or a thread's reply with Pi Durable's `Conversation.abort()`: queued
    * follow-ups are withdrawn (settled unanswered, never placed), the run and its tools and
    * subagents are aborted, and this resolves once the conversation is idle. A committed partial
    * reply stays in the transcript as an aborted assistant entry. Background work (compaction) is
@@ -304,20 +290,20 @@ export class Bot {
   }
 
   /**
-   * Delete one of this bot's threads (never the main channel) and stop its turn. The row goes
+   * Delete one of this bot's threads (never the main chat) and stop its turn. The row goes
    * first, so nothing can send to the thread while it stops. Pi Durable keeps the conversation's
    * entries; nothing lists or mirrors it again.
    */
   async deleteThread(conversationId: number): Promise<void> {
     const main = await this.main();
-    if (conversationId === main.id) throw new BotRuleError("the main channel cannot be deleted");
+    if (conversationId === main.id) throw new BotRuleError("the main chat cannot be deleted");
     const conversation = await this.conversation(conversationId);
     await this.#registry.deleteThread(this.id, conversationId);
     await conversation.abort(ctx);
   }
 
   /**
-   * Fork a thread off any message of the main channel or another thread. The fork inherits the
+   * Fork a thread off any message of the main chat or another thread. The fork inherits the
    * context up to and including `entryId` as is: no compaction, no rewriting. Threads have no
    * user-visible name and cannot be renamed; a title is generated later from the first message.
    */
@@ -402,7 +388,7 @@ export class Bot {
     return undefined;
   }
 
-  /** The bot's own history: the main channel, then every thread (newest first) with its title. */
+  /** The bot's own history: the main chat, then every thread (newest first) with its title. */
   async conversations(): Promise<{ readonly conversationId: number; readonly title: string }[]> {
     const main = await this.main();
     return [
@@ -442,7 +428,7 @@ export class Bot {
 
   /**
    * The first bot's first turn right after the user picks the default model in first-run setup,
-   * so its greeting arrives without the user writing first. Only while its main channel is empty:
+   * so its greeting arrives without the user writing first. Only while its main chat is empty:
    * it happens once. Returns whether it started.
    */
   async greet(): Promise<boolean> {
@@ -460,15 +446,12 @@ export class Bot {
     }
   }
 
-  /** What memory extraction reads: the bot's own history and its Forum seats. */
+  /** What memory extraction reads: the bot's own history. */
   async memoryConversations(): Promise<{ readonly conversationId: number }[]> {
-    return [
-      ...(await this.conversations()),
-      ...(await this.forumConversations()).map((conversationId) => ({ conversationId })),
-    ];
+    return this.conversations();
   }
 
-  /** The newest entry id across the main channel, threads and Forum seats (0 for an empty bot). */
+  /** The newest entry id across the main chat and threads (0 for an empty bot). */
   async latestEntryId(): Promise<number> {
     let latest = 0;
     for (const { conversationId } of await this.memoryConversations()) {
@@ -525,10 +508,8 @@ export class ThreadTitles {
     const run = (async () => {
       const thread = await this.#registry.getThread(botId, conversationId);
       if (!thread || thread.title) return;
-      const title = await this.#generator.generate(firstPrompt, this.#abort.signal, (reply) => {
-        void this.#registry.recordUsage(botId, conversationId, "title", replyUsage(reply)).catch(this.#onReport);
-      });
-      if (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title)) {
+      const title = await this.#generator.generate(firstPrompt, this.#abort.signal);
+      if (title && (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title))) {
         this.#onTitled(botId, conversationId);
       }
     })()
@@ -560,29 +541,30 @@ export type BotManagerOptions = {
   readonly onBotClosed?: (bot: BotRecord, reason: string) => void;
   /** A bot's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onBotOpened?: (bot: Bot) => void;
-  /** After a soft delete: release runtime resources (containers). Never delete bot data. */
+  /** After a soft delete: release runtime resources. Never delete bot data. */
   readonly onBotDeleted?: (bot: BotRecord) => Promise<void>;
   /**
-   * After a purge: forget the bot elsewhere and remove its runtime environment and data (container,
-   * workspace volume). Returns undefined without an environment; a throw is reported as not removed.
+   * After a purge: forget the bot elsewhere and remove its folder. Returns undefined when it has
+   * no folder; a throw is reported as not removed.
    */
-  readonly onBotPurged?: (botId: string) => Promise<EnvironmentPurge | undefined>;
-  /** After a restore: bring the bot's runtime environment (container) back up. */
-  readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
-  /** Thread title generation (`[models.titles]`); threads stay untitled without it. */
+  readonly onBotPurged?: (botId: string, folder: string | undefined) => Promise<EnvironmentPurge | undefined>;
+  /** Thread titles, made as every chat's are; threads stay untitled without it. */
   readonly titles?: TitleGenerator;
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */
   readonly onRecovered?: (bot: BotRecord, report: RecoveryReport) => void;
-  /** Create the first bot on the first open (the app does; most tests do not). */
-  readonly createFirstBot?: boolean;
-  /** A bot was created, deleted, restored or moved between teams (pushes a refresh to clients). */
+  /** Channels a move holds: not opened until `resume`. */
+  readonly suspended?: readonly string[];
+  /** A bot was created, deleted, restored or moved (pushes a refresh to clients). */
   readonly onBotsChanged?: () => void;
-  readonly onGroupsChanged?: () => void;
+  /** A channel moved away: forget it everywhere and remove its files. */
+  readonly onBotRemoved?: (botId: string, folder: string | undefined) => Promise<void>;
+  /** Makes a channel's own folder, named after it; without it channels have none. */
+  readonly makeFolder?: (name: string) => Promise<string>;
   /** A thread of this bot was titled (pushes a thread-list refresh to clients). */
   readonly onThreadsChanged?: (botId: string) => void;
   /**
-   * Model profiles. With them, each open bot's main channel and threads follow its profile's main
+   * Model profiles. With them, each open bot's main chat and threads follow its profile's main
    * model (on open, on `setProfile`, and on every profile change).
    */
   readonly profiles?: ProfileStore;
@@ -595,14 +577,12 @@ export type BotManagerOptions = {
   readonly availability?: ModelAvailability;
   /** A bot's main-model status changed (fallback, paused, returned). */
   readonly onModelStatus?: (botId: string, status: ModelStatus | undefined) => void;
-  /** The conversations a bot hears the Forum through; they follow its profile's model too. */
-  readonly forumConversations?: (botId: string) => Promise<readonly number[]>;
 };
 
 /**
  * A bot's main-model status, for the chat banner. `fallback`: the profile's main model (and maybe
  * earlier fallbacks) is out and `active` runs instead; `paused`: every model in the chain is out
- * (the wire's word; the app says "out of usage", and "paused" only of the Forum);
+ * (the wire's word; the app says "out of usage");
  * `returned`: back on the main model after a fallback or pause (shown briefly).
  */
 export type ModelStatus = {
@@ -614,13 +594,13 @@ export type ModelStatus = {
   readonly limits: readonly LimitEntry[];
 };
 
-/** Whether a purge removed the bot's environment (container and workspace volume). */
+/** Whether a purge removed the bot's files. */
 export type EnvironmentPurge = { readonly removed: boolean; readonly error?: string };
 
 export type PurgeResult = {
   /** Tables of the bot's Pi Durable session that were dropped. */
   readonly tables: number;
-  /** Undefined when bots have no environment backend. */
+  /** Undefined when the bot had no folder to remove. */
   readonly environment?: EnvironmentPurge;
 };
 
@@ -628,16 +608,16 @@ export type PurgeResult = {
 export const RETURNED_STATUS_MS = 10 * 60_000;
 
 /** The hidden input that starts the first bot's first conversation (`Bot.greet`). */
-export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
-- Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever bot they want.
-- Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
-- Check settings_status and list_profiles, then say which providers are signed in and which model their bots use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
-- Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
-End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles).`;
+export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just made their first channel and opened this chat. You are that channel. Start your first conversation now: one short, friendly, non-technical message.
+- Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever channel they want.
+- Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_channel) and save their name (set_user_name).
+- Check settings_status and list_profiles, then say which providers are signed in and which model their channels use by default. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Channels → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Say that new channels use this default model unless they name a model or profile when they ask for one, and offer to create more channels: ask what they would like help with.
+End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/bots/profiles).`;
 
 /** Why a bot can't take a message: its profile has no main model yet. */
 export const NO_MODEL_MESSAGE =
-  "No model selected yet. Choose one in Settings → Bots → Profiles.";
+  "No model selected yet. Choose one in Settings → Channels → Profiles.";
 
 /** The model a profile runs right now: the first available of main and its fallbacks. */
 export function effectiveModel(
@@ -670,13 +650,14 @@ export class BotManager {
   /** Serializes re-applying every bot's model after a limit is marked or ends. */
   #reapplying: Promise<void> = Promise.resolve();
   #closed = false;
+  /** Channels stopped while they move to another machine: listed, never opened. */
+  readonly #suspended: Set<string>;
 
   readonly #options: BotManagerOptions;
-  /** The tail of the team changes queued so far (see `#teamChange`). */
-  #teams: Promise<unknown> = Promise.resolve();
 
   private constructor(options: BotManagerOptions) {
     this.#options = options;
+    this.#suspended = new Set(options.suspended ?? []);
     this.registry = new BotRegistry(options.db);
     this.titles = options.titles
       ? new ThreadTitles(options.titles, this.registry, options.onReport, (botId) =>
@@ -688,15 +669,12 @@ export class BotManager {
   static async open(options: BotManagerOptions): Promise<BotManager> {
     const manager = new BotManager(options);
     await manager.registry.createTables();
-    // The first bot and its note are one write. Opening it is like any bot's on every start: a
-    // start that fails opens the same bot again next time.
-    if (options.createFirstBot && !(await manager.registry.firstBot())) {
-      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME));
-    }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
     // Live bots only: soft-deleted bots are neither loaded nor recovered.
-    for (const record of await manager.registry.list()) await manager.get(record.id);
+    for (const record of await manager.registry.list()) {
+      if (!manager.#suspended.has(record.id)) await manager.get(record.id);
+    }
     return manager;
   }
 
@@ -714,7 +692,7 @@ export class BotManager {
   }
 
   /**
-   * Assign a bot a profile (`undefined`: the default). Its main channel and threads switch to the
+   * Assign a bot a profile (`undefined`: the default). Its main chat and threads switch to the
    * profile's main model from their next request.
    */
   async setProfile(id: string, profileId: string | undefined): Promise<BotRecord> {
@@ -839,7 +817,7 @@ export class BotManager {
     const changed = await bot.applyModel(parseModelRef(effective.model), profile.reasoning);
     if (changed) {
       this.#options.log?.(
-        `bot "${bot.record.name}": profile "${profile.id}", main model ${effective.model}${effective.model === profile.main ? "" : ` (fallback for ${profile.main})`}, reasoning ${profile.reasoning} (${changed} conversation(s) updated)`,
+        `channel "${bot.record.name}": profile "${profile.id}", main model ${effective.model}${effective.model === profile.main ? "" : ` (fallback for ${profile.main})`}, reasoning ${profile.reasoning} (${changed} conversation(s) updated)`,
       );
     }
     this.#updateStatus(bot, profile, effective);
@@ -872,7 +850,7 @@ export class BotManager {
     if (kind === "returned" && previous?.kind === "returned") return;
     this.#status.set(bot.id, next);
     this.#options.log?.(
-      `bot "${bot.record.name}": ${kind === "paused" ? `out of usage (${profile.main} and every fallback are out)` : kind === "fallback" ? `on fallback ${effective.model} (${profile.main} is out)` : `back on ${profile.main}`}`,
+      `channel "${bot.record.name}": ${kind === "paused" ? `out of usage (${profile.main} and every fallback are out)` : kind === "fallback" ? `on fallback ${effective.model} (${profile.main} is out)` : `back on ${profile.main}`}`,
     );
     this.#options.onModelStatus?.(bot.id, next);
   }
@@ -899,7 +877,7 @@ export class BotManager {
     this.#options.onBotsChanged?.();
   }
 
-  /** The bot made at first start, while it is live: the one onboarding greets with. */
+  /** The person's first channel, while it is live: the one onboarding greets with. */
   async firstBot(): Promise<BotRecord | undefined> {
     const id = await this.registry.firstBot();
     return id ? this.registry.get(id) : undefined;
@@ -908,37 +886,30 @@ export class BotManager {
   /** A live bot's record, or a NotFoundError. */
   async record(id: string): Promise<BotRecord> {
     const record = await this.registry.get(id);
-    if (!record) throw new NotFoundError(`no bot ${id}`);
+    if (!record) throw new NotFoundError(`no channel ${id}`);
     return record;
   }
 
-  /**
-   * Create a bot, last in the list. With `managerId` it joins that bot's team (and group).
-   * `createdBy` is the bot that asked for it (an agent tool): a bot created by a manager or a team
-   * member joins that team.
-   */
-  async create(
-    name: string,
-    options: { readonly managerId?: string; readonly createdBy?: string } = {},
-  ): Promise<BotRecord> {
-    const record = await this.#teamChange(async () => {
-      let managerId = options.managerId;
-      if (managerId === undefined && options.createdBy) {
-        const creator = await this.record(options.createdBy);
-        managerId = creator.manager ? creator.id : creator.managerId;
-      }
-      if (managerId !== undefined) await this.#requireLead(managerId);
-      const record = newRecord(name, managerId);
-      await this.registry.insert(record);
-      return record;
-    });
+  /** Create a bot. `first`: the person's first channel, which onboarding greets them with. */
+  async create(name: string, options: { readonly first?: boolean } = {}): Promise<BotRecord> {
+    const made = newRecord(checkName(name));
+    const folder = await this.#options.makeFolder?.(made.name);
+    const record = folder ? { ...made, folder } : made;
+    if (options.first) await this.registry.insertFirstBot(record);
+    else await this.registry.insert(record);
     await this.#start(record.id);
     this.#options.onBotsChanged?.();
-    // As stored: its group comes from its manager.
+    // The first channel greets the person at once when a model is set already; otherwise
+    // choosing one in onboarding starts the greeting.
+    if (options.first && this.#options.profiles && this.#hasModel(record.id)) {
+      void this.get(record.id)
+        .then((bot) => bot.greet())
+        .catch((error: unknown) => this.#options.log?.(`first channel greeting: ${String(error)}`));
+    }
     return this.record(record.id);
   }
 
-  /** Opens a newly stored bot and its main channel. */
+  /** Opens a newly stored bot and its main chat. */
   async #start(id: string): Promise<void> {
     try {
       const bot = await this.get(id);
@@ -952,7 +923,8 @@ export class BotManager {
 
   /** The open bot, opening (or reopening after a failure) its Harness on demand. */
   get(id: string): Promise<Bot> {
-    if (this.#closed) return Promise.reject(new Error("bot manager is closed"));
+    if (this.#closed) return Promise.reject(new Error("channel manager is closed"));
+    if (this.#suspended.has(id)) return Promise.reject(new BotRuleError("this channel is moving to another machine"));
     let bot = this.#bots.get(id);
     if (!bot) {
       bot = this.#open(id);
@@ -963,11 +935,21 @@ export class BotManager {
   }
 
   async #open(id: string): Promise<Bot> {
-    const record = await this.registry.get(id);
+    let record = await this.registry.get(id);
+    if (record && !record.folder && this.#options.makeFolder) {
+      // Without its folder the channel still opens, with no tools, and the next open tries again.
+      try {
+        const folder = await this.#options.makeFolder(record.name);
+        await this.registry.setFolder(id, folder);
+        record = { ...record, folder };
+      } catch (error) {
+        this.#options.log?.(`channel ${id}: its folder could not be made: ${String(error)}`);
+      }
+    }
     if (!record) {
       // Soft-deleted bots are never opened, so never recovered or messaged.
-      if (await this.registry.deletedAt(id)) throw new NotFoundError(`bot ${id} was deleted`);
-      throw new NotFoundError(`no bot ${id}`);
+      if (await this.registry.deletedAt(id)) throw new NotFoundError(`channel ${id} was deleted`);
+      throw new NotFoundError(`no channel ${id}`);
     }
     const storage = await SqliteStorage.open(sharedDatabaseView(this.#options.db), {
       prefix: record.prefix,
@@ -984,8 +966,6 @@ export class BotManager {
       () => this.#noteFor(id),
       () => this.#hasModel(id),
     );
-    const seats = this.#options.forumConversations;
-    if (seats) bot.forumConversations = () => seats(id);
     let report: RecoveryReport;
     try {
       report = await this.#recover(bot);
@@ -1018,7 +998,7 @@ export class BotManager {
     const resumed = new Set<number>();
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
-    // Reconciled threads and Forum seats must run the current profile from their first recovered request.
+    // Reconciled threads must run the current profile from their first recovered request.
     await this.#applyProfile(bot);
     harness.resume();
     const retitledThreads: number[] = [];
@@ -1036,17 +1016,14 @@ export class BotManager {
 
   /**
    * Soft-delete a bot. Only the user deletes bots (the WebSocket `bots.delete` request); no agent
-   * or orchestrator tool may call this. The registry row is marked deleted first, so no new open
-   * can start, then the in-memory harness is closed and evicted and the bot's runtime environment
-   * released. Its tables, threads and data stay in the database, so `restore()` can bring it back
+   * tool may call this. The registry row is marked deleted first, so no new open
+   * can start, then the in-memory harness is closed and evicted. Its tables, threads and data stay in the database, so `restore()` can bring it back
    * (from Settings → Bots → Deleted bots); only the user's explicit `purge()` removes it for good.
    */
   async delete(id: string): Promise<boolean> {
     const record = await this.registry.get(id);
     if (!record) return false;
-    // Deleting a manager breaks up its team; a deleted bot comes back on no team. Deleting the
-    // orchestrator bot just clears the slot.
-    if (!(await this.#teamChange(() => this.registry.deleteBot(id)))) return false;
+    if (!(await this.registry.deleteBot(id))) return false;
     this.#options.onBotsChanged?.();
     const open = this.#bots.get(id);
     this.#bots.delete(id);
@@ -1055,7 +1032,7 @@ export class BotManager {
       if (bot) await bot.harness.close(ctx);
     }
     await this.#options.onBotDeleted?.(record).catch((error: unknown) => {
-      this.#options.log?.(`bot ${id}: deleted; environment stop failed: ${String(error)}`);
+      this.#options.log?.(`channel ${id}: deleted; ${String(error)}`);
     });
     return true;
   }
@@ -1067,24 +1044,25 @@ export class BotManager {
 
   /**
    * Permanently remove a soft-deleted bot: the user's explicit "Delete permanently" in Settings →
-   * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots are
+   * Bots → Deleted bots (`bots.purge`); no agent tool may call this. Live bots are
    * refused. The database part (registry row, threads, every table of its Pi
-   * Durable session) is one transaction; then `onBotPurged` removes its container and workspace
-   * volume. An environment failure does not undo the data purge; it is reported in the result.
+   * Durable session) is one transaction; then `onBotPurged` removes its folder. A
+   * failure there does not undo the data purge; it is reported in the result.
    */
   async purge(id: string): Promise<PurgeResult> {
-    if (this.#closed) throw new Error("bot manager is closed");
+    if (this.#closed) throw new Error("channel manager is closed");
     if (await this.registry.get(id)) {
-      throw new BotRuleError("only deleted bots can be deleted permanently; delete it first");
+      throw new BotRuleError("only deleted channels can be deleted permanently; delete it first");
     }
+    const folder = await this.registry.folder(id);
     const tables = await this.registry.purge(id);
-    if (!tables) throw new NotFoundError(`no deleted bot ${id}`);
+    if (!tables) throw new NotFoundError(`no deleted channel ${id}`);
     this.#bots.delete(id);
     this.#assigned.delete(id);
     this.#status.delete(id);
     let environment: EnvironmentPurge | undefined;
     try {
-      environment = await this.#options.onBotPurged?.(id);
+      environment = await this.#options.onBotPurged?.(id, folder);
     } catch (error) {
       environment = {
         removed: false,
@@ -1092,187 +1070,88 @@ export class BotManager {
       };
     }
     this.#options.log?.(
-      `bot ${id}: purged (${tables.length} tables)${environment && !environment.removed ? `; environment not removed: ${environment.error}` : ""}`,
+      `channel ${id}: purged (${tables.length} tables)${environment && !environment.removed ? `; folder not removed: ${environment.error}` : ""}`,
     );
     this.#options.onBotsChanged?.();
-    this.#options.onGroupsChanged?.();
     return { tables: tables.length, ...(environment ? { environment } : {}) };
   }
 
   /**
-   * Restore a soft-deleted bot (user-only: no agent or orchestrator tool may call this). Clears
+   * Restore a soft-deleted bot (user-only: no agent tool may call this). Clears
    * `deleted_at`, then opens the bot as on a normal load: its history and threads are intact, it
-   * goes through startup recovery, and its environment is re-acquired lazily through
-   * `harnessOptions`. Returns undefined for an unknown or live bot.
+   * goes through startup recovery. Returns undefined for an unknown or live bot.
    */
   async restore(id: string): Promise<BotRecord | undefined> {
-    if (this.#closed) throw new Error("bot manager is closed");
+    if (this.#closed) throw new Error("channel manager is closed");
     if (!(await this.registry.restore(id))) return undefined;
-    const bot = await this.get(id);
-    await this.#options.onBotRestored?.(bot.record);
+    await this.get(id);
     this.#options.onBotsChanged?.();
     return this.record(id);
   }
 
-  /**
-   * A bot that can lead a team: any live bot that is not on a team itself (teams are one level
-   * deep). It becomes the team's manager when the first bot joins.
-   */
-  async #requireLead(id: string): Promise<BotRecord> {
-    const lead = await this.record(id);
-    if (lead.managerId) {
-      const above = await this.registry.get(lead.managerId);
-      throw new BotRuleError(
-        `${lead.name} is on ${above?.name ?? "another bot"}'s team; teams are one level deep`,
-      );
-    }
-    return lead;
+  /** Whether the channel is stopped while it moves to another machine. */
+  isSuspended(id: string): boolean {
+    return this.#suspended.has(id);
   }
 
   /**
-   * Put a bot on `managerId`'s team, or off any team with `undefined`. Joining puts it in its
-   * manager's group. Teams are one level deep: a bot that manages a team cannot join one, and a
-   * team member cannot have one. A bot manages a team exactly while someone is on it.
+   * Stops a channel while it moves to another machine: its turns are interrupted (Pi Durable
+   * picks them up wherever it starts next) and it opens again only on `resume`.
    */
-  setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
-    return this.#teamChange(() => this.#setTeam(id, managerId));
-  }
-
-  async #setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (managerId !== undefined) {
-      if (managerId === id) throw new BotRuleError("a bot cannot be on its own team");
-      if (record.orchestrator) {
-        throw new BotRuleError(
-          `${record.name} is the orchestrator, above every team; clear it first`,
-        );
-      }
-      if (record.manager) {
-        throw new BotRuleError(
-          `${record.name} manages a team; move its members off or hand the team to one of them first`,
-        );
-      }
-      await this.#requireLead(managerId);
-    }
-    if (managerId === record.managerId) return record;
-    await this.registry.setTeam(id, managerId);
-    this.#options.onBotsChanged?.();
-    return this.record(id);
-  }
-
-  /**
-   * Give a team a new manager: `newManagerId` leaves any team it is on, takes the team's group and
-   * place in the list and every member, and the old manager stays on the team as a member (unless
-   * it is the orchestrator, which is never on a team).
-   */
-  replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
-    return this.#teamChange(async () => {
-      const old = await this.record(managerId);
-      if (!old.manager) throw new BotRuleError(`${old.name} does not manage a team`);
-      const next = await this.record(newManagerId);
-      if (next.id === old.id) return old;
-      if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
-      if (old.orchestrator) {
-        // The orchestrator never joins a team, so someone else must stay on it.
-        const others = (await this.registry.list()).filter(
-          (bot) => bot.managerId === old.id && bot.id !== next.id,
-        );
-        if (!others.length) {
-          throw new BotRuleError(
-            `${next.name} would lead an empty team: ${old.name} is the orchestrator and cannot join it`,
-          );
-        }
-      }
-      await this.registry.replaceManager(old.id, next.id, !old.orchestrator);
-      this.#options.onBotsChanged?.();
-      return this.record(next.id);
-    });
-  }
-
-  /**
-   * Team changes run one at a time: each reads the teams, checks the one-level rule and writes,
-   * so two at once can never both pass the checks and leave a team two levels deep.
-   */
-  #teamChange<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#teams.then(work, work);
-    this.#teams = run.catch(() => {});
-    return run;
-  }
-
-  /**
-   * Make a bot the orchestrator (it leaves any team it was on; a team it manages stays), replacing the
-   * current one, which becomes a normal bot and keeps its team. `undefined` clears the slot.
-   * Returns the new orchestrator.
-   */
-  setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
-    return this.#teamChange(async () => {
-      if (id !== undefined) await this.record(id);
-      await this.registry.setOrchestrator(id);
-      this.#options.onBotsChanged?.();
-      return id === undefined ? undefined : this.record(id);
-    });
-  }
-
-  listGroups() {
-    return this.registry.listGroups();
-  }
-
-  async createGroup(name: string) {
-    const group = await this.registry.createGroup(checkName(name));
-    this.#options.onGroupsChanged?.();
-    return group;
-  }
-
-  async renameGroup(id: string, name: string) {
-    const group = await this.registry.renameGroup(id, checkName(name));
-    this.#options.onGroupsChanged?.();
-    return group;
-  }
-
-  async deleteGroup(id: string) {
-    await this.registry.deleteGroup(id);
-    this.#options.onGroupsChanged?.();
+  async suspend(id: string): Promise<void> {
+    await this.record(id);
+    this.#suspended.add(id);
+    await this.#closeOpen(id);
     this.#options.onBotsChanged?.();
   }
 
-  async reorderGroups(ids: readonly string[]) {
-    const groups = await this.registry.reorderGroups(ids);
-    this.#options.onGroupsChanged?.();
-    return groups;
-  }
-
-  /** Move a bot to a group (null: none). Its team comes with it; a team member moves with its manager. */
-  setGroup(id: string, groupId: string | null): Promise<BotRecord> {
-    return this.#teamChange(() => this.#setGroup(id, groupId));
-  }
-
-  async #setGroup(id: string, groupId: string | null): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (record.managerId) {
-      const lead = await this.registry.get(record.managerId);
-      throw new BotRuleError(
-        `${record.name} is on ${lead?.name ?? "another bot"}'s team; move ${lead?.name ?? "its manager"} to move it`,
-      );
-    }
-    if (
-      groupId !== null &&
-      !(await this.registry.listGroups()).some((group) => group.id === groupId)
-    )
-      throw new NotFoundError("no such group");
-    await this.registry.setGroup(id, groupId);
-    this.#options.onGroupsChanged?.();
+  /** The move ended without it: the channel runs here again. */
+  async resume(id: string): Promise<void> {
+    if (!this.#suspended.delete(id)) return;
+    if (await this.registry.get(id)) await this.get(id);
     this.#options.onBotsChanged?.();
-    return this.record(id);
   }
 
-  /** Put every live bot in the order of `ids` (each exactly once): the order the sidebar and Settings show. */
-  async reorder(ids: readonly string[]): Promise<BotRecord[]> {
-    await this.registry.reorder(ids);
+  /** A channel read in from another machine (`importChannel`): it opens here. */
+  async adopt(id: string): Promise<BotRecord> {
+    this.#suspended.delete(id);
+    await this.#closeOpen(id);
+    const record = await this.registry.get(id);
+    if (record) await this.get(id);
     this.#options.onBotsChanged?.();
-    return this.list();
+    return record ?? this.#deletedRecord(id);
   }
 
-  /** Rename a bot. Roles never change a name. */
+  async #deletedRecord(id: string): Promise<BotRecord> {
+    const record = (await this.registry.listDeleted()).find((entry) => entry.id === id);
+    if (!record) throw new NotFoundError(`no channel ${id}`);
+    return record;
+  }
+
+  /**
+   * The channel runs on another machine now: it is closed, then `drop` removes its data, then
+   * `onBotRemoved` its files.
+   */
+  async remove(id: string, drop: () => Promise<void> | void): Promise<void> {
+    this.#suspended.add(id);
+    await this.#closeOpen(id);
+    const folder = await this.registry.folder(id);
+    await drop();
+    this.#suspended.delete(id);
+    this.#assigned.delete(id);
+    this.#status.delete(id);
+    await this.#options.onBotRemoved?.(id, folder);
+    this.#options.onBotsChanged?.();
+  }
+
+  async #closeOpen(id: string): Promise<void> {
+    const open = this.#bots.get(id);
+    this.#bots.delete(id);
+    const bot = await open?.catch(() => undefined);
+    if (bot) await bot.harness.close(ctx);
+  }
+
+  /** Rename a bot. */
   async rename(id: string, name: string): Promise<BotRecord> {
     const record = await this.record(id);
     const trimmed = checkName(name);

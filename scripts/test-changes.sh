@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the test suite: static checks, the Swift packages (protocol, library and
 # server, through the server package) and the two Node children. No test calls
-# a provider. Macs also exercise keyboard focus in an offscreen AppKit window.
+# a provider. Macs also build the server core for iOS, run iOS package tests
+# and exercise keyboard focus in an offscreen AppKit window.
 # Pull request CI runs the parts of --ci separately on Linux.
 #
 #   scripts/test-changes.sh [--all|--ci|--static|--swift|--node]
@@ -25,24 +26,53 @@ for path in sys.argv[1:]:
     ast.parse(open(path).read(), filename=path)
 '
   check_app_imports
+  python3 - <<'PINS'
+import json, pathlib
+def pins(path):
+    return json.loads(pathlib.Path(path).read_text())["pins"]
+for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"):
+    if pins(path) != pins("server/Package.resolved"):
+        raise SystemExit(f"{path} must match the server's package pins.")
+PINS
   python3 -B scripts/test-release-check.py
   python3 -B scripts/test-scheduled-release.py
+  python3 -B scripts/test-previous-release.py
   echo 'Static checks passed.'
 }
 
-# The UI reaches the library only through a server: nothing under app/
-# imports the library, and only the server entry point imports the server.
+# Swift files under $1 that import module $2.
+importers() {
+  [ -d "$1" ] || return 0
+  grep -rlE "^[[:space:]]*(@testable[[:space:]]+)?(@_exported[[:space:]]+)?import[[:space:]]+$2([[:space:]]|$)" "$1" \
+    --include='*.swift' || true
+}
+
+# The UI reaches the library only through a server. On a Mac nothing under
+# app/ imports the library or the server's core, and only the server entry
+# point imports the server. On a device only the in-app host,
+# ios/Sources/WovenDevice/, and its tests import the library and the core,
+# and nothing imports the machine's server.
 check_app_imports() {
   local found
-  found="$(grep -rlE '^[[:space:]]*(@testable[[:space:]]+)?import[[:space:]]+WovenServerKit([[:space:]]|$)' app \
-    --include='*.swift' | grep -vx 'app/App/ServerEntry.swift' || true)"
+  found="$(importers app WovenServerKit | grep -vx 'app/App/ServerEntry.swift' || true)"
   if [ -n "$found" ]; then
     printf 'Only app/App/ServerEntry.swift may import WovenServerKit:\n%s\n' "$found" >&2
     return 1
   fi
-  found="$(grep -rlE '^[[:space:]]*(@testable[[:space:]]+)?import[[:space:]]+WovenLibrary([[:space:]]|$)' app --include='*.swift' || true)"
+  found="$(importers app WovenLibrary; importers app WovenServerCore)"
   if [ -n "$found" ]; then
-    printf 'Nothing under app/ may import WovenLibrary:\n%s\n' "$found" >&2
+    printf 'Nothing under app/ may import WovenLibrary or WovenServerCore:\n%s\n' "$found" >&2
+    return 1
+  fi
+  found="$( (importers ios WovenLibrary; importers ios WovenServerCore) \
+    | grep -vE '^ios/(Sources/WovenDevice|Tests/WovenDeviceTests)/' || true)"
+  if [ -n "$found" ]; then
+    printf 'Only ios/Sources/WovenDevice/ and its tests may import WovenLibrary or WovenServerCore:\n%s\n' "$found" >&2
+    return 1
+  fi
+  found="$(importers ios WovenServerKit)"
+  if [ -n "$found" ]; then
+    printf 'Nothing under ios/ may import WovenServerKit:\n%s\n' "$found" >&2
     return 1
   fi
 }
@@ -55,6 +85,9 @@ run_swift_tests() (
   [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || args+=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
   # Only the runtime under test should supply a model to the fake ACP agent.
   unset CODEX_CONFIG
+  # A shell started by Woven inherits the installed app's resource path.
+  # Exercise the harness files in this checkout.
+  unset WOVEN_RESOURCES
   if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
     # Several Swift tests silently skip when the Node runtime is missing.
     if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then
@@ -67,6 +100,26 @@ run_swift_tests() (
     swift test "${args[@]}"
   fi
 )
+
+# On a Mac, builds the server's core, with the library and the protocol, for
+# the iOS Simulator, so a change that breaks the device is caught here.
+run_ios_core_build() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  local derived="${WOVEN_SWIFT_SCRATCH_PATH:-$repo_root/server/.build}/ios-core"
+  (cd server && xcodebuild -quiet -scheme WovenServerCore -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile build)
+  echo 'The server core builds for iOS.'
+}
+
+# On a Mac, the iPhone and iPad app's package tests: the in-app host, Pi
+# Durable in the app and the on-device inference, with a build folder of
+# their own so they never wait on the server's.
+run_ios_package_tests() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  local scratch=()
+  [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || scratch=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH/ios-package")
+  swift test --package-path ios --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
+}
 
 # Installs a Node child's committed package graph when node_modules is missing
 # or older than the lockfile, then runs its tests with the repository's Node.
@@ -98,9 +151,17 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
           scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
         "$scratch/check-note-paste"
+        swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
+          scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
+        "$scratch/check-update-patches"
+        swiftc -swift-version 6 app/App/Platform/ServerLaunchAgent.swift \
+          scripts/test-support/ServerLaunchAgentTests.swift -o "$scratch/check-server-launch"
+        "$scratch/check-server-launch"
       )
     fi
     run_swift_tests "${1:---all}"
+    run_ios_core_build
+    run_ios_package_tests
     run_children
     ;;
   *)

@@ -31,7 +31,8 @@ public struct GitHubIdentity: Codable, Sendable, Hashable {
   }
 }
 
-/// Which places use the credentials: machines by machine ID, bots by bot ID, lowercased.
+/// Which places use the credentials: machines by machine ID, lowercased. Agents and bots
+/// follow the machine they run on.
 /// A place never switched follows `newPlaces`.
 public struct GitHubPlaces: Codable, Sendable, Hashable {
   public var newPlaces: Bool
@@ -102,7 +103,7 @@ public struct SetGitHubIdentity: Request {
   public init(identity: GitHubIdentity) { self.identity = identity }
 }
 
-/// Switches credentials on or off for one machine or bot.
+/// Switches credentials on or off for one machine.
 public struct SetGitHubPlace: Request {
   public static let method = "github.setPlace"
   public typealias Reply = GitHubState

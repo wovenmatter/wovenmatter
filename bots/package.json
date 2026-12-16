@@ -2,7 +2,7 @@
   "name": "wovenmatter-bots",
   "version": "0.1.0",
   "private": true,
-  "description": "Woven Matter bots runtime: every bot in one Node process on Pi Durable, tools in per-bot containers",
+  "description": "Woven Matter bots runtime: every bot in one Node process on Pi Durable, its tools on this machine in its own folder",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -16,13 +16,13 @@
     "test": "node test/require-node.mjs && tsc -p tsconfig.json && vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": ">=0.3.347",
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.348",
     "@earendil-works/chord": ">=1.10.0",
     "@earendil-works/pi-ai": ">=1.10.0",
     "@earendil-works/pi-durable": ">=1.10.0",
     "typebox": ">=1.4.9",
     "undici": ">=8.14.1",
-    "ws": ">=8.23.2",
+    "ws": ">=8.23.3",
     "zod": ">=4.6.7"
   },
   "devDependencies": {

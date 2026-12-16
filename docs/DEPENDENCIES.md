@@ -24,13 +24,12 @@ for every package update. Three separate mechanisms do that:
 | `docs/assets/lucide-provenance.json` | Lucide icon source and recorded selection | Regenerate icons, notices and provenance together |
 | `server/Package.resolved` | The server's Swift graph: swift-nio, swift-crypto and their transitive packages (swift-asn1, swift-atomics, swift-collections, swift-system) | `swift package resolve` during maintenance |
 | `app/Package.resolved` (and its copy in the Xcode workspace) | The app's combined SwiftPM/Xcode graph: Sparkle plus the server's graph, which the app links at its server entry | `xcodebuild -resolvePackageDependencies` during maintenance, after `server/Package.resolved` |
+| `ios/Package.resolved` | The iPhone and iPad packages' Swift graph: the server's, which `WovenDevice` brings into resolution by depending on the server's core; the core links none of it, so an iOS build has no NIO or swift-crypto | `swift package resolve --package-path ios` during maintenance, after `server/Package.resolved`; the pins must equal the server's |
+| `ios/Runtime/package-lock.json` | esbuild, which bundles the on-device Pi Durable SDK from `default-agent/package-lock.json` (`ios/Runtime/README.md`) | Maintenance PR, with the bundle rebuilt and checked |
 | `default-agent/.node-version` and the Node checksums in `scripts/prepare-default-agent.sh` | One current stable Node release and its official macOS archive SHA-256 values | Maintenance PR, all copies together |
 | `harnesses/npm-version.json` | The private Mac npm archive and its registry integrity | Maintenance PR |
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
-| `DOCKER_VERSION` and `DOCKER_SHA256` in `bots/engine/bots-engine.py` | The Docker Engine static release that Linux bot engines install, with its x86_64 and aarch64 archive SHA-256 values | Maintenance PR; both checksums together |
-| `bots/image/toolchain/Dockerfile` (`NODE_VERSION`, `PLAYWRIGHT_VERSION`) | The bot toolchain's copy of the Node and Playwright selections. Bots get it through the runtime's shared volume, so a change updates them in place | The same maintenance PR, kept equal to `default-agent/.node-version` and the lockfile's Playwright |
-| `bots/image/Dockerfile` and `bots/image/chromium-packages.txt` | The bot base image: the Ubuntu release, its packages (they float and are upgraded at build and by every bots Update), and Chromium's system libraries from Playwright's Ubuntu list | Refresh `chromium-packages.txt` from `playwright-core`'s native dependency table when Ubuntu or Chromium's libraries change |
-| `app/VMHelper/guest-version.json` and `app/VMHelper/Guest/docker-archive-keyring.asc` | The Mac VM guest for the bots engine: Ubuntu cloud image serial, URL, size and SHA-256; Docker apt repository, signing-key fingerprint and file SHA-256, exact `docker-ce` and `containerd.io` versions | Maintenance PR, record and key together |
+| `default-agent/browser-build.json` | Chrome Headless Shell matched to the locked Playwright runtime for Mac and Linux on Intel and ARM. The build verifies both Linux archives and the Mac one for the architecture it builds, and bundles only that Mac one, with its license. A Linux install downloads its architecture’s archive, checks it against this record and unpacks it with the bundled Playwright. | Refresh all four SHA-256 values from Playwright’s corresponding Chrome for Testing archives with each browser change. The Node test and build check the selected release. Validate the signed Mac helper and a Linux install for each architecture. |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
 | `app/Browser/cef-version.json` | Exact CEF build and archive SHA-1 values per architecture | Maintenance PR |
 | `app/Updater/sparkle-version.json` and the Xcode Sparkle revision | Release, exact commit, and tools archive SHA-256 for the updater | Maintenance PR, both together |
@@ -68,14 +67,14 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   and `node.json`, the Node release of `default-agent/.node-version` with the
   Linux archives' SHA-256 from
   `server/linux-build.json`. An install sends the binary with the Mac's own
-  Pi Durable (without its macOS Node and npm), bots runtime and harness files;
+  Pi Durable (without its macOS Node and npm), channel runtime and harness files;
   their packages are plain JavaScript and identical on both systems. The
   target downloads the official Linux Node from nodejs.org and verifies that
   SHA-256 before using it. The script downloads both Linux Node archives too,
   so a build proves the recorded checksums. Release builds always build it;
   Debug builds copy one already built. Maintenance moves the toolchain and SDK
   together. A Linux machine receives a new binary only from an updated Mac app.
-- **Node** runs the two child processes, Pi Durable and the bots runtime, and
+- **Node** runs the two child processes, Pi Durable and the channel runtime, and
   the managed adapter tools. Select the newest stable release, including
   Current; do not restrict selection to LTS. Exclude nightlies and
   prereleases. CI and release builds use the same release
@@ -90,30 +89,12 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   dependencies, so the replacement is explicit). Maintenance reviews npm's
   vendored selections on every refresh and removes a repair once npm ships a
   secure version. No global npm or active Node tree changes.
-- **Docker Engine** for Linux bots is an exact static release, because the
-  bot engine runs as root with a verified, distribution-independent binary set
-  on Ubuntu, Debian and Arch alike. `bots/engine/bots-engine.py install`
-  downloads it and verifies the SHA-256 before installing it. A changed
-  selection reaches a machine's installed engine when the person chooses
-  Update, which the bots' host offers whenever its installed copy of the
-  installer differs from the one its server carries. Maintenance
-  selects the newest stable `docker-<version>.tgz` and records both
-  architectures' checksums. The Mac VM selects the same Docker release from
-  Docker's signed APT repository.
-- **Woven Mac VM guest** (the bots engine on a Mac) is an exact selection for
-  security and core function: a VM that changed itself broke earlier tests,
-  so nothing in it updates on its own. The
-  official Ubuntu LTS arm64 cloud image is pinned by serial directory and
-  SHA-256; the helper verifies size and digest before converting it.
-  `docker-ce`, `docker-ce-cli` and `containerd.io` are exact versions from
-  Docker's apt repository, verified with the bundled signing key whose
-  fingerprint and digest are recorded. A new image serial or package pin
-  affects only new installs; an installed VM keeps what it was built with.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
-- **Cua Driver** is the sole native Computer Use engine. This exact selection
+- **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin
+  comes from the person's installation and is never bundled. This exact Cua selection
   is required because it executes desktop input under the app's macOS
   permissions. `scripts/prepare-cua.py` verifies the download and executable,
   preserves the upstream signature, and bundles only the self-contained
@@ -127,28 +108,24 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   patched inside the package.
 - **Claude Agent SDK** ships as its JavaScript library only. Its optional
   per-platform packages, each a copy of the Claude Code executable, are never
-  installed (`npm ci --omit=optional`) or shipped. Pi Durable and the bots run
+  installed (`npm ci --omit=optional`) or shipped. Pi Durable and channels run
   the machine's installed Claude Code (`claude` on the path) for queries and
   for its sign-in, so the Claude subscription needs Claude Code installed there.
-- **Bots runtime** (`bots/`) declares the same Pi family, Chord, Claude Agent
+- **Channel runtime** (`bots/`) declares the same Pi family, Chord, Claude Agent
   SDK and ws selections as `default-agent` for its type check and tests. At
   run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
-  (`bots/src/pi-durable-sdk.ts`), and packaging removes bots' own copy
-  (`scripts/prune-bots-sdk.py`). One SDK update covers both. The bot base
-  image and toolchain image build through the Engine API from `bots/image`
-  under content-hash tags. The base image gets `gh` from Ubuntu's signed
-  package archive with the same update policy as Git and OpenSSH. Ubuntu's
-  package supports the token environment and pull request commands used here.
-  Docker image updates pick up Ubuntu's package updates.
+  (`bots/src/pi-durable-sdk.ts`), and packaging removes the duplicate
+  (`scripts/prune-bots-sdk.py`). One SDK update covers both. Channel tools use
+  programs already installed on their machine.
 
 ## SDK updates on installed apps
 
 Settings can update Pi Durable's SDK packages (`default-agent/src/sdk.mjs`):
 it installs their latest releases, without optional packages, into a fresh
 folder in the server's data folder, checks that they load, and points
-`sdk/current` at it. Pi and bots use the whole bundled graph if the update
+`sdk/current` at it. Pi and channels use the whole bundled graph if the update
 is incomplete or older than any bundled SDK package. Running sessions
-finish their work before resuming on the selected copy. Bots on that
+finish their work before resuming on the selected copy. Channels on that
 machine restart once idle. Retired SDK and adapter copies stay available
 for lazy imports until a later update after their server exits. A failed update is discarded and
 leaves the working copy active.

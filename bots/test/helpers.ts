@@ -11,8 +11,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { createBotHarnessOptions } from "../src/agent.ts";
 import { BotManager, type BotManagerOptions } from "../src/bots.ts";
-import { type ModelRef, normalizeProfiles, type Profile, parseModelRef } from "../src/config.ts";
-import { parseSettings } from "../src/settings/store.ts";
+import { type ModelRef, type Profile, parseModelRef } from "../src/config.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import type { TitleGenerator } from "../src/titles.ts";
 
@@ -27,16 +26,6 @@ export function profileOf(main: ModelRef, pool: Profile["pool"] = []): Profile {
     reasoning: "high",
     memoryReasoning: "medium",
     pool,
-  };
-}
-
-/** Settings as the runtime reads them from settings.json, with normalized profiles. */
-export function parseTestSettings(input: Record<string, unknown>) {
-  const settings = parseSettings(input);
-  return {
-    ...settings,
-    modelProfiles: normalizeProfiles(settings),
-    roles: { titles: settings.titles.model ? parseModelRef(settings.titles.model) : undefined },
   };
 }
 
@@ -84,7 +73,6 @@ export async function openTestManager(
     onRecovered?: BotManagerOptions["onRecovered"];
     onBotDeleted?: BotManagerOptions["onBotDeleted"];
     onBotPurged?: BotManagerOptions["onBotPurged"];
-    createFirstBot?: boolean;
     onThreadsChanged?: BotManagerOptions["onThreadsChanged"];
     tokensPerSecond?: number;
     profiles?: BotManagerOptions["profiles"];

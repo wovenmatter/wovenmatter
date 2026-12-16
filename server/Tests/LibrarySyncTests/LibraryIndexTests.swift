@@ -85,7 +85,7 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
   let work = try await mac.createFolder(name: "Work", path: "/work")
   let codex = try await mac.createSession(runtime: .codex, title: "In Work", folderID: work.id)
   let claude = try await mac.createSession(runtime: .claudeCode, title: "Loose")
-  let bot = try await mac.createSession(runtime: .bots, title: "Bot chat")
+  let bot = try await mac.createSession(runtime: .bots, title: "Channel chat")
   let long = Date().addingTimeInterval(-40 * 86_400)
   _ = try await mac.appendItem(sessionID: codex.id, content: .userMessage(text: "old https://old.org", attachments: [photo]),
                                createdAt: long)

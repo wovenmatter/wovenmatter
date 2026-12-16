@@ -52,11 +52,20 @@ final class MachineConnections {
                 guard existing.endpoint != endpoint else { continue }
                 existing.stop()
             }
-            let connection = ServerConnection(endpoint: endpoint)
+            let connection = ServerConnection(endpoint: endpoint, machineID: status.machine.id)
             remotes[status.machine.id] = connection
             connection.start()
         }
     }
+
+    #if os(iOS)
+    /// Stops every other machine's connection, once the device has forgotten
+    /// where its machines are. Connecting again makes new ones.
+    func removeRemotes() {
+        for connection in remotes.values { connection.stop() }
+        remotes = [:]
+    }
+    #endif
 
     /// Calls `action` whenever a connection is added, replaced or removed, or
     /// one connects or disconnects.

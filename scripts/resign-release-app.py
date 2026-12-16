@@ -11,7 +11,7 @@ byte the same from release to release, so updates reuse it rather than
 downloading it again (docs/DESKTOP_UPDATES.md).
 
 --check-entitlements confirms the signed app kept the entitlements its sources
-declare, so a lost JIT or virtualization entitlement fails before notarization.
+declare, so a lost JIT entitlement fails before notarization.
 """
 from contextlib import contextmanager
 import os
@@ -133,13 +133,11 @@ def check(app):
     product = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['CFBundleExecutable']
     expected = {
         app: 'app/App/WovenMatter.entitlements',
+        app / 'Contents/Resources/default-agent/bin/browser/chrome-headless-shell': 'app/Browser/Helper.entitlements',
         app / 'Contents/Resources/default-agent/bin/node': 'default-agent/node-entitlements.plist',
     }
     for suffix in ('', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)'):
         expected[app / f'Contents/Frameworks/{product} Helper{suffix}.app'] = 'app/Browser/Helper.entitlements'
-    vm_helper = app / 'Contents/Helpers/WovenMatterVMHelper'
-    if vm_helper.exists():
-        expected[vm_helper] = 'app/VMHelper/WovenMatterVMHelper.entitlements'
     failures = []
     for path, source in expected.items():
         declared = plistlib.loads((ROOT / source).read_bytes())

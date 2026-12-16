@@ -64,6 +64,36 @@ public struct SyncRow: Codable, Sendable, Hashable {
   }
 }
 
+/// A stamp identifies a write. Merging concurrent edits can also advance
+/// a row's history without changing its winning stamp.
+public struct SyncKey: Codable, Sendable, Hashable {
+  public var table: String
+  public var id: String
+  public var stamp: String
+  public var deleted: Bool
+  public var seen: SQLValue?
+
+  public init(_ row: SyncRow) {
+    table = row.table
+    id = row.id
+    stamp = row.stamp
+    deleted = row.deleted
+    seen = row.values["seen"]
+  }
+}
+
+public struct SyncSummary: Codable, Sendable {
+  public var keys: [SyncKey]
+  public var next: Int64
+  public var more: Bool
+
+  public init(_ page: SyncPage) {
+    keys = page.rows.map(SyncKey.init)
+    next = page.next
+    more = page.more
+  }
+}
+
 /// Rows whose `changed` is above the cursor the puller sent, in `changed` order.
 public struct SyncPage: Codable, Sendable, Hashable {
   public var rows: [SyncRow]

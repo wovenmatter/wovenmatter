@@ -15,7 +15,9 @@ public struct Unsubscribe: Request {
 
 // MARK: Machines
 
-/// Every machine in the library, with what this server knows of it now.
+/// Every Mac and Linux machine in the library, with what this server knows
+/// of it now. This machine's own entry carries the tailnet address and port
+/// its server listens on, when it listens on the tailnet.
 public struct ListMachines: Request {
   public static let method = "machines.list"
   public typealias Reply = [MachineStatus]
@@ -32,8 +34,8 @@ public struct SubscribeMachines: Subscription {
   public init() {}
 }
 
-/// Removes another machine: deletes it, its sessions and its folders from
-/// every library. A machine cannot remove itself.
+/// Removes another machine or a device: deletes it, its sessions and its
+/// folders from every library. A machine cannot remove itself.
 public struct RemoveMachine: Request {
   public static let method = "machines.remove"
   public typealias Reply = Done
@@ -52,6 +54,14 @@ public struct RenameMachine: Request {
     self.name = name
     self.machineID = machineID
   }
+}
+
+/// Every device in the library. `machines.list` lists only Macs and Linux
+/// machines; `machines.remove` removes a device too.
+public struct ListDevices: Request {
+  public static let method = "devices.list"
+  public typealias Reply = [DeviceStatus]
+  public init() {}
 }
 
 // MARK: Sessions
@@ -693,10 +703,52 @@ public struct SyncPull: Request {
   public typealias Reply = SyncPage
   public var after: Int64
   public var limit: Int
-  public init(after: Int64, limit: Int = 500) {
+  /// Rows already present on the receiving device. Recheck each match
+  /// because the page may have changed since the device asked for its index.
+  public var known: [SyncKey]?
+  public init(after: Int64, limit: Int = 500, known: [SyncKey]? = nil) {
     self.after = after
     self.limit = limit
+    self.known = known
   }
+}
+
+/// How far this server has received the calling device's rows: the cursor
+/// the device pulls its own library after, for `sync.push`. Only a device
+/// asks, while its library has the server's shape.
+public struct SyncCursor: Request {
+  public static let method = "sync.cursor"
+  public typealias Reply = Int64
+  public init() {}
+}
+
+/// The keys of the next page, to avoid downloading the same history from
+/// every server a device learns about.
+public struct SyncIndex: Request {
+  public static let method = "sync.index"
+  public typealias Reply = SyncSummary
+  public var after: Int64
+  public init(after: Int64) { self.after = after }
+}
+
+/// Offers a page before uploading its contents. The reply names the indexes
+/// to send. An empty reply acknowledges the whole page.
+public struct SyncOffer: Request {
+  public static let method = "sync.offer"
+  public typealias Reply = [Int]
+  public var summary: SyncSummary
+  public init(summary: SyncSummary) { self.summary = summary }
+}
+
+/// Rows of the calling device's library the server still needs.
+/// The server applies them as if it had pulled them and records `page.next`
+/// as its cursor for the device. Only a device sends it, while its library
+/// has the server's shape.
+public struct SyncPush: Request {
+  public static let method = "sync.push"
+  public typealias Reply = Done
+  public var page: SyncPage
+  public init(page: SyncPage) { self.page = page }
 }
 
 /// Puts a file into the server's content store, for attaching to a turn.
@@ -705,6 +757,24 @@ public struct PutContent: Request {
   public typealias Reply = ContentRef
   public var data: Data
   public init(data: Data) { self.data = data }
+}
+
+/// One part of a device's file, in order, on one connection.
+public struct PutContentPart: Request {
+  public static let method = "content.putPart"
+  public typealias Reply = Done
+  public static let partSize = 512 << 10
+  public static let maximumSize: Int64 = 48 << 20
+  public var digest: String
+  public var offset: Int64
+  public var size: Int64
+  public var data: Data
+  public init(digest: String, offset: Int64, size: Int64, data: Data) {
+    self.digest = digest
+    self.offset = offset
+    self.size = size
+    self.data = data
+  }
 }
 
 /// Part of a file in the content store, by digest. A local caller may ask

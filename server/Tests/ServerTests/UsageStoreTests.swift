@@ -4,6 +4,7 @@ import Testing
 import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
+@testable import WovenServerCore
 
 // Pi Durable's and the bots' own stores, in Pi Durable's SQLite layout,
 // read into the usage ledger. The fixtures are synthetic.
@@ -103,12 +104,10 @@ private func botsStore(_ url: URL) throws -> DatabaseFile {
   let database = try DatabaseFile(url: url, isCopy: false)
   _ = try database.execute("""
     CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT, schema_prefix TEXT, created_at TEXT, deleted_at TEXT);
-    CREATE TABLE bot_forum_seat_conversations (conversation_id INTEGER, bot_id TEXT, room_id INTEGER);
     CREATE TABLE bot_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT UNIQUE, bot_id TEXT, conversation_id INTEGER, purpose TEXT,
       created_at INTEGER, provider TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
       cost REAL, response_id TEXT);
     INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_', '', NULL);
-    INSERT INTO bot_forum_seat_conversations VALUES (5, 'b1', 1);
     """)
   try tableSet(database, prefix: "bot_b1_")
   return database
@@ -122,9 +121,8 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
 }
 
 /// The bots' store counts every response in it once: a reply with nothing
-/// to show, one in a thread since deleted, a seat's under its Forum room
-/// (its compaction too), and each title, memory extraction and compaction
-/// call. A chat saved
+/// to show, one in a thread since deleted, and each title, memory extraction
+/// and compaction call. A chat saved
 /// after its usage was read takes it under its session.
 @Test func theBotsStoreCountsEveryModelCallOnce() async throws {
   let data = try temporary("bots-data")
@@ -133,29 +131,25 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let at = Int64(1_767_610_800_000)
   _ = try database.execute("""
-    INSERT INTO bot_b1_conversations VALUES (3, NULL, NULL, '{}'), (5, NULL, NULL, '{}');
+    INSERT INTO bot_b1_conversations VALUES (3, NULL, NULL, '{}');
     INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1, response: "resp_1")),
       \(assistant(11, at: at, input: 20, output: 1, content: "[]")),
-      \(assistant(12, conversation: 3, at: at, input: 30, output: 1)), \(assistant(13, conversation: 5, at: at, input: 40, output: 1));
+      \(assistant(12, conversation: 3, at: at, input: 30, output: 1));
     """)
   try botUsage(database, bot: "b1", conversation: 3, purpose: "title", at: at, input: 5)
   try botUsage(database, bot: "b1", conversation: 1, purpose: "memory", at: at, input: 6)
   try botUsage(database, bot: "b1", conversation: 1, purpose: "compaction", at: at, input: 7)
-  try botUsage(database, bot: "", conversation: 1, purpose: "title", at: at, input: 8)
-  // A seat's compaction goes under its room, as its replies do.
-  try botUsage(database, bot: "b1", conversation: 5, purpose: "compaction", at: at, input: 9)
 
   let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url)])
-  #expect(await scanner.scan().added == 9)
+  #expect(await scanner.scan().added == 6)
   #expect(await scanner.scan().added == 0)
   var report = try await totals(library)
-  #expect(report.totals.requests == 9 && report.totals.input == 135)
+  #expect(report.totals.requests == 6 && report.totals.input == 78)
   let sessions = Dictionary(grouping: report.groups, by: { $0.nativeSessionID ?? "" }).mapValues { $0.reduce(0) { $0 + $1.amounts.requests } }
-  #expect(sessions == ["b1/1": 4, "b1/3": 2, "forum/1": 3])
+  #expect(sessions == ["b1/1": 4, "b1/3": 2])
 
   try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Ada", manager: false, managerID: nil, orchestrator: false, trashed: false,
-                       createdAt: Date()),
+    bot: BotMirror.Bot(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: "chat-1", botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                            title: "Ada", pinned: false, createdAt: Date())],
     items: [], checkpoint: "bot:b1", upTo: 0))
@@ -163,48 +157,45 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   #expect(report.groups.filter { $0.nativeSessionID == "b1/1" }.allSatisfy { $0.sessionID == "chat-1" && $0.inWoven })
 }
 
-/// Bots that move to another machine take their store with them and the
-/// place the old host had read it to, after one last read: the new host
-/// counts only what lies after it, also a reply written after that read.
-/// Neither host reads the store while the move is under way, so a pass
-/// racing it counts nothing twice. A move that fails leaves the old host
-/// reading on from its place.
-@Test func movedBotsAreCountedOnceAcrossTheirHosts() async throws {
+/// A channel that moves to another machine takes its part of the place its
+/// machine had read the store to, after one last read: the new machine
+/// counts only what lies after it, and the old one nothing more of it, while
+/// it reads on for the channels that stay.
+@Test func aMovedChannelIsCountedOnceAcrossItsMachines() async throws {
   let url = try temporary("bots-data").appendingPathComponent("bots/bots.sqlite")
   let database = try botsStore(url)
+  _ = try database.execute("INSERT INTO bot_bots VALUES ('b2', 'Bo', 'bot_b2_', '', NULL);")
+  try tableSet(database, prefix: "bot_b2_")
   let at = Int64(1_767_610_800_000)
   let old = try await Library.open(folder: try temporary("usage-library"), machineName: "old")
   let oldScanner = UsageScanner(library: old, home: try temporary("usage-home"), stores: [(.bots, url)])
   _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));")
+  _ = try database.execute("INSERT INTO bot_b2_entries VALUES \(assistant(20, at: at, input: 5, output: 1));")
   await oldScanner.scan()
   // The last read takes in what was written before the move.
   _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));")
-  let place = await oldScanner.holdBots(limit: .seconds(30))
-  #expect(place != nil)
-  #expect(try await totals(old).totals.input == 30)
-  // Written after the old host's last read, before the move ends; a pass on the old host leaves it.
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(12, at: at, input: 40, output: 1));")
-  #expect(await oldScanner.scan().added == 0)
+  let place = try #require(await oldScanner.channelPlace(prefix: "bot_b1_"))
+  #expect(try await totals(old).totals.input == 35)
 
-  // The store reaches the new host at another path, after its place; it is read once the move is done.
+  // The channel reaches the new machine after its place, with what Pi Durable wrote since.
   let moved = try temporary("bots-moved").appendingPathComponent("bots/bots.sqlite")
   let new = try await Library.open(folder: try temporary("usage-library"), machineName: "new")
   let newScanner = UsageScanner(library: new, home: try temporary("usage-home"), stores: [(.bots, moved)])
-  try await newScanner.installBotsPlace(place)
-  try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
-  for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: url.path + suffix) {
-    try FileManager.default.copyItem(atPath: url.path + suffix, toPath: moved.path + suffix)
-  }
-  #expect(await newScanner.scan().added == 0)
-  await newScanner.releaseBots()
+  try await newScanner.installChannelPlace(prefix: "bot_b1_", place)
+  let arrived = try botsStore(moved)
+  _ = try arrived.execute("""
+    INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));
+    INSERT INTO bot_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));
+    INSERT INTO bot_b1_entries VALUES \(assistant(12, at: at, input: 40, output: 1));
+    """)
   #expect(await newScanner.scan().added == 1)
-  let newInput = try await totals(new).totals.input, oldInput = try await totals(old).totals.input
-  #expect(newInput == 40 && oldInput == 30)
+  #expect(try await totals(new).totals.input == 40)
 
-  // Had the move failed, the old host reads on from where it was.
-  await oldScanner.releaseBots()
+  // The old machine's copy goes; it counts on for the channel that stayed.
+  _ = try database.execute("DROP TABLE bot_b1_entries; DELETE FROM bot_bots WHERE id = 'b1';")
+  _ = try database.execute("INSERT INTO bot_b2_entries VALUES \(assistant(21, at: at, input: 7, output: 1));")
   #expect(await oldScanner.scan().added == 1)
-  #expect(try await totals(old).totals.input == 70)
+  #expect(try await totals(old).totals.input == 42)
 }
 
 /// Pi Durable saves each of its summariser's calls in the store, counted at

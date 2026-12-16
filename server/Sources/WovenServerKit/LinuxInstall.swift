@@ -14,9 +14,10 @@ import Glibc
 /// The release is put together at install from this Mac: the static
 /// `woven-server` for the target's architecture, which the app carries in
 /// `bundle` (`linux-<arch>/woven-server`), and this Mac's own copy of
-/// the resources, without its Node and npm. The target downloads the official
-/// Linux Node that `bundle/node.json` names from nodejs.org and checks it
-/// against the SHA-256 recorded there.
+/// the resources, without its Node, npm and Chromium. The target downloads the
+/// official Linux Node that `bundle/node.json` names from nodejs.org, and the
+/// Chrome Headless Shell that `default-agent/browser-build.json` names from
+/// Playwright's CDN, and checks each against the SHA-256 recorded there.
 struct LinuxInstall: Sendable {
   struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -79,6 +80,15 @@ struct LinuxInstall: Sendable {
           !nodeVersion.isEmpty, Self.isPlain(nodeVersion, extra: "."), nodeSHA256.count == 64, Self.isPlain(nodeSHA256, extra: "") else {
       throw Failure(description: "This Mac does not carry the Linux server for \(arch).")
     }
+    // The Chromium build and its SHA-256 for this architecture, from the record the app's build uses.
+    let browserPlatform = arch == "x86_64" ? "linux64" : "linux-arm64"
+    guard let browserRecord = try? Data(contentsOf: resources.appendingPathComponent("default-agent/browser-build.json")),
+          let browser = try? JSONDecoder().decode(BrowserBuild.self, from: browserRecord),
+          let browserSHA256 = browser.sha256[browserPlatform],
+          !browser.version.isEmpty, Self.isPlain(browser.version, extra: "."),
+          browserSHA256.count == 64, Self.isPlain(browserSHA256, extra: "") else {
+      throw Failure(description: "This Mac does not carry the Chromium record for Linux on \(arch).")
+    }
     let staging = FileManager.default.temporaryDirectory.appendingPathComponent("woven-install-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: staging) }
@@ -131,15 +141,14 @@ struct LinuxInstall: Sendable {
       chmod 0755 "$root/release.next/woven-server"
       # Node from nodejs.org, checked against the SHA-256 this Mac carries.
       node="$root/\(nodeFolder)"
-      if [ ! -x "$node/bin/node" ]; then
+      if [ ! -x "$node/bin/node" ] || [ ! -x "$root/browser/\(browser.version)/chrome-headless-shell" ]; then
         echo "\(Self.marker)node"
+      fi
+      if [ ! -x "$node/bin/node" ]; then
         rm -rf "$root/node.next"
         mkdir -p "$root/node.next" "$root/node"
         url="https://nodejs.org/dist/v\(nodeVersion)/\(nodeName).tar.gz"
-        if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$root/node.next/node.tar.gz" "$url"
-        elif command -v wget >/dev/null 2>&1; then wget -q -O "$root/node.next/node.tar.gz" "$url"
-        else echo "Downloading Node needs curl or wget." >&2; exit 1
-        fi
+        \(Self.download(to: "$root/node.next/node.tar.gz", what: "Node", from: "nodejs.org"))
         [ "$(sha256sum "$root/node.next/node.tar.gz" | cut -d ' ' -f 1)" = "\(nodeSHA256)" ] \\
           || { echo "The Node download from nodejs.org does not match its SHA-256." >&2; exit 1; }
         tar -xzf "$root/node.next/node.tar.gz" --strip-components=1 -C "$root/node.next" \\
@@ -152,11 +161,13 @@ struct LinuxInstall: Sendable {
       "$node/bin/node" --version >/dev/null
       # Resources.npm finds Node's npm beside the resources.
       ln -s "$node" "$root/release.next/resources/node"
+      \(Self.chromiumStep(version: browser.version, platform: browserPlatform, sha256: browserSHA256))
       echo "\(Self.marker)starting"
       systemctl --user stop \(unit).service 2>/dev/null || true
       rm -rf "$root/release"
       mv "$root/release.next" "$root/release"
       for other in "$root/node"/*; do [ "$other" = "$node" ] || rm -rf "$other"; done
+      for other in "$root/browser"/*; do [ "$other" = "$browser" ] || rm -rf "$other"; done
       cat > "$HOME/.config/systemd/user/\(unit).service" <<'WOVEN_UNIT'
       \(unitText)
       WOVEN_UNIT
@@ -177,6 +188,61 @@ struct LinuxInstall: Sendable {
     return machineID
   }
 
+  /// Downloads `$url` to `file` with curl or wget, retrying, and stops the
+  /// install with its own message when that fails or the transfer stalls, well
+  /// within the SSH command's time limit.
+  static func download(to file: String, what: String, from host: String) -> String {
+    """
+    if command -v curl >/dev/null 2>&1; then
+      download() { curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 10000 --speed-time 60 -o "\(file)" "$url"; }
+    elif command -v wget >/dev/null 2>&1; then
+      download() { wget -q --timeout=60 --tries=3 -O "\(file)" "$url"; }
+    else echo "Downloading \(what) needs curl or wget." >&2; exit 1
+    fi
+    download || { echo "\(what) could not be downloaded from \(host)." >&2; exit 1; }
+    """
+  }
+
+  /// The Chromium version and each platform's archive SHA-256, as `default-agent/browser-build.json` records them.
+  struct BrowserBuild: Decodable {
+    var version: String
+    var sha256: [String: String]
+  }
+
+  /// The install script's Chromium step, after Node is ready and the release is
+  /// unpacked in `$root/release.next`, with `$root` and `$node` set. Unless that
+  /// version is already there, it downloads the Chrome Headless Shell archive
+  /// from Playwright's CDN, checks it against `sha256`, and unpacks it with
+  /// Node and the release's own Playwright, so the machine needs no unzip.
+  /// It sets `$browser`, the version's folder, and links the release's
+  /// `default-agent/bin/browser` to it. `version` and `sha256` must be plain.
+  static func chromiumStep(version: String, platform: String, sha256: String) -> String {
+    let name = "chrome-headless-shell-\(platform)"
+    return """
+      # Chromium from Playwright's CDN, checked against the SHA-256 this Mac carries.
+      browser="$root/browser/\(version)"
+      if [ ! -x "$browser/chrome-headless-shell" ]; then
+        rm -rf "$root/browser.next"
+        mkdir -p "$root/browser.next" "$root/browser"
+        url="https://cdn.playwright.dev/builds/cft/\(version)/\(platform)/\(name).zip"
+        \(download(to: "$root/browser.next/browser.zip", what: "Chromium", from: "cdn.playwright.dev"))
+        [ "$(sha256sum "$root/browser.next/browser.zip" | cut -d ' ' -f 1)" = "\(sha256)" ] \\
+          || { echo "The Chromium download from cdn.playwright.dev does not match its SHA-256." >&2; exit 1; }
+        "$node/bin/node" -e 'require(process.argv[1]).utils.extractZip(process.argv[2], { dir: process.argv[3] })' \\
+          "$root/release.next/resources/default-agent/node_modules/playwright-core/lib/coreBundle.js" \\
+          "$root/browser.next/browser.zip" "$root/browser.next" \\
+          || { echo "The Chromium download could not be unpacked." >&2; exit 1; }
+        [ -x "$root/browser.next/\(name)/chrome-headless-shell" ] \\
+          || { echo "The Chromium download has no chrome-headless-shell." >&2; exit 1; }
+        rm -rf "$browser"
+        mv "$root/browser.next/\(name)" "$browser"
+        rm -rf "$root/browser.next"
+      fi
+      mkdir -p "$root/release.next/resources/default-agent/bin"
+      ln -s "$browser" "$root/release.next/resources/default-agent/bin/browser"
+      """
+  }
+
   /// What the install script prints before each stage it reaches.
   static let marker = "woven-install-stage: "
 
@@ -192,7 +258,7 @@ struct LinuxInstall: Sendable {
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's
   /// resources: `woven-server` for `arch` and, from `resources`, Pi Durable
-  /// without this Mac's Node and npm, the bots runtime and the harness files.
+  /// without this Mac's Node, npm and Chromium, the bots runtime and the harness files.
   /// No Claude engine package and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
     let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
@@ -225,16 +291,17 @@ struct LinuxInstall: Sendable {
       """)
   }
 
-  /// Before the server goes: the bots' container engine of this account, by
-  /// its installed root-owned copy, where sudo needs no password. It never
-  /// asks, and a failure leaves the engine as it is. The UI asks the server
-  /// to remove it first; this is for a server that could not be asked.
+  /// The container engine earlier releases ran channels' tools in, as root, removed by its
+  /// installed root-owned copy where sudo needs no password. It never asks, and a failure
+  /// leaves the engine as it is.
   static func engineRemoval(instance: String?) -> String {
     let helper = "/usr/local/lib/woven-bots-engine\(instance.map { "-" + $0 } ?? "")/bots-engine"
     let options = instance.map { " --instance \($0)" } ?? ""
+    let pythons = ["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin", "/usr/local/sbin"]
+      .map { $0 + "/python3" }.joined(separator: " ")
     return """
       if [ -f \(helper) ]; then
-        for python in \(BotsEngineSudo.folders.map { $0 + "/python3" }.joined(separator: " ")); do
+        for python in \(pythons); do
           if [ -x "$python" ] && [ "$(stat -Lc %u "$python" 2>/dev/null)" = 0 ]; then
             sudo -n "$python" -I \(helper)\(options) uninstall --user "$(id -un)" </dev/null >/dev/null 2>&1 || true
             break

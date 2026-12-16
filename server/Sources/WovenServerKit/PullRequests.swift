@@ -486,19 +486,6 @@ actor PullRequestWatcher {
   }
 }
 
-/// What each session host here tells the watcher; a host is made before it starts.
-final class PullRequestHook: Sendable {
-  private let action = Mutex<(@Sendable (String) async -> Void)?>(nil)
-
-  func set(_ value: @escaping @Sendable (_ sessionID: String) async -> Void) { action.withLock { $0 = value } }
-
-  /// The session's agent pushed, or ran `gh pr` or `gh run`.
-  func ran(_ sessionID: String) {
-    guard let action = action.withLock({ $0 }) else { return }
-    Task { await action(sessionID) }
-  }
-}
-
 // MARK: Watching, for the tools
 
 extension PullRequestWatcher {

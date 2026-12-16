@@ -1,22 +1,18 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import { type EntryRecord, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Bot, BotManager } from "./bots.ts";
-import { conversationId as toConversationId } from "./ids.ts";
-import type { HostChannel } from "./host/channel.ts";
-import type { MirrorBot, MirrorConversation, MirrorForum, MirrorItem } from "./protocol.ts";
-import type { ForumStore } from "./storage/forum.ts";
+import type { HostLink } from "./host/link.ts";
+import type { MirrorBot, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { BotRecord } from "./storage/registry.ts";
 import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply } from "./transcript.ts";
 
-/** Items (or posts) in one push. */
+/** Items in one push. */
 export const MIRROR_BATCH = 200;
-const FORUM = "forum";
 
 type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
 
-/** The agent session a chat message came from (`message_bot`), when not the person. */
+/** The agent session a chat message came from (`message_channel`), when not the person. */
 function sender(entry: EntryRecord): MirrorItem["from"] {
   const data = entry.data as { from?: { name?: unknown; sessionId?: unknown } } | undefined;
   const from = data && typeof data === "object" && !Array.isArray(data) ? data.from : undefined;
@@ -143,40 +139,34 @@ function batches<T>(list: readonly T[], idOf: (value: T) => number, upTo: number
 }
 
 /**
- * The library copy of the bots: each bot's main channel and threads, and the Forum, pushed to the
- * server above the checkpoints the server keeps (nothing about the copy is stored here). On every
+ * The library copy of the bots: each bot's main chat and threads, pushed to the server above the checkpoints the server keeps (nothing about the copy is stored here). On every
  * connection, and after any failure, the checkpoints are asked for again; then work follows
  * commits (debounced) plus a slow sweep. The server skips items it already has, so a resend is
  * harmless.
  */
 export class LibraryMirror {
   readonly #manager: BotManager;
-  readonly #forum: ForumStore;
-  readonly #host: HostChannel;
+  readonly #host: HostLink;
   readonly #log: (message: string) => void;
   readonly #debounceMs: number;
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #running = new Map<string, Promise<void>>();
   readonly #again = new Set<string>();
-  /** What was last pushed of each bot's (and the Forum's) names and conversations. */
+  /** What was last pushed of each bot's names and conversations. */
   readonly #meta = new Map<string, string>();
   readonly #sweep: NodeJS.Timeout;
   readonly #stopListening: () => void;
-  #checkpoints:
-    | Promise<{ bots: Map<string, number>; forum: { at: number }; seats: Map<string, number> }>
-    | undefined;
+  #checkpoints: Promise<{ bots: Map<string, number> }> | undefined;
   #closed = false;
 
   constructor(options: {
     manager: BotManager;
-    forum: ForumStore;
-    host: HostChannel;
+    host: HostLink;
     log?: (message: string) => void;
     debounceMs?: number;
     sweepMs?: number;
   }) {
     this.#manager = options.manager;
-    this.#forum = options.forum;
     this.#host = options.host;
     this.#log = options.log ?? (() => {});
     this.#debounceMs = options.debounceMs ?? 1000;
@@ -191,11 +181,7 @@ export class LibraryMirror {
   /** Follow a bot's commits. */
   attach(bot: Bot): void {
     const observation = bot.harness.observeCommits({
-      // A commit may be a seat's: its work goes with the Forum.
-      advance: () => {
-        this.schedule(bot.id);
-        this.schedule(FORUM);
-      },
+      advance: () => this.schedule(bot.id),
       end: () => {},
     });
     void bot.harness.closed.then(() => observation.detach());
@@ -212,19 +198,16 @@ export class LibraryMirror {
     this.#timers.set(key, timer);
   }
 
-  scheduleForum(): void {
-    this.schedule(FORUM);
-  }
-
-  /** Every bot (deleted ones too) and the Forum. */
+  /** Every bot (deleted ones too). */
   async sweep(): Promise<void> {
     const registry = this.#manager.registry;
+    // Read even with no channels here: it drops the copies of channels purged while the server was away.
+    if (!this.#closed && this.#host.connected) await this.#loadCheckpoints().catch(() => {});
     const ids = [
       ...(await registry.list().catch(() => [])),
       ...(await registry.listDeleted().catch(() => [])),
     ].map((record) => record.id);
     for (const id of ids) await this.flush(id);
-    await this.flush(FORUM);
   }
 
   /** The user purged a bot: the server drops its copy. A failure is retried on the next connection. */
@@ -234,21 +217,30 @@ export class LibraryMirror {
       (await this.#checkpoints)?.bots.delete(botId);
       this.#meta.delete(botId);
     } catch (error) {
-      this.#log(`bot ${botId}: library copy not removed yet: ${(error as Error).message}`);
+      this.#log(`channel ${botId}: library copy not removed yet: ${(error as Error).message}`);
     }
   }
 
-  /** Send everything new for one bot (or the Forum); one flush at a time per key. */
+  /** The channel moved to another machine: nothing more of it is pushed from here. */
+  forget(botId: string): void {
+    const timer = this.#timers.get(botId);
+    if (timer) clearTimeout(timer);
+    this.#timers.delete(botId);
+    this.#meta.delete(botId);
+    void this.#checkpoints?.then((checkpoints) => checkpoints.bots.delete(botId)).catch(() => {});
+  }
+
+  /** Send everything new for one bot; one flush at a time per bot. */
   flush(key: string): Promise<void> {
     const running = this.#running.get(key);
     if (running) {
       this.#again.add(key);
       return running;
     }
-    const work = (key === FORUM ? this.#flushForum() : this.#flushBot(key))
+    const work = this.#flushBot(key)
       .catch((error: unknown) => {
         this.#forget();
-        this.#log(`${key === FORUM ? "forum" : `bot ${key}`}: library copy: ${(error as Error).message}`);
+        this.#log(`bot ${key}: library copy: ${(error as Error).message}`);
       })
       .finally(() => {
         this.#running.delete(key);
@@ -273,8 +265,7 @@ export class LibraryMirror {
       for (const id of bots.keys()) {
         if (!(await registry.get(id)) && !(await registry.deletedAt(id))) void this.purged(id);
       }
-      const seats = new Map(Object.entries(reply.seats ?? {}).map(([id, at]) => [id, Number(at) || 0]));
-      return { bots, forum: { at: Number(reply.forum) || 0 }, seats };
+      return { bots };
     })();
     const pending = this.#checkpoints;
     pending.catch(() => {
@@ -284,7 +275,8 @@ export class LibraryMirror {
   }
 
   async #flushBot(botId: string): Promise<void> {
-    if (this.#closed || !this.#host.connected) return;
+    // A channel that is moving is pushed again only if it stays.
+    if (this.#closed || !this.#host.connected || this.#manager.isSuspended(botId)) return;
     const registry = this.#manager.registry;
     const live = await registry.get(botId);
     const record: (BotRecord & { deletedAt?: string }) | undefined =
@@ -306,9 +298,6 @@ export class LibraryMirror {
     const bot: MirrorBot["bot"] = {
       id: record.id,
       name: record.name,
-      manager: record.manager,
-      ...(record.managerId ? { managerId: record.managerId } : {}),
-      orchestrator: record.orchestrator,
       deleted: !live,
       createdAt: record.createdAt,
     };
@@ -347,130 +336,6 @@ export class LibraryMirror {
       checkpoints.bots.set(botId, push.upTo);
     }
     this.#meta.set(botId, meta);
-  }
-
-  /**
-   * The Forum's rooms and posts above the Forum's checkpoint, with what bots did in their seats
-   * above each bot's seat checkpoint: their tool calls and thinking.
-   * Seat work is saved in its room in time order with the posts, so one push carries both, up to a
-   * time both reach. Every conversation a bot ever heard a room through is read, so the work of a
-   * seat that is gone (its thread deleted, the bot switched out) is still saved.
-   */
-  async #flushForum(): Promise<void> {
-    if (this.#closed || !this.#host.connected) return;
-    const checkpoints = await this.#loadCheckpoints();
-    for (;;) {
-      if (this.#closed) return;
-      const known = await this.#forum.rooms();
-      const roomIds = new Set(known.map((room) => room.id));
-      const rooms: MirrorForum["rooms"] = known.map((room) => ({
-        roomId: room.id,
-        ...(room.parentPostId !== undefined ? { parentPostId: room.parentPostId, pinned: room.pinned } : {}),
-        ...(room.title ? { title: room.title } : {}),
-        createdAt: room.createdAt,
-      }));
-      const meta = JSON.stringify(rooms);
-      const from = checkpoints.forum.at;
-      const posts = await this.#forum.postsAbove(from, MIRROR_BATCH);
-      // A full batch of posts reaches only as far as its last; so does a full batch of seat work.
-      let until = posts.length === MIRROR_BATCH ? Date.parse(posts.at(-1)?.createdAt ?? "") : Number.POSITIVE_INFINITY;
-      const seats = [];
-      for (const record of await this.#manager.registry.list()) {
-        const seat = await this.#seatWork(record, roomIds, checkpoints.seats.get(record.id) ?? 0);
-        if (!seat) continue;
-        if (seat.next !== undefined) until = Math.min(until, seat.next);
-        seats.push(seat);
-      }
-      const shownPosts = posts.filter((post) => Date.parse(post.createdAt) <= until);
-      const upTo = shownPosts.length === posts.length ? (posts.at(-1)?.id ?? from) : (shownPosts.at(-1)?.id ?? from);
-      const seatItems: NonNullable<MirrorForum["seatItems"]> = [];
-      const covered: Record<string, number> = {};
-      for (const seat of seats) {
-        // Work after `until` waits for the next push, and so does every entry after it.
-        const late = seat.items.filter((work) => work.createdAt > until);
-        const through = Math.min(seat.upTo, ...late.map((work) => work.entry - 1));
-        for (const built of seat.items) {
-          if (built.entry <= through) seatItems.push({ botId: seat.botId, name: seat.name, item: built.item });
-        }
-        if (through > seat.from) covered[seat.botId] = through;
-      }
-      const moved = upTo > from || Object.keys(covered).length > 0;
-      if (!moved && this.#meta.get(FORUM) === meta) return;
-      await this.#host.call("mirror.forum", {
-        rooms,
-        posts: shownPosts.map((post) => ({
-          id: post.id,
-          roomId: post.roomId,
-          author: post.author,
-          ...(post.botId ? { botId: post.botId } : {}),
-          name: post.name,
-          text: post.text,
-          ...(post.attachments?.length ? { attachments: post.attachments.map((attachment) => ({ ...attachment })) } : {}),
-          ...(post.visualReply ? { visualReply: post.visualReply } : {}),
-          createdAt: Date.parse(post.createdAt),
-        })),
-        ...(seatItems.length ? { seatItems } : {}),
-        ...(Object.keys(covered).length ? { seats: covered } : {}),
-        upTo,
-      });
-      checkpoints.forum.at = upTo;
-      for (const [botId, through] of Object.entries(covered)) checkpoints.seats.set(botId, through);
-      this.#meta.set(FORUM, meta);
-      if (!moved) return;
-    }
-  }
-
-  /**
-   * One bot's seat work above `from`: its tool calls and thinking in rooms that still exist, how
-   * far that is complete (`upTo`), and when the first piece left out of a full batch happened
-   * (`next`).
-   */
-  async #seatWork(record: BotRecord, rooms: ReadonlySet<number>, from: number) {
-    const conversations = await this.#forum.seatConversations(record.id);
-    if (!conversations.length) return undefined;
-    const open = await this.#manager.get(record.id);
-    // The bot's own watermark covers only the seats it has now; a gone seat's entries count too.
-    let watermark = await open.latestEntryId();
-    for (const { conversationId } of conversations) {
-      const conversation = await open.harness.conversation(toConversationId(conversationId), BACKGROUND_CONTEXT);
-      const page = await conversation?.entries({ order: "descending" }, 1, undefined, BACKGROUND_CONTEXT);
-      watermark = Math.max(watermark, page?.items[0]?.id ?? 0);
-    }
-    if (watermark <= from) return undefined;
-    let upTo = watermark;
-    const items: { item: MirrorItem; entry: number; createdAt: number }[] = [];
-    for (const { conversationId, roomId } of conversations) {
-      const entries: EntryRecord[] = [];
-      for await (const entry of open.ownEntries(conversationId, from)) {
-        if (entry.id > watermark) break;
-        entries.push(entry);
-      }
-      const built = mirrorItems(entries);
-      if (built.heldAt !== undefined) upTo = Math.min(upTo, built.heldAt - 1);
-      if (rooms.has(roomId)) {
-        for (const { item, entry } of built.items) {
-          // Posts and visual replies are the Forum's own; what the bot said in its seat is its own.
-          if (item.kind === "thinking" || (item.kind === "tool" && item.tool?.name !== "forum_post")) {
-            items.push({ item: { ...item, conversationId: roomId }, entry, createdAt: item.createdAt });
-          }
-        }
-      }
-    }
-    const work = [...items].sort((a, b) => a.entry - b.entry).filter((piece) => piece.entry <= upTo);
-    let next: number | undefined;
-    if (work.length > MIRROR_BATCH) {
-      const cut = work[MIRROR_BATCH] as { entry: number; createdAt: number };
-      upTo = cut.entry - 1;
-      next = cut.createdAt;
-    }
-    return {
-      botId: record.id,
-      name: record.name,
-      from,
-      upTo,
-      next,
-      items: items.filter((piece) => piece.entry <= upTo).sort((a, b) => a.entry - b.entry),
-    };
   }
 
   async close(): Promise<void> {

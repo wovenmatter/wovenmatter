@@ -135,7 +135,7 @@ public enum Schema {
     // Newest write wins.
     Table("machines", .newestWins, [
       .text("name", ""),
-      // "mac" or "linux".
+      // "mac" or "linux", or "iphone" or "ipad" for a device.
       .text("platform", "mac"),
       // Sealed secrets for this machine are sealed with this key.
       .text("public_key"),
@@ -184,6 +184,8 @@ public enum Schema {
       .integer("tree_deleted", 0),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
+      // The scheduled task that started it.
+      .text("schedule_id"),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
@@ -323,22 +325,18 @@ public enum Schema {
     Table("bots", .newestWins, [
       .text("machine_id", ""),
       .text("name", ""),
-      .integer("manager", 0),
-      .text("manager_id"),
-      .integer("orchestrator", 0),
       // Deleted in the runtime but restorable there.
       .integer("trashed", 0),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // Which bot conversation or Forum room a session holds. `id` is the
+    // Which bot conversation a session holds. `id` is the
     // session's identifier.
     Table("bot_chats", .newestWins, [
       .text("session_id", ""),
-      // Empty for a Forum room.
       .text("bot_id", ""),
-      // The runtime's conversation, or the Forum room.
+      // The runtime's conversation.
       .integer("conversation_id", 0),
-      // "main", "thread", "forum" (the Forum itself) or "forumThread".
+      // "main" or "thread".
       .text("kind", ""),
       .integer("parent_conversation_id"),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
@@ -482,10 +480,12 @@ public enum Schema {
       .integer("changed", 0),
       .integer("removed", 0),
     ]),
-    // How far this library has received each other machine's rows.
+    // How far this library has received each other machine's rows, and when
+    // it last did.
     Table("sync_cursors", .local, [
       .key("machine_id"),
       .integer("received", 0),
+      .integer("received_at"),
     ]),
     // The runtime's own handle for each session this machine owns: the
     // native session of the harness the chat runs on now.
@@ -543,8 +543,8 @@ public enum Schema {
       .text("permission", ""),
     ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
-    // for a bot's conversations, "forum" for the Forum. Kept by the library,
-    // not the bots' folder, so bots moved to another machine save their
+    // for a bot's conversations. Kept by the library,
+    // not the bots' folder, so a channel moved to another machine saves its
     // history again there, in sessions that machine owns.
     Table("bot_checkpoints", .local, [
       .key("key"),
@@ -686,6 +686,12 @@ public enum Schema {
     // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
     if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
       try connection.execute("ALTER TABLE bots DROP COLUMN kind")
+    }
+    // `bots.manager`, `manager_id` and `orchestrator` held teams; there are none now.
+    for column in ["manager", "manager_id", "orchestrator"] {
+      if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = ?", [.text(column)]).isEmpty {
+        try connection.execute("ALTER TABLE bots DROP COLUMN \(column)")
+      }
     }
   }
 

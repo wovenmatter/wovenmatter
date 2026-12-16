@@ -1,9 +1,8 @@
 # Woven Matter documentation
 
-Woven Matter runs Pi Durable, Codex, Claude Code, Grok Build and OpenCode on
-your Macs and Linux machines, with bots and one library synced across your
-machines over your own tailnet. The guides cover what you can do in the app;
-the references record the contracts behind it.
+Run Pi Durable, Codex, Claude Code, Grok Build, OpenCode and channels on
+your Macs and Linux machines. Connect the [iPhone and iPad beta](../ios/README.md)
+over your tailnet or use Quick Chat on its own.
 
 These pages follow the code on `main`. See the
 [release notes](https://github.com/wovenmatter/wovenmatter/releases) for changes
@@ -28,7 +27,7 @@ in your installed version.
 ### Your machines
 
 - [Your machines](guide/machines.md): Macs and Linux machines on your tailnet, and how they join.
-- [Bots](guide/bots.md): long-running agents, each in its own container, and the Forum.
+- [Channels](guide/channels.md): agents with memory, threads and a folder on the machine you choose.
 - [Updates](guide/updates.md): Woven Matter and harnesses on every machine.
 - [Troubleshooting](guide/troubleshooting.md): setup, connection, sync, and data problems.
 

@@ -131,7 +131,7 @@ final class Analytics: Sendable {
   /// the bots. Reading, opening, browsing and settings do not count.
   static func qualifies(_ method: String, _ params: JSONValue) -> Bool {
     if method == BotsCall.method {
-      return ["message.send", "forum.post", "forum.thread.create", "bots.create"].contains(params["request"]?["type"]?.string ?? "")
+      return ["message.send", "bots.create"].contains(params["request"]?["type"]?.string ?? "")
     }
     return qualifyingMethods.contains(method)
   }

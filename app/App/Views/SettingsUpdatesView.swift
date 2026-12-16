@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings → Updates: this Mac's version with Check for updates and Update this Mac, three
 /// rows that update all your machines at once, then each machine, which opens to update
-/// everything on it or one part: Woven Matter, the bots where they run, or a harness. Updates
+/// everything on it or one part: Woven Matter or a harness. Updates
 /// run side by side; only the rows an update covers wait.
 struct SettingsUpdatesView: View {
     @Bindable var model: ApplicationModel
@@ -11,16 +11,13 @@ struct SettingsUpdatesView: View {
     let onBack: () -> Void
 
     private var updates: UpdatesStore { model.updates }
-    private var bots: BotsStore { model.bots }
-    /// An update that would stop the bots' work or move them to a new image, waiting for the alert.
-    @State private var confirming: UpdatesStore.Request?
     private var thisMac: Machine? { model.machines.thisMachine }
     private var thisMacState: UpdatesStore.MachineState { thisMac.map { updates.state(of: $0.id) } ?? .init() }
 
     var body: some View {
         SettingsPage(
             title: "Updates",
-            detail: "Woven Matter, its harnesses and your bots on this Mac and your other machines.",
+            detail: "Woven Matter and its harnesses on this Mac and your other machines.",
             reservesRailControlSpace: reservesRailControlSpace,
             backTitle: backTitle,
             onBack: onBack
@@ -33,48 +30,10 @@ struct SettingsUpdatesView: View {
             updates.loadIfNeeded()
             await model.bots.refresh()
         }
-        .alert(alertTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-               presenting: confirming) { request in
-            Button("Update") {
-                confirming = nil
-                updates.start(request)
-            }
-            Button("Cancel", role: .cancel) { confirming = nil }
-        } message: { request in
-            if case .bots = request { Text(botsUpdateWarning) }
-            else { Text("This also updates your bots. " + botsUpdateWarning) }
-        }
     }
 
-    /// The alert names what its Update starts.
-    private var alertTitle: String {
-        switch confirming {
-        case .bots?: "Update your bots?"
-        case .machine?: "Update everything on this machine?"
-        default: "Update everything?"
-        }
-    }
-
-    /// Starts an update, after the alert when it would stop the bots' work or move them.
     private func start(_ request: UpdatesStore.Request) {
-        if updates.includesBots(request), bots.hasRunningWork || bots.botsOnOlderImage > 0 {
-            confirming = request
-        } else {
-            updates.start(request)
-        }
-    }
-
-    /// What a bots update stops and moves, named before it starts.
-    private var botsUpdateWarning: String {
-        var lines: [String] = []
-        if bots.hasRunningWork {
-            lines.append("Bots working now stop, and each is told its work was interrupted.")
-        }
-        if bots.botsOnOlderImage > 0 {
-            lines.append("Some bots move to a new container image with new tools. Their files, home folders, browser sign-ins, and the packages they installed come along, and each bot gets a report of anything that didn't.")
-        }
-        lines.append("Each bot is snapshotted first and rolled back if its update fails.")
-        return lines.joined(separator: " ")
+        updates.start(request)
     }
 
     // MARK: This Mac, then all your machines
@@ -170,13 +129,13 @@ struct SettingsUpdatesView: View {
         }
     }
 
-    private func hasBots(_ machine: Machine) -> Bool { model.bots.hostMachineID == machine.id }
+    private func hasBots(_ machine: Machine) -> Bool { model.bots.channelMachines.contains(machine.id) }
 
-    /// "Woven Matter 0.4.3 · Bots", the version it's on and whether its bots run there.
+    /// "Woven Matter 0.4.3 · Channels", the version it's on and whether channels run there.
     private func machineSummary(_ machine: Machine) -> String {
         let product = machine.isThisMachine ? thisMacProduct
             : (machine.platform == .linux ? "Woven server" : "Woven Matter") + (machine.appVersion.map { " " + $0 } ?? "")
-        return [product, hasBots(machine) ? "Bots" : nil].compactMap { $0 }.joined(separator: " · ")
+        return [product, hasBots(machine) ? "Channels" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A machine's name and version. Opening it shows its Update buttons.
@@ -204,15 +163,13 @@ struct SettingsUpdatesView: View {
                       request: .machine(machine.id), available: !offline && state.hasUpdate,
                       accessibility: "Update everything on \(machine.name)")
             appRow(machine, state)
-            if hasBots(machine) { botsRow(machine, state) }
             harnessRows(machine, state)
         }
     }
 
     private func everythingDetail(_ machine: Machine) -> String {
         let product = machine.platform == .linux ? "the Woven server" : "Woven Matter"
-        guard hasBots(machine) else { return "Updates \(product) and every harness on this machine." }
-        return "Updates \(product), the bots and every harness on this machine. When \(product) updates too, the bots wait: update them once it has restarted."
+        return "Updates \(product) and every harness on this machine."
     }
 
     /// One machine's Woven Matter, or a Linux machine's Woven server, alone.
@@ -233,46 +190,6 @@ struct SettingsUpdatesView: View {
                 .disabled(!outdated || state.appWaitsForThisMac || !updates.canStart(request))
                 .accessibilityLabel("Update just Woven Matter on \(machine.isThisMachine ? "this Mac" : machine.name)")
         }
-    }
-
-    // MARK: Bots
-
-    /// The bots on the machine they run on: their containers and tools, which their runtime
-    /// updates, apart from Woven Matter. They have no version of their own.
-    @ViewBuilder private func botsRow(_ machine: Machine, _ state: UpdatesStore.MachineState) -> some View {
-        let request = UpdatesStore.Request.bots(machineID: machine.id)
-        let updating = state.updatingBots
-        // Woven Matter restarts this machine's bots runtime as it updates, so the bots wait for it.
-        let waiting = state.updatingApp && !updating
-        let product = machine.platform == .linux ? "the Woven server" : "Woven Matter"
-        SettingsRow(title: "Update just the bots",
-                    detail: waiting ? "Your bots update once \(product) has finished updating here."
-                        : "This updates your bots: their container image and tools. It stops their running work, snapshots each bot, and rolls back any bot whose update fails.") {
-            if updating {
-                ProgressView().controlSize(.small)
-                SettingsStatus("Updating", tone: .neutral)
-            } else if !bots.isConnected {
-                SettingsStatus(BotMachineText.state(bots), tone: BotMachineText.tone(bots))
-            } else if !bots.updateStatusRead {
-                ProgressView().controlSize(.small)
-                SettingsStatus("Checking", tone: .neutral)
-            } else if bots.botsToUpdate == nil {
-                SettingsStatus("Nothing to update", tone: .neutral)
-            } else if state.botsUpdateAvailable {
-                SettingsStatus("Update available", tone: .warning)
-            } else {
-                SettingsStatus("Up to date", tone: .good)
-            }
-            Button(updating ? "Updating…" : "Update") { start(request) }
-                .buttonStyle(SettingsQuietButtonStyle())
-                .disabled(!updates.includesBots(request) || !updates.canStart(request))
-                .accessibilityLabel("Update just the bots on \(machine.isThisMachine ? "this Mac" : machine.name)")
-        }
-        if updating, let progress = bots.progress {
-            let bot = progress.botID.flatMap { id in bots.bots.first { $0.id == id }?.name }
-            SettingsNote([bot, progress.text].compactMap { $0 }.joined(separator: ": "))
-        }
-        ForEach(Array(bots.updateFailures.enumerated()), id: \.offset) { SettingsError($0.element) }
     }
 
     // MARK: Harnesses

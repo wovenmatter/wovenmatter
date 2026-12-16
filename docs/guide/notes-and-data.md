@@ -13,9 +13,8 @@ Choose **New note** at the top of the sidebar, or open a project, choose
 ## Apps
 
 An app is a live HTML document, such as a dashboard or calculator. It keeps what
-you type into its controls, and it can show data from a database. Every app is
-on the **Apps** page in the sidebar; choose **New app** there, then describe it
-in the chat and the agent builds it.
+you type into its controls, and it can show data from a database. Open **Apps**
+in a project or **All projects**, choose **New**, then describe the app in chat.
 
 Notes, apps, browser pages and document previews share one tab strip beside the
 chat. Closing a tab keeps the saved item.
@@ -39,9 +38,8 @@ newer edit becomes current and the other is kept in its version history.
 ## Library
 
 **Library** is one stream of everything you and your agents sent each other: the
-links in messages, the images and the files, from every machine's chats, your
-bots' chats and the Forum. Notes and apps are not in it; notes are in the
-sidebar and apps are on the **Apps** page.
+links in messages, the images and the files, from every machine's chats and your
+channel chats. Find notes and apps under their project or **All projects**.
 
 - A link is a web address written in a message, including the sources an agent
   cites. Addresses in code, paths and addresses on the machine itself
@@ -49,15 +47,15 @@ sidebar and apps are on the **Apps** page.
 - An image or file is one attached to a message.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
-Sent to me), **Project** (one or more projects, No project, or Bots), **Agent type** (Bots for your bots'
-chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
+Sent to me), **Project** (one or more projects, No project, or Channels), **Agent type** (Channels for your channels'
+chats), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 The stream shows 25 items at a time; move between pages with the arrows under
 it.
 
 Click a link to open it in your browser. Click an image or file to preview it,
 or choose **Download** to save a copy; one from another machine is fetched for
-you. **Show in conversation** opens the chat, bot chat or Forum room it came
+you. **Show in conversation** opens the chat or channel chat it came
 from at its message.
 
 ## Preview documents
@@ -71,7 +69,7 @@ Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 The browser opens in the pane beside the chat; the tab-strip plus opens another
 tab. Its menu offers **Find in Page…** and **Clear Browser Data…**. Agents use
 this same browser through the browser tool, so you can watch what they do.
-Agents on your other machines and your bots use it too: they get the window on
+Agents on your other machines and your channels use it too: they get the window on
 the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
 A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
@@ -96,8 +94,22 @@ Closing a tab closes it on every Mac.
 Sign-ins are shared too: sign in to a site on one Mac and you are signed in on
 every Mac, and so are the agents that use the browser. Signing out spreads the
 same way. Sign-ins to `localhost` dev servers are not shared. Turn
-this off with **Sync sign-ins across your Macs** in Settings → Browser.
+this off with **Sync browser sign-ins** in Settings → Browser.
 **Clear Browser Data…** signs you out of every site.
+
+### Background browsers
+
+In **Settings → Browser**, enable each machine where agents can browse
+without an open Mac window. Channels also need individual permission. With
+sign-in sync on, enabled Linux machines receive encrypted copies of your
+cookies. Trust every program running as your Linux user with those sign-ins.
+An offline machine receives changes when it reconnects.
+
+An unattended agent can open a page on its own machine. Choose **Live
+browsers** beside the tab-strip plus, then choose the machine and page.
+**Take control** pauses the agent's browser actions while you interact with
+the page. **Release control** lets it continue where you left off. These
+pages close after thirty minutes idle or when their server stops.
 
 ## Databases
 
@@ -119,7 +131,7 @@ write data through the Woven database tools.
 
 An app can read a database: choose the **Database** and query in its toolbar,
 and the result reaches the page as `window.wovenMatterData`. It refreshes when
-committed data changes. Notes, pages and sheets can also link to a database
+committed data changes. Notes can also link to a database
 for tables or single values with the same toolbar button. An agent can set up
 only an app's link. A broken query shows an error; ask the agent to fix it.
 

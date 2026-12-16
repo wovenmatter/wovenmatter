@@ -7,7 +7,7 @@ import Darwin
 import Glibc
 #endif
 
-/// The bots runtime's process, as the host supervises it.
+/// The channels runtime's process, as its server supervises it.
 protocol BotsRuntimeProcess: Sendable {
   /// Returns once the process has exited, or when the waiting task is cancelled.
   func exited() async
@@ -15,57 +15,36 @@ protocol BotsRuntimeProcess: Sendable {
   func stop() async
 }
 
-/// How the host runs the bots: its container engine and how the
-/// runtime is started. Tests give a stand-in for both.
+/// How a server runs its channels: how the runtime is started. Tests give a
+/// stand-in.
 struct BotsHosting: Sendable {
-  /// The engine for a data folder and, on Linux, a development instance's own engine.
-  var engine: @Sendable (_ dataFolder: URL, _ instance: String?) -> any BotsEngine
   /// Starts the runtime with its config file, logging to `log`.
   var launch: @Sendable (_ config: URL, _ log: URL) throws -> any BotsRuntimeProcess
-  /// Writes each bot's files out of the engine and back, for a transfer.
-  var files: BotsFiles = .node
-  /// Called once a transfer's target has begun to make itself the host,
-  /// before it writes the setting. Tests pause here.
+  /// Called once a move's target has begun to make itself the channel's
+  /// machine, before it writes the library row. Tests pause here.
   var committing: @Sendable () async -> Void = {}
 
-  static let standard = BotsHosting(engine: { standardBotsEngine(dataFolder: $0, instance: $1) },
-                                    launch: { try NodeBotsRuntime(config: $0, log: $1) })
+  static let standard = BotsHosting(launch: { try NodeBotsRuntime(config: $0, log: $1) })
 }
 
 /// `D/bots-runtime/config.json`, as the runtime reads it (strictly).
 struct BotsRuntimeConfig: Encodable, Equatable {
-  struct Engine: Encodable, Equatable {
-    var socket: String
-    var kind: String
-  }
-
-  struct Image: Encodable, Equatable {
-    var tag: String
-  }
-
-  struct Limits: Encodable, Equatable {
-    var botMemoryBytes: Int64?
-
-    private enum Key: String, CodingKey { case botMemoryBytes }
-
-    // No cap is an explicit null.
-    func encode(to encoder: any Encoder) throws {
-      var container = encoder.container(keyedBy: Key.self)
-      try container.encode(botMemoryBytes, forKey: .botMemoryBytes)
-    }
-  }
-
   struct PiDurable: Encodable, Equatable {
     var bundle: String
     var directory: String
   }
 
   var dataDir: String
+  /// Where each channel's own folder is made: the folders root.
+  var folders: String
   var socket: String
-  var engine: Engine
-  var image: Image
-  var limits: Limits
   var piDurable: PiDurable
+  /// The shared settings (`bots.settings`), when the library has them.
+  var settings: JSONValue?
+  /// Channels a move holds: not opened.
+  var suspended: [String]
+  /// An earlier release's engine, whose files the runtime carries.
+  var earlierEngine: String?
 
   /// Writes the file, readable only by this user, replacing the old one in one step.
   func write(to url: URL) throws {
@@ -85,10 +64,10 @@ final class NodeBotsRuntime: BotsRuntimeProcess {
   private let state = ExitState()
 
   init(config: URL, log: URL) throws {
-    guard let node = Resources.node else { throw RuntimeError.failed("The bots need Node, which is not on this machine.") }
+    guard let node = Resources.node else { throw RuntimeError.failed("The channels need Node, which is not on this machine.") }
     let entry = Resources.root.appendingPathComponent("bots/src/cli.ts")
     guard FileManager.default.fileExists(atPath: entry.path) else {
-      throw RuntimeError.failed("The bots runtime is missing from \(entry.deletingLastPathComponent().path).")
+      throw RuntimeError.failed("The channels runtime is missing from \(entry.deletingLastPathComponent().path).")
     }
     // A log past 10 MB starts again.
     if let size = (try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? Int, size > 10 << 20 {
@@ -101,15 +80,9 @@ final class NodeBotsRuntime: BotsRuntimeProcess {
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", #"ulimit -c 0; set -m; exec "$@""#, "woven-bots", node, entry.path, "serve", "--config", config.path]
     process.currentDirectoryURL = config.deletingLastPathComponent()
-    // Only what Node needs: the server's own environment may hold keys.
-    let environment = ProcessInfo.processInfo.environment
-    process.environment = [
-      "PATH": ChildProcess.searchPath(environment["PATH"]),
-      "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-      "TMPDIR": NSTemporaryDirectory(),
-      "LANG": "en_US.UTF-8",
-      "NODE_ENV": "production",
-    ]
+    // The bots' tools run on this machine as a session's do: they get the
+    // environment every session gets, git pointed at Settings → GitHub included.
+    process.environment = ChildProcess.environment(["NODE_ENV": "production"])
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = output
     process.standardError = output

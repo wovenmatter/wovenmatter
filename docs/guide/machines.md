@@ -17,8 +17,7 @@ asks which device to put it on, then makes a new directory there or links one yo
 have. A project can have a folder on more than one device; its page lists
 them, and one is the default. A new chat in a project runs on the default
 device when it is online, otherwise on another of the project's devices.
-Before the first message, the device next to the project in the composer can
-be changed.
+Choose another device beside the project in the composer.
 
 **Settings → Devices** lists your other machines under **Other devices**
 with their status. A machine that is switched off, or whose Tailscale is
@@ -48,17 +47,14 @@ Then:
 4. Read the access note, select **I understand Woven Matter's access to the
    machine**, and choose **Add device**.
 
-The Mac copies the server it carries to that machine and starts it as a
-systemd user service, `woven-server`, under the SSH account, and turns on
-lingering for that account so the server keeps running after you log out
-there. Nothing is
-downloaded on the Linux machine. Agents there run as that account with its
-full permissions; there is no container around them. When the server answers,
-the machine joins your machines and Woven Matter offers to set up its
-harnesses.
+The Mac copies the server over SSH. Linux downloads Node from nodejs.org and
+Chrome Headless Shell from Playwright’s CDN as needed and verifies both
+checksums. It needs `curl` or `wget`, `tar`, `gzip` and `sha256sum`.
 
-The Linux server keeps running when your Macs are off. Its chats, scheduled
-tasks and databases carry on there.
+The installer enables lingering so the `woven-server` systemd user service
+keeps running after logout, even with your Macs off. Agents and channels
+run with the SSH account’s full permissions. Once the server connects,
+Woven Matter offers to set up its harnesses.
 
 ## Manage a machine
 
@@ -78,9 +74,9 @@ menu has:
 
 ## Chats on another machine
 
-A chat belongs to the machine it runs on for its whole life. While that machine
-is online, its chat streams live straight from it. While it is offline, the
-chat shows its saved messages and you cannot send until it is back.
+A remote chat streams from its machine. If it goes offline, read the saved
+messages or [move the chat](conversations.md) to continue elsewhere. The
+original machine’s files stay there.
 
 ## Keep versions level
 
@@ -90,4 +86,4 @@ machines say **Can't sync right now** until the one behind is updated; in
 Settings that line opens Settings → Updates, which lists the release each
 machine runs. See [Updates](updates.md).
 
-Next: [Bots](bots.md) or [Updates](updates.md).
+Next: [Channels](channels.md) or [Updates](updates.md).

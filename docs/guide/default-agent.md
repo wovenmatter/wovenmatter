@@ -2,7 +2,7 @@
 
 **Pi Durable** is included with Woven Matter on every machine. Choose it in
 **New chat** like any other agent. It has file and shell tools, web search and
-the Woven tools. You do not need to install Pi, Node or Claude Code.
+the Woven tools. Pi and Node are included in setup.
 
 ## Connect providers
 
@@ -42,15 +42,14 @@ It applies to new conversations; the parent agent does not count.
 
 ## Where sign-ins are kept
 
-Each machine keeps its own subscription sign-ins. They are the sign-ins of
-the harnesses on that machine: ChatGPT is Codex's, Claude is Claude Code's and
-Grok is Grok Build's, so that harness has to be installed there. Signing in on
-**Subscriptions & API Keys** signs that harness in, and **Remove** signs it out;
-its agent page shows the same sign-in. The harness keeps and renews the
-sign-in; Pi Durable and the bots only use it. They never enter your library.
+Subscription sign-ins stay on the machine. They are the sign-ins of the
+harnesses there: ChatGPT is Codex's, Claude is Claude Code's and Grok is Grok
+Build's, so install that harness there. Signing in on **Subscriptions & API
+Keys** signs the harness in, **Remove** signs it out, and its agent page shows
+the same sign-in. The harness keeps and renews the sign-in; Pi Durable and
+channels only use it. An API key works independently. OpenCode keeps its own
+sign-ins.
 
-API keys are kept sealed in your library separately for each machine, so only
-that machine can open its copy. Agents never receive a key; the server uses it
-for them. OpenCode keeps its own sign-ins.
+API keys sync through the library, encrypted separately for each machine.
 
 Next: [Connections and dictation](connections-and-dictation.md).

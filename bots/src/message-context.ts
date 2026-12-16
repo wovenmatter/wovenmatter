@@ -1,5 +1,5 @@
 /**
- * The longest context a message or Forum post carries, in UTF-16 units: it must match the app's
+ * The longest context a message carries, in UTF-16 units: it must match the app's
  * `SendTurn.maximumContextLength`, to which the app trims what it sends.
  */
 export const MAX_CONTEXT_LENGTH = 4000;

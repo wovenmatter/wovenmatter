@@ -23,6 +23,9 @@ public struct Hello: Codable, Sendable, Hashable {
   public enum Role: String, Codable, Sendable {
     case ui
     case server
+    /// An iPhone or iPad: the UI and the device's library, which syncs over
+    /// the connections the device opens.
+    case device
   }
 
   public var role: Role
@@ -163,16 +166,12 @@ public struct ProtocolError: Error, Codable, Sendable, Hashable {
     public static let busy = Code(rawValue: "busy")
     /// The subscriber fell too far behind and its subscription ended; subscribe again.
     public static let tooSlow = Code(rawValue: "tooSlow")
-    /// sudo on that machine asks for the account's password; send it again with one.
-    public static let passwordNeeded = Code(rawValue: "passwordNeeded")
     /// The folder a chat moves to has no copy of the chat's repository; send
     /// it again with `clone` to clone the repository there first.
     public static let cloneNeeded = Code(rawValue: "cloneNeeded")
     /// A chat moving to another project has a turn running; send it again
     /// with `keepGoing` to say whether its agent goes on there.
     public static let keepGoingNeeded = Code(rawValue: "keepGoingNeeded")
-    /// sudo on that machine refused the password given.
-    public static let wrongPassword = Code(rawValue: "wrongPassword")
     /// Anything else that went wrong on the server.
     public static let failed = Code(rawValue: "failed")
   }

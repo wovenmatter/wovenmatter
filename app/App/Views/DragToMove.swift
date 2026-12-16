@@ -13,28 +13,18 @@ enum MovableItem: Hashable, Sendable {
     case bot(String)
 }
 
-/// Where a drop lands on the row under the pointer.
-enum DropPlacement: Sendable {
-    case before
-    case into
-    case after
-}
-
 /// The places a target offers for one dragged item.
 enum DropZones: Sendable {
     /// Above or below the target, for reordering.
     case reorder
     /// Onto the target, for moving into it.
     case into
-    /// Above, onto, or below: the middle half moves into it.
-    case reorderOrInto
 
     func placement(at y: CGFloat, height: CGFloat) -> DropPlacement {
         let fraction = height > 0 ? y / height : 0.5
         switch self {
         case .reorder: return fraction < 0.5 ? .before : .after
         case .into: return .into
-        case .reorderOrInto: return fraction < 0.25 ? .before : fraction > 0.75 ? .after : .into
         }
     }
 }
@@ -50,19 +40,6 @@ struct DropTarget {
     let zones: @MainActor (MovableItem) -> DropZones?
     /// The move for a placement; nil where the drop would change nothing.
     let resolve: @MainActor (MovableItem, DropPlacement) -> DropAction?
-}
-
-extension Array where Element: Equatable {
-    /// The list after moving `element` to the other side of `target`'s place, or nil
-    /// when either is missing or nothing would change.
-    func moving(_ element: Element, to target: Element, _ placement: DropPlacement) -> [Element]? {
-        guard element != target, contains(element), contains(target), placement != .into else { return nil }
-        var result = self
-        result.removeAll { $0 == element }
-        guard let index = result.firstIndex(of: target) else { return nil }
-        result.insert(element, at: placement == .before ? index : index + 1)
-        return result == self ? nil : result
-    }
 }
 
 /// One of the pinned rows `ids`, in the order shown: another of them dragged onto it takes
@@ -89,8 +66,6 @@ extension EnvironmentValues {
     @Entry var sidebarDragRail = ""
     /// The row is lifted for a drag, so it is drawn as it was before it was pressed.
     @Entry var isDragLifted = false
-    /// The container a handle picks up.
-    @Entry fileprivate var dragContainerRow: DragRow? = nil
 }
 
 extension View {
@@ -163,8 +138,6 @@ final class DragRow {
     @ObservationIgnored var target: DropTarget?
     @ObservationIgnored var rail = ""
     @ObservationIgnored var frames = DragFrames()
-    /// Where its handle is, when the handle is only part of it, as a team lead heads its team.
-    @ObservationIgnored var handle: CGRect = .null
 }
 
 private struct DragContainer: ViewModifier {
@@ -181,7 +154,6 @@ private struct DragContainer: ViewModifier {
         row.target = target
         row.rail = rail
         return content
-            .environment(\.dragContainerRow, row)
             .overlay {
                 if row.highlighted {
                     RoundedRectangle(cornerRadius: target?.cornerRadius ?? 8, style: .continuous)
@@ -204,7 +176,6 @@ private struct DragContainer: ViewModifier {
 private struct DragHandle: ViewModifier {
     @Environment(\.sidebarDrag) private var controller
     @Environment(\.sidebarDragRail) private var rail
-    @Environment(\.dragContainerRow) private var container
     let item: MovableItem
     var enabled = true
     @State private var lifted = false
@@ -212,7 +183,6 @@ private struct DragHandle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.isDragLifted, lifted)
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { container?.handle = $0 })
             .simultaneousGesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .global)
                     .onChanged { value in
@@ -542,7 +512,7 @@ final class SidebarDragController {
         var gap = session.gap
         var into: Into?
         if let (row, zones) = candidate, let target = row.target {
-            let placement = Self.placement(zones, at: point, on: row)
+            let placement = zones.placement(at: point.y - row.frames.full.minY, height: row.frames.full.height)
             let action = target.resolve(item, placement)
             switch placement {
             case .before, .after:
@@ -556,17 +526,6 @@ final class SidebarDragController {
             gap = nil
         }
         apply(gap: gap, into: into)
-    }
-
-    /// Above, onto or below `row`. Onto a team lead is onto its own row, not its team,
-    /// and the rest of its row is above the team: below the row are the members.
-    private static func placement(_ zones: DropZones, at point: CGPoint, on row: DragRow) -> DropPlacement {
-        let frame = row.frames.full
-        let head = row.handle
-        guard zones == .reorderOrInto, !head.isNull, head.height < frame.height - 1, head.contains(point) else {
-            return zones.placement(at: point.y - frame.minY, height: frame.height)
-        }
-        return zones.placement(at: point.y - head.minY, height: head.height) == .before ? .before : .into
     }
 
     private func gapFrame(_ gap: Gap, height: CGFloat) -> CGRect {

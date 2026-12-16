@@ -116,6 +116,26 @@ var signInSaid = false
       ]]])
     }
   }
+  if text.hasPrefix("app access") {
+    nextRequest += 1
+    waiting[nextRequest] = { result in
+      let content = result["content"] as? [String: String]
+      let meta = result["_meta"] as? [String: String]
+      finish([result["action"] as? String, content?["approval"], meta?["persist"]].compactMap { $0 }.joined(separator: " "))
+    }
+    var meta: [String: Any] = ["app_name": "Preview", "persist": ["session", "always"]]
+    if text == "app access restricted" { meta = ["connector_id": "computer-use", "tool_params": ["app": "Preview"], "persist": ["session"]] }
+    if text == "app access untagged" { meta = [:] }
+    send(["id": nextRequest, "method": "elicitation/create", "params": [
+      "sessionId": session, "mode": "form", "message": meta.isEmpty ? "Allow Preview?" : "Allow app access?",
+      "_meta": meta,
+      "requestedSchema": ["type": "object", "required": ["approval"], "properties": [
+        "approval": ["type": "string", "oneOf": [["const": "once", "title": "Allow once"],
+          ["const": "session", "title": "Allow for this session"], ["const": "always", "title": "Always allow Preview"]]],
+      ]],
+    ]])
+    return
+  }
   if text.contains("question") {
     nextRequest += 1
     waiting[nextRequest] = { result in
@@ -134,6 +154,18 @@ var signInSaid = false
   waiting[nextRequest] = { result in
     let outcome = result["outcome"] as? [String: Any]
     finish(outcome?["optionId"] as? String ?? "cancelled")
+  }
+  if text == "app permission" {
+    send(["id": nextRequest, "method": "session/request_permission", "params": [
+      "sessionId": session, "toolCall": ["toolCallId": "elicitation:\(session):cua_repl:1", "title": "Question from MCP server",
+        "rawInput": ["serverName": "cua_repl", "description": "com.apple.Preview\nAllow Computer Use to use \"Preview\"?\nExample risk warning",
+                     "schema": ["type": "object", "properties": [:], "title": "Computer Use"]]],
+      "options": [["optionId": "accept", "name": "Allow", "kind": "allow_once"],
+                  ["optionId": "allow_session", "name": "Allow for this session", "kind": "allow_always"],
+                  ["optionId": "decline", "name": "Deny", "kind": "reject_once"],
+                  ["optionId": "cancel", "name": "Cancel", "kind": "reject_once"]],
+    ]])
+    return
   }
   send(["id": nextRequest, "method": "session/request_permission", "params": [
     "sessionId": session, "toolCall": ["toolCallId": "call-\(number)", "title": "Run ls"],

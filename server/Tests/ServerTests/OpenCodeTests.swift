@@ -647,8 +647,8 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("create_database", .object(["name": .string("Scores")]), true),
     ("list_places", .object([:]), true),
     ("search_library", .object([:]), true),
-    ("list_bots", .object([:]), true),
-    ("message_bot", .object(["botID": .string("missing"), "text": .string("Hi")]), false),
+    ("list_channels", .object([:]), true),
+    ("message_channel", .object(["channelID": .string("missing"), "text": .string("Hi")]), false),
     ("simulator", .object([:]), false),
     ("browser", .object(["action": .string("tabs")]), false),
     ("computer", .object(["action": .string("status")]), false),
@@ -761,8 +761,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("query_database", { .object(["databaseID": value("create_database", "databaseID"), "sql": .string("SELECT a FROM t")]) }),
     ("list_places", { .object([:]) }),
     ("search_library", { .object([:]) }),
-    ("list_bots", { .object([:]) }),
-    ("message_bot", { .object(["botID": .string("missing"), "text": .string("Hi")]) }),
+    ("list_channels", { .object([:]) }),
+    ("message_channel", { .object(["channelID": .string("missing"), "text": .string("Hi")]) }),
     ("simulator", { .object([:]) }),
     ("browser", { .object(["action": .string("tabs")]) }),
     ("computer", { .object(["action": .string("status")]) }),
@@ -785,7 +785,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     let content = result["content"]?.array ?? []
     let text = content.first?["text"]?.string ?? ""
     // Bots run on no machine here, the builder is no subagent of the planner's, and no simulator is driven.
-    if name == "use_secret" || name == "message_bot" || name == "answer_session" || name == "simulator" {
+    if name == "use_secret" || name == "message_channel" || name == "answer_session" || name == "simulator" {
       #expect(result["isError"]?.bool == true && result["structuredContent"] == nil && content.count == 1, "\(name): \(text)")
       continue
     }

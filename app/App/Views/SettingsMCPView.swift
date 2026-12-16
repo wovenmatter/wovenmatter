@@ -16,7 +16,7 @@ struct SettingsMCPView: View {
             VStack(spacing: 2) {
                 SettingsDestinationRow(
                     title: "Woven MCP",
-                    detail: "Agent tools, connected apps, bots, and outside access.",
+                    detail: "Agent tools, connected apps, channels, and outside access.",
                     icon: { LucideIcon(glyph: .plug, size: 15) },
                     action: onOpenWovenMCP
                 )

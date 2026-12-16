@@ -3,23 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 import WovenProtocol
+import WovenServerCore
 
-/// Where the server finds what ships beside it: `harnesses/` (the catalog and
-/// the adapter installer) and `default-agent/` (Pi Durable). The app points
-/// `WOVEN_RESOURCES` at its bundled copy; a development build uses the
-/// source tree it was built from.
-public enum Resources {
-  public static var root: URL {
-    if let path = ProcessInfo.processInfo.environment["WOVEN_RESOURCES"] { return URL(fileURLWithPath: path, isDirectory: true) }
-    // server/Sources/WovenServerKit/Runtimes/Harnesses.swift → the repository.
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<5 { url.deleteLastPathComponent() }
-    return url
-  }
-
-  static var harnesses: URL { root.appendingPathComponent("harnesses", isDirectory: true) }
-  static var defaultAgent: URL { root.appendingPathComponent("default-agent", isDirectory: true) }
-
+extension Resources {
   /// Node for the adapters and Pi Durable: `WOVEN_NODE`, else the one on the path.
   static var node: String? { ProcessInfo.processInfo.environment["WOVEN_NODE"] ?? ChildProcess.find("node") }
 
@@ -30,68 +16,6 @@ public enum Resources {
     let scripts = [defaultAgent.appendingPathComponent("lib/npm/bin/npm-cli.js"),
                    root.appendingPathComponent("node/lib/node_modules/npm/bin/npm-cli.js")]
     return scripts.first { FileManager.default.fileExists(atPath: $0.path) }.map { [node, $0.path] }
-  }
-}
-
-/// One harness as `harnesses/catalog.json` describes it: the one description
-/// of the harnesses.
-struct Harness: Decodable, Sendable {
-  struct Install: Decodable, Sendable {
-    var command: String
-  }
-
-  struct Authentication: Decodable, Sendable {
-    struct Method: Decodable, Sendable {
-      var id: String
-      var command: String
-      var acceptsInput: Bool?
-      var inputSecret: Bool?
-      /// The sign-in Codex's app server runs (`account/login/start`'s type), in place of `command`.
-      var appServerLogin: String?
-    }
-
-    var statusCommands: [String]
-    var signOutCommand: String?
-    var methods: [Method]?
-  }
-
-  struct Mode: Decodable, Sendable {
-    var id: String
-    var name: String
-  }
-
-  var id: String
-  var runtime: String
-  var displayName: String
-  var command: String
-  var arguments: [String]
-  var cliCommand: String?
-  var adapterPackage: String?
-  /// The npm package whose published version is the newest release.
-  var latestPackage: String?
-  var install: Install?
-  var update: Install?
-  var authentication: Authentication?
-  var permissionModes: [Mode]?
-  var defaultPermission: String?
-  /// How much each permission mode lets through without the person, from 0
-  /// (asks for anything that changes something) to 3 (asks for nothing), by
-  /// mode id: what a chat session may give the sessions it starts
-  /// (`PermissionRanks`). Nil for a harness with no modes, which asks for nothing.
-  var permissionRanks: [String: Int]?
-  /// A message steered into a running turn leaves the tool calls in flight
-  /// running (Codex's `turn/steer`), so a subagent's report may steer it.
-  var steersKeepingTools: Bool?
-
-  static func catalog() -> [Harness] {
-    struct File: Decodable { var harnesses: [Harness] }
-    guard let data = try? Data(contentsOf: Resources.harnesses.appendingPathComponent("catalog.json")),
-          let file = try? JSONDecoder().decode(File.self, from: data) else { return [] }
-    return file.harnesses
-  }
-
-  static func named(_ runtime: RuntimeKind) -> Harness? {
-    catalog().first { $0.runtime == runtime.rawValue }
   }
 }
 
@@ -161,9 +85,29 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
-    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment(start).merging([cliVariable: cli]) { $1 },
+    var variables = environment(start)
+    variables[cliVariable] = cli
+    var executable = adapter.path
+    var arguments = harness.arguments
+    var tools = start.tools
+    #if os(macOS)
+    if kind == .codex, let node = Resources.node {
+      // Use the same Node as adapter installation, even with launchd's
+      // minimal PATH. Leave the person's PATH alone for the CLI and tools.
+      executable = node
+      arguments.insert(adapter.path, at: 0)
+      // Only chats need Computer Use prompts. Probes launch the CLI directly.
+      if tools != nil {
+        variables["WOVEN_NODE"] = node
+        variables["WOVEN_CODEX_CLI"] = cli
+        variables[cliVariable] = Resources.harnesses.appendingPathComponent("codex-app-server.sh").path
+        tools?.instructions += "\n" + WovenInstructions.codexComputer
+      }
+    }
+    #endif
+    return ACPProfile(kind: kind, executable: executable, arguments: arguments, environment: variables,
                       launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
-                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
+                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
     let cli = cliPath()

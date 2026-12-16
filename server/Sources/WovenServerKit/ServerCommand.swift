@@ -40,7 +40,8 @@ public enum ServerCommand {
 
   /// Runs the server; returns the exit status.
   @discardableResult
-  public static func run(_ arguments: [String]) async throws -> Int32 {
+  public static func run(_ arguments: [String], bundleVersion: String? = nil,
+                         installedVersion: (@Sendable () -> String?)? = nil) async throws -> Int32 {
     var arguments = arguments
     if arguments.count == 2, arguments[0] == "--socket-folder" {
       print(SocketFolder.directory(for: URL(fileURLWithPath: arguments[1], isDirectory: true)).path)
@@ -96,6 +97,8 @@ public enum ServerCommand {
       }
     }
 
+    // Older launch agents may still supply a release in their arguments.
+    if let bundleVersion { appVersion = bundleVersion }
     var tailnet: any Tailnet = alone ? NoTailnet() : TailscaleTailnet(port: port)
     let this = alone ? nil : try? await tailnet.thisMachine()
     if !alone, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, ports: peerPorts) }
@@ -124,7 +127,6 @@ public enum ServerCommand {
       runtimes: standardRuntimes(dataFolder: URL(fileURLWithPath: folder, isDirectory: true)) + (standIn ? [StandInRuntime()] : []),
       foldersRoot: foldersRoot)
     options.tailnetPort = tailnetPort
-    // A development instance on Linux also runs its bots in its own engine, `woven-bots-engine-NAME`.
     options.instance = instance
     options.offersStandIn = standIn
     options.learnsRuntimeOptions = true
@@ -143,6 +145,18 @@ public enum ServerCommand {
     FileHandle.standardOutput.write(Data(("woven-server: machine \(server.machineID) on \(socketPath ?? "no socket")"
           + (address.map { ", \($0.host):\($0.port)" } ?? "") + "\n").utf8))
 
+    // Sparkle may install on quit, without a new window to notice the update.
+    // Both paths ask this same server to restart through its service manager.
+    let update = installedVersion.map { read in
+      Task {
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .seconds(30)) } catch { return }
+          if let version = read(), version != server.hello.appVersion {
+            _ = try? await server.control.request(.restart)
+          }
+        }
+      }
+    }
     // Whichever comes first. Not a task group: that would wait for the other,
     // and neither ends when cancelled.
     let removed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
@@ -150,6 +164,7 @@ public enum ServerCommand {
       Task { await signalled([SIGINT, SIGTERM]); once.withLock { $0.take() }?.resume(returning: false) }
       Task { await server.waitUntilRemoved(); once.withLock { $0.take() }?.resume(returning: true) }
     }
+    update?.cancel()
     await server.stop()
     if removed {
       FileHandle.standardError.write(Data("woven-server: another machine removed this one; the next start begins afresh.\n".utf8))

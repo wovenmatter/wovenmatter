@@ -8,8 +8,8 @@ import WovenProtocol
 /// them out over SSH for a Linux machine it cannot reach, which is how a
 /// stopped one is started. Both platforms write the server's log to
 /// `server.log` in its data folder.
-func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, peers: PeerSync,
-                           tailnet: any Tailnet, dataFolder: URL, instance: String?, install: LinuxInstall?) {
+func registerServerControl(_ router: inout Router, control: LocalServerControl, library: Library, sessions: SessionManager,
+                           peers: PeerSync, tailnet: any Tailnet, dataFolder: URL, install: LinuxInstall?) {
   let log = dataFolder.appendingPathComponent("server.log")
 
   router.on(ControlServer.self) { request, _ in
@@ -17,7 +17,7 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
       if request.action != .start, !request.confirmed, sessions.board.current.contains(where: { $0.run == .running }) {
         return ServerControlResult(confirmationRequired: true)
       }
-      if request.action != .start { try controlSelf(request.action, instance: instance) }
+      if request.action != .start { try await control.request(request.action) }
       return ServerControlResult(confirmationRequired: false)
     }
     let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
@@ -69,29 +69,62 @@ func sshTarget(of machine: Machine, library: Library, peers: PeerSync) async thr
   return names.first(where: LinuxInstall.isPlainHost).map { LinuxInstall.Target(host: $0, user: nil, machineID: machine.id) }
 }
 
-/// Stops or restarts this server a moment after the reply has gone.
-private func controlSelf(_ action: ServerAction, instance: String?) throws {
-  #if os(macOS)
-  let command: [String]
-  if action == .stop {
-    command = []
-  } else {
-    guard let label = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"], label.hasSuffix(".server") else {
+/// The window and a background update can both notice a replacement.
+/// Schedule only one restart, bound to this process. Once stopping or
+/// removed, this server must never ask launchd to start it again.
+actor LocalServerControl {
+  private let removed: @Sendable () -> Bool
+  private let perform: @Sendable (ServerAction) async -> Bool
+  private let canRestart: Bool
+  private var pending: (action: ServerAction, task: Task<Void, Never>)?
+  private var closed = false
+
+  init(instance: String?, removed: @escaping @Sendable () -> Bool) {
+    #if os(macOS)
+    let label = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] ?? ""
+    self.canRestart = label.hasSuffix(".server")
+    #else
+    self.canRestart = true
+    #endif
+    self.removed = removed
+    self.perform = { action in
+      #if os(macOS)
+      if action == .stop { return kill(getpid(), SIGTERM) == 0 }
+      let command = ["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/\(label)"]
+      #else
+      let command = ["/usr/bin/env", "systemctl", "--user", "--no-block", action.rawValue,
+                     LinuxInstall.unitName(instance: instance) + ".service"]
+      #endif
+      return await ChildProcess.run(command[0], Array(command.dropFirst())).status == 0
+    }
+  }
+
+  init(removed: @escaping @Sendable () -> Bool, perform: @escaping @Sendable (ServerAction) async -> Bool) {
+    self.removed = removed
+    self.perform = perform
+    self.canRestart = true
+  }
+
+  func close() { closed = true }
+
+  @discardableResult
+  func request(_ action: ServerAction) throws -> Task<Void, Never> {
+    guard action != .restart || canRestart else {
       throw ProtocolError(.failed, "This server was not started by launchd, so it cannot restart itself.")
     }
-    command = ["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/\(label)"]
-  }
-  #else
-  let command = ["/usr/bin/env", "systemctl", "--user", "--no-block", action.rawValue,
-                 LinuxInstall.unitName(instance: instance) + ".service"]
-  #endif
-  Task.detached {
-    try? await Task.sleep(for: .milliseconds(300))
-    if command.isEmpty {
-      kill(getpid(), SIGTERM)
-    } else {
-      await ChildProcess.run(command[0], Array(command.dropFirst()))
+    guard !closed, !removed() else { throw ProtocolError(.failed, "This server is shutting down.") }
+    if let pending {
+      if pending.action == action { return pending.task }
+      throw ProtocolError(.failed, "This server is already stopping or restarting.")
     }
+    let task = Task {
+      // Let the reply go out first. Removal can arrive during that delay.
+      try? await Task.sleep(for: .milliseconds(300))
+      guard !closed, !removed() else { return }
+      if !(await perform(action)) { pending = nil }
+    }
+    pending = (action, task)
+    return task
   }
 }
 

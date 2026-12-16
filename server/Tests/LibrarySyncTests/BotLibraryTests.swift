@@ -12,7 +12,7 @@ import WovenProtocol
   let folder = root.appendingPathComponent("a")
   var library = try await Library.open(folder: folder, machineName: "a")
   try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Admin Bot", manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: BotMirror.Bot(id: "b1", name: "Admin Bot", trashed: false,
                        createdAt: Date()),
     chats: [], items: [], checkpoint: "bot:b1", upTo: 0))
   await library.close()

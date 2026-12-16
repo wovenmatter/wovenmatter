@@ -83,8 +83,6 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   public var machineID: String
   public var sessionID: String?
   public var botID: String?
-  /// The bot speaks in the Forum, not in one of its own chats.
-  public var inForum: Bool?
   public var botConversation: BotConversation?
   /// The machine whose app the person sent the message from that the
   /// caller's turn answers, when the person sent one: its window takes the
@@ -99,18 +97,17 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// For a chat session, the Woven tool groups it may use now: the most the
   /// sessions it starts may use. Set by its own server with `permission`.
   public var toolGroups: Set<ToolGroup>?
-  /// For a bot: the session of its chat it speaks in, its main chat from
-  /// the Forum, which the sessions it starts report to. Set by the bots
-  /// host's server before a call goes to another machine's.
+  /// For a bot: the session of its chat it speaks in, which the sessions it
+  /// starts report to. Set by its machine's server before a call goes to
+  /// another machine's.
   public var botChatID: String?
 
-  public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil,
+  public init(machineID: String, sessionID: String? = nil, botID: String? = nil,
               botConversation: BotConversation? = nil, fromMachine: String? = nil, permission: String? = nil,
               permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil, botChatID: String? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
     self.botID = botID
-    self.inForum = inForum
     self.botConversation = botConversation
     self.fromMachine = fromMachine
     self.permission = permission
@@ -146,6 +143,11 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
 
   /// What a session or a bot may use when neither it nor any setting says otherwise.
   public static let standard: Set<ToolGroup> = Set(allCases).subtracting([.computer])
+
+  /// The groups a device's sessions are not given by default: a device
+  /// reaches only its own sessions. A session, or that device's own defaults
+  /// for its runtime, may still choose them.
+  public static let notOnDevices: Set<ToolGroup> = [.sessions]
 
   /// The synced setting holding the groups new chats may use, as an array of names.
   public static let defaultsSetting = "tools.defaults"

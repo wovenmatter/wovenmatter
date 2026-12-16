@@ -9,8 +9,7 @@ import Darwin
 // most 104 bytes on a Mac and 108 on Linux, and a data folder can be longer
 // than that by itself, so the sockets live in a short per-user directory keyed
 // by the data folder: /tmp/woven-<uid>/<16 hex digits>. Both levels are owner
-// only. `scripts/build-vm-helper.sh` compiles this file into the VM helper
-// too, so it depends on Foundation only.
+// only.
 
 /// The socket directory of one data folder.
 public enum SocketFolder {

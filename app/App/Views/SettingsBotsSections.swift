@@ -1,7 +1,7 @@
 import SwiftUI
 import Observation
 
-/// Bot settings: profiles, bots and teams.
+/// Bot settings: profiles and bots.
 /// Provider accounts, search and sign-ins are Woven's own, in Settings → Subscriptions & API Keys.
 enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case profiles, bots
@@ -9,13 +9,13 @@ enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .profiles: "Profiles"
-        case .bots: "Bots and teams"
+        case .bots: "Channels"
         }
     }
     var detail: String {
         switch self {
-        case .profiles: "Main models, fallbacks, model pools, and thread titles."
-        case .bots: "Roles, teams, memory, rebuilds, and deleted bots."
+        case .profiles: "Main models, fallbacks, and model pools."
+        case .bots: "Names, profiles, memory, and deleted channels."
         }
     }
     var glyph: LucideGlyph {
@@ -31,12 +31,12 @@ struct SettingsBotsSectionPage: View {
     @Bindable var bots: BotsStore
     let section: PiBotSettingsSection
     var reservesRailControlSpace = false
-    var backTitle = "Bots"
+    var backTitle = "Channels"
     let onBack: () -> Void
     @State private var state: BotSettingsState
 
     init(bots: BotsStore, section: PiBotSettingsSection, reservesRailControlSpace: Bool = false,
-         backTitle: String = "Bots", onBack: @escaping () -> Void) {
+         backTitle: String = "Channels", onBack: @escaping () -> Void) {
         self.bots = bots; self.section = section
         self.reservesRailControlSpace = reservesRailControlSpace
         self.backTitle = backTitle
@@ -45,10 +45,10 @@ struct SettingsBotsSectionPage: View {
     }
 
     var body: some View {
-        SettingsPage(title: section.title, detail: section.detail + " On \(bots.displayName).",
+        SettingsPage(title: section.title, detail: section.detail,
                      reservesRailControlSpace: reservesRailControlSpace, backTitle: backTitle, onBack: onBack) {
             BotSettingsErrorNotice(state: state)
-            if !bots.isConnected { SettingsEmpty("Bots are not connected.") }
+            if !bots.isConnected { SettingsEmpty("Channels are not connected.") }
             sectionBody
                 .disabled(state.disabled)
         }
@@ -93,7 +93,7 @@ final class BotSettingsState {
     /// A change: the section's controls wait until it finishes.
     @discardableResult
     func run(_ work: @MainActor () async throws -> Void) async -> Bool {
-        guard bots.isConnected else { error = "Bots are not connected."; return false }
+        guard bots.isConnected else { error = "Channels are not connected."; return false }
         error = nil
         pending += 1
         defer { pending -= 1 }

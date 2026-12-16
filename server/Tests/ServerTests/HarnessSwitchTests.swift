@@ -406,7 +406,7 @@ func aSwitchIsRefusedToBotsToAMissingHarnessAndWhileATurnRuns() async throws {
   let toBots = await #expect(throws: ProtocolError.self) {
     _ = try await client.call(SendTurn(sessionID: session.id, text: "hi", runtime: .bots))
   }
-  #expect(toBots?.code == .badRequest && toBots?.message == "A bot's chat stays with the bots.")
+  #expect(toBots?.code == .badRequest && toBots?.message == "A channel's chat stays with the channels.")
   let missing = await #expect(throws: ProtocolError.self) {
     _ = try await client.call(SendTurn(sessionID: session.id, text: "hi", runtime: RuntimeKind(rawValue: "standInC")))
   }

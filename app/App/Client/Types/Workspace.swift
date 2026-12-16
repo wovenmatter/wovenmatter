@@ -92,7 +92,9 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var listedUnread: Bool
     var lastMessagePreview: String?
     var lastMessageAt: Date?
-    var isScheduledTask: Bool
+    /// The scheduled task that started it.
+    var scheduleID: String?
+    var isScheduledTask: Bool { scheduleID != nil }
     var folderID: String?
     /// Its place among the pinned chats of its project, lowest first; 0 when not pinned there.
     var pinOrder: Int64
@@ -123,6 +125,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var isQuiet = false
     /// The pull requests and runs linked to it, first linked first.
     var pullRequests: [PullRequestLink] = []
+    var createdAt: Date? = nil
 
     /// It shows as unread: something came that the person has not seen, and
     /// no parent looks after it. Set false once the person has seen it.
@@ -193,7 +196,7 @@ struct WorkspaceOverview: Equatable, Sendable {
     var projects: [ProjectRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
-    /// Bot chats and Forum rooms on every machine, which show only in the
+    /// Bot chats on every machine, which show only in the
     /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 

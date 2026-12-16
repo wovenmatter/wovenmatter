@@ -10,12 +10,6 @@ import type {
   BotSummary,
   ConversationSnapshot,
   DeletedBotSummary,
-  EnvironmentSummary,
-  ForumPost,
-  ForumRoomSnapshot,
-  ForumScheduleSummary,
-  ForumState,
-  ForumThreadSummary,
   HostMethod,
   HostMethods,
   HostReply,
@@ -26,9 +20,7 @@ import type {
   ProfilesList,
   Replies,
   RequestType,
-  RuntimeStatus,
   ServerMessage,
-  SidebarGroup,
   StreamEvent,
   ThreadSummary,
 } from "../src/protocol.ts";
@@ -38,20 +30,13 @@ export const FIXTURES = fileURLToPath(new URL("./fixtures/wire.json", import.met
 const ADA = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
 const FIRST = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
 const MAX = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
-const GROUP = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const AT = "2026-11-19T09:30:00.000Z";
 const MS = 1_795_080_600_000;
-
-const group = { id: GROUP, name: "Research", position: 0 } satisfies SidebarGroup;
 
 const bot = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
-  manager: false,
-  managerId: MAX,
-  groupId: GROUP,
-  orchestrator: false,
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
@@ -74,10 +59,8 @@ const bot = {
 
 const first = {
   id: FIRST,
-  name: "Bot",
+  name: "Channel",
   createdAt: AT,
-  manager: false,
-  orchestrator: false,
   profileId: "default",
   profileName: "Default",
   defaultProfile: true,
@@ -118,67 +101,6 @@ const snapshot = {
   streaming: "Looking at the log",
 } satisfies ConversationSnapshot;
 
-const post = {
-  id: 7,
-  roomId: 1,
-  author: "bot",
-  botId: ADA,
-  name: "Ada",
-  text: "The build is fixed.",
-  visualReply: { title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 },
-  mentions: [MAX],
-  scheduled: true,
-  auto: true,
-  createdAt: AT,
-  thread: { roomId: 3, replies: 2 },
-  unanswered: [{ botId: MAX, name: "Max", reason: "No model selected yet.", issue: "signIn" }],
-} satisfies ForumPost;
-
-const forumThread = {
-  roomId: 3,
-  parentPostId: 7,
-  title: "The build",
-  preview: "The build is fixed.",
-  createdAt: AT,
-  pinned: true,
-  replies: 2,
-  botIds: [ADA, MAX],
-} satisfies ForumThreadSummary;
-
-const forumState = {
-  mainRoomId: 1,
-  paused: false,
-  latestPostId: 7,
-  bots: [
-    { botId: ADA, active: true },
-    { botId: FIRST, active: false },
-  ],
-  threads: [forumThread],
-} satisfies ForumState;
-
-const room = {
-  subscriptionId: 2,
-  roomId: 3,
-  mainRoomId: 1,
-  parent: post,
-  posts: [{ id: 8, roomId: 3, author: "user", name: "", text: "Thanks", createdAt: AT }],
-  hasEarlier: false,
-  thinking: [ADA],
-} satisfies ForumRoomSnapshot;
-
-const schedule = {
-  id: "standup",
-  text: "Standup: what are you working on?",
-  mentions: [ADA],
-  everyone: true,
-  repeat: "weekly",
-  time: "09:00",
-  weekday: 1,
-  at: MS,
-  timeZone: "Europe/Berlin",
-  nextAt: MS + 86_400_000,
-} satisfies ForumScheduleSummary;
-
 const profile = {
   id: "default",
   name: "Default",
@@ -201,25 +123,6 @@ const onboarding = {
   signedIn: true,
   needed: false,
 } satisfies OnboardingStatus;
-
-const environment = {
-  botId: ADA,
-  state: "running",
-  busy: "a turn is running",
-  lastActivity: MS,
-  services: [
-    {
-      name: "dev-server",
-      command: "npm run dev",
-      cwd: "/workspace/app",
-      running: true,
-      pid: 412,
-      since: AT,
-      restarts: 1,
-      lastExit: { code: 1, signal: null, at: AT },
-    },
-  ],
-} satisfies EnvironmentSummary;
 
 const catalog = {
   providers: [
@@ -255,8 +158,16 @@ const catalog = {
         { id: "codex-x", name: "Codex X", reasoning: true, contextWindow: 200_000, pricing: { status: "unknown" } },
       ],
     },
+    {
+      id: "local-server-0190a000-0000-7000-8000-000000000001",
+      name: "127.0.0.1:10100",
+      access: { kind: "api_key", label: "Local model server" },
+      models: [
+        // A local model whose window was neither set nor reported.
+        { id: "hf:magnitudedev/Qwen4-35B-A3B-GGUF", name: "Qwen4 35B-A3B", reasoning: false, contextWindow: 0, input: ["text"], pricing: { status: "zero", source: "pi-ai catalog" } },
+      ],
+    },
   ],
-  roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
 
@@ -264,12 +175,6 @@ const accounts = {
   accounts: [{ id: "openai-codex", label: "OpenAI · ChatGPT subscription", group: "OpenAI", method: "oauth", configured: true }],
   search: { provider: "exa", providers: [{ id: "exa", label: "Exa", group: "Search", method: "api_key", configured: false }] },
 } satisfies AccountsSummary;
-
-const runtimeStatus = {
-  environment: "mac-vm",
-  bots: 3,
-  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.10", node: "26.15.0", playwright: "1.66.0", staleBots: 1, outdatedBots: 2 },
-} satisfies RuntimeStatus;
 
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
 
@@ -280,37 +185,26 @@ const pushes = {
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.bots.changed": { type: "bots.changed" },
-  "message.groups.changed": { type: "groups.changed" },
   "message.threads.changed": { type: "threads.changed", botId: ADA },
   "message.memory.changed": { type: "memory.changed", botId: ADA },
-  "message.forum.post": { type: "forum.post", post },
-  "message.forum.thinking": { type: "forum.thinking", roomId: 1, botIds: [ADA] },
-  "message.forum.changed": { type: "forum.changed" },
   "message.user.changed": { type: "user.changed" },
-  "message.bots.environment.changed": { type: "bots.environment.changed", botId: ADA, state: "stopped" },
-  "message.runtime.update": { type: "runtime.update", botId: ADA, phase: "rolledBack", error: "health check failed" },
   "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
-  "message.runs.forumChanged": { type: "runs.forumChanged", roomIds: [1, 7] },
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
-  "groups.list": { groups: [group] },
-  "groups.create": { group },
-  "groups.rename": { group },
-  "groups.delete": { deleted: true },
-  "groups.reorder": { groups: [group] },
-  "bots.setGroup": { bot },
-  "bots.reorder": { bots: [bot] },
   "bots.list": { bots: [first, bot] },
   "bots.create": { bot },
   "bots.delete": { deleted: true },
   "bots.listDeleted": { bots: [deleted] },
   "bots.restore": { restored: true, bot },
-  "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "the engine is unavailable" } },
+  "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "permission denied" } },
   "bots.rename": { bot },
-  "bots.setTeam": { bot },
-  "bots.replaceManager": { bot },
-  "bots.setOrchestrator": { bot: null },
+  "bots.suspend": { suspended: true },
+  "bots.resume": { resumed: true },
+  "bots.export": { exported: true },
+  "bots.import": { botId: ADA },
+  "bots.remove": { removed: true },
+  "settings.changed": { applied: true },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },
   "profiles.list": profiles,
@@ -328,6 +222,7 @@ const replies = {
   "conversation.close": { closed: true },
   "conversation.abort": { conversationId: 1, stopped: true },
   "message.send": { conversationId: 4, submissionId: 31 },
+  "message.fromChannel": { conversationId: 1, name: "Ada" },
   "thread.fork": { thread },
   "thread.setTitle": { thread },
   "thread.setPinned": { thread },
@@ -335,30 +230,10 @@ const replies = {
   "threads.list": { threads: [thread] },
   "settings.accounts": accounts,
   "models.catalog": catalog,
-  "models.setRoles": { roles: catalog.roles, restartRequired: false },
   "models.setContextWindow": { saved: true },
-  "bots.environment": { environment },
-  "bots.rebuild": { rebuilt: true },
-  "bots.stop": { stopped: true },
-  "runtime.update": { started: true },
-  "runtime.status": runtimeStatus,
   "tools.refresh": { refreshing: true },
-  "forum.get": forumState,
-  "forum.open": room,
-  "forum.close": { closed: true },
-  "forum.abort": { roomId: 3, stopped: [ADA] },
-  "forum.posts": { posts: [post], hasEarlier: true },
-  "forum.post": { post },
-  "forum.thread.create": { thread: forumThread },
-  "forum.thread.setTitle": { thread: forumThread },
-  "forum.thread.setPinned": { thread: forumThread },
-  "forum.thread.delete": { deleted: true },
-  "forum.setPaused": forumState,
-  "forum.setBotActive": forumState,
-  "forum.schedules.list": { schedules: [schedule] },
-  "forum.schedules.save": { schedules: [schedule] },
-  "forum.schedules.delete": { schedules: [] },
-  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }], forumRoomIds: [7] },
+  "localServers.changed": { refreshing: true },
+  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
 } satisfies Replies;
@@ -366,8 +241,7 @@ const replies = {
 /** The other variants of replies that have two. */
 const replyVariants = {
   "reply.message.send.duplicate": { duplicate: true },
-  "reply.forum.post.duplicate": { duplicate: true },
-} satisfies Record<string, Replies["message.send"] | Replies["forum.post"]>;
+} satisfies Record<string, Replies["message.send"]>;
 
 const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"], data: HostMethods[M]["data"]) => ({
   [`host.${method}`]: { type: "host", id: `h-${method}`, method, params } as HostRequest,
@@ -376,14 +250,28 @@ const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"],
 
 const hostCalls = {
   ...host("credentials", { provider: "web-search" }, { credential: { type: "apiKey", key: "exa-key" }, searchProvider: "exa" }),
-  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", hasToken: true, identity: { name: "Sam", email: "sam@example.com" } }),
-  ...host("git.agent", { botId: ADA, message: "AAAAAQs=" }, { message: "AAAAAQw=" }),
-  ...host("tools.access", { botId: ADA }, { allowed: false }),
-  ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 }, forum: 7, seats: { [ADA]: 20 } }),
+  ...host(
+    "localServers",
+    {},
+    {
+      servers: [
+        {
+          id: "local-server-0190a000-0000-7000-8000-000000000001",
+          url: "http://127.0.0.1:10100/inference/v1",
+          models: ["qwen", "flash"],
+          contextWindows: { qwen: 65_536 },
+          maxOutputTokens: { qwen: 16_384 },
+          names: { qwen: "Qwen4 35B-A3B", flash: "flash" },
+          reasoning: { qwen: { efforts: ["none", "low", "high"], defaultEffort: "high", defaultEnabled: true, mandatory: false } },
+        },
+      ],
+    },
+  ),
+  ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 } }),
   ...host(
     "mirror.bot",
     {
-      bot: { id: ADA, name: "Ada", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
+      bot: { id: ADA, name: "Ada", deleted: false, createdAt: AT },
       conversations: [
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },
@@ -420,47 +308,17 @@ const hostCalls = {
     },
     {},
   ),
+  ...host("mirror.purge", { botId: MAX }, {}),
+  ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
   ...host(
-    "mirror.forum",
-    {
-      rooms: [
-        { roomId: 1, createdAt: AT },
-        { roomId: 3, parentPostId: 7, title: "The build", pinned: false, createdAt: AT },
-      ],
-      posts: [
-        { id: 7, roomId: 1, author: "bot", botId: ADA, name: "Ada", text: "The build is fixed.", createdAt: MS },
-        { id: 8, roomId: 3, author: "user", name: "", text: "Thanks", createdAt: MS },
-        {
-          id: 9,
-          roomId: 1,
-          author: "bot",
-          botId: ADA,
-          name: "Ada",
-          text: "",
-          visualReply: { title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 },
-          createdAt: MS,
-        },
-      ],
-      seatItems: [
-        {
-          botId: ADA,
-          name: "Ada",
-          item: {
-            key: "21",
-            conversationId: 1,
-            createdAt: MS,
-            kind: "tool",
-            tool: { name: "bash", input: '{"command":"npm test"}', output: "ok", failed: false },
-          },
-        },
-      ],
-      seats: { [ADA]: 21 },
-      upTo: 9,
-    },
+    "layout.carry",
+    { groups: [{ id: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f", name: "Research" }], order: [ADA, MAX], groupOf: { [ADA]: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f" } },
     {},
   ),
-  ...host("mirror.purge", { botId: MAX }, {}),
-  "host.error": { type: "host.error", id: "h-git.setup", message: "No machine runs the bots." } satisfies HostReply,
+  ...host("channels.list", {}, { channels: [{ id: ADA, name: "Ada", machine: "Studio", here: true }, { id: MAX, name: "Max", machine: "Laptop", here: false }] }),
+  ...host("channels.call", { request: { type: "bots.rename", botId: MAX, name: "Maxine" } }, { bot: { id: MAX, name: "Maxine" } }),
+  ...host("titles.generate", { text: "Plan the move to Lisbon" }, { title: "Lisbon move plan" }),
+  "host.error": { type: "host.error", id: "h-credentials", message: "No machine runs the channels." } satisfies HostReply,
 };
 
 /** Every fixture, keyed by shape name. */
@@ -471,18 +329,10 @@ export function wireFixtures(): Record<string, unknown> {
     ThreadSummary: thread,
     DisplayEntry: failedEntry,
     ConversationSnapshot: snapshot,
-    ForumState: forumState,
-    ForumRoomSnapshot: room,
-    ForumPost: post,
-    ForumThreadSummary: forumThread,
-    ForumScheduleSummary: schedule,
     ProfilesList: profiles,
     OnboardingStatus: onboarding,
-    EnvironmentSummary: environment,
     ModelCatalog: catalog,
     AccountsSummary: accounts,
-    RuntimeStatus: runtimeStatus,
-    SidebarGroup: group,
     ...pushes,
     ...Object.fromEntries(
       (Object.entries(replies) as [RequestType, unknown][]).map(([type, value]) => [`reply.${type}`, value]),

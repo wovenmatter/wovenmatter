@@ -5,8 +5,25 @@ struct ScheduledTasksSurface: View {
     let model: ApplicationModel
     let onOpenSession: (String) -> Void
     @State private var selection: ScheduledTaskSelection?
+    /// The task whose sessions show in place of the list.
+    @State private var sessionsOf: String?
 
     var body: some View {
+        Group {
+            if let id = sessionsOf, let task = model.scheduledTasks.tasks.first(where: { $0.id == id }) {
+                ScheduledTaskSessionsPage(model: model, task: task, onBack: { sessionsOf = nil },
+                                          onOpenSession: onOpenSession)
+            } else {
+                taskList
+            }
+        }
+        .sheet(item: $selection) { item in
+            ScheduledTaskSheet(model: model, selection: item, onOpenSession: onOpenSession,
+                               onShowSessions: { sessionsOf = $0 })
+        }
+    }
+
+    private var taskList: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
@@ -42,9 +59,6 @@ struct ScheduledTasksSurface: View {
                     .padding(.horizontal, 32).padding(.bottom, 32)
             }.scrollIndicators(.never)
         }
-        .sheet(item: $selection) { item in
-            ScheduledTaskSheet(model: model, selection: item, onOpenSession: onOpenSession)
-        }
     }
 
     private func taskRow(_ task: ScheduleEntry) -> some View {
@@ -66,42 +80,103 @@ struct ScheduledTasksSurface: View {
                 if let status = task.lastRunLabel { Text(status) }
             }.font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground)
             Text(draft.prompt).font(.system(size: 13)).lineLimit(2)
-            if let id = task.lastRunSessionID, model.workspace.conversation(id: id) != nil {
+            if task.startsNewSessions {
+                if task.lastRunSessionID != nil {
+                    Button("Show recent sessions") { sessionsOf = task.id }.buttonStyle(WovenQuietButtonStyle())
+                }
+            } else if let id = task.lastRunSessionID, model.workspace.conversation(id: id) != nil {
                 Button("Open session") { onOpenSession(id) }.buttonStyle(WovenQuietButtonStyle())
             }
         }.padding(.vertical, 8)
     }
 }
 
-extension ScheduleDraft {
-    var taskRuntime: AgentRuntimeKind { runtime.flatMap(AgentRuntimeKind.init(runtime:)) ?? .codex }
+extension ScheduleEntry {
+    /// Each run starts a session of its own.
+    var startsNewSessions: Bool { draft.recurrence != nil && draft.newSessionEachRun }
 
-    static func taskSessionModeLabel(_ newSessionEachRun: Bool) -> String {
-        newSessionEachRun ? "New session each time" : "Same session"
+    /// The sessions it started that are not in Trash, newest first. A run from
+    /// before sessions named their task is known only as the latest run.
+    @MainActor func sessions(in workspace: WorkspaceStore) -> [WorkspaceConversationRecord] {
+        let all = workspace.workspaceOverview?.conversations ?? []
+        var found = all.filter { $0.scheduleID == id }
+        if let latest = lastRunSessionID, !found.contains(where: { $0.id == latest }),
+           let session = all.first(where: { $0.id == latest }) {
+            found.append(session)
+        }
+        return found.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
     }
 }
 
-extension Recurrence {
-    var taskLabel: String {
-        guard interval == 1 else { return "Every \(interval) \(unit.rawValue)s" }
-        return switch unit {
-        case .minute: "Every minute"
-        case .hour: "Hourly"
-        case .day: "Daily"
-        case .week: "Weekly"
-        case .month: "Monthly"
+/// The sessions a scheduled task started, one per run, each opening its chat.
+private struct ScheduledTaskSessionsPage: View {
+    let model: ApplicationModel
+    let task: ScheduleEntry
+    let onBack: () -> Void
+    let onOpenSession: (String) -> Void
+
+    var body: some View {
+        let sessions = task.sessions(in: model.workspace)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsBackButton(title: "Scheduled tasks", action: onBack)
+                Text(task.draft.title).font(.system(size: 22, weight: .semibold)).lineLimit(2)
+                Text("Recent sessions, newest first. Each run starts a new session.")
+                    .font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 20)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if sessions.isEmpty {
+                        Text("No sessions.")
+                            .font(.system(size: 13)).foregroundStyle(WovenPalette.mutedForeground)
+                    }
+                    ForEach(sessions) { session in row(session) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.bottom, 32)
+            }.scrollIndicators(.never)
         }
     }
-}
 
-extension ScheduleEntry {
-    var lastRunLabel: String? {
-        guard let state, state.lastFiredAt != nil else { return nil }
-        return state.lastError == nil ? "Completed" : "Failed"
+    private func row(_ session: WorkspaceConversationRecord) -> some View {
+        Button { onOpenSession(session.id) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.title.isEmpty ? task.draft.title : session.title)
+                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(detail(session))
+                        .font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                LucideIcon(glyph: .chevronDown, size: 12).rotationEffect(.degrees(-90))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+            }.padding(.horizontal, 8).padding(.vertical, 8).contentShape(Rectangle())
+        }.buttonStyle(ScheduledTaskSessionRowStyle())
     }
 
-    var lastRunSessionID: String? {
-        guard let state, state.lastFiredAt != nil else { return nil }
-        return state.lastSessionID ?? draft.sessionID
+    private func detail(_ session: WorkspaceConversationRecord) -> String {
+        var parts: [String] = []
+        if let started = session.createdAt { parts.append(started.formatted(date: .abbreviated, time: .shortened)) }
+        parts.append(ScheduledTaskFields.machineName(session.machineID, in: model))
+        switch session.activity {
+        case .working: parts.append("Running")
+        case .blocked: parts.append("Waiting for you")
+        case .failed: parts.append("Failed")
+        case .idle: break
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct ScheduledTaskSessionRowStyle: ButtonStyle {
+    @Environment(\.wovenTheme) private var theme
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed ? theme.palette.themeStrong : isHovering ? theme.palette.themeWhisper : .clear,
+                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            .onHover { isHovering = $0 }
     }
 }

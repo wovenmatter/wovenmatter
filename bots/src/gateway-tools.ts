@@ -1,6 +1,6 @@
 import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import type { HostChannel } from "./host/channel.ts";
+import type { HostLink } from "./host/link.ts";
 import type { GatewayTool, HostMethods } from "./protocol.ts";
 
 const GATEWAY = "gateway";
@@ -28,7 +28,7 @@ const CALL_TIMEOUT_MS = 3_700_000;
  * connects and on `tools.refresh` (the gateway or a server's tools changed); what it lists replaces
  * what the bot was offered. Returns what stops it, for when the bot's harness closes.
  */
-export function gatewayTools(host: HostChannel, install: (extension: Extension) => void): () => void {
+export function gatewayTools(host: HostLink, install: (extension: Extension) => void): () => void {
   let offered = "";
   let asks = 0;
   let closed = false;
@@ -80,7 +80,7 @@ export function gatewayToolName(server: string, tool: string, taken: Set<string>
   return name;
 }
 
-function extension(host: HostChannel, servers: { server: string; tools: GatewayTool[] }[]): Extension {
+function extension(host: HostLink, servers: { server: string; tools: GatewayTool[] }[]): Extension {
   const taken = new Set<string>();
   return defineExtension({
     name: GATEWAY,

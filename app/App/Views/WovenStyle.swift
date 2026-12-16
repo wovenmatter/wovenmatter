@@ -673,7 +673,11 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                         )
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: compact ? WovenMetrics.rowHeight : WovenControlMetrics.segmentHeight)
+                        #if os(iOS)
+                        .contentShape(Rectangle().inset(by: -4))
+                        #else
                         .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(WovenSegmentButtonStyle(isSelected: isSelected, accentSelection: accentSelection))
                 .accessibilityLabel(accessibilityLabel?(option) ?? label(option))
@@ -764,6 +768,38 @@ struct WovenIconButtonStyle: ButtonStyle {
     }
 }
 
+/// Compact native switches share the app's forest-green action color.
+/// Keeping the native control preserves keyboard and accessibility behavior.
+struct CompactSwitchToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(SwitchToggleStyle(tint: WovenPalette.primary))
+                #if os(macOS)
+                .controlSize(.mini)
+                .fixedSize()
+                .scaleEffect(0.8)
+                .frame(width: 28, height: 16)
+                #else
+                // A 65% switch in a full touch frame.
+                .fixedSize()
+                .scaleEffect(0.65)
+                .frame(width: 44, height: 44)
+                #endif
+            configuration.label
+                .contentShape(Rectangle())
+                .onTapGesture { if isEnabled { configuration.isOn.toggle() } }
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
 private enum WovenControlMetrics {
     #if os(iOS)
     static let buttonFont = Font.body.weight(.medium)
@@ -771,7 +807,8 @@ private enum WovenControlMetrics {
     static let clearFont = Font.caption.weight(.medium)
     static let minimumHeight: CGFloat = 44
     static let segmentFont = Font.subheadline.weight(.medium)
-    static let segmentHeight: CGFloat = 44
+    /// Each choice, so the whole selector (with its 4-point inset) is as tall as the search field.
+    static let segmentHeight: CGFloat = 36
     static let searchHeight: CGFloat = 44
     static let clearHeight: CGFloat = 44
     #else

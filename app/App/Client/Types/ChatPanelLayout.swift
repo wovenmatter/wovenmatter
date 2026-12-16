@@ -12,15 +12,15 @@ public struct ChatPanelID: Hashable, Codable, Sendable, Identifiable {
   }
 }
 
-/// A bot's channel or thread shown in a chat panel. The bot's runtime owns the
+/// A bot's main chat or thread shown in a chat panel. The bot's runtime owns the
 /// conversation; the panel only records which one is on screen.
 public struct BotTarget: Hashable, Codable, Sendable {
   /// The ID of the machine whose runtime runs the bot.
   public var machineID: String
   public var botID: String
-  /// nil is the bot's main channel.
+  /// nil is the bot's main chat.
   public var conversationID: Int?
-  /// Show the thread beside the main channel.
+  /// Show the thread beside the main chat.
   public var showsThreadBesideMain: Bool
 
   public init(machineID: String, botID: String, conversationID: Int? = nil, showsThreadBesideMain: Bool = false) {
@@ -29,16 +29,6 @@ public struct BotTarget: Hashable, Codable, Sendable {
     self.conversationID = conversationID
     self.showsThreadBesideMain = showsThreadBesideMain
   }
-
-  /// The Forum takes a bot's place in a target: one group chat on the bots machine.
-  /// `conversationID` is then nil for the Forum itself, or a thread's room.
-  public static let forumBotID = "forum"
-
-  public static func forum(machineID: String, roomID: Int? = nil, showsThreadBesideMain: Bool = false) -> BotTarget {
-    BotTarget(machineID: machineID, botID: forumBotID, conversationID: roomID, showsThreadBesideMain: showsThreadBesideMain)
-  }
-
-  public var isForum: Bool { botID == Self.forumBotID }
 }
 
 public struct ChatPanel: Equatable, Sendable, Identifiable {

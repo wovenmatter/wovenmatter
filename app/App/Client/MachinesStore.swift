@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import Foundation
 import Observation
 import WovenProtocol
@@ -91,12 +93,14 @@ final class MachinesStore {
     func attach(_ connections: MachineConnections) {
         self.connections = connections
         connections.whenChanged { [weak self] in self?.connectionsChanged() }
+        #if os(macOS)
         if activationObserver == nil {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshThisMachineHarnessesIfStale() }
             }
         }
+        #endif
         following?.cancel()
         let local = connections.local
         following = Task { [weak self] in
@@ -127,7 +131,8 @@ final class MachinesStore {
             }
         }
         let wasOnline = Set(statuses.filter(\.online).map(\.machine.id))
-        statuses = new
+        // Unchanged, it is not set again, so nothing that shows it redraws.
+        if new != statuses { statuses = new }
         connections?.update(new)
         if Set(new.filter(\.online).map(\.machine.id)) != wasOnline { onOnlineChange?() }
     }
@@ -169,7 +174,7 @@ final class MachinesStore {
         guard let server else { return }
         do {
             setStatuses(try await server.call(ListMachines()))
-            listError = nil
+            if listError != nil { listError = nil }
         } catch {
             listError = error.localizedDescription
         }
@@ -300,28 +305,14 @@ final class MachinesStore {
         await reload()
     }
 
-    /// Removes the bots' container engine there first, with its own server, then stops and
-    /// uninstalls the server and deletes the machine, its sessions and its folders from every
-    /// library. Only a machine this Mac's server reports offline is removed without that,
-    /// keeping whatever engine it has; one that is online but cannot be asked is not removed.
-    /// A password sudo there asks for or refuses is thrown for the password sheet, and the
-    /// machine stays; any other failure shows on the machine's page.
-    func remove(_ machineID: String, enginePassword: String? = nil) async throws {
+    /// Stops and uninstalls the server there and deletes the machine, its sessions and its
+    /// folders from every library. A failure shows on the machine's page.
+    func remove(_ machineID: String) async throws {
         serverErrors[machineID] = nil
         do {
             guard let server else { throw ClientError.notConnected }
-            // The server's link decides, not this window's connection, which may be reconnecting.
-            if let status = statuses.first(where: { $0.machine.id == machineID }), !status.isThisMachine, status.online {
-                let machine = status.machine
-                guard let connection = connection(for: machineID), connection.remote?.machine.id == machineID else {
-                    throw ProtocolError(.ownerUnreachable, "\(machine.name) is online but not connected here yet, so the bots' engine there can't be removed. Try again in a moment.")
-                }
-                _ = try await connection.call(SetUpBotsEngine(action: .remove, password: enginePassword, removingMachine: true))
-            }
             _ = try await server.call(RemoveMachine(machineID: machineID))
             await reload()
-        } catch let error as ProtocolError where error.code == .passwordNeeded || error.code == .wrongPassword {
-            throw error
         } catch {
             serverErrors[machineID] = (error as? ProtocolError)?.message ?? error.localizedDescription
             throw error
@@ -353,7 +344,9 @@ final class MachinesStore {
             startingMachineIDs.remove(machineID)
         }
         if machineID == thisMachine?.id {
+            #if os(macOS)
             try await ThisMachineServer.start()
+            #endif
         } else {
             guard let server, server.isConnected else { throw ClientError.notConnected }
             _ = try await server.call(ControlServer(machineID: machineID, action: .start))

@@ -19,8 +19,8 @@ model and account access. Pi Durable is included with Woven Matter; see
    and follow the steps shown. **Remove account** signs the harness out.
 4. Choose **New chat** and select the agent.
 
-Each machine has its own installations and sign-ins. Harnesses keep their own
-sign-ins; Woven Matter does not copy them between machines.
+Install harnesses and sign in on each machine. Pi Durable and channels
+share Claude Code’s local [Claude subscription](connections-and-dictation.md).
 
 ## Harness settings
 

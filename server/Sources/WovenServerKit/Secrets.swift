@@ -130,6 +130,24 @@ enum Sealing {
   }
 }
 
+/// Signals that something kept in `Secrets` changed, to each listener: one
+/// signal waits for a listener that is busy, however many changes came meanwhile.
+final class SecretChanges: Sendable {
+  private let listeners = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+
+  func stream() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let id = UUID()
+    listeners.withLock { $0[id] = continuation }
+    continuation.onTermination = { [weak self] _ in _ = self?.listeners.withLock { $0.removeValue(forKey: id) } }
+    return stream
+  }
+
+  func send() {
+    for continuation in listeners.withLock({ Array($0.values) }) { continuation.yield() }
+  }
+}
+
 /// This machine's keys and secrets: its private key, the synced API keys it
 /// can open, and the subscriptions its harnesses are signed in to.
 actor Secrets {
@@ -138,6 +156,8 @@ actor Secrets {
   private let privateKey: Curve25519.KeyAgreement.PrivateKey
   /// The ChatGPT and Grok subscriptions: the Codex and Grok Build sign-ins on this machine.
   nonisolated let harness: HarnessCredentials
+  /// Signals each change to this machine's local model servers, for the channels runtime.
+  nonisolated let localModelServersChanged = SecretChanges()
 
   private init(library: Library, store: any SecretStore, privateKey: Curve25519.KeyAgreement.PrivateKey,
                harness: HarnessCredentials) {
@@ -316,6 +336,7 @@ actor Secrets {
     let result = try change(&servers)
     guard servers != original else { return result }
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
+    localModelServersChanged.send()
     return result
   }
 
@@ -350,14 +371,7 @@ actor Secrets {
   /// `piDurable`, with `defaultModel` from the defaults for new chats
   /// (`agentDefaults.piDurable[.<machineID>]`) and this machine's model servers.
   func piSettings() async -> JSONValue {
-    func setting(_ key: String) async -> JSONValue? { (try? await library.setting(key))?.value }
-    let own = library.machineID
-    var settings = await setting("piDurable.\(own)")
-    if settings == nil { settings = await setting("piDurable") }
-    var defaults = await setting("agentDefaults.piDurable.\(own)")
-    if defaults == nil { defaults = await setting("agentDefaults.piDurable") }
-    guard case .object(var fields) = settings ?? .object([:]) else { return .object([:]) }
-    fields["defaultModel"] = defaults?["model"]
+    guard var fields = await library.piDurableSettings() else { return .object([:]) }
     fields["localServers"] = piLocalServers()
     return .object(fields)
   }
