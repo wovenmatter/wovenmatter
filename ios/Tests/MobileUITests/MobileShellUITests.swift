@@ -103,11 +103,11 @@ final class MobileShellUITests: XCTestCase {
         app.buttons["tab-home"].tap()
 
         // A page opened from Home keeps the bar, and back returns to Home.
-        any["home-bots"].tap()
-        XCTAssertTrue(any["bots-empty-state"].waitForExistence(timeout: 5), "Channels opens from Home")
+        any["home-channels"].tap()
+        XCTAssertTrue(any["channels-empty-state"].waitForExistence(timeout: 5), "Channels opens from Home")
         XCTAssertTrue(app.buttons["tab-home"].exists, "Channels keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(any["home-bots"].waitForExistence(timeout: 5), "Back returns to Home")
+        XCTAssertTrue(any["home-channels"].waitForExistence(timeout: 5), "Back returns to Home")
 
         // Settings keeps its page across tabs. Reselecting Settings returns to its list.
         let settings = app.buttons["tab-settings"]

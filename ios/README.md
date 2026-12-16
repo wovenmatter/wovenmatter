@@ -48,7 +48,7 @@ right now". The development version defaults to
   place the UI touches the core), `Shell/` (the Settings, Usage, Home, Library and Inbox tabs, `MobileRoute`, the
   bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
-  `Bots/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
+  `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
   Usage) and `Settings/`.
 - `Sources/WovenDevice`: the in-app host. It runs `WovenServerCore` over the
   device's library, keeps the machines' addresses and links, hands the device's

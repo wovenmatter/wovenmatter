@@ -51,13 +51,13 @@ private struct Machine {
   }
 
   func call(_ name: String, as sessionID: String, url: String) async throws -> ToolResult {
-    let tools = try #require(await server.bots.toolsForTests)
+    let tools = try #require(await server.channels.toolsForTests)
     return try await tools.call(name, arguments: .object(["url": .string(url)]),
                                 caller: ToolCaller(machineID: server.machineID, sessionID: sessionID))
   }
 
   func readSoon(_ sessionID: String) async throws {
-    let host = try #require(await server.bots.toolsForTests?.host as? MachineToolsHost)
+    let host = try #require(await server.channels.toolsForTests?.host as? MachineToolsHost)
     await host.pullRequests?.readSoon(sessionID)
   }
 

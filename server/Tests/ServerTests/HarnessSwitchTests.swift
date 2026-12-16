@@ -391,10 +391,10 @@ func aChangeOfThinkingLevelKeepsTheNativeSessionAndIsSaid() async throws {
   #expect(notices(items, .turnEnded).last?.ran?.thinking == "low")
 }
 
-/// A switch is refused to a bot, to a harness not installed here, and while
+/// A switch is refused to a channel, to a harness not installed here, and while
 /// a turn runs, and a chat whose native session was lost is continued first.
 @Test(.timeLimit(.minutes(1)))
-func aSwitchIsRefusedToBotsToAMissingHarnessAndWhileATurnRuns() async throws {
+func aSwitchIsRefusedToChannelsToAMissingHarnessAndWhileATurnRuns() async throws {
   let gate = StandInRuntime.Gate()
   let store = StandInRuntime.NativeStore()
   let machine = try await TestServer.start(runtimes: [StandInRuntime(store: store, gate: gate), StandInRuntime(kind: kindB),
@@ -403,10 +403,10 @@ func aSwitchIsRefusedToBotsToAMissingHarnessAndWhileATurnRuns() async throws {
   let client = try await machine.connect()
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
 
-  let toBots = await #expect(throws: ProtocolError.self) {
-    _ = try await client.call(SendTurn(sessionID: session.id, text: "hi", runtime: .bots))
+  let toChannels = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SendTurn(sessionID: session.id, text: "hi", runtime: .channels))
   }
-  #expect(toBots?.code == .badRequest && toBots?.message == "A channel's chat stays with the channels.")
+  #expect(toChannels?.code == .badRequest && toChannels?.message == "A channel's chat stays with the channels.")
   let missing = await #expect(throws: ProtocolError.self) {
     _ = try await client.call(SendTurn(sessionID: session.id, text: "hi", runtime: RuntimeKind(rawValue: "standInC")))
   }

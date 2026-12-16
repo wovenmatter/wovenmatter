@@ -1,21 +1,6 @@
 import Foundation
 import WovenProtocol
 
-/// Links from chat to pages inside Woven Matter (bots point users at Settings with them).
-/// Only these exact links are live; any other `wovenmatter:` link stays plain text.
-enum WovenAppLink: Equatable, Sendable {
-    case accounts, botProfiles
-
-    init?(_ url: URL) {
-        guard url.scheme?.lowercased() == "wovenmatter", url.host?.lowercased() == "settings" else { return nil }
-        switch url.path.lowercased() {
-        case "/accounts": self = .accounts
-        case "/bots/profiles": self = .botProfiles
-        default: return nil
-        }
-    }
-}
-
 struct ConversationMarkdownDocument: Sendable {
     static let safeExternalLinkSchemes = Set(["http", "https", "mailto", "tel"])
 

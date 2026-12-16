@@ -75,13 +75,13 @@ import WovenProtocol
   try await add(first, .notice(Notice(kind: .interrupted, text: "The server stopped.")), at: 10)
   #expect(try await order() == [first.id, second.id])
 
-  // A bot chat saves no turn ends, so its newest item counts.
-  let bots = try await library.createSession(runtime: .bots, title: "Ada")
-  _ = try await library.appendItem(sessionID: bots.id, content: .userMessage(text: "Hi"), createdAt: start.addingTimeInterval(11))
-  _ = try await library.appendItem(sessionID: bots.id, content: .assistantMessage(text: "Hello"),
+  // A channel chat saves no turn ends, so its newest item counts.
+  let channels = try await library.createSession(runtime: .channels, title: "Ada")
+  _ = try await library.appendItem(sessionID: channels.id, content: .userMessage(text: "Hi"), createdAt: start.addingTimeInterval(11))
+  _ = try await library.appendItem(sessionID: channels.id, content: .assistantMessage(text: "Hello"),
                                    createdAt: start.addingTimeInterval(12))
-  let bot = try #require(try await library.sessions().first { $0.id == bots.id })
-  #expect(abs(bot.lastActivityAt.timeIntervalSince(start.addingTimeInterval(12))) < 0.01)
+  let channel = try #require(try await library.sessions().first { $0.id == channels.id })
+  #expect(abs(channel.lastActivityAt.timeIntervalSince(start.addingTimeInterval(12))) < 0.01)
 }
 
 @Test func aSettledSessionComesBackWithTheNextShownItem() async throws {

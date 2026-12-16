@@ -203,7 +203,7 @@ enum MobilePhotos {
 }
 
 /// The composer's surface: rounded theme-whisper over the page colour, opaque so
-/// the transcript scrolling beneath never shows through. Bot chats use it too.
+/// the transcript scrolling beneath never shows through. Channel chats use it too.
 private struct MobileComposerSurface: ViewModifier {
     @Environment(\.wovenTheme) private var theme
 

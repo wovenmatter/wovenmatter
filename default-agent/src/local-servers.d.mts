@@ -1,4 +1,4 @@
-// Types of local-servers.mjs for the channels runtime (bots/src/local-servers.ts), which imports it.
+// Types of local-servers.mjs for the channels runtime (channels/src/local-servers.ts), which imports it.
 // No package is imported here: each runtime checks it against its own pi-ai.
 
 /** One model's reasoning as its server reported it. */

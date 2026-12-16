@@ -8,7 +8,7 @@ import Glibc
 /// SSH, with the person's own SSH setup. The server runs there as a systemd
 /// user unit, `woven-server` (a development instance appends its name), with
 /// everything under ~/.local/share/<unit>: the release (the static binary and
-/// the resources its child processes need: Pi Durable, the bots runtime, the
+/// the resources its child processes need: Pi Durable, the channels runtime, the
 /// harness catalog and adapters), Node, and the data folder, which an update keeps.
 ///
 /// The release is put together at install from this Mac: the static
@@ -29,7 +29,7 @@ struct LinuxInstall: Sendable {
   var appVersion: String
   /// A development instance offers the stand-in runtime there too.
   var standIn: Bool
-  /// Where Pi Durable, the bots runtime and the harness files come from.
+  /// Where Pi Durable, the channels runtime and the harness files come from.
   var resources: URL = Resources.root
 
   var unit: String { Self.unitName(instance: instance) }
@@ -258,7 +258,7 @@ struct LinuxInstall: Sendable {
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's
   /// resources: `woven-server` for `arch` and, from `resources`, Pi Durable
-  /// without this Mac's Node, npm and Chromium, the bots runtime and the harness files.
+  /// without this Mac's Node, npm and Chromium, the channels runtime and the harness files.
   /// No Claude engine package and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
     let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
@@ -267,11 +267,11 @@ struct LinuxInstall: Sendable {
     }
     let upload = staging.appendingPathComponent("release.tar.gz")
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
-    let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^bots/test",
+    let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^channels/test",
                     "@anthropic-ai/claude-agent-sdk-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }
-                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "bots", "harnesses"],
+                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "channels", "harnesses"],
                                         timeout: .seconds(600))
     guard packed.status == 0 else { throw Failure(description: "Could not pack the Linux server: \(packed.output)") }
     return upload

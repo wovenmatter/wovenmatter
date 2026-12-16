@@ -61,7 +61,7 @@ final class ApplicationModel {
     let databases = DatabasesStore()
     let library = LibraryItemsStore()
     let scheduledTasks = ScheduledTasksStore()
-    let bots = BotsStore()
+    let channels = ChannelsStore()
     let usage = UsageStore()
     let settings = SettingsStore()
     let agentTools = AgentToolsStore()
@@ -157,7 +157,7 @@ final class ApplicationModel {
         databases.attach(server, machines: machines)
         library.attach(server)
         documents.attach(server, machines: machines, devices: devices, databases: databases)
-        bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
+        channels.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
         #if os(macOS)
@@ -226,7 +226,7 @@ final class ApplicationModel {
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
-        if any("bots", "bot_chats") { await bots.loadSavedChats() }
+        if any("channels", "channel_chats") { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
@@ -237,7 +237,7 @@ final class ApplicationModel {
         // After the settings, which say whether sign-ins are shared.
         if any("browser_cookies", "settings") { await workspaceAssets.reloadSignIns() }
         #endif
-        if any("sessions", "session_items", "projects", "project_joins", "folders", "bot_chats") { library.libraryChanged() }
+        if any("sessions", "session_items", "projects", "project_joins", "folders", "channel_chats") { library.libraryChanged() }
     }
 
     #if os(macOS)

@@ -303,7 +303,7 @@ public struct SendTurn: Request {
   public static let method = "session.send"
   public typealias Reply = Done
   /// The longest `context`, in UTF-16 code units (JavaScript's string
-  /// length), for sessions and bots alike.
+  /// length), for sessions and channels alike.
   public static let maximumContextLength = 4_000
   public var sessionID: String
   public var text: String

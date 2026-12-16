@@ -784,7 +784,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     let result = try #require(await socket.result(name, arguments(), session: "ses_planner"), "\(name)")
     let content = result["content"]?.array ?? []
     let text = content.first?["text"]?.string ?? ""
-    // Bots run on no machine here, the builder is no subagent of the planner's, and no simulator is driven.
+    // Channels run on no machine here, the builder is no subagent of the planner's, and no simulator is driven.
     if name == "use_secret" || name == "message_channel" || name == "answer_session" || name == "simulator" {
       #expect(result["isError"]?.bool == true && result["structuredContent"] == nil && content.count == 1, "\(name): \(text)")
       continue

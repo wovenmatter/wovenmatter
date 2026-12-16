@@ -133,7 +133,7 @@ struct SettingsGitHubView: View {
     @ViewBuilder private func keyActions(_ key: GitHubPublicKey) -> some View {
         GitHubCopyButton(title: "Copy public key", text: key.publicKey)
         GitHubLinkButton(title: "Add key on GitHub", url: "https://github.com/settings/ssh/new") { openURL($0) }
-        Button { confirmation = .remove } label: { BotSettingsActionLabel(title: "Remove key", glyph: .trash) }
+        Button { confirmation = .remove } label: { ChannelSettingsActionLabel(title: "Remove key", glyph: .trash) }
             .buttonStyle(SettingsQuietButtonStyle())
     }
 
@@ -142,7 +142,7 @@ struct SettingsGitHubView: View {
             if snapshot.key != nil { confirmation = .replace }
             else { Task { await store.runGitHub(.generate) } }
         } label: {
-            BotSettingsActionLabel(title: snapshot.key == nil ? "Generate a key" : "Replace with a new key", glyph: .keyRound)
+            ChannelSettingsActionLabel(title: snapshot.key == nil ? "Generate a key" : "Replace with a new key", glyph: .keyRound)
         }
         .buttonStyle(WovenPrimaryButtonStyle())
         if !pasting {
@@ -153,7 +153,7 @@ struct SettingsGitHubView: View {
 
     private var pasteForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BotSettingsTextEditor(text: $privateKey, label: "Private key",
+            ChannelSettingsTextEditor(text: $privateKey, label: "Private key",
                 placeholder: GitHubSSHKeys.openSSHHeader, height: 150, monospaced: true)
                 .autocorrectionDisabled()
                 .privacySensitive()
@@ -216,7 +216,7 @@ struct SettingsGitHubView: View {
                         .buttonStyle(SettingsQuietButtonStyle())
                     if snapshot.hasToken {
                         Button { confirmation = .removeToken } label: {
-                            BotSettingsActionLabel(title: "Remove token", glyph: .trash)
+                            ChannelSettingsActionLabel(title: "Remove token", glyph: .trash)
                         }
                         .buttonStyle(SettingsQuietButtonStyle())
                     }
@@ -332,7 +332,7 @@ struct SettingsGitHubView: View {
     }
 }
 
-/// A Mac or Linux machine on the GitHub page. Agents and bots there follow its switch.
+/// A Mac or Linux machine on the GitHub page. Agents and channels there follow its switch.
 private struct GitHubPlace: Identifiable {
     let id: String
     let name: String
@@ -378,7 +378,7 @@ private struct GitHubLinkButton: View {
     let onOpenLink: (URL) -> Void
     var body: some View {
         Button { if let target = URL(string: url) { onOpenLink(target) } } label: {
-            BotSettingsActionLabel(title: title, glyph: .externalLink)
+            ChannelSettingsActionLabel(title: title, glyph: .externalLink)
                 .foregroundStyle(WovenPalette.success)
         }
         .buttonStyle(SettingsQuietButtonStyle())
@@ -392,7 +392,7 @@ private struct GitHubCopyButton: View {
         Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-        } label: { BotSettingsActionLabel(title: title, glyph: .copy) }
+        } label: { ChannelSettingsActionLabel(title: title, glyph: .copy) }
         .buttonStyle(SettingsQuietButtonStyle())
     }
 }

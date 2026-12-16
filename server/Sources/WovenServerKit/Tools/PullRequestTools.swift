@@ -33,7 +33,7 @@ let pullRequestTools: [WovenTool] = [
     description: "Watch a pull request, or a GitHub Actions run such as a release, so news of it wakes this chat; returns its state and what to do next.\nA pull request wakes you when a check fails, every check passes, it conflicts with its base, anyone but your own GitHub account comments or reviews, or someone else merges it. A run wakes you once, when it finishes. Do not wait on CI or poll with `gh pr checks --watch` or `gh run watch`: end your turn. Pull requests you open with `gh pr create` are linked to this chat already.",
     input: schema(urlField, required: ["url"]),
     output: watchShape.schema,
-    forBots: false,
+    forChannels: false,
     run: { call in
       let session = try await call.watchingSession()
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
@@ -46,7 +46,7 @@ let pullRequestTools: [WovenTool] = [
     description: "Stop watching a pull request or run; it stays linked to this chat.",
     input: schema(urlField, required: ["url"]),
     output: watchShape.schema,
-    forBots: false,
+    forChannels: false,
     run: { call in
       let session = try await call.watchingSession()
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }

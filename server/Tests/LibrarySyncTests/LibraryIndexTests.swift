@@ -32,7 +32,7 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
     text: "Sources: [The Swift Blog](https://swift.org/blog) and [Docs](https://docs.swift.org)."))
   // Not between the person and their agents, or not a message.
   _ = try await owner.appendItem(sessionID: session.id, content: .userMessage(text: "See https://from.another/agent"),
-                                 author: ItemAuthor(botID: "bot", name: "Helper"))
+                                 author: ItemAuthor(channelID: "channel", name: "Helper"))
   _ = try await owner.appendItem(sessionID: session.id, content: .toolCall(ToolCall(
     name: "fetch", input: "https://tool.call/page", output: "https://tool.call/other")))
 
@@ -85,7 +85,7 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
   let work = try await mac.createFolder(name: "Work", path: "/work")
   let codex = try await mac.createSession(runtime: .codex, title: "In Work", folderID: work.id)
   let claude = try await mac.createSession(runtime: .claudeCode, title: "Loose")
-  let bot = try await mac.createSession(runtime: .bots, title: "Channel chat")
+  let channel = try await mac.createSession(runtime: .channels, title: "Channel chat")
   let long = Date().addingTimeInterval(-40 * 86_400)
   _ = try await mac.appendItem(sessionID: codex.id, content: .userMessage(text: "old https://old.org", attachments: [photo]),
                                createdAt: long)
@@ -94,23 +94,23 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
                                createdAt: Date().addingTimeInterval(-3))
   _ = try await mac.appendItem(sessionID: claude.id, content: .userMessage(text: "", attachments: [report]),
                                createdAt: Date().addingTimeInterval(-2))
-  _ = try await mac.appendItem(sessionID: bot.id, content: .assistantMessage(text: "https://bots.dev"),
+  _ = try await mac.appendItem(sessionID: channel.id, content: .assistantMessage(text: "https://channels.dev"),
                                createdAt: Date().addingTimeInterval(-1))
 
-  #expect(try await titles(mac, ListLibraryItems()) == ["https://bots.dev", "report.pdf", "Swift", "https://old.org", "screen.png"])
-  #expect(try await titles(mac, ListLibraryItems(fromPerson: false)) == ["https://bots.dev", "Swift"])
-  #expect(try await titles(mac, ListLibraryItems(places: [.bots])) == ["https://bots.dev"])
+  #expect(try await titles(mac, ListLibraryItems()) == ["https://channels.dev", "report.pdf", "Swift", "https://old.org", "screen.png"])
+  #expect(try await titles(mac, ListLibraryItems(fromPerson: false)) == ["https://channels.dev", "Swift"])
+  #expect(try await titles(mac, ListLibraryItems(places: [.channels])) == ["https://channels.dev"])
   #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(projectID: "")])) == ["report.pdf"])
-  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(projectID: work.projectID), .bots],
+  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(projectID: work.projectID), .channels],
                                                  kinds: [.link], since: Date().addingTimeInterval(-86_400)))
-          == ["https://bots.dev", "Swift"])
+          == ["https://channels.dev", "Swift"])
   #expect(try await titles(mac, ListLibraryItems(runtimes: [.codex, .claudeCode], kinds: [.image, .file])) == ["report.pdf", "screen.png"])
   #expect(try await titles(mac, ListLibraryItems(search: "work old")) == ["https://old.org"])
   let page = try await mac.libraryItems(ListLibraryItems(oldestFirst: true, offset: 1, limit: 2))
   #expect(page.items.map(\.title) == ["https://old.org", "Swift"] && page.more)
-  #expect(Set(page.places) == [.bots, LibraryPlace(projectID: work.projectID),
+  #expect(Set(page.places) == [.channels, LibraryPlace(projectID: work.projectID),
                                LibraryPlace(projectID: "")])
-  #expect(Set(page.runtimes) == [.codex, .claudeCode, .bots] && page.projects.map(\.name) == ["Work"])
+  #expect(Set(page.runtimes) == [.codex, .claudeCode, .channels] && page.projects.map(\.name) == ["Work"])
 }
 
 @Test func onlyWebAddressesWrittenInProseAreLinks() {

@@ -1,4 +1,4 @@
-// One worker per session or bot. Private pipe commands are dispatched separately
+// One worker per session or channel. Private pipe commands are dispatched separately
 // from untrusted tool arguments. No debugging socket or persistent page profile.
 import { chromium } from 'playwright-core';
 import { randomUUID } from 'node:crypto';

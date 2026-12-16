@@ -236,24 +236,24 @@ actor BrowserStore {
     return SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
   }
 
-  func allowed(bot: String? = nil) async throws -> Bool {
+  func allowed(channel: String? = nil) async throws -> Bool {
     guard !library.isRemoved,
           try await library.setting(BackgroundAccess.key(machine: machineID))?.value.bool == true else { return false }
-    guard let bot else { return true }
-    return try await library.setting(BackgroundAccess.key(machine: machineID, bot: bot))?.value.bool == true
+    guard let channel else { return true }
+    return try await library.setting(BackgroundAccess.key(machine: machineID, channel: channel))?.value.bool == true
   }
 
   func needsCheck(_ change: SetBackgroundAccess) async throws -> Bool {
-    guard change.enabled, change.bot == nil else { return false }
+    guard change.enabled, change.channel == nil else { return false }
     return try await library.machine(change.machine)?.platform == .linux
   }
 
   func grant(_ change: SetBackgroundAccess) async throws {
     guard try await library.machine(change.machine) != nil,
-          !change.machine.contains("."), change.bot?.isEmpty != true else {
+          !change.machine.contains("."), change.channel?.isEmpty != true else {
       throw ProtocolError(.badRequest, "Choose an existing machine.")
     }
-    let key = BackgroundAccess.key(machine: change.machine, bot: change.bot)
+    let key = BackgroundAccess.key(machine: change.machine, channel: change.channel)
     _ = try await library.setSetting(key, to: .bool(change.enabled))
   }
 

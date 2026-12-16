@@ -23,7 +23,7 @@ struct WorkspaceToolDefaultsCard: View {
 }
 
 /// One switch per group of Woven tools, with what Browser Use and Computer Use reach: the
-/// defaults for new chats, and the tools for bots.
+/// defaults for new chats, and the tools for channels.
 struct WovenToolGroupToggles: View {
     let enabled: Set<WorkspaceToolGroup>
     /// What Computer Use controls; nil: this Mac, with its permissions.

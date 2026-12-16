@@ -16,7 +16,7 @@ Read the [architecture](docs/ARCHITECTURE.md) first.
 | `app/` | The Mac app (`app/WovenMatter.xcodeproj`) |
 | `ios/` | [iPhone and iPad app](ios/README.md) |
 | `default-agent/` | Pi Durable, a Node child of the server |
-| `bots/` | Channel runtime, a Node child of the server |
+| `channels/` | Channel runtime, a Node child of the server |
 | `harnesses/` | The harness catalog and adapters |
 
 Build and launch a development instance:

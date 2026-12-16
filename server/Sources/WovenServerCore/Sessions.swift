@@ -842,14 +842,14 @@ package actor SessionManager {
       throw ProtocolError(.failed, "This machine has no \(session.runtime.rawValue) runtime.")
     }
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
-    let botReplyConversations = try await library.botReplyConversations(in: sessionID)
+    let channelReplyConversations = try await library.channelReplyConversations(in: sessionID)
     if let host = hosts[sessionID] { return host }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
                            configurations: configurations, tools: runtimeTools(sessionID, runtime),
                            sessionTools: toolAccess == nil ? inProcessTools.current.map { SessionTools($0, sessionID: sessionID) } : nil,
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
-                           botReplyConversations: botReplyConversations, subagents: subagentEvents,
+                           channelReplyConversations: channelReplyConversations, subagents: subagentEvents,
                            pullRequests: pullRequestEvents)
     hosts[sessionID] = host
     return host
@@ -878,15 +878,15 @@ package actor SessionManager {
   }
 
   /// The switch of the chat `sessionID` to `kind`, with what the person
-  /// picked for it, once this machine can run it there. A bot's chat stays
-  /// with the bots, and a harness that is not installed or signed in here
+  /// picked for it, once this machine can run it there. A channel's chat stays
+  /// with the channels, and a harness that is not installed or signed in here
   /// is refused with why.
   package func switching(_ sessionID: String, to kind: RuntimeKind, picked: SessionChoices) async throws -> HarnessSwitch {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
       throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
-    guard session.runtime != .bots, kind != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
+    guard session.runtime != .channels, kind != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     guard let runtime = runtimes[kind] else { throw ProtocolError(.badRequest, missing(kind.rawValue)) }
     let status = await runtime.status()
     let device = await library.deviceName(library.machineID)
@@ -951,7 +951,7 @@ package actor SessionManager {
     guard session.machineID == library.machineID else {
       throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
-    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
+    guard session.runtime != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     if let folderID {
       guard let folder = try await library.folder(folderID) else { throw ProtocolError(.notFound, "No folder \(folderID).") }
       guard folder.machineID == machineID else { throw ProtocolError(.badRequest, "That folder is on another machine.") }
@@ -1042,7 +1042,7 @@ package actor SessionManager {
   /// where this machine makes folders) has a copy of the chat's repository,
   /// or `clone` says to clone it there.
   package func checkTake(_ request: CheckTakeSession, fromElsewhere: Bool = true) async throws {
-    guard runtimes[request.runtime] != nil, request.runtime != .bots else {
+    guard runtimes[request.runtime] != nil, request.runtime != .channels else {
       throw ProtocolError(.badRequest, missing(request.runtime.rawValue))
     }
     let folder = try await folderHere(request.folderID)
@@ -1067,7 +1067,7 @@ package actor SessionManager {
     guard let session = try await waitForSession(request.sessionID, through: request.lastSequence, stamp: request.stamp, ownedBy: owner) else {
       throw ProtocolError(.failed, "This machine has not received the whole chat yet. Try again in a moment.")
     }
-    guard runtimes[session.runtime] != nil, session.runtime != .bots else {
+    guard runtimes[session.runtime] != nil, session.runtime != .channels else {
       throw ProtocolError(.badRequest, missing(session.runtime.rawValue))
     }
     _ = try await folderHere(request.folderID)
@@ -1103,7 +1103,7 @@ package actor SessionManager {
     guard session.machineID != library.machineID else {
       return try await move(sessionID, to: library.machineID, folderID: folderID)
     }
-    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
+    guard session.runtime != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
     // A phone never listens. Its absence from the peer list says nothing
     // about whether its Quick Chat is running.
@@ -1420,7 +1420,7 @@ package actor SessionHost {
   private var interrupted = false
   /// Stops so far, so a steer can tell one came while the runtime answered.
   private var stops = 0
-  /// Who stopped the running turn, when another session or a bot did.
+  /// Who stopped the running turn, when another session or a channel did.
   private var stoppedBy: String?
   /// The machine whose app the person sent the message the session's turn
   /// answers from, so the turn's browser calls use that Mac's window. A
@@ -1452,15 +1452,15 @@ package actor SessionHost {
   /// The sequence of the session's last saved item, read when the runtime
   /// opens and kept by each save, so a call's start needs no read.
   private var lastSequence: Int?
-  /// The latest chat each bot wrote from, kept with the live session.
-  private var botReplyConversations: [String: BotConversation]
+  /// The latest chat each channel wrote from, kept with the live session.
+  private var channelReplyConversations: [String: ChannelConversation]
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
   private let subagents: SubagentHook?
   private let pullRequests: PullRequestHook?
   /// What its runtime opens with may say what the runtime was last used with
   /// (`RuntimeConfigurations.seed`): only a session the person has just
-  /// started, never one another session or a bot started or reopened later.
+  /// started, never one another session or a channel started or reopened later.
   private var seedsLastUsed: Bool
   /// The running turn gave its native session its message, and maybe what
   /// it missed (`native_sessions.handoff_pending`), and has not yet shown it
@@ -1480,12 +1480,12 @@ package actor SessionHost {
                configurations: RuntimeConfigurations, tools: (@Sendable () async -> ToolAccess?)? = nil,
                sessionTools: SessionTools? = nil, firstMessages: FirstMessageHook? = nil,
                historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
-               botReplyConversations: [String: BotConversation] = [:], subagents: SubagentHook? = nil,
+               channelReplyConversations: [String: ChannelConversation] = [:], subagents: SubagentHook? = nil,
                pullRequests: PullRequestHook? = nil) {
     self.sessionTools = sessionTools
     self.subagents = subagents
     self.pullRequests = pullRequests
-    self.botReplyConversations = botReplyConversations
+    self.channelReplyConversations = channelReplyConversations
     self.seedsLastUsed = seedsLastUsed
     self.firstMessages = firstMessages
     self.historyTurns = historyTurns
@@ -1559,9 +1559,9 @@ package actor SessionHost {
   /// The harness the chat runs on now.
   package var runtimeKind: RuntimeKind { runtime.kind }
 
-  package func botReplyConversation(for botID: String) -> BotConversation? { botReplyConversations[botID] }
+  package func channelReplyConversation(for channelID: String) -> ChannelConversation? { channelReplyConversations[channelID] }
 
-  /// `author` marks a message another session or a bot sent through the
+  /// `author` marks a message another session or a channel sent through the
   /// Woven MCP; the runtime is told who it is from. `delivered`, when set,
   /// is what the runtime is sent in place of `text`, which is what is saved.
   /// A message sent while a turn runs steers that turn; with `steers` false
@@ -1630,25 +1630,25 @@ package actor SessionHost {
       // A goal cleared or replaced meanwhile has nothing more to send toward it.
       if let goal, try await library.session(sessionID)?.goal != goal { return }
     }
-    // A bot that started this session hears its last reply when the turn ends.
-    let reportsToAuthor = if author?.botID != nil, author?.otherBotChat != true, override == nil,
+    // A channel that started this session hears its last reply when the turn ends.
+    let reportsToAuthor = if author?.channelID != nil, author?.otherChannelChat != true, override == nil,
       let session = try? await library.session(sessionID) {
       session.parentID != nil && session.wakesParent
     } else { false }
     let delivered = override ?? author.map { author in
-      let thread = author.botConversation.flatMap { conversation in
+      let thread = author.channelConversation.flatMap { conversation in
         conversation.threadTitle.map { " in its thread “\($0)” (conversation \(conversation.id))" }
       }
       let from = if let sessionID = author.sessionID {
         "the agent session “\(author.name)” (\(sessionID))"
-      } else if let botID = author.botID {
-        "the channel \(author.name) (id \(botID))\(thread ?? "")"
+      } else if let channelID = author.channelID {
+        "the channel \(author.name) (id \(channelID))\(thread ?? "")"
       } else {
         "an agent outside Woven Matter"
       }
       let reply = if reportsToAuthor {
         " It started this session: your last reply reaches it as your report when your turn ends, so do not message it the result."
-      } else if author.botID != nil {
+      } else if author.channelID != nil {
         thread == nil ? " Use `message_channel` to reply." : " `message_channel` replies to that thread by default."
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
@@ -2577,7 +2577,7 @@ package actor SessionHost {
   }
 
   /// Stops the running turn, as Stop does. `stopper`, another session or a
-  /// bot, is named in a notice once the turn has ended. Returns whether a
+  /// channel, is named in a notice once the turn has ended. Returns whether a
   /// turn was running.
   @discardableResult
   package func interrupt(by stopper: String? = nil) async throws -> Bool {
@@ -3126,7 +3126,7 @@ package actor SessionHost {
 
   /// The person's choices took: those, as saved now, are what the runtime
   /// was last used with, for every machine's next new session. Only those:
-  /// another session or a bot may have made the others. A thinking level
+  /// another session or a channel may have made the others. A thinking level
   /// belongs to its model, so the two are recorded together.
   /// A model chosen alone keeps the level last used with that same model;
   /// with another, none was chosen.
@@ -3248,8 +3248,8 @@ package actor SessionHost {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,
                                               endingTurn: endingTurn, taken: taken, beginningTurn: beginningTurn)
       lastSequence = item.sequence
-      if case .userMessage = content, let botID = author?.botID {
-        botReplyConversations[botID] = author?.botConversation
+      if case .userMessage = content, let channelID = author?.channelID {
+        channelReplyConversations[channelID] = author?.channelConversation
       }
       inProgress.removeAll { $0.id == id }
       broadcast(.itemFinished(item))

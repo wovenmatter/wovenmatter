@@ -35,7 +35,7 @@ public struct WorkspaceVisibleContext: Codable, Equatable, Sendable {
     self.artifacts = Array(artifacts.prefix(WorkspaceAssetTabs.maximumNotes))
     self.browserTabs = Array(browserTabs.prefix(WorkspaceAssetTabs.maximumBrowsers))
   }
-  /// What sessions and bots are sent with the person's message, at most
+  /// What sessions and channels are sent with the person's message, at most
   /// `SendTurn.maximumContextLength` long. A snapshot that does not fit loses
   /// browser tabs, then artifacts, last first and the selected tab last,
   /// until it does.

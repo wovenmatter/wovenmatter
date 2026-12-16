@@ -6,7 +6,7 @@ import Observation
 /// Harness rows come from `MachinesStore`. The newest release is read from the app's update
 /// feed, and this Mac updates itself through Sparkle; another Mac is told to update itself the
 /// same way, with no window there. A Linux machine's server is updated by this Mac's server to
-/// the release this Mac carries. The bots runtime comes with the app and updates with it.
+/// the release this Mac carries. The channels runtime comes with the app and updates with it.
 @MainActor
 @Observable
 final class UpdatesStore {

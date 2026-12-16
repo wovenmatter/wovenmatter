@@ -46,10 +46,10 @@ let usage = """
     app-state ID KEY JSON            set one key of an app's saved state
     setting KEY JSON                 set a synced setting, e.g. setting tools.defaults '["notes"]'
     databases | db-create NAME | db-execute ID SQL | db-query ID SQL | db-delete ID
-    bots                             the channels and their chats as the library holds them
-    bots-call JSON                   pass one request to the channels runtime, e.g. '{"type":"bots.list"}'
-    bots-follow [OPEN_JSON]          print this machine's channels' status and messages (or one opened conversation's)
-    bots-move CHANNEL MACHINE        move one channel to that machine, as the sidebar's Move to does
+    channels                             the channels and their chats as the library holds them
+    channels-call JSON                   pass one request to the channels runtime, e.g. '{"type":"channels.list"}'
+    channels-follow [OPEN_JSON]          print this machine's channels' status and messages (or one opened conversation's)
+    channels-move CHANNEL MACHINE        move one channel to that machine, as the sidebar's Move to does
   """
 
 func fail(_ message: String) -> Never {
@@ -441,10 +441,10 @@ do {
   case "db-delete":
     _ = try await client.call(DeleteDatabase(databaseID: argument(0, "ID")))
     out("done")
-  case "bots":
-    let saved = try await client.call(ListSavedBots())
-    for bot in saved.bots {
-      out("channel \(bot.id)\t\(bot.name)\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
+  case "channels":
+    let saved = try await client.call(ListSavedChannels())
+    for channel in saved.channels {
+      out("channel \(channel.id)\t\(channel.name)\thost \(channel.hostMachineID)" + (channel.trashed ? "\ttrashed" : ""))
     }
     for chat in saved.chats {
       out("chat \(chat.session.id)\t\(chat.kind.rawValue)\t\(chat.session.title)\tconversation \(chat.conversationID)"
@@ -453,15 +453,15 @@ do {
   case "setting":
     let value = try Wire.decoder.decode(JSONValue.self, from: Data(argument(1, "JSON").utf8))
     out(json(try await client.call(SetSetting(key: argument(0, "KEY"), value: value))))
-  case "bots-call":
+  case "channels-call":
     let request = try Wire.decoder.decode(JSONValue.self, from: Data(argument(0, "JSON").utf8))
-    out(json(try await client.call(BotsCall(request: request))))
-  case "bots-move":
-    _ = try await client.call(MoveChannel(botID: argument(0, "CHANNEL"), targetMachineID: argument(1, "MACHINE")))
+    out(json(try await client.call(ChannelsCall(request: request))))
+  case "channels-move":
+    _ = try await client.call(MoveChannel(channelID: argument(0, "CHANNEL"), targetMachineID: argument(1, "MACHINE")))
     out("moved")
-  case "bots-follow":
+  case "channels-follow":
     let open = try arguments.first.map { try Wire.decoder.decode(JSONValue.self, from: Data($0.utf8)) }
-    let subscription = try await client.subscribe(SubscribeBots(open: open))
+    let subscription = try await client.subscribe(SubscribeChannels(open: open))
     out(json(subscription.reply))
     for try await event in subscription.events {
       switch event {

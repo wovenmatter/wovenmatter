@@ -46,6 +46,9 @@ enum WovenMatterEntryPoint {
         if let index = CommandLine.arguments.firstIndex(of: ServerEntry.argument) {
             ServerEntry.run(Array(CommandLine.arguments[(index + 1)...]))
         }
+        ChannelsPreferenceConversion.convert(.standard, expandedThreadsKey: ChannelThreadDisclosure.storageKey,
+                                             collapsedSectionsKey: AgentDisclosureStore.storageKey,
+                                             groupPrefix: AgentDisclosureKey.channelGroupPrefix)
         // SwiftUI's delegate adaptor can initialize NSApplication before App.init.
         // Install CEF's required AppKit subclass first, without loading Chromium.
         WMBrowserRuntime.prepareApplication()
