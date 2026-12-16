@@ -67,17 +67,6 @@ func run(_ tool: String, _ arguments: [String]) throws -> String {
     return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// Runs `work` on a thread with a large stack: the suffix sort recurses.
-func onLargeStack<T>(_ work: @escaping () -> T) -> T {
-    var result: T?
-    let done = DispatchSemaphore(value: 0)
-    let thread = Thread { result = work(); done.signal() }
-    thread.stackSize = 1 << 29
-    thread.start()
-    done.wait()
-    return result!
-}
-
 /// Shares a memory budget between parallel patch jobs.
 final class Budget: @unchecked Sendable {
     private let condition = NSCondition()
@@ -204,7 +193,7 @@ func build(_ arguments: Arguments) async throws {
         guard Date() < deadline,
               let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),
               let new = try? Data(contentsOf: app.appendingPathComponent(job.path)) else { return }
-        let patch = onLargeStack { UA.Patch.make(old: old, new: new) }
+        let patch = UA.Patch.make(old: old, new: new)
         guard let applied = try? UA.Patch.apply(old: old, patch: patch), applied == new,
               let packed = try? UA.compress(patch) else {
             lock.withLock { failure = UA.Failure("The patch for \(job.path) does not rebuild it.") }

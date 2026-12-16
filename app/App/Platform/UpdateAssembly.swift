@@ -294,7 +294,7 @@ enum UpdateAssembly {
 
     /// bsdiff, with the three streams stored plainly; the pack compresses each patch.
     enum Patch {
-        /// The patch turning `old` into `new`. Needs about 8 bytes per byte of `old`.
+        /// The patch turning `old` into `new`. Needs up to 8 bytes per byte of `old`.
         static func make(old: Data, new: Data) -> Data {
             old.withUnsafeBytes { (oldBuffer: UnsafeRawBufferPointer) in
                 new.withUnsafeBytes { (newBuffer: UnsafeRawBufferPointer) in
@@ -356,9 +356,8 @@ enum UpdateAssembly {
 
         private static func diff(_ old: UnsafePointer<UInt8>, _ oldSize: Int,
                                  _ new: UnsafePointer<UInt8>, _ newSize: Int) -> Data {
-            let suffixes = UnsafeMutablePointer<Int32>.allocate(capacity: oldSize + 1)
-            defer { suffixes.deallocate() }
-            sort(old, oldSize, suffixes)
+            let matches = Matches(old, oldSize)
+            defer { matches.release() }
             var control = Data(), diffs = [UInt8](), extra = Data()
             diffs.reserveCapacity(newSize)
             func put(_ value: Int) {
@@ -372,7 +371,7 @@ enum UpdateAssembly {
                 scan += length
                 var scsc = scan
                 while scan < newSize {
-                    (length, position) = search(suffixes, old, oldSize, new + scan, newSize - scan, 0, oldSize)
+                    (length, position) = matches.longest(new + scan, newSize - scan, aligned: scan + lastOffset)
                     while scsc < scan + length {
                         if scsc + lastOffset < oldSize && old[scsc + lastOffset] == new[scsc] { oldScore += 1 }
                         scsc += 1
@@ -436,110 +435,77 @@ enum UpdateAssembly {
             return index
         }
 
-        private static func search(_ suffixes: UnsafeMutablePointer<Int32>, _ old: UnsafePointer<UInt8>, _ oldSize: Int,
-                                   _ new: UnsafePointer<UInt8>, _ newSize: Int, _ start: Int, _ end: Int) -> (Int, Int) {
-            var start = start, end = end
-            while end - start >= 2 {
-                let middle = start + (end - start) / 2
-                let at = Int(suffixes[middle])
-                if memcmp(old + at, new, min(oldSize - at, newSize)) < 0 { start = middle } else { end = middle }
-            }
-            let first = Int(suffixes[start]), second = Int(suffixes[end])
-            let x = matchLength(old + first, oldSize - first, new, newSize)
-            let y = matchLength(old + second, oldSize - second, new, newSize)
-            return x > y ? (x, first) : (y, second)
-        }
+        /// Finds long matches in the old file through a hash of every 16-byte
+        /// window of it: up to 16 places that share a window, after the place the
+        /// last match implies. Needs 4 bytes per byte of the old file, and up
+        /// to as many again, at most 64 MB, for the hash heads.
+        private struct Matches {
+            static let window = 16
+            static let candidates = 16
+            let old: UnsafePointer<UInt8>
+            let oldSize: Int
+            /// Per hash, one past the earliest window with it; 0 for none.
+            let heads: UnsafeMutablePointer<Int32>
+            /// Per window, one past the next later window with its hash; 0 for none.
+            let chain: UnsafeMutablePointer<Int32>
+            let shift: UInt64
 
-        /// Larsson and Sadakane's suffix sort, as bsdiff uses it.
-        private static func sort(_ old: UnsafePointer<UInt8>, _ oldSize: Int, _ I: UnsafeMutablePointer<Int32>) {
-            let V = UnsafeMutablePointer<Int32>.allocate(capacity: oldSize + 1)
-            defer { V.deallocate() }
-            var buckets = [Int](repeating: 0, count: 256)
-            for index in 0..<oldSize { buckets[Int(old[index])] += 1 }
-            for index in 1..<256 { buckets[index] += buckets[index - 1] }
-            for index in stride(from: 255, to: 0, by: -1) { buckets[index] = buckets[index - 1] }
-            buckets[0] = 0
-            for index in 0..<oldSize {
-                buckets[Int(old[index])] += 1
-                I[buckets[Int(old[index])]] = Int32(index)
-            }
-            I[0] = Int32(oldSize)
-            for index in 0..<oldSize { V[index] = Int32(buckets[Int(old[index])]) }
-            V[oldSize] = 0
-            for index in 1..<256 where buckets[index] == buckets[index - 1] + 1 { I[buckets[index]] = -1 }
-            I[0] = -1
-            var h = 1
-            while Int(I[0]) != -(oldSize + 1) {
-                var length = 0, index = 0
-                while index < oldSize + 1 {
-                    if I[index] < 0 {
-                        length -= Int(I[index])
-                        index -= Int(I[index])
-                    } else {
-                        if length != 0 { I[index - length] = Int32(-length) }
-                        length = Int(V[Int(I[index])]) + 1 - index
-                        split(I, V, index, length, h)
-                        index += length
-                        length = 0
-                    }
+            init(_ old: UnsafePointer<UInt8>, _ oldSize: Int) {
+                self.old = old
+                self.oldSize = oldSize
+                // Positions are Int32s: windows past 2 GiB are left out of the
+                // index, though the place the last match implies is still tried.
+                let windows = min(max(oldSize - Self.window + 1, 0), Int(Int32.max) - 1)
+                let bits = min(24, max(10, Int.bitWidth - windows.leadingZeroBitCount - 1))
+                shift = UInt64(64 - bits)
+                heads = UnsafeMutablePointer<Int32>.allocate(capacity: 1 << bits)
+                heads.initialize(repeating: 0, count: 1 << bits)
+                chain = UnsafeMutablePointer<Int32>.allocate(capacity: max(windows, 1))
+                // Latest first, so each chain runs from the earliest window on.
+                var position = windows - 1
+                while position >= 0 {
+                    let hash = hash(old + position)
+                    chain[position] = heads[hash]
+                    heads[hash] = Int32(position + 1)
+                    position -= 1
                 }
-                if length != 0 { I[index - length] = Int32(-length) }
-                h += h
             }
-            for index in 0..<oldSize + 1 { I[Int(V[index])] = Int32(index) }
-        }
 
-        private static func exchange(_ I: UnsafeMutablePointer<Int32>, _ a: Int, _ b: Int) {
-            let value = I[a]
-            I[a] = I[b]
-            I[b] = value
-        }
+            func release() {
+                heads.deallocate()
+                chain.deallocate()
+            }
 
-        private static func split(_ I: UnsafeMutablePointer<Int32>, _ V: UnsafeMutablePointer<Int32>,
-                                  _ start: Int, _ length: Int, _ h: Int) {
-            var start = start, length = length
-            while true {
-                if length < 16 {
-                    var k = start
-                    while k < start + length {
-                        var j = 1
-                        var x = V[Int(I[k]) + h]
-                        var i = 1
-                        while k + i < start + length {
-                            let value = V[Int(I[k + i]) + h]
-                            if value < x { x = value; j = 0 }
-                            if value == x { exchange(I, k + j, k + i); j += 1 }
-                            i += 1
+            @inline(__always) private func hash(_ bytes: UnsafePointer<UInt8>) -> Int {
+                let raw = UnsafeRawPointer(bytes)
+                let low = raw.loadUnaligned(as: UInt64.self), high = raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self)
+                return Int((((low &* 0x9E37_79B9_7F4A_7C15) &+ high) &* 0xC2B2_AE3D_27D4_EB4F) >> shift)
+            }
+
+            /// The longest match found for `new` (its remaining `count` bytes):
+            /// its length and its place in the old file.
+            func longest(_ new: UnsafePointer<UInt8>, _ count: Int, aligned: Int) -> (Int, Int) {
+                var best = 0, place = 0
+                if aligned >= 0 && aligned < oldSize {
+                    best = matchLength(old + aligned, oldSize - aligned, new, count)
+                    place = aligned
+                }
+                guard count >= Self.window, best < count else { return (best, place) }
+                var candidate = Int(heads[hash(new)]) - 1, tried = 0
+                while candidate >= 0 && tried < Self.candidates {
+                    // Only a candidate matching one byte past the best can beat it.
+                    if candidate + best < oldSize && old[candidate + best] == new[best] && candidate != aligned {
+                        let length = matchLength(old + candidate, oldSize - candidate, new, count)
+                        if length > best {
+                            best = length
+                            place = candidate
+                            if best == count { break }
                         }
-                        for i in 0..<j { V[Int(I[k + i])] = Int32(k + j - 1) }
-                        if j == 1 { I[k] = -1 }
-                        k += j
                     }
-                    return
+                    candidate = Int(chain[candidate]) - 1
+                    tried += 1
                 }
-                let x = V[Int(I[start + length / 2]) + h]
-                var jj = 0, kk = 0
-                for i in start..<start + length {
-                    let value = V[Int(I[i]) + h]
-                    if value < x { jj += 1 }
-                    if value == x { kk += 1 }
-                }
-                jj += start
-                kk += jj
-                var i = start, j = 0, k = 0
-                while i < jj {
-                    let value = V[Int(I[i]) + h]
-                    if value < x { i += 1 } else if value == x { exchange(I, i, jj + j); j += 1 } else { exchange(I, i, kk + k); k += 1 }
-                }
-                while jj + j < kk {
-                    if V[Int(I[jj + j]) + h] == x { j += 1 } else { exchange(I, jj + j, kk + k); k += 1 }
-                }
-                if jj > start { split(I, V, start, jj - start, h) }
-                for i in 0..<kk - jj { V[Int(I[jj + i])] = Int32(kk - 1) }
-                if jj == kk - 1 { I[jj] = -1 }
-                guard start + length > kk else { return }
-                length = start + length - kk
-                start = kk
+                return (best, place)
             }
         }
     }
