@@ -150,6 +150,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
           scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
         "$scratch/check-note-paste"
+        swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
+          scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
+        "$scratch/check-update-patches"
       )
     fi
     run_swift_tests "${1:---all}"

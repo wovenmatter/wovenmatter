@@ -47,9 +47,9 @@ Then:
 4. Read the access note, select **I understand Woven Matter's access to the
    machine**, and choose **Add device**.
 
-The Mac copies the server over SSH. Linux downloads Node from nodejs.org
-when needed and verifies its checksum. It needs `curl` or `wget`, `tar`,
-`gzip` and `sha256sum`.
+The Mac copies the server over SSH. Linux downloads Node from nodejs.org and
+Chrome Headless Shell from Playwright’s CDN as needed and verifies both
+checksums. It needs `curl` or `wget`, `tar`, `gzip` and `sha256sum`.
 
 The installer enables lingering so the `woven-server` systemd user service
 keeps running after logout, even with your Macs off. Agents and channels

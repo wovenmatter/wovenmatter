@@ -50,10 +50,11 @@ subprocess.run(['codesign', '--verify', '--strict', str(root / 'cua-driver')], c
 PY
 python3 "$(cd "$(dirname "$0")" && pwd)/validate-cua.py" "${resources}/Cua/cua-driver"
 test -x "${resources}/default-agent/bin/node"
-for folder in bin/browser browser-x86_64 browser-aarch64; do
-  test -x "${resources}/default-agent/$folder/chrome-headless-shell"
-  test -s "${resources}/default-agent/$folder/LICENSE.headless_shell"
-done
+test -x "${resources}/default-agent/bin/browser/chrome-headless-shell"
+test -s "${resources}/default-agent/bin/browser/LICENSE.headless_shell"
+# A Linux machine downloads its own Chromium at install.
+test ! -e "${resources}/default-agent/browser-x86_64"
+test ! -e "${resources}/default-agent/browser-aarch64"
 codesign --verify --strict "${resources}/default-agent/bin/browser/chrome-headless-shell"
 test -f "${resources}/default-agent/src/background-browser.mjs"
 test -f "${resources}/default-agent/src/main.mjs"

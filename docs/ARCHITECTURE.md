@@ -117,10 +117,12 @@ its **folder** too.
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
-the channel runtime and the harness files in one archive. The Linux machine
-downloads the official Node for Linux from nodejs.org and checks it against
-the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
-`curl` or `wget`. The installer turns on
+the channel runtime and the harness files in one archive. The Mac bundles only its own
+Chromium. Linux downloads Node from nodejs.org and Chrome Headless Shell
+for its architecture from Playwright's CDN. It verifies both SHA-256 hashes
+against the Mac's records and downloads each again only when its version
+changes. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
 the unit name. It stays off the tailnet unless it is given a port of its own
@@ -874,9 +876,7 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
   the Inbox. Settling a chat, on any machine, ends its watches on its owner.
   A goal is not met while a watch remains, and goes on when one ends.
 - **The chat.** The chat's row in Recents, a project and the Inbox shows its
-  pull request's number in the color of how it stands; over the composer, each linked pull request and
-  run that is open or watched (else the newest) shows how it stands and opens
-  it on GitHub.
+  pull request's number in the color of how it stands.
 
 ### Switching harness
 
