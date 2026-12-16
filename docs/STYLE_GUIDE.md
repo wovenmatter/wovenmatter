@@ -211,7 +211,7 @@ when an intentional design change is accepted.
   Profiles and channels are summary rows that open for editing, and Back from them returns
   to Channels. Profiles and settings are the same on every machine. The channels update
   with the app.
-  Channels' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Channels
+  Channels' Woven MCP access lives in Settings → MCP → Woven MCP; Channels
   shows it as one summary link. Channels use Subscriptions & API Keys on the
   machine they run on; there is no separate channel sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
@@ -426,10 +426,9 @@ when an intentional design change is accepted.
   Devices…, lists each device with its folder, marks the default, and offers
   Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
   chat in a project starts on its default device while that is online, else on its
-  first online device; the composer shows the device beside the project, and before
-  the first message it can be changed to another of the project's devices. In a git
-  repository, Local or New worktree follows the device. It starts as Settings → GitHub
-  says for the project, and changing it changes only that chat. Recents
+  first online device. The composer’s project and device menus move an existing
+  chat. In a Git repository, Local or New worktree follows the device. It starts
+  as Settings → GitHub says for the project, and changing it changes only that chat. Recents
   remains global and leaves out quiet subagents. A subagent waiting for approval
   still appears. Recents rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an

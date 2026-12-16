@@ -115,7 +115,7 @@ source revision. The compile builds everything the app carries, including the
 Linux `woven-server` for x86_64 and aarch64 and the Linux Node record
 (`scripts/prepare-linux-server.sh`, into `Contents/Resources/linux-server`).
 The Mac installs that server on Linux machines over SSH with its own Pi
-Durable, bots runtime and harness files, and the machine downloads its Node
+Durable, channel runtime and harness files, and the machine downloads its Node
 from nodejs.org and its Chromium from Playwright's CDN. The script then runs the
 native app checks. `scripts/cut-release.sh ship X.Y.Z` uploads that zipped app
 and a small record (version, build, commit, SHA-256) to the private draft, then

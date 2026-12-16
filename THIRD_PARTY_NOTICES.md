@@ -175,16 +175,16 @@ connects to CEF for native tabs. Background browsing uses the Chrome Headless
 Shell distributions recorded in `default-agent/browser-build.json`. Each
 distribution includes the upstream `LICENSE.headless_shell` beside its executable.
 
-Pi Durable and the bots runtime bundle `@modelcontextprotocol/sdk` from
+Pi Durable and channels share `@modelcontextprotocol/sdk` from
 [the MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)
 as a dependency of their Pi packages. Their complete upstream licenses and notices remain in the
 bundled Node dependencies.
 
-## Bots runtime
+## Channel runtime
 
-The bots runtime (`bots/`, shipped under `Resources/bots`) is ported from Woven Matter's Pi Bot server. It bundles the locked
-production dependencies in `bots/package-lock.json`, installed unmodified with
-`npm ci --omit=dev`: `@earendil-works/pi-durable`, `@earendil-works/pi-ai` and
+The channel runtime (`bots/`, shipped under `Resources/bots`) derives from Woven
+Matter’s Pi Bot server. It shares Pi Durable’s SDK. Dependencies in
+`bots/package-lock.json` include `@earendil-works/pi-durable`, `@earendil-works/pi-ai` and
 `@earendil-works/chord` from
 [Earendil Works Pi](https://github.com/earendil-works/pi) (MIT,
 `Copyright (c) 2025 Mario Zechner`), `typebox` (MIT), `undici` (MIT), `ws`

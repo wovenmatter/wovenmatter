@@ -1,12 +1,9 @@
 # Woven Matter for iPhone and iPad
 
-The iPhone and iPad app is a Woven Matter device: the same thin UI as the Mac,
-the device's own library, and the server's portable core running inside the
-app, listening on nothing. The core is the only writer of the device's
-library, syncs it with the person's machines and runs Quick Chat, a Pi Durable
-session owned by the device. Everything else runs on the Macs and Linux
-machines, and the app reaches their servers directly. See
-[the architecture](../docs/ARCHITECTURE.md), "Devices", for the contract.
+The iPhone and iPad app runs the server’s portable core in process, with
+no listener. The core alone writes the local library, syncs it and runs
+Quick Chat on Pi Durable. **Home → Channels** connects directly to each
+channel’s Mac or Linux server. See [Devices](../docs/ARCHITECTURE.md#devices).
 
 The app is a TestFlight beta and is not generally available; to request
 access, email [trey@wovenmatter.com](mailto:trey@wovenmatter.com).

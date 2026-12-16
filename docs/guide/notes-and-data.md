@@ -13,9 +13,8 @@ Choose **New note** at the top of the sidebar, or open a project, choose
 ## Apps
 
 An app is a live HTML document, such as a dashboard or calculator. It keeps what
-you type into its controls, and it can show data from a database. Every app is
-on the **Apps** page in the sidebar; choose **New app** there, then describe it
-in the chat and the agent builds it.
+you type into its controls, and it can show data from a database. Open **Apps**
+in a project or **All projects**, choose **New**, then describe the app in chat.
 
 Notes, apps, browser pages and document previews share one tab strip beside the
 chat. Closing a tab keeps the saved item.
@@ -40,8 +39,7 @@ newer edit becomes current and the other is kept in its version history.
 
 **Library** is one stream of everything you and your agents sent each other: the
 links in messages, the images and the files, from every machine's chats and your
-channels' chats. Notes and apps are not in it; notes are in the
-sidebar and apps are on the **Apps** page.
+channel chats. Find notes and apps under their project or **All projects**.
 
 - A link is a web address written in a message, including the sources an agent
   cites. Addresses in code, paths and addresses on the machine itself
@@ -133,7 +131,7 @@ write data through the Woven database tools.
 
 An app can read a database: choose the **Database** and query in its toolbar,
 and the result reaches the page as `window.wovenMatterData`. It refreshes when
-committed data changes. Notes, pages and sheets can also link to a database
+committed data changes. Notes can also link to a database
 for tables or single values with the same toolbar button. An agent can set up
 only an app's link. A broken query shows an error; ask the agent to fix it.
 
