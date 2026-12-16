@@ -8,9 +8,10 @@ enum ProviderKind: String, CaseIterable, Identifiable, Hashable, Sendable {
     case cursor
     case openCodeGo = "opencode-go"
     case openRouter = "openrouter"
+    case antigravity
     case unknown
 
-    static let supportedAccounts: [ProviderKind] = [.codex, .claude, .grok, .openCodeGo, .openRouter]
+    static let supportedAccounts: [ProviderKind] = [.codex, .claude, .grok, .openCodeGo, .antigravity, .openRouter]
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum ProviderKind: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .cursor: "Cursor"
         case .openCodeGo: "OpenCode Go"
         case .openRouter: "OpenRouter"
+        case .antigravity: "Antigravity"
         case .unknown: "Unknown"
         }
     }
@@ -168,7 +170,7 @@ struct UsageSample: Identifiable, Hashable, Sendable {
     var directCostUSD: Double? {
         switch provider {
         case .openRouter, .openCodeGo: costUSD
-        case .codex, .claude, .grok, .cursor, .unknown: nil
+        case .codex, .claude, .grok, .cursor, .antigravity, .unknown: nil
         }
     }
 }
@@ -550,6 +552,7 @@ extension ProviderKind {
         case .cursor: URL(string: "https://cursor.com/dashboard?tab=usage")
         case .openCodeGo: URL(string: "https://opencode.ai/auth")
         case .openRouter: URL(string: "https://openrouter.ai/settings/credits")
+        case .antigravity: nil
         case .unknown: nil
         }
     }

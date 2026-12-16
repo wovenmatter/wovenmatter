@@ -20,7 +20,7 @@ import WovenProtocol
 struct ProviderLimits: Sendable {
   let secrets: Secrets
   let pi: PiDurableRuntime?
-  /// Where Codex and Grok are started to be asked. Nothing is kept there.
+  /// Where Codex, Grok and Antigravity are started to be asked. Nothing is kept there.
   let scratch: URL
   var home = FileManager.default.homeDirectoryForCurrentUser
   var environment = ProcessInfo.processInfo.environment
@@ -34,7 +34,8 @@ struct ProviderLimits: Sendable {
     async let grok = timed("Grok") { await self.grok().map { [$0] } ?? [] }
     async let openCode = timed("OpenCode Go") { await self.openCodeGo() }
     async let openRouter = timed("OpenRouter") { await self.openRouter().map { [$0] } ?? [] }
-    let all = await fromPi + codex + grok + openCode + openRouter
+    async let antigravity = timed("Antigravity") { await self.antigravity().map { [$0] } ?? [] }
+    let all = await fromPi + codex + grok + openCode + openRouter + antigravity
     return UsageLimit.merged([(machineID: "", limits: all)]).map(\.limit)
   }
 
@@ -359,6 +360,61 @@ struct ProviderLimits: Sendable {
     let name = data["label"]?.string ?? ""
     return UsageLimit(provider: "openrouter", account: account, accountLabel: name.isEmpty ? "API key" : name,
                       plan: data["is_free_tier"]?.bool == true ? "Free tier" : nil, cap: cap, spending: spending)
+  }
+
+  // MARK: Antigravity
+
+  /// Antigravity's `agy usage --json`, with the CLI's own sign-in. Releases
+  /// before 1.5.22 do not have it. Nil when agy is missing or not signed in.
+  private func antigravity() async -> UsageLimit? {
+    guard let agy = ChildProcess.find("agy", path: environment["PATH"]) else { return nil }
+    let email = antigravityEmail()
+    let account = email.map { "google:" + $0.lowercased() } ?? ""
+    let label = email ?? "Antigravity"
+    try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    let result = await ChildProcess.run(agy, ["usage", "--json"], directory: scratch.path,
+                                        environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"], mergeErrors: false,
+                                        timeout: .seconds(Self.patience - 3))
+    if result.status == 0, let limit = Self.antigravity(usage: result.output, account: account, label: label) { return limit }
+    if result.errors.range(of: "please sign in", options: .caseInsensitive) != nil { return nil }
+    let error = result.errors.contains(#"unexpected argument "usage""#)
+      ? "Update Antigravity to 1.5.22 or newer to see its limits."
+      : result.status == -1 ? "Antigravity did not answer in time." : "Antigravity did not report its limits."
+    return UsageLimit(provider: "antigravity", account: account, accountLabel: label, error: error)
+  }
+
+  /// The Google account Antigravity's CLI is signed in as, when it keeps its
+  /// sign-in in a file rather than the Keychain.
+  func antigravityEmail() -> String? {
+    let file = home.appendingPathComponent(".gemini/antigravity-cli/antigravity-oauth-token")
+    guard let data = try? Data(contentsOf: file), let token = try? Wire.decoder.decode(JSONValue.self, from: data),
+          let email = token["id_token_email"]?.string?.trimmingCharacters(in: .whitespaces), !email.isEmpty else { return nil }
+    return email
+  }
+
+  /// Gemini and the other models (Claude and GPT) are metered apart, each
+  /// with its own five-hour and weekly window.
+  static func antigravity(usage output: String, account: String, label: String) -> UsageLimit? {
+    guard let reply = try? Wire.decoder.decode(JSONValue.self, from: Data(output.utf8)), reply["status"]?.string == "SUCCESS",
+          let groups = reply["command"]?["data"]?["groups"]?.array else { return nil }
+    var windows: [UsageLimit.Window] = []
+    for group in groups {
+      let groupName = (group["name"]?.string ?? "").trimmingCharacters(in: .whitespaces)
+        .replacingOccurrences(of: #"(?i)^(gemini|claude and gpt)\s+models$"#, with: "$1", options: .regularExpression)
+      for bucket in group["buckets"]?.array ?? [] {
+        guard let id = bucket["id"]?.string, let fraction = bucket["remaining_fraction"]?.double, fraction.isFinite else { continue }
+        let minutes: Int? = switch bucket["window"]?.string { case "5h": 5 * 60; case "weekly": 7 * 24 * 60; default: nil }
+        let family = !groupName.isEmpty ? groupName
+          : id.hasPrefix("gemini-") ? "Gemini" : id.hasPrefix("3p-") ? "Claude and GPT" : "Antigravity"
+        let length = minutes.map { windowLabel(minutes: $0) } ?? (bucket["name"]?.string ?? "Quota")
+        // An untouched bucket reports the Unix epoch: its window has not started.
+        let resetsAt = bucket["reset_time"]?.string.flatMap { isoDate($0) }.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+        windows.append(UsageLimit.Window(id: id, label: "\(family) · \(length)", usedPercent: clamp((1 - fraction) * 100),
+                                         windowMinutes: minutes, resetsAt: resetsAt))
+      }
+    }
+    guard !windows.isEmpty else { return nil }
+    return UsageLimit(provider: "antigravity", account: account, accountLabel: label, windows: windows)
   }
 
   // MARK: Helpers

@@ -409,6 +409,7 @@ struct WovenPalette {
     static let usageBlue = Color.adaptiveHex(0x4D69D8, dark: 0x6F86E2)
     static let usagePurple = Color.adaptiveHex(0x8E2F9E, dark: 0xDDA0E4)
     static let usagePink = Color.adaptiveHex(0xE05D8B, dark: 0xE8789F)
+    static let usageAmber = Color.adaptiveHex(0x9C7A0E, dark: 0xD4AE45)
     static let usageUnknown = Color.adaptiveHex(0x8A8F98, dark: 0xB0B5BE)
 
     let surface: Color
