@@ -230,7 +230,7 @@ enum PiStoreReader {
     let entries = quoted(set.prefix + "entries")
     let docs = try database.query("""
       SELECT d.id, d.owner_id AS conversation, r.seq, r.content FROM \(documents) d JOIN \(revisions) r ON r.document_id = d.id
-      WHERE d.kind = '"pi.usage"' AND d.scope_kind = 'conversation'
+      WHERE d.kind = 'pi.usage' AND d.scope_kind = 'conversation'
         AND r.seq = (SELECT MAX(seq) FROM \(revisions) WHERE document_id = d.id)
       """)
     var seen = place.documents[set.prefix] ?? [:]
