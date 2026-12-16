@@ -10,11 +10,11 @@ import Glibc
 
 /// This machine's channels, one per server. Each channel runs on the machine
 /// its library row names; this server runs a runtime for the channels here
-/// once it has had any (`D/bots/bots.sqlite`), and starts one for a new
+/// once it has had any (`D/channels/channels.sqlite`), and starts one for a new
 /// channel or one moving here. Each channel works in a folder of its own in
 /// the folders root, where new projects' folders are made:
 ///
-/// - It writes `D/bots-runtime/config.json`, starts the runtime and keeps it
+/// - It writes `D/channels-runtime/config.json`, starts the runtime and keeps it
 ///   running (restarting with backoff up to 30 s), and is the runtime's only
 ///   client over its Unix socket: requests pass through, pushes fan out to
 ///   subscribers, and the runtime's `host` requests are answered here.
@@ -22,11 +22,11 @@ import Glibc
 ///   Subscriptions are answered for this machine's runtime only: the app
 ///   follows each machine's server itself.
 ///
-/// A move (`BotsMove.swift`) holds one channel apart from the library row
+/// A move (`ChannelsMove.swift`) holds one channel apart from the library row
 /// while it runs: stopped here while it leaves, running on the target before
 /// the switch.
-actor BotsHost {
-  typealias Events = AsyncThrowingStream<BotsEvent, any Error>
+actor ChannelsHost {
+  typealias Events = AsyncThrowingStream<ChannelsEvent, any Error>
 
   /// How many events wait for a slow subscriber before it is ended.
   static let subscriberBuffer = 4096
@@ -54,12 +54,12 @@ actor BotsHost {
   let peers: PeerSync
   private let secrets: Secrets
   /// Keeps the channels' usage counted across a purge and a move.
-  nonisolated let usage = BotsUsageHook()
-  private let interface: BotsHostInterface
-  let tenure: BotsTenure
+  nonisolated let usage = ChannelsUsageHook()
+  private let interface: ChannelsHostInterface
+  let tenure: ChannelsTenure
   /// The channels a move brings here, before the switch.
-  let receiving = BotsReceiving()
-  let hosting: BotsHosting
+  let receiving = ChannelsReceiving()
+  let hosting: ChannelsHosting
   let dataFolder: URL
   /// Where each channel's own folder is made.
   let foldersRoot: URL
@@ -67,22 +67,22 @@ actor BotsHost {
   let instance: String?
   var thisMachine: String { library.machineID }
 
-  /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
-  private var wovenTools: BotsWovenTools?
+  /// The setting `channels.wovenTools` as last read: when it changes, the runtime asks for each channel's tools again.
+  private var wovenTools: ChannelsWovenTools?
   /// The MCP gateway's setting as last read.
   private var gatewaySetting: JSONValue?
-  /// The shared settings (`bots.settings`) as the runtime last had them.
+  /// The shared settings (`channels.settings`) as the runtime last had them.
   private var sharedSettings: JSONValue?
-  private(set) var status: BotsStatus
+  private(set) var status: ChannelsStatus
   private var watcher: Task<Void, Never>?
   private var localServersWatcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
   /// This machine is being removed from Woven: no channels start again.
   var machineGone = false
-  // A move this server sends or receives (`BotsMove.swift`).
+  // A move this server sends or receives (`ChannelsMove.swift`).
   var outgoing: Task<Void, any Error>?
   /// A channel leaving, while it does.
-  var moving: BotsTransferProgress? {
+  var moving: ChannelsTransferProgress? {
     didSet { setStatus(localStatus(status.state, message: status.message)) }
   }
   /// When the machine a channel leaves last asked the target anything but to give back.
@@ -106,30 +106,42 @@ actor BotsHost {
   private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
   private var opened: [String: Opened] = [:]
 
+  /// Why what earlier releases saved for the channels is not converted yet
+  /// (`ChannelsConversion.convertDataFolder`). Until it is, nothing starts the
+  /// runtime, makes a store, takes or ends a move, or removes the earlier
+  /// engine: each would act on a folder still to be converted as if it had no
+  /// channels.
+  private(set) var unconverted: String?
+  /// Converts it again.
+  private let convertEarlier: @Sendable () throws -> Void
+  private var converting: Task<Void, Never>?
+
   init(library: Library, secrets: Secrets, peers: PeerSync, dataFolder: URL, foldersRoot: URL, instance: String? = nil,
-       hosting: BotsHosting = .standard) {
+       hosting: ChannelsHosting = .standard, unconverted: String? = nil, convertEarlier: @escaping @Sendable () throws -> Void = {}) {
+    self.unconverted = unconverted
+    self.convertEarlier = convertEarlier
     self.library = library
     self.peers = peers
     self.secrets = secrets
-    let tenure = BotsTenure(folder: dataFolder.appendingPathComponent("bots-runtime", isDirectory: true),
+    let tenure = ChannelsTenure(folder: dataFolder.appendingPathComponent("channels-runtime", isDirectory: true),
                             machineID: library.machineID)
     self.tenure = tenure
-    self.interface = BotsHostInterface(library: library, secrets: secrets, tenure: tenure, receiving: receiving, peers: peers)
+    self.interface = ChannelsHostInterface(library: library, secrets: secrets, tenure: tenure, receiving: receiving, peers: peers)
     self.hosting = hosting
     self.dataFolder = dataFolder
     self.foldersRoot = foldersRoot
     self.instance = instance.flatMap { $0.isEmpty ? nil : $0 }
-    self.status = BotsStatus(machineID: library.machineID, state: .off)
+    self.status = ChannelsStatus(machineID: library.machineID, state: .off)
   }
 
-  var runtimeFolder: URL { dataFolder.appendingPathComponent("bots-runtime", isDirectory: true) }
-  var botsFolder: URL { dataFolder.appendingPathComponent("bots", isDirectory: true) }
+  var runtimeFolder: URL { dataFolder.appendingPathComponent("channels-runtime", isDirectory: true) }
+  var channelsFolder: URL { dataFolder.appendingPathComponent("channels", isDirectory: true) }
   /// Where each channel's folder is made: `Channels` in the folders root, apart from projects' folders.
   var channelFolders: URL { foldersRoot.appendingPathComponent("Channels", isDirectory: true) }
   var configURL: URL { runtimeFolder.appendingPathComponent("config.json") }
   private var logURL: URL { runtimeFolder.appendingPathComponent("runtime.log") }
   /// Channels live here: the runtime's store is here.
-  private var hasStore: Bool { FileManager.default.fileExists(atPath: botsFolder.appendingPathComponent("bots.sqlite").path) }
+  private var hasStore: Bool { FileManager.default.fileExists(atPath: channelsFolder.appendingPathComponent("channels.sqlite").path) }
 
   /// The runtime runs (or is starting).
   var isRunning: Bool { supervisor != nil }
@@ -150,7 +162,7 @@ actor BotsHost {
   /// The MCP gateway's servers, offered to every channel here. A server
   /// whose tools change has the channels ask again.
   func offerGateway(_ gateway: GatewayService) {
-    interface.gateway.attach(GatewayBots(gateway: gateway) { [weak self] in
+    interface.gateway.attach(GatewayChannels(gateway: gateway) { [weak self] in
       Task { await self?.refreshTools() }
     })
   }
@@ -176,8 +188,12 @@ actor BotsHost {
       guard let self else { throw ProtocolError(.failed, "The server is stopping.") }
       return try await self.call(request, relayed: false)
     }
-    recoverMove()
-    if hasStore { startRuntime() } else { removeEarlierEngine() }
+    if let unconverted {
+      setStatus(localStatus(.failed, message: unconverted))
+      converting = Task { await self.convertAgain() }
+    } else {
+      begin()
+    }
     let library = library
     Task { try? await library.removeForumChats() }
     let changes = library.changes()
@@ -192,7 +208,43 @@ actor BotsHost {
     }
   }
 
+  /// Picks up a move the last run left, then starts the runtime when this
+  /// machine has channels.
+  private func begin() {
+    recoverMove()
+    if hasStore { startRuntime() } else { removeEarlierEngine() }
+  }
+
+  /// Converts what earlier releases saved again, with the runtime's backoff,
+  /// until it is done; then the channels start.
+  private func convertAgain() async {
+    var failures = 0
+    while unconverted != nil, !Task.isCancelled, !machineGone {
+      failures += 1
+      try? await Task.sleep(for: .seconds(min(1 << min(failures - 1, 5), 30)))
+      guard !Task.isCancelled, !machineGone else { return }
+      let convert = convertEarlier
+      do {
+        try await Task.detached { try convert() }.value
+        unconverted = nil
+        setStatus(localStatus(.off))
+        begin()
+      } catch {
+        unconverted = Self.unconvertedMessage(error)
+        setStatus(localStatus(.failed, message: unconverted))
+      }
+    }
+  }
+
+  /// What the person is told while the channels' earlier data is not converted.
+  static func unconvertedMessage(_ error: any Error) -> String {
+    "The channels' data from an earlier release could not be converted yet, so the channels are off: "
+      + ProtocolError(error).message + " Woven Matter tries again shortly."
+  }
+
   func stop() async {
+    converting?.cancel()
+    converting = nil
     watcher?.cancel()
     watcher = nil
     localServersWatcher?.cancel()
@@ -206,7 +258,7 @@ actor BotsHost {
 
   private func settingsChanged() async {
     // One that cannot be read now is compared at the next change.
-    let newTools = try? await library.botsWovenTools()
+    let newTools = try? await library.channelsWovenTools()
     let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
     guard !Task.isCancelled else { return }
     // The gateway's servers or sign-ins changed, the first set up included:
@@ -226,14 +278,14 @@ actor BotsHost {
 
   /// The shared settings changed (on another machine, or here): the runtime applies them at once.
   private func pushSettings() async {
-    guard connection != nil, let stored = try? await library.setting(botsSettingsSetting), stored.value != sharedSettings
+    guard connection != nil, let stored = try? await library.setting(channelsSettingsSetting), stored.value != sharedSettings
     else { return }
     sharedSettings = stored.value
     _ = try? send(.object(["type": .string("settings.changed"), "settings": stored.value]), .ignored)
   }
 
   private func startRuntime() {
-    guard supervisor == nil, !machineGone else { return }
+    guard supervisor == nil, !machineGone, unconverted == nil else { return }
     setStatus(localStatus(.starting))
     supervisor = Task { await self.supervise() }
   }
@@ -252,6 +304,7 @@ actor BotsHost {
   /// Starts the runtime if it is not running, and waits until it is connected.
   func ensureRunning() async throws {
     guard !machineGone else { throw ProtocolError(.busy, "This machine is being removed.") }
+    if let unconverted { throw ProtocolError(.failed, unconverted) }
     startRuntime()
     let deadline = ContinuousClock.now + Self.startLimit
     while connection == nil {
@@ -306,18 +359,18 @@ actor BotsHost {
     }
   }
 
-  private func writeConfig() async throws -> BotsRuntimeConfig {
+  private func writeConfig() async throws -> ChannelsRuntimeConfig {
     let manager = FileManager.default
     try manager.createDirectory(at: runtimeFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runtimeFolder.path)
     let pi = dataFolder.appendingPathComponent("pi-durable", isDirectory: true)
-    try manager.createDirectory(at: botsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try manager.createDirectory(at: channelsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try manager.createDirectory(at: pi, withIntermediateDirectories: true)
     let socketPath = try SocketFolder.path("runtime.sock", for: dataFolder)
-    let settings = try await library.setting(botsSettingsSetting)?.value
+    let settings = try await library.setting(channelsSettingsSetting)?.value
     sharedSettings = settings
-    let config = BotsRuntimeConfig(
-      dataDir: botsFolder.path, folders: channelFolders.path, socket: socketPath,
+    let config = ChannelsRuntimeConfig(
+      dataDir: channelsFolder.path, folders: channelFolders.path, socket: socketPath,
       piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path),
       settings: settings, suspended: heldChannels, earlierEngine: earlierEngine)
     try config.write(to: configURL)
@@ -339,13 +392,14 @@ actor BotsHost {
 
   /// Written by the runtime once it has carried every channel's files out of the earlier
   /// engine and emptied it.
-  private var earlierEngineEmptied: URL { botsFolder.appendingPathComponent("earlier-engine-emptied") }
+  private var earlierEngineEmptied: URL { channelsFolder.appendingPathComponent("earlier-engine-emptied") }
 
   /// Earlier releases ran channels' tools in an engine of their own: on a Mac a Linux VM, the
   /// launchd job `<bundle>.vm` with its disks in `vm/`; on Linux the root service
   /// `woven-bots-engine`. Once the runtime has emptied it, or with no channels here, it goes.
   /// Until then it stays: nothing else reads its files.
   func removeEarlierEngine() {
+    guard unconverted == nil else { return }
     let emptied = earlierEngineEmptied.path
     guard !hasStore || FileManager.default.fileExists(atPath: emptied) else { return }
     let manager = FileManager.default
@@ -383,7 +437,7 @@ actor BotsHost {
   /// Connects to a started runtime and serves it until it or the connection
   /// ends. Returns what to say about the end; the process is stopped by then.
   /// `carrying`: it copies an earlier engine's files first, which can take long.
-  private func run(_ process: any BotsRuntimeProcess, socket: String, carrying: Bool) async -> String {
+  private func run(_ process: any ChannelsRuntimeProcess, socket: String, carrying: Bool) async -> String {
     let transport: (any MessageTransport)? = await withTaskGroup(of: (any MessageTransport)?.self) { group in
       group.addTask {
         await process.exited()
@@ -451,14 +505,14 @@ actor BotsHost {
     for continuation in ending { continuation.finish() }
   }
 
-  func localStatus(_ state: BotsState, message: String? = nil) -> BotsStatus {
-    BotsStatus(machineID: thisMachine, state: state, message: message, moving: moving)
+  func localStatus(_ state: ChannelsState, message: String? = nil) -> ChannelsStatus {
+    ChannelsStatus(machineID: thisMachine, state: state, message: message, moving: moving)
   }
 
-  func setStatus(_ new: BotsStatus) {
+  func setStatus(_ new: ChannelsStatus) {
     guard new != status else { return }
     status = new
-    let event = BotsEvent.status(new)
+    let event = ChannelsEvent.status(new)
     for continuation in everyone.values { deliver(event, to: continuation) }
     for subscriber in openSubscribers.values { deliver(event, to: subscriber.continuation) }
   }
@@ -511,9 +565,9 @@ actor BotsHost {
   /// A push goes to those who opened its conversation; the rest to everyone.
   private func route(_ message: JSONValue) {
     let key: String? = message["type"]?.string == "event"
-      ? message["botId"]?.string.flatMap { bot in message["conversationId"]?.int.map { "c:\(bot):\($0)" } }
+      ? message["channelId"]?.string.flatMap { channel in message["conversationId"]?.int.map { "c:\(channel):\($0)" } }
       : nil
-    let event = BotsEvent.message(message)
+    let event = ChannelsEvent.message(message)
     guard let key else {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return
@@ -524,16 +578,16 @@ actor BotsHost {
   }
 
   /// Hands an event over without waiting; a subscriber too far behind is ended.
-  private func deliver(_ event: BotsEvent, to continuation: Events.Continuation) {
+  private func deliver(_ event: ChannelsEvent, to continuation: Events.Continuation) {
     if case .dropped = continuation.yield(event) { continuation.finish(throwing: SubscriberTooSlow()) }
   }
 
   /// An open's reply arrived: its subscriber now hears that conversation.
   private func opened(_ subscriber: UUID, request: JSONValue, id: String, data: JSONValue) {
-    guard let bot = data["botId"]?.string ?? request["botId"]?.string,
+    guard let channel = data["channelId"]?.string ?? request["channelId"]?.string,
           let conversation = data["conversationId"]?.int else { return }
-    let key = "c:\(bot):\(conversation)"
-    let close: [String: JSONValue] = ["type": .string("conversation.close"), "botId": .string(bot),
+    let key = "c:\(channel):\(conversation)"
+    let close: [String: JSONValue] = ["type": .string("conversation.close"), "channelId": .string(channel),
                                       "conversationId": .integer(Int64(conversation))]
     var entry = opened[key] ?? Opened(subscribers: [], subscriptionID: id, close: close)
     entry.subscriptionID = id
@@ -606,15 +660,15 @@ actor BotsHost {
     }
   }
 
-  /// The machine `botID` runs on, when it is not this one: nil for a channel
+  /// The machine `channelID` runs on, when it is not this one: nil for a channel
   /// here, one moving here, or one no machine has saved yet.
-  private func elsewhere(_ botID: String?) async throws -> String? {
-    guard let botID, !receiving.contains(botID), incoming?.botID != botID,
-          let host = try await library.botHost(botID), host != thisMachine else { return nil }
+  private func elsewhere(_ channelID: String?) async throws -> String? {
+    guard let channelID, !receiving.contains(channelID), incoming?.channelID != channelID,
+          let host = try await library.channelHost(channelID), host != thisMachine else { return nil }
     return host
   }
 
-  /// `BotsCall`: a request about a channel runs on its machine; any other here.
+  /// `ChannelsCall`: a request about a channel runs on its machine; any other here.
   func call(_ request: JSONValue, caller: Caller) async throws -> JSONValue {
     try await call(request, relayed: caller.hello.role == .server)
   }
@@ -623,52 +677,52 @@ actor BotsHost {
   func call(_ request: JSONValue, relayed: Bool) async throws -> JSONValue {
     let type = request["type"]?.string
     if ["conversation.open", "conversation.close"].contains(type) {
-      throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
+      throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeChannels.")
     }
     // Only this server asks these, for a move or a settings change.
-    if ["bots.suspend", "bots.resume", "bots.export", "bots.import", "bots.remove", "settings.changed", "tools.refresh",
+    if ["channels.suspend", "channels.resume", "channels.export", "channels.import", "channels.remove", "settings.changed", "tools.refresh",
         "localServers.changed"]
       .contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") is the server's own.")
     }
-    if let host = try await elsewhere(request["botId"]?.string) {
+    if let host = try await elsewhere(request["channelId"]?.string) {
       guard !relayed else { throw ProtocolError(.notOwner, "This machine does not run that channel.", machineID: host) }
       guard let client = await peers.client(for: host) else { throw await unreachable(host) }
       do {
-        return try await client.call(BotsCall(request: request))
+        return try await client.call(ChannelsCall(request: request))
       } catch let error as ProtocolError {
         throw error
       } catch {
         throw await unreachable(host)
       }
     }
-    if type == "bots.create" {
+    if type == "channels.create" {
       try await ensureRunning()
       return try await runtimeCall(request)
     }
     guard connection != nil else { throw ProtocolError(.failed, notReadyMessage) }
     // A purge drops the channel's tables: what they hold is counted first, or the purge waits.
-    if type == "bots.purge", !(await usage.read()) {
+    if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
     return try await runtimeCall(request)
   }
 
-  /// `SubscribeBots`: the status and the messages for everyone, or with
+  /// `SubscribeChannels`: the status and the messages for everyone, or with
   /// `open` that conversation, of this machine's runtime. A channel on
   /// another machine is opened on that machine's server.
-  func subscribe(open: JSONValue?, caller: Caller) async throws -> (BotsOpened, Events) {
+  func subscribe(open: JSONValue?, caller: Caller) async throws -> (ChannelsOpened, Events) {
     guard let open else {
       let (events, continuation) = makeStream()
       everyone[continuation.id] = continuation.continuation
-      return (BotsOpened(status: status), events)
+      return (ChannelsOpened(status: status), events)
     }
-    if let host = try await elsewhere(open["botId"]?.string) {
+    if let host = try await elsewhere(open["channelId"]?.string) {
       throw ProtocolError(.notOwner, "Another machine runs this channel.", machineID: host)
     }
     guard connection != nil, open["type"]?.string == "conversation.open" else {
       if connection != nil { throw ProtocolError(.badRequest, "open is a conversation.open request.") }
-      return (BotsOpened(status: status), Self.ended)
+      return (ChannelsOpened(status: status), Self.ended)
     }
     let (events, continuation) = makeStream()
     waitingOpens[continuation.id] = continuation.continuation
@@ -676,7 +730,7 @@ actor BotsHost {
       let snapshot = try await withCheckedThrowingContinuation { (reply: CheckedContinuation<JSONValue, any Error>) in
         do { try send(open, .open(continuation.id, request: open, reply)) } catch { reply.resume(throwing: error) }
       }
-      return (BotsOpened(status: status, opened: snapshot), events)
+      return (ChannelsOpened(status: status, opened: snapshot), events)
     } catch {
       waitingOpens.removeValue(forKey: continuation.id)
       continuation.continuation.finish()
@@ -701,44 +755,44 @@ actor BotsHost {
 
 // MARK: Routes
 
-func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sessions: SessionManager) {
-  router.on(BotsCall.self) { request, caller in
-    try await bots.call(request.request, caller: caller)
+func registerChannels(_ router: inout Router, channels: ChannelsHost, library: Library, sessions: SessionManager) {
+  router.on(ChannelsCall.self) { request, caller in
+    try await channels.call(request.request, caller: caller)
   }
-  router.subscription(SubscribeBots.self) { request, caller in
-    try await bots.subscribe(open: request.open, caller: caller)
+  router.subscription(SubscribeChannels.self) { request, caller in
+    try await channels.subscribe(open: request.open, caller: caller)
   }
   // A channel chat's title is the runtime's (the channel's name, a thread's title),
   // so renaming one goes to the runtime, and its next push brings the title
   // here. Other changes are the library's alone. Replaces the general handler.
   router.on(UpdateSession.self) { request, caller in
     if let title = request.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
-       let chat = try await library.savedBots().chats.first(where: { $0.session.id == request.sessionID }) {
+       let chat = try await library.savedChannels().chats.first(where: { $0.session.id == request.sessionID }) {
       let rename: JSONValue = switch chat.kind {
-      case .main: .object(["type": .string("bots.rename"), "botId": .string(chat.botID), "name": .string(title)])
-      case .thread: .object(["type": .string("thread.setTitle"), "botId": .string(chat.botID),
+      case .main: .object(["type": .string("channels.rename"), "channelId": .string(chat.channelID), "name": .string(title)])
+      case .thread: .object(["type": .string("thread.setTitle"), "channelId": .string(chat.channelID),
                              "conversationId": .integer(Int64(chat.conversationID)), "title": .string(title)])
       }
-      _ = try await bots.call(rename, caller: caller)
+      _ = try await channels.call(rename, caller: caller)
     }
-    let isBotChat = try await library.session(request.sessionID)?.runtime == .bots
+    let isChannelChat = try await library.session(request.sessionID)?.runtime == .channels
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
-    return try await library.updateSession(request.sessionID, title: isBotChat ? nil : request.title, archived: request.archived,
+    return try await library.updateSession(request.sessionID, title: isChannelChat ? nil : request.title, archived: request.archived,
                                            pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
                                            settled: request.settled, inboxPinned: request.inboxPinned,
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
-  // A bot chat is deleted in the runtime first, so it is gone at the source
+  // A channel chat is deleted in the runtime first, so it is gone at the source
   // and the channel never saves it again (on this machine or the next). Replaces
   // the general handler.
   router.on(DeleteSession.self) { request, caller in
-    if let chat = try await library.savedBots().chats.first(where: { $0.session.id == request.sessionID }) {
+    if let chat = try await library.savedChannels().chats.first(where: { $0.session.id == request.sessionID }) {
       let delete: JSONValue = switch chat.kind {
-      case .thread: .object(["type": .string("thread.delete"), "botId": .string(chat.botID),
+      case .thread: .object(["type": .string("thread.delete"), "channelId": .string(chat.channelID),
                              "conversationId": .integer(Int64(chat.conversationID))])
       case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
       }
-      _ = try await bots.call(delete, caller: caller)
+      _ = try await channels.call(delete, caller: caller)
     } else {
       await sessions.close(request.sessionID)
     }
@@ -750,7 +804,7 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
 /// How a machine keeps its channels' usage counted across a purge and a move:
 /// it reads its store first, hands a moving channel's place over with it,
 /// and takes over the place of a channel that arrives before its tables do.
-final class BotsUsageHook: Sendable {
+final class ChannelsUsageHook: Sendable {
   struct Actions: Sendable {
     /// Reads the store to its end; whether it could.
     var read: @Sendable () async -> Bool

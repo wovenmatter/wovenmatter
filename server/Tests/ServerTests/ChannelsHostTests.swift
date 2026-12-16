@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
-import WovenLibrary
+@testable import WovenLibrary
 import WovenProtocol
 #if canImport(Glibc)
 import Glibc
@@ -13,10 +13,10 @@ private let appVersion = "test"
 /// A channels runtime as the server sees it: a WebSocket server on the
 /// socket its config names, answering requests, pushing messages and asking
 /// the host interface, written in Swift so no Node runs. Its database is
-/// `bots.json` in its data folder: the `mirror.bot` pushes of its channels,
+/// `channels.json` in its data folder: the `mirror.channel` pushes of its channels,
 /// made again on each connection; each channel's folder is
-/// `<folders>/<botId>/notes.txt`.
-private final class StandInBotsRuntime: Sendable {
+/// `<folders>/<channelId>/notes.txt`.
+private final class StandInChannelsRuntime: Sendable {
   private struct State {
     var transport: (any MessageTransport)?
     var received: [JSONValue] = []
@@ -38,10 +38,10 @@ private final class StandInBotsRuntime: Sendable {
     self.importing = importing
   }
 
-  var hosting: BotsHosting { hosting() }
+  var hosting: ChannelsHosting { hosting() }
 
-  func hosting(committing: Gate? = nil) -> BotsHosting {
-    BotsHosting(launch: { config, _ in try self.launch(config) }, committing: { await committing?.pass() })
+  func hosting(committing: Gate? = nil) -> ChannelsHosting {
+    ChannelsHosting(launch: { config, _ in try self.launch(config) }, committing: { await committing?.pass() })
   }
 
   var received: [JSONValue] { state.withLock { $0.received } }
@@ -51,7 +51,7 @@ private final class StandInBotsRuntime: Sendable {
   /// The config it was last started with.
   var config: JSONValue { state.withLock { $0.config } }
 
-  private func launch(_ config: URL) throws -> any BotsRuntimeProcess {
+  private func launch(_ config: URL) throws -> any ChannelsRuntimeProcess {
     let values = try Wire.decoder.decode(JSONValue.self, from: Data(contentsOf: config))
     state.withLock {
       $0.launches += 1
@@ -59,8 +59,9 @@ private final class StandInBotsRuntime: Sendable {
     }
     let socket = values["socket"]?.string ?? ""
     let folder = URL(fileURLWithPath: values["dataDir"]?.string ?? "")
-    // A real runtime makes its store when it starts.
-    FileManager.default.createFile(atPath: folder.appendingPathComponent("bots.sqlite").path, contents: nil)
+    // A real runtime makes its store when it starts, and opens the one it has.
+    let store = folder.appendingPathComponent("channels.sqlite").path
+    if !FileManager.default.fileExists(atPath: store) { FileManager.default.createFile(atPath: store, contents: nil) }
     let suspended = Set((values["suspended"]?.array ?? []).compactMap(\.string))
     let process = StandInProcess()
     Task {
@@ -77,15 +78,15 @@ private final class StandInBotsRuntime: Sendable {
   }
 
   static func pushes(_ folder: URL) -> [JSONValue] {
-    (try? Data(contentsOf: folder.appendingPathComponent("bots.json")))
+    (try? Data(contentsOf: folder.appendingPathComponent("channels.json")))
       .flatMap { try? Wire.decoder.decode([JSONValue].self, from: $0) } ?? []
   }
 
   static func save(_ pushes: [JSONValue], _ folder: URL) throws {
-    try Wire.encoder.encode(pushes).write(to: folder.appendingPathComponent("bots.json"))
+    try Wire.encoder.encode(pushes).write(to: folder.appendingPathComponent("channels.json"))
   }
 
-  private static func botID(_ push: JSONValue) -> String? { push["params"]?["bot"]?["id"]?.string }
+  private static func channelID(_ push: JSONValue) -> String? { push["params"]?["channel"]?["id"]?.string }
 
   private func replay(_ pushes: [JSONValue]) async {
     for push in pushes { _ = try? await host(push["method"]?.string ?? "", push["params"] ?? .null) }
@@ -93,7 +94,7 @@ private final class StandInBotsRuntime: Sendable {
 
   private func serve(_ transport: WebSocketTransport, folder: URL, suspended: Set<String>) async {
     state.withLock { $0.transport = transport }
-    let pushes = Self.pushes(folder).filter { !suspended.contains(Self.botID($0) ?? "") }
+    let pushes = Self.pushes(folder).filter { !suspended.contains(Self.channelID($0) ?? "") }
     Task { await replay(pushes) }
     do {
       for try await text in transport.incoming {
@@ -126,11 +127,11 @@ private final class StandInBotsRuntime: Sendable {
 
   private func answer(_ message: JSONValue, folder: URL) async throws -> JSONValue {
     let manager = FileManager.default
-    let botID = message["botId"]?.string ?? ""
+    let channelID = message["channelId"]?.string ?? ""
     let files = URL(fileURLWithPath: config["folders"]?.string ?? "", isDirectory: true)
     switch message["type"]?.string {
     case "conversation.open":
-      return .object(["botId": message["botId"] ?? .null, "conversationId": .integer(1), "mainConversationId": .integer(1),
+      return .object(["channelId": message["channelId"] ?? .null, "conversationId": .integer(1), "mainConversationId": .integer(1),
                       "entries": .array([]), "running": .bool(false), "subscriptionId": message["id"] ?? .null])
     case "conversation.close": return .object(["closed": .bool(true)])
     case "thread.delete":
@@ -144,37 +145,37 @@ private final class StandInBotsRuntime: Sendable {
         let deletedReply = message["routing"]?.string == "reply" && state.deletedThreads.contains(destination)
         return .object(["conversationId": .integer(Int64(deletedReply ? 1 : destination)), "submissionId": .integer(1)])
       }
-    case "bots.list":
-      let ids = Self.pushes(folder).compactMap(Self.botID)
-      return .object(["bots": .array(Array(Set(ids)).sorted().map { .object(["id": .string($0)]) })])
-    case "bots.listDeleted": return .object(["bots": .array([])])
-    case "bots.suspend": return .object(["suspended": .bool(true)])
-    case "bots.resume": return .object(["resumed": .bool(true)])
-    case "bots.export":
+    case "channels.list":
+      let ids = Self.pushes(folder).compactMap(Self.channelID)
+      return .object(["channels": .array(Array(Set(ids)).sorted().map { .object(["id": .string($0)]) })])
+    case "channels.listDeleted": return .object(["channels": .array([])])
+    case "channels.suspend": return .object(["suspended": .bool(true)])
+    case "channels.resume": return .object(["resumed": .bool(true)])
+    case "channels.export":
       let out = URL(fileURLWithPath: message["dir"]?.string ?? "")
-      try Self.save(Self.pushes(folder).filter { Self.botID($0) == botID }, out)
-      try manager.moveItem(at: out.appendingPathComponent("bots.json"), to: out.appendingPathComponent("channel.sqlite"))
-      if let notes = try? Data(contentsOf: files.appendingPathComponent(botID).appendingPathComponent("notes.txt")) {
+      try Self.save(Self.pushes(folder).filter { Self.channelID($0) == channelID }, out)
+      try manager.moveItem(at: out.appendingPathComponent("channels.json"), to: out.appendingPathComponent("channel.sqlite"))
+      if let notes = try? Data(contentsOf: files.appendingPathComponent(channelID).appendingPathComponent("notes.txt")) {
         try notes.write(to: out.appendingPathComponent("files.tar"))
       }
       return .object(["exported": .bool(true)])
-    case "bots.import":
+    case "channels.import":
       await importing?.pass()
       if failImport { throw RuntimeError.failed("The channel could not be read in.") }
       let dir = URL(fileURLWithPath: message["dir"]?.string ?? "")
       let incoming = try Wire.decoder.decode([JSONValue].self, from: Data(contentsOf: dir.appendingPathComponent("channel.sqlite")))
-      let id = incoming.compactMap(Self.botID).first ?? ""
-      try Self.save(Self.pushes(folder).filter { Self.botID($0) != id } + incoming, folder)
+      let id = incoming.compactMap(Self.channelID).first ?? ""
+      try Self.save(Self.pushes(folder).filter { Self.channelID($0) != id } + incoming, folder)
       if let notes = try? Data(contentsOf: dir.appendingPathComponent("files.tar")) {
         let own = files.appendingPathComponent(id, isDirectory: true)
         try manager.createDirectory(at: own, withIntermediateDirectories: true)
         try notes.write(to: own.appendingPathComponent("notes.txt"))
       }
       Task { await replay(incoming) }
-      return .object(["botId": .string(id)])
-    case "bots.remove":
-      try Self.save(Self.pushes(folder).filter { Self.botID($0) != botID }, folder)
-      try? manager.removeItem(at: files.appendingPathComponent(botID))
+      return .object(["channelId": .string(id)])
+    case "channels.remove":
+      try Self.save(Self.pushes(folder).filter { Self.channelID($0) != channelID }, folder)
+      try? manager.removeItem(at: files.appendingPathComponent(channelID))
       return .object(["removed": .bool(true)])
     default: return .object(["asked": message])
     }
@@ -244,16 +245,16 @@ private final class Gate: Sendable {
 }
 
 /// What each channel's folder holds on `server`.
-private func botFiles(_ server: TestServer) -> [String: Data] {
+private func channelFiles(_ server: TestServer) -> [String: Data] {
   let folders = server.folder.appendingPathComponent("folders/Channels", isDirectory: true)
   var files: [String: Data] = [:]
-  for bot in (try? FileManager.default.contentsOfDirectory(atPath: folders.path)) ?? [] {
-    files[bot] = try? Data(contentsOf: folders.appendingPathComponent(bot).appendingPathComponent("notes.txt"))
+  for channel in (try? FileManager.default.contentsOfDirectory(atPath: folders.path)) ?? [] {
+    files[channel] = try? Data(contentsOf: folders.appendingPathComponent(channel).appendingPathComponent("notes.txt"))
   }
   return files
 }
 
-private final class StandInProcess: BotsRuntimeProcess {
+private final class StandInProcess: ChannelsRuntimeProcess {
   private let done = Mutex<(stopped: Bool, waiters: [UUID: CheckedContinuation<Void, Never>])>((false, [:]))
 
   func exited() async {
@@ -290,21 +291,21 @@ private struct TestServer {
   let folder: URL
   let socket: String
 
-  static func start(name: String, runtime: StandInBotsRuntime, tailnet: StandInTailnet = StandInTailnet(),
+  static func start(name: String, runtime: StandInChannelsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, channels: [JSONValue] = [], files: [String: Data] = [:],
-                    committing: Gate? = nil) async throws -> TestServer {
+                    committing: Gate? = nil, folder: URL? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)", isDirectory: true)
-    let socket = "/tmp/wvb-\(UUID().uuidString.prefix(8)).sock"
+    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+    let socket = "/tmp/wvc-\(UUID().uuidString.prefix(8)).sock"
     // Channels kept here: the runtime starts with the server.
     if !channels.isEmpty {
-      let bots = folder.appendingPathComponent("bots", isDirectory: true)
-      try FileManager.default.createDirectory(at: bots, withIntermediateDirectories: true)
-      try StandInBotsRuntime.save(channels, bots)
-      FileManager.default.createFile(atPath: bots.appendingPathComponent("bots.sqlite").path, contents: nil)
-      for (bot, notes) in files {
-        let own = folder.appendingPathComponent("folders/Channels/\(bot)", isDirectory: true)
+      let store = folder.appendingPathComponent("channels", isDirectory: true)
+      try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+      try StandInChannelsRuntime.save(channels, store)
+      FileManager.default.createFile(atPath: store.appendingPathComponent("channels.sqlite").path, contents: nil)
+      for (channel, notes) in files {
+        let own = folder.appendingPathComponent("folders/Channels/\(channel)", isDirectory: true)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         try notes.write(to: own.appendingPathComponent("notes.txt"))
       }
@@ -314,7 +315,7 @@ private struct TestServer {
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
-    options.botsHosting = runtime.hosting(committing: committing)
+    options.channelsHosting = runtime.hosting(committing: committing)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -337,8 +338,8 @@ private struct TestServer {
   }
 
   /// Creates a channel here, which starts this machine's runtime, and waits until it is connected.
-  func startChannels(_ client: Client, _ runtime: StandInBotsRuntime) async throws {
-    _ = try await client.call(BotsCall(request: .object(["type": .string("bots.create"), "name": .string("Ada")])))
+  func startChannels(_ client: Client, _ runtime: StandInChannelsRuntime) async throws {
+    _ = try await client.call(ChannelsCall(request: .object(["type": .string("channels.create"), "name": .string("Ada")])))
     while !runtime.connected { try await Task.sleep(for: .milliseconds(10)) }
   }
 }
@@ -348,8 +349,8 @@ private func json(_ text: String) -> JSONValue {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func botsRuntimeReadsAnAttachedImageByDigestOnly() async throws {
-  let runtime = StandInBotsRuntime()
+func channelsRuntimeReadsAnAttachedImageByDigestOnly() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
@@ -371,7 +372,7 @@ func botsRuntimeReadsAnAttachedImageByDigestOnly() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
@@ -380,7 +381,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   // A session's message, the model's thinking, and a call whose output is over the cap sessions keep.
   let long = String(repeating: "x", count: ToolOutput.limit + 10)
   let push = json("""
-    {"bot": {"id": "b1", "name": "Ada", "deleted": false,
+    {"channel": {"id": "b1", "name": "Ada", "deleted": false,
              "createdAt": "2026-11-01T10:00:00.000Z"},
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
@@ -393,18 +394,18 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
         "tool": {"name": "bash", "input": "ls", "output": "\(long)", "failed": false}}],
      "upTo": 4}
     """)
-  _ = try await runtime.host("mirror.bot", push)
-  _ = try await runtime.host("mirror.bot", push)
+  _ = try await runtime.host("mirror.channel", push)
+  _ = try await runtime.host("mirror.channel", push)
 
   let checkpoints = try await runtime.host("mirror.checkpoints", .object([:]))
-  #expect(checkpoints == json(#"{"bots": {"b1": 4}}"#))
+  #expect(checkpoints == json(#"{"channels": {"b1": 4}}"#))
 
-  let saved = try await client.call(ListSavedBots())
-  #expect(saved.bots.map(\.name) == ["Ada"])
+  let saved = try await client.call(ListSavedChannels())
+  #expect(saved.channels.map(\.name) == ["Ada"])
   let main = try #require(saved.chats.first { $0.kind == .main })
-  #expect(main.session.id.hasPrefix("bot:\(host.server.machineID):") && main.session.id.hasSuffix(":b1:1"))
+  #expect(main.session.id.hasPrefix("channel:\(host.server.machineID):") && main.session.id.hasSuffix(":b1:1"))
   #expect(main.session.title == "Ada")
-  #expect(main.session.runtime == .bots)
+  #expect(main.session.runtime == .channels)
   let items = try await client.call(SessionItems(sessionID: main.session.id))
   #expect(items.map(\.sequence) == [1, 2, 3, 4])
   #expect(items.map(\.content) == [
@@ -414,7 +415,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
   ])
-  #expect(items.first?.author == ItemAuthor(botID: nil, name: "Build", sessionID: "s-1"))
+  #expect(items.first?.author == ItemAuthor(channelID: nil, name: "Build", sessionID: "s-1"))
   guard case .toolCall(let call) = items.last?.content else { return }
   #expect(call.output?.contains("characters left out") == true)
 }
@@ -422,56 +423,92 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
 /// A purge reads the channels' store first, so what the channel's tables hold
 /// is counted before they go.
 @Test(.timeLimit(.minutes(1)))
-func aPurgeReadsTheBotsUsageFirst() async throws {
-  let runtime = StandInBotsRuntime()
+func aPurgeReadsTheChannelsUsageFirst() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
   let reads = Mutex<[Bool]>([])
-  host.server.bots.usage.set(BotsUsageHook.Actions(read: {
-    reads.withLock { $0.append(runtime.received.contains { $0["type"]?.string == "bots.purge" }) }
+  host.server.channels.usage.set(ChannelsUsageHook.Actions(read: {
+    reads.withLock { $0.append(runtime.received.contains { $0["type"]?.string == "channels.purge" }) }
     return true
   }, channelPlace: { _ in nil }, installChannel: { _, _ in }))
-  _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
+  _ = try await client.call(ChannelsCall(request: json(#"{"type": "channels.purge", "channelId": "b1"}"#)))
   #expect(reads.withLock { $0 } == [false])
-  #expect(runtime.received.contains { $0["type"]?.string == "bots.purge" })
+  #expect(runtime.received.contains { $0["type"]?.string == "channels.purge" })
 }
 
 /// A purge whose read of the channels' store fails is refused, to be tried again.
 @Test(.timeLimit(.minutes(1)))
 func aPurgeWhoseUsageCannotBeReadIsRefused() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
-  host.server.bots.usage.set(BotsUsageHook.Actions(read: { false }, channelPlace: { _ in nil }, installChannel: { _, _ in }))
+  host.server.channels.usage.set(ChannelsUsageHook.Actions(read: { false }, channelPlace: { _ in nil }, installChannel: { _, _ in }))
   await #expect(throws: (any Error).self) {
-    _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
+    _ = try await client.call(ChannelsCall(request: json(#"{"type": "channels.purge", "channelId": "b1"}"#)))
   }
-  #expect(!runtime.received.contains { $0["type"]?.string == "bots.purge" })
+  #expect(!runtime.received.contains { $0["type"]?.string == "channels.purge" })
+}
+
+/// Channels an earlier release left that cannot be converted yet stay off,
+/// saying why, with no new store started in their place; once their store
+/// is free they convert, and the runtime starts on them.
+@Test(.timeLimit(.minutes(1)))
+func earlierChannelsStayOffUntilTheyConvert() async throws {
+  let runtime = StandInChannelsRuntime()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+  let earlier = folder.appendingPathComponent("bots/bots.sqlite")
+  try FileManager.default.createDirectory(at: earlier.deletingLastPathComponent(), withIntermediateDirectories: true)
+  // Something still has the store open, as Pi Durable keeps it.
+  var holder: Connection? = try Connection(path: earlier.path, readOnly: false)
+  _ = try holder?.query("PRAGMA journal_mode = WAL")
+  try holder?.execute("""
+    CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL);
+    INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_');
+    """)
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, folder: folder)
+  defer { host.finishLater() }
+  let status = await host.server.channels.status
+  #expect(status.state == .failed && status.message?.contains("could not be converted yet") == true)
+  let client = try await host.connect()
+  await #expect(throws: (any Error).self) {
+    _ = try await client.call(ChannelsCall(request: .object(["type": .string("channels.create"), "name": .string("Bo")])))
+  }
+  #expect(runtime.launches == 0)
+  #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("channels").path))
+
+  holder = nil
+  while runtime.launches == 0 { try await Task.sleep(for: .milliseconds(20)) }
+  #expect(await host.server.channels.status.state != .failed)
+  #expect(runtime.config["dataDir"]?.string == folder.appendingPathComponent("channels").path)
+  #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("bots").path))
+  let store = try ReadOnlyDatabase(path: folder.appendingPathComponent("channels/channels.sqlite").path)
+  #expect(try store.query("SELECT schema_prefix FROM channels").compactMap { $0.text("schema_prefix") } == ["channel_b1_"])
 }
 
 @Test(.timeLimit(.minutes(1)))
 func callsAndOpenedConversationsPassThroughToTheRuntime() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
 
-  let reply = try await client.call(BotsCall(request: json(#"{"type": "profiles.list"}"#)))
+  let reply = try await client.call(ChannelsCall(request: json(#"{"type": "profiles.list"}"#)))
   #expect(reply["asked"]?["type"]?.string == "profiles.list")
 
-  let everyone = try await client.subscribe(SubscribeBots())
-  let open = try await client.subscribe(SubscribeBots(open: json(#"{"type": "conversation.open", "botId": "b1"}"#)))
+  let everyone = try await client.subscribe(SubscribeChannels())
+  let open = try await client.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b1"}"#)))
   #expect(open.reply.opened?["conversationId"]?.int == 1)
   let openID = try #require(runtime.received.last?["id"])
 
-  runtime.push(json(#"{"type": "event", "botId": "b1", "conversationId": 2, "event": {"kind": "delta", "text": "no"}}"#))
-  runtime.push(json(#"{"type": "event", "botId": "b1", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
-  runtime.push(json(#"{"type": "bots.changed"}"#))
+  runtime.push(json(#"{"type": "event", "channelId": "b1", "conversationId": 2, "event": {"kind": "delta", "text": "no"}}"#))
+  runtime.push(json(#"{"type": "event", "channelId": "b1", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+  runtime.push(json(#"{"type": "channels.changed"}"#))
   for try await event in open.events {
     guard case .message(let message) = event else { continue }
     #expect(message["event"]?["text"]?.string == "yes")
@@ -479,14 +516,14 @@ func callsAndOpenedConversationsPassThroughToTheRuntime() async throws {
   }
   for try await event in everyone.events {
     guard case .message(let message) = event else { continue }
-    #expect(message["type"]?.string == "bots.changed")
+    #expect(message["type"]?.string == "channels.changed")
     break
   }
 
   try await client.unsubscribe(open.id)
   while runtime.received.last?["type"]?.string != "conversation.close" { try await Task.sleep(for: .milliseconds(10)) }
   let close = try #require(runtime.received.last)
-  #expect(close["botId"]?.string == "b1")
+  #expect(close["channelId"]?.string == "b1")
   #expect(close["conversationId"]?.int == 1)
   #expect(close["subscriptionId"] == openID)
 }
@@ -495,8 +532,8 @@ func callsAndOpenedConversationsPassThroughToTheRuntime() async throws {
 private func adaPush(visualReply digest: String? = nil) -> JSONValue {
   let reply = digest.map { #", {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "visualReply", "visualReply": {"title": "Build times", "height": 320, "digest": "\#($0)", "size": 20}}"# } ?? ""
   return json("""
-    {"method": "mirror.bot", "params": {
-       "bot": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
+    {"method": "mirror.channel", "params": {
+       "channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
        "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
        "items": [
          {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello"},
@@ -506,27 +543,27 @@ private func adaPush(visualReply digest: String? = nil) -> JSONValue {
 }
 
 private let boPush = json("""
-  {"method": "mirror.bot", "params": {
-     "bot": {"id": "b2", "name": "Bo", "deleted": false, "createdAt": "2026-11-02T10:00:00.000Z"},
+  {"method": "mirror.channel", "params": {
+     "channel": {"id": "b2", "name": "Bo", "deleted": false, "createdAt": "2026-11-02T10:00:00.000Z"},
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-02T10:00:00.000Z"}],
      "items": [{"key": "2", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hey"}],
      "upTo": 2}}
   """)
 
-/// The machine the library says `botID` runs on, as `client`'s server has it.
-private func channelHost(_ client: Client, _ botID: String) async throws -> String? {
-  try await client.call(ListSavedBots()).bots.first { $0.id == botID }?.hostMachineID
+/// The machine the library says `channelID` runs on, as `client`'s server has it.
+private func channelHost(_ client: Client, _ channelID: String) async throws -> String? {
+  try await client.call(ListSavedChannels()).channels.first { $0.id == channelID }?.hostMachineID
 }
 
 /// Two linked servers, each with its own stand-in runtime; the first runs `channels`.
 private struct TwoMachines {
   let a: TestServer, b: TestServer
-  let runtimeA: StandInBotsRuntime, runtimeB: StandInBotsRuntime
+  let runtimeA: StandInChannelsRuntime, runtimeB: StandInChannelsRuntime
   let onA: Client, onB: Client
 
-  static func start(channels: [JSONValue], files: [String: Data] = [:], runtimeB: StandInBotsRuntime = StandInBotsRuntime(),
+  static func start(channels: [JSONValue], files: [String: Data] = [:], runtimeB: StandInChannelsRuntime = StandInChannelsRuntime(),
                     committing: Gate? = nil) async throws -> TwoMachines {
-    let runtimeA = StandInBotsRuntime()
+    let runtimeA = StandInChannelsRuntime()
     let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
     let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, channels: channels,
                                        files: files)
@@ -539,11 +576,11 @@ private struct TwoMachines {
     // Each knows the other machine and reaches its server.
     for (from, to) in [(a, b), (b, a)] {
       while try await from.server.library.machine(to.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
-      while await from.server.bots.peers.client(for: to.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
+      while await from.server.channels.peers.client(for: to.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
     }
     // Both libraries know where every channel runs.
     for push in channels {
-      let id = push["params"]?["bot"]?["id"]?.string ?? ""
+      let id = push["params"]?["channel"]?["id"]?.string ?? ""
       for client in [onA, onB] {
         while try await channelHost(client, id) != a.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
       }
@@ -564,22 +601,22 @@ func aCallAboutAChannelGoesToItsMachineAndEachServerStreamsItsOwn() async throws
   let (a, b, onB) = (machines.a, machines.b, machines.onB)
 
   // The other server streams its own runtime: none runs there.
-  let everyone = try await onB.subscribe(SubscribeBots())
+  let everyone = try await onB.subscribe(SubscribeChannels())
   #expect(everyone.reply.status.machineID == b.server.machineID && everyone.reply.status.state == .off)
   try await onB.unsubscribe(everyone.id)
   // A conversation is opened on the channel's machine, which the app connects to itself.
   do {
-    _ = try await onB.subscribe(SubscribeBots(open: json(#"{"type": "conversation.open", "botId": "b1"}"#)))
+    _ = try await onB.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b1"}"#)))
     Issue.record("opened a channel of another machine")
   } catch let error as ProtocolError {
     #expect(error.code == .notOwner && error.machineID == a.server.machineID)
   }
   // A call about it (as an agent there makes through the Woven MCP) goes to its machine.
-  let reply = try await onB.call(BotsCall(request: json(#"{"type": "memory.list", "botId": "b1"}"#)))
+  let reply = try await onB.call(ChannelsCall(request: json(#"{"type": "memory.list", "channelId": "b1"}"#)))
   #expect(reply["asked"]?["type"]?.string == "memory.list")
   #expect(machines.runtimeA.received.contains { $0["type"]?.string == "memory.list" })
   // One about no channel runs on the machine asked, which has none.
-  await #expect(throws: ProtocolError.self) { _ = try await onB.call(BotsCall(request: json(#"{"type": "bots.list"}"#))) }
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(ChannelsCall(request: json(#"{"type": "channels.list"}"#))) }
   // A runtime lists the channels of every machine.
   let listed = try await machines.runtimeA.host("channels.list", .object([:]))
   #expect(listed == json(#"{"channels": [{"id": "b1", "name": "Ada", "machine": "Studio", "here": true}]}"#))
@@ -595,7 +632,7 @@ func theChannelsShareTheirSettingsAndLayoutThroughTheLibrary() async throws {
   // A runtime saves a change; the library holds it, and each runtime is told.
   let settings = json(#"{"userName": "Sam", "accountNotes": "", "profiles": {}}"#)
   _ = try await runtimeA.host("settings.write", .object(["settings": settings]))
-  #expect(try await onA.call(ListSettings()).first { $0.key == botsSettingsSetting }?.value == settings)
+  #expect(try await onA.call(ListSettings()).first { $0.key == channelsSettingsSetting }?.value == settings)
   while !runtimeA.received.contains(where: { $0["type"]?.string == "settings.changed" && $0["settings"] == settings }) {
     try await Task.sleep(for: .milliseconds(10))
   }
@@ -603,10 +640,10 @@ func theChannelsShareTheirSettingsAndLayoutThroughTheLibrary() async throws {
   let carried = json(#"{"groups": [{"id": "g1", "name": "Work"}], "order": ["b1"], "groupOf": {"b1": "g1"}}"#)
   _ = try await runtimeA.host("layout.carry", carried)
   _ = try await runtimeA.host("layout.carry", json(#"{"groups": [], "order": [], "groupOf": {}}"#))
-  let layout = try await onA.call(ListSettings()).first { $0.key == botsLayoutSetting }?.value
-  #expect(try layout?.decode(BotsLayout.self) == BotsLayout(groups: [.init(id: "g1", name: "Work")], order: ["b1"], groupOf: ["b1": "g1"]))
+  let layout = try await onA.call(ListSettings()).first { $0.key == channelsLayoutSetting }?.value
+  #expect(try layout?.decode(ChannelsLayout.self) == ChannelsLayout(groups: [.init(id: "g1", name: "Work")], order: ["b1"], groupOf: ["b1": "g1"]))
   // And the other machine has both.
-  while try await onB.call(ListSettings()).first(where: { $0.key == botsSettingsSetting })?.value != settings {
+  while try await onB.call(ListSettings()).first(where: { $0.key == channelsSettingsSetting })?.value != settings {
     try await Task.sleep(for: .milliseconds(20))
   }
 }
@@ -615,17 +652,17 @@ func theChannelsShareTheirSettingsAndLayoutThroughTheLibrary() async throws {
 
 private let visualReplyHTML = Data("<h1>Build times</h1>".utf8)
 
-/// Moves `botID` to `target` through `client`, and returns once it runs there.
-private func move(_ client: Client, _ botID: String, to target: TestServer) async throws {
-  _ = try await client.call(MoveChannel(botID: botID, targetMachineID: target.server.machineID), timeout: testLimit)
+/// Moves `channelID` to `target` through `client`, and returns once it runs there.
+private func move(_ client: Client, _ channelID: String, to target: TestServer) async throws {
+  _ = try await client.call(MoveChannel(channelID: channelID, targetMachineID: target.server.machineID), timeout: testLimit)
 }
 
-/// Waits until every library holds `count` chats of `botID`, each saved by `machine`.
-private func chatsSettle(_ clients: [Client], _ botID: String, count: Int, on machine: String) async throws {
+/// Waits until every library holds `count` chats of `channelID`, each saved by `machine`.
+private func chatsSettle(_ clients: [Client], _ channelID: String, count: Int, on machine: String) async throws {
   for client in clients {
     while true {
-      let chats = try await client.call(ListSavedBots()).chats.filter { $0.botID == botID }
-      if try await channelHost(client, botID) == machine, chats.count == count,
+      let chats = try await client.call(ListSavedChannels()).chats.filter { $0.channelID == channelID }
+      if try await channelHost(client, channelID) == machine, chats.count == count,
          chats.allSatisfy({ $0.session.machineID == machine }) { break }
       try await Task.sleep(for: .milliseconds(20))
     }
@@ -642,31 +679,31 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   _ = try await a.server.library.storeContent(visualReplyHTML)
   try await chatsSettle([onA], "b1", count: 1, on: a.server.machineID)
   // What the person set on a chat goes with it.
-  let before = try #require(try await onA.call(ListSavedBots()).chats.first { $0.botID == "b1" })
+  let before = try #require(try await onA.call(ListSavedChannels()).chats.first { $0.channelID == "b1" })
   _ = try await onA.call(UpdateSession(sessionID: before.session.id, archived: true, inboxPinned: true, folderID: "f1"))
 
   // Where its machine had counted the channel's tables to goes with it, and
   // is taken over before the target's runtime reads them.
   let installed = Mutex<[String]>([])
-  a.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, channelPlace: { "\($0) counted to here" },
+  a.server.channels.usage.set(ChannelsUsageHook.Actions(read: { true }, channelPlace: { "\($0) counted to here" },
                                                 installChannel: { _, _ in }))
-  let store = b.folder.appendingPathComponent("bots/bots.json").path
-  b.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, channelPlace: { _ in nil }, installChannel: { prefix, place in
+  let store = b.folder.appendingPathComponent("channels/channels.json").path
+  b.server.channels.usage.set(ChannelsUsageHook.Actions(read: { true }, channelPlace: { _ in nil }, installChannel: { prefix, place in
     // The first channel here: no store yet.
     if installed.withLock({ $0.isEmpty }) { #expect(!FileManager.default.fileExists(atPath: store)) }
     installed.withLock { $0.append(prefix + ": " + place) }
   }))
   try await move(onA, "b1", to: b)
-  #expect(installed.withLock { $0 } == ["bot_b1_: bot_b1_ counted to here"])
+  #expect(installed.withLock { $0 } == ["channel_b1_: channel_b1_ counted to here"])
   installed.withLock { $0.append("") }
 
   // Ada and her files moved and her machine switched; Bo runs where he was.
-  #expect(botFiles(b) == ["b1": Data("Ada's files".utf8)])
-  #expect(botFiles(a).isEmpty)
+  #expect(channelFiles(b) == ["b1": Data("Ada's files".utf8)])
+  #expect(channelFiles(a).isEmpty)
   #expect(try await channelHost(onA, "b1") == b.server.machineID)
   #expect(try await channelHost(onA, "b2") == a.server.machineID)
   #expect(machines.runtimeA.connected && machines.runtimeB.connected)
-  #expect(StandInBotsRuntime.pushes(a.folder.appendingPathComponent("bots")).count == 1)
+  #expect(StandInChannelsRuntime.pushes(a.folder.appendingPathComponent("channels")).count == 1)
 
   // Once both libraries have synced, Ada's chat and turns are there once, saved by her new machine.
   try await chatsSettle([onA, onB], "b1", count: 1, on: b.server.machineID)
@@ -674,7 +711,7 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   let expected: [ItemContent] = [.userMessage(text: "Hello", attachments: []), .assistantMessage(text: "Hi"),
                                  .visualReply(VisualReply(title: "Build times", height: 320, digest: digest, size: 20))]
   for client in [onA, onB] {
-    let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.botID == "b1" })
+    let main = try #require(try await client.call(ListSavedChannels()).chats.first { $0.channelID == "b1" })
     #expect(main.session.archived && main.session.inboxPinOrder > 0 && main.session.folderID == "f1")
     var items: [SessionItem] = []
     for _ in 0..<200 {
@@ -688,15 +725,15 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
   for _ in 0..<200 where !(try await b.server.library.hasContent(digest)) { try await Task.sleep(for: .milliseconds(25)) }
   #expect(try await b.server.library.content(digest)?.data == visualReplyHTML)
   // A call about Ada made on the old machine goes to the new one.
-  _ = try await onA.call(BotsCall(request: json(#"{"type": "memory.list", "botId": "b1"}"#)))
+  _ = try await onA.call(ChannelsCall(request: json(#"{"type": "memory.list", "channelId": "b1"}"#)))
   #expect(machines.runtimeB.received.contains { $0["type"]?.string == "memory.list" })
 
   // And back: the first machine saves Ada under new sessions, though it deleted its old ones.
   try await move(onB, "b1", to: a)
-  #expect(botFiles(a) == ["b1": Data("Ada's files".utf8)])
+  #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
   try await chatsSettle([onA, onB], "b1", count: 1, on: a.server.machineID)
   for client in [onA, onB] {
-    let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.botID == "b1" })
+    let main = try #require(try await client.call(ListSavedChannels()).chats.first { $0.channelID == "b1" })
     #expect(main.session.id != before.session.id)
     #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 3)
   }
@@ -707,8 +744,8 @@ func aChannelKeepsTheSessionsItStartedAsItMoves() async throws {
   let machines = try await TwoMachines.start(channels: [adaPush()])
   defer { machines.finishLater() }
   let (a, b, onA, onB) = (machines.a, machines.b, machines.onA, machines.onB)
-  let main = BotConversation(id: 1)
-  func told(_ runtime: StandInBotsRuntime, by session: String, count: Int) async throws {
+  let main = ChannelConversation(id: 1)
+  func told(_ runtime: StandInChannelsRuntime, by session: String, count: Int) async throws {
     func sent() -> Int {
       runtime.received.filter { $0["type"]?.string == "message.send" && $0["from"]?["sessionId"]?.string == session }.count
     }
@@ -718,7 +755,7 @@ func aChannelKeepsTheSessionsItStartedAsItMoves() async throws {
   // One on the machine the channel leaves and one on the machine it goes to, each waiting on a question.
   var started: [String] = []
   for machine in [a, b] {
-    let reply = try await botCall(machines.runtimeA, "b1", "start_session", [
+    let reply = try await channelCall(machines.runtimeA, "b1", "start_session", [
       "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Paint"), "message": .string("Ask me: colour?"),
       "machineID": .string(machine.server.machineID)], conversation: main)
     started.append(try #require(reply.structuredContent?["sessionID"]?.string, Comment(rawValue: reply.textContent)))
@@ -735,11 +772,11 @@ func aChannelKeepsTheSessionsItStartedAsItMoves() async throws {
     #expect(session.parentID == chat && session.independent == true && session.wakesParent)
     // The question is asked again there, answered there, and the turn reports there.
     try await told(machines.runtimeB, by: id, count: 1)
-    let answered = try await botCall(machines.runtimeB, "b1", "answer_session", [
+    let answered = try await channelCall(machines.runtimeB, "b1", "answer_session", [
       "sessionID": .string(id), "promptID": .string("ask-1"), "text": .string("Red")], conversation: main)
     #expect(!answered.isError, Comment(rawValue: answered.textContent))
     try await told(machines.runtimeB, by: id, count: 2)
-    let stopped = try await botCall(machines.runtimeB, "b1", "stop_session", ["sessionID": .string(id)], conversation: main)
+    let stopped = try await channelCall(machines.runtimeB, "b1", "stop_session", ["sessionID": .string(id)], conversation: main)
     #expect(!stopped.isError, Comment(rawValue: stopped.textContent))
   }
 }
@@ -747,53 +784,53 @@ func aChannelKeepsTheSessionsItStartedAsItMoves() async throws {
 @Test(.timeLimit(.minutes(1)))
 func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
   let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)],
-                                             runtimeB: StandInBotsRuntime(failImport: true))
+                                             runtimeB: StandInChannelsRuntime(failImport: true))
   defer { machines.finishLater() }
   let (a, b) = (machines.a, machines.b)
 
   await #expect(throws: ProtocolError.self) { try await move(machines.onA, "b1", to: b) }
   #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
-  #expect(machines.runtimeA.received.contains { $0["type"]?.string == "bots.resume" && $0["botId"]?.string == "b1" })
-  #expect(botFiles(a) == ["b1": Data("Ada's files".utf8)])
+  #expect(machines.runtimeA.received.contains { $0["type"]?.string == "channels.resume" && $0["channelId"]?.string == "b1" })
+  #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
   // The target removed what it received.
-  #expect(botFiles(b).isEmpty)
-  #expect(StandInBotsRuntime.pushes(b.folder.appendingPathComponent("bots")).isEmpty)
-  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
+  #expect(channelFiles(b).isEmpty)
+  #expect(StandInChannelsRuntime.pushes(b.folder.appendingPathComponent("channels")).isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("channels-incoming").path))
 }
 
 @Test(.timeLimit(.minutes(1)))
 func aMoveGivenBackDuringTheInstallLeavesNothingOnTheTarget() async throws {
   let importing = Gate()
   let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)],
-                                             runtimeB: StandInBotsRuntime(importing: importing))
+                                             runtimeB: StandInChannelsRuntime(importing: importing))
   defer { machines.finishLater() }
   let (a, b) = (machines.a, machines.b)
 
   defer { importing.open() }
   let moving = Task { try await move(machines.onA, "b1", to: b) }
   try await importing.reached()
-  let id = try #require(await b.server.bots.incoming?.id)
+  let id = try #require(await b.server.channels.incoming?.id)
   // Given back while the channel is being read in: it returns only once the
   // install has ended and everything it put in place is gone.
-  let abort = Task { try await b.server.bots.abortReceived(id) }
+  let abort = Task { try await b.server.channels.abortReceived(id) }
   try await bounded {
     // Starting a task doesn't mean it has run. Keep the import paused
     // until the target has actually given up the move.
-    while await b.server.bots.incoming?.id == id { try await Task.sleep(for: .milliseconds(10)) }
+    while await b.server.channels.incoming?.id == id { try await Task.sleep(for: .milliseconds(10)) }
     importing.open()
     try await abort.value
   }
-  #expect(botFiles(b).isEmpty)
-  #expect(StandInBotsRuntime.pushes(b.folder.appendingPathComponent("bots")).isEmpty)
-  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("bots-incoming").path))
+  #expect(channelFiles(b).isEmpty)
+  #expect(StandInChannelsRuntime.pushes(b.folder.appendingPathComponent("channels")).isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("channels-incoming").path))
 
   await #expect(throws: ProtocolError.self) { try await moving.value }
   #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
-  #expect(botFiles(a) == ["b1": Data("Ada's files".utf8)])
+  #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
   // Nothing B saved meanwhile stays, the sessions it carried over included.
   try await chatsSettle([machines.onA, machines.onB], "b1", count: 1, on: a.server.machineID)
   #expect(try await b.server.library.sessions(includeArchived: true)
-    .filter { $0.runtime == .bots && $0.machineID == b.server.machineID }.isEmpty)
+    .filter { $0.runtime == .channels && $0.machineID == b.server.machineID }.isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -807,29 +844,29 @@ func onceTheTargetBeginsToCommitNothingGivesTheMoveBack() async throws {
   defer { committing.open() }
   let moving = Task { try await move(machines.onA, "b1", to: b) }
   try await committing.reached()
-  let id = try #require(await b.server.bots.incoming?.id)
-  await #expect(throws: ProtocolError.self) { try await b.server.bots.abortReceived(id) }
+  let id = try #require(await b.server.channels.incoming?.id)
+  await #expect(throws: ProtocolError.self) { try await b.server.channels.abortReceived(id) }
   committing.open()
   try await moving.value
 
   #expect(try await channelHost(machines.onB, "b1") == b.server.machineID)
-  #expect(botFiles(b) == ["b1": Data("Ada's files".utf8)])
+  #expect(channelFiles(b) == ["b1": Data("Ada's files".utf8)])
   #expect(machines.runtimeB.connected)
-  #expect(botFiles(a).isEmpty)
-  #expect(StandInBotsRuntime.pushes(a.folder.appendingPathComponent("bots")).isEmpty)
+  #expect(channelFiles(a).isEmpty)
+  #expect(StandInChannelsRuntime.pushes(a.folder.appendingPathComponent("channels")).isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))
 func aSessionMessagesABotAsItself() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Build"))
-  let tools = try #require(await host.server.bots.toolsForTests)
+  let tools = try #require(await host.server.channels.toolsForTests)
 
-  // A session a bot sent off reports back: the bot's chat gets it as from that session.
+  // A session a channel sent off reports back: the channel's chat gets it as from that session.
   let result = await tools.call("message_channel", arguments: .object(["channelID": .string("b1"), "text": .string("Done.")]),
                                 caller: ToolCaller(machineID: host.server.machineID, sessionID: session.id))
   #expect(!result.isError)
@@ -840,16 +877,16 @@ func aSessionMessagesABotAsItself() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aSessionRepliesToTheLatestBotThreadOrToMainWhenItWasDeleted() async throws {
-  let runtime = StandInBotsRuntime()
+func aSessionRepliesToTheLatestChannelThreadOrToMainWhenItWasDeleted() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
-  let tools = try #require(await host.server.bots.toolsForTests)
+  let tools = try #require(await host.server.channels.toolsForTests)
 
-  let first = BotConversation(id: 7, threadTitle: "Build changes")
-  let started = try await botCall(runtime, "b1", "start_session", [
+  let first = ChannelConversation(id: 7, threadTitle: "Build changes")
+  let started = try await channelCall(runtime, "b1", "start_session", [
     "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Build"), "message": .string("Build it."),
   ], conversation: first)
   let sessionID = try #require(started.structuredContent?["sessionID"]?.string, Comment(rawValue: started.textContent))
@@ -866,8 +903,8 @@ func aSessionRepliesToTheLatestBotThreadOrToMainWhenItWasDeleted() async throws 
   }
   #expect(try await reply() == first.id)
 
-  let latest = BotConversation(id: 9, threadTitle: "Review changes")
-  let sent = try await botCall(runtime, "b1", "send_to_session", [
+  let latest = ChannelConversation(id: 9, threadTitle: "Review changes")
+  let sent = try await channelCall(runtime, "b1", "send_to_session", [
     "sessionID": .string(sessionID), "text": .string("Please review it too."),
   ], conversation: latest)
   try #require(!sent.isError)
@@ -877,92 +914,92 @@ func aSessionRepliesToTheLatestBotThreadOrToMainWhenItWasDeleted() async throws 
   #expect(try await reply(["mainChat": .bool(true)]) == 1)
   #expect(await message(["threadID": earlierThread, "mainChat": .bool(true)]).isError)
   let items = try await client.call(SessionItems(sessionID: sessionID))
-  #expect(items.compactMap { $0.author?.botConversation } == [first, latest])
+  #expect(items.compactMap { $0.author?.channelConversation } == [first, latest])
 
   // Reopen the session host and recover its last reply destination from the saved author.
   await host.server.sessions.close(sessionID)
   #expect(try await reply() == latest.id)
 
-  _ = try await client.call(BotsCall(request: .object([
-    "type": .string("thread.delete"), "botId": .string("b1"), "conversationId": .integer(Int64(latest.id)),
+  _ = try await client.call(ChannelsCall(request: .object([
+    "type": .string("thread.delete"), "channelId": .string("b1"), "conversationId": .integer(Int64(latest.id)),
   ])))
   #expect(try await reply() == 1)
 }
 
-// MARK: Woven tools for bots
+// MARK: Woven tools for channels
 
-/// The names of the Woven tools a bot is offered, or nil when it may use none.
-private func offered(_ runtime: StandInBotsRuntime, _ botID: String) async throws -> Set<String>? {
-  let reply = try await runtime.host("tools.list", .object(["botId": .string(botID)]))
+/// The names of the Woven tools a channel is offered, or nil when it may use none.
+private func offered(_ runtime: StandInChannelsRuntime, _ channelID: String) async throws -> Set<String>? {
+  let reply = try await runtime.host("tools.list", .object(["channelId": .string(channelID)]))
   guard reply["allowed"]?.bool == true else { return nil }
   return Set((reply["tools"]?.array ?? []).compactMap { $0["name"]?.string })
 }
 
-/// A bot's call, as the runtime makes it.
-private func botCall(_ runtime: StandInBotsRuntime, _ botID: String, _ name: String,
-                     _ arguments: [String: JSONValue] = [:], conversation: BotConversation? = nil) async throws -> ToolResult {
-  var params: [String: JSONValue] = ["botId": .string(botID), "name": .string(name), "arguments": .object(arguments)]
+/// A channel's call, as the runtime makes it.
+private func channelCall(_ runtime: StandInChannelsRuntime, _ channelID: String, _ name: String,
+                     _ arguments: [String: JSONValue] = [:], conversation: ChannelConversation? = nil) async throws -> ToolResult {
+  var params: [String: JSONValue] = ["channelId": .string(channelID), "name": .string(name), "arguments": .object(arguments)]
   if let conversation { params["conversation"] = try JSONValue(encoding: conversation) }
   return try await runtime.host("tools.call", .object(params)).decode(ToolResult.self)
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aBotIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
-  let runtime = StandInBotsRuntime()
+func aChannelIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   try await host.startChannels(try await host.connect(), runtime)
 
   let names = try #require(try await offered(runtime, "b1"))
-  // A tool in no group is always offered; tools not meant for bots never are.
+  // A tool in no group is always offered; tools not meant for channels never are.
   #expect(names.isSuperset(of: ["list_places", "render_html", "browser", "start_session", "list_artifacts"]))
   #expect(!names.contains("computer"))
   #expect(!names.contains("set_timer"))
-  let refused = try await botCall(runtime, "b1", "computer")
+  let refused = try await channelCall(runtime, "b1", "computer")
   #expect(refused.isError)
   #expect(refused.textContent == "Computer Use is disabled for this channel.")
 
   // The groups the host's one read found decide the call; it does not read them again.
-  let tools = try #require(await host.server.bots.toolsForTests)
-  let bot = ToolCaller(machineID: host.server.machineID, botID: "b1")
-  let given = await tools.call("computer", arguments: .object([:]), caller: bot, botGroups: [.computer])
+  let tools = try #require(await host.server.channels.toolsForTests)
+  let channel = ToolCaller(machineID: host.server.machineID, channelID: "b1")
+  let given = await tools.call("computer", arguments: .object([:]), caller: channel, channelGroups: [.computer])
   #expect(given.textContent != "Computer Use is disabled for this channel.")
-  let none = await tools.call("list_artifacts", arguments: .object([:]), caller: bot, botGroups: [])
+  let none = await tools.call("list_artifacts", arguments: .object([:]), caller: channel, channelGroups: [])
   #expect(none.textContent == "Notes is disabled for this channel.")
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
-  let runtime = StandInBotsRuntime()
+func aChannelsWovenToolsSettingThatCannotBeReadPausesEveryChannel() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
 
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: .string("broken")))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: .string("broken")))
   #expect(try await offered(runtime, "b1") == nil)
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
+  #expect(try await channelCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
 
   // A part that is not as written grants nothing, and leaves the valid parts beside it.
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(#"{"paused": true, "channelGroups": {"b1": 5}}"#)))
   #expect(try await offered(runtime, "b1") == nil)
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"denied": ["b1", 3]}"#)))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(#"{"denied": ["b1", 3]}"#)))
   #expect(try await offered(runtime, "b2") == nil)
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
-    #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(
+    #"{"groups": ["notes"], "channelGroups": {"b1": 5, "b2": ["computer"]}}"#)))
   let b1 = try #require(try await offered(runtime, "b1"))
   #expect(b1.contains("list_places") && !b1.contains("list_artifacts") && !b1.contains("browser"))
-  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this channel.")
+  #expect(try await channelCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this channel.")
   #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
   #expect(try #require(try await offered(runtime, "b3")).contains("list_artifacts"))
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
   let b3 = try #require(try await offered(runtime, "b3"))
   #expect(b3.contains("list_places") && !b3.contains("list_artifacts") && !b3.contains("browser"))
 }
 
 @Test(.timeLimit(.minutes(1)))
 func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   try await host.startChannels(try await host.connect(), runtime)
@@ -971,95 +1008,95 @@ func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
   // Closed, every read fails: the list is an error the runtime tries again, not "not allowed".
   await host.server.library.close()
   await #expect(throws: (any Error).self) { _ = try await offered(runtime, "b1") }
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
+  #expect(try await channelCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aBotFollowsTheGroupsForEveryBotUnlessItHasItsOwn() async throws {
-  let runtime = StandInBotsRuntime()
+func aChannelFollowsTheGroupsForEveryChannelUnlessItHasItsOwn() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
 
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json("""
-    {"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": ["computer", "sessions"]}}
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json("""
+    {"paused": false, "denied": [], "groups": ["notes"], "channelGroups": {"b2": ["computer", "sessions"]}}
     """)))
   let b1 = try #require(try await offered(runtime, "b1"))
   #expect(b1.contains("list_artifacts") && b1.contains("list_places"))
   #expect(!b1.contains("browser") && !b1.contains("start_session") && !b1.contains("computer"))
-  #expect(try await botCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this channel.")
+  #expect(try await channelCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this channel.")
 
-  // Its own set, in place of the one for every bot.
+  // Its own set, in place of the one for every channel.
   let b2 = try #require(try await offered(runtime, "b2"))
   #expect(b2.contains("computer") && b2.contains("start_session"))
   #expect(!b2.contains("list_artifacts") && !b2.contains("browser"))
-  #expect(try await botCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this channel.")
-  #expect(try await botCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this channel.")
+  #expect(try await channelCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this channel.")
+  #expect(try await channelCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this channel.")
 
-  // The runtime is told, so every bot asks for its tools again.
+  // The runtime is told, so every channel asks for its tools again.
   for _ in 0..<400 where !runtime.received.contains(where: { $0["type"]?.string == "tools.refresh" }) {
     try await Task.sleep(for: .milliseconds(10))
   }
   #expect(runtime.received.contains { $0["type"]?.string == "tools.refresh" })
 
-  // A session a bot starts follows the defaults for new chats, not the bot's groups.
+  // A session a channel starts follows the defaults for new chats, not the channel's groups.
   _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: json(#"["history"]"#)))
-  let started = try await botCall(runtime, "b2", "start_session", [
+  let started = try await channelCall(runtime, "b2", "start_session", [
     "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Build"), "message": .string("Build it."),
   ])
   let sessionID = try #require(started.structuredContent?["sessionID"]?.string, "\(started.textContent)")
-  let tools = try #require(await host.server.bots.toolsForTests)
+  let tools = try #require(await host.server.channels.toolsForTests)
   #expect(await tools.enabledGroups(sessionID: sessionID) == [.history])
 }
 
 @Test(.timeLimit(.minutes(1)))
-func pausedAndDeniedBotsGetNoWovenToolsAndTheEarlierShapeKeepsItsMeaning() async throws {
-  let runtime = StandInBotsRuntime()
+func pausedAndDeniedChannelsGetNoWovenToolsAndTheEarlierShapeKeepsItsMeaning() async throws {
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
 
-  // Only `paused` and `denied`: every other bot gets the standard groups.
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": false, "denied": ["b1"]}"#)))
+  // Only `paused` and `denied`: every other channel gets the standard groups.
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(#"{"paused": false, "denied": ["b1"]}"#)))
   #expect(try await offered(runtime, "b1") == nil)
-  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
+  #expect(try await channelCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this channel in Settings.")
   let b2 = try #require(try await offered(runtime, "b2"))
   #expect(b2.contains("browser") && !b2.contains("computer"))
 
-  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
-    #"{"paused": true, "denied": [], "botGroups": {"b2": ["computer"]}}"#)))
+  _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(
+    #"{"paused": true, "denied": [], "channelGroups": {"b2": ["computer"]}}"#)))
   #expect(try await offered(runtime, "b2") == nil)
-  #expect(try await botCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this channel in Settings.")
+  #expect(try await channelCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this channel in Settings.")
 }
 
 @Test
-func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
-  let earlier = try json(#"{"paused": true, "denied": ["b1"]}"#).decode(BotsWovenTools.self)
-  #expect(earlier == BotsWovenTools(paused: true, denied: ["b1"]))
+func channelsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
+  let earlier = try json(#"{"paused": true, "denied": ["b1"]}"#).decode(ChannelsWovenTools.self)
+  #expect(earlier == ChannelsWovenTools(paused: true, denied: ["b1"]))
   #expect(earlier.groups(for: "b2") == ToolGroup.standard)
-  let full = try json(#"{"groups": ["notes", "later"], "botGroups": {"b2": []}}"#).decode(BotsWovenTools.self)
+  let full = try json(#"{"groups": ["notes", "later"], "channelGroups": {"b2": []}}"#).decode(ChannelsWovenTools.self)
   #expect(full.groups(for: "b1") == [.notes])
   #expect(full.groups(for: "b2").isEmpty)
-  #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": []}}"#))
+  #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "channelGroups": {"b2": []}}"#))
 
   // Each part is read on its own, and one that is there but not as written grants nothing.
-  let badGroups = try json(#"{"denied": ["b1"], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"], "b3": ["notes", 1]}}"#)
-    .decode(BotsWovenTools.self)
-  #expect(badGroups == BotsWovenTools(denied: ["b1"], groups: [], botGroups: ["b1": [], "b2": [.notes], "b3": []]))
+  let badGroups = try json(#"{"denied": ["b1"], "groups": "notes", "channelGroups": {"b1": 5, "b2": ["notes"], "b3": ["notes", 1]}}"#)
+    .decode(ChannelsWovenTools.self)
+  #expect(badGroups == ChannelsWovenTools(denied: ["b1"], groups: [], channelGroups: ["b1": [], "b2": [.notes], "b3": []]))
   #expect(badGroups.groups(for: "b4").isEmpty)
-  #expect(try json(#"{"groups": ["notes"], "botGroups": 5}"#).decode(BotsWovenTools.self).groups(for: "b1").isEmpty)
-  #expect(try json(#"{"paused": "yes"}"#).decode(BotsWovenTools.self).paused)
-  #expect(try json(#"{"denied": "b1"}"#).decode(BotsWovenTools.self).paused)
-  #expect(try json(#"{"denied": ["b1", 3]}"#).decode(BotsWovenTools.self).paused)
-  #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
-  #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
+  #expect(try json(#"{"groups": ["notes"], "channelGroups": 5}"#).decode(ChannelsWovenTools.self).groups(for: "b1").isEmpty)
+  #expect(try json(#"{"paused": "yes"}"#).decode(ChannelsWovenTools.self).paused)
+  #expect(try json(#"{"denied": "b1"}"#).decode(ChannelsWovenTools.self).paused)
+  #expect(try json(#"{"denied": ["b1", 3]}"#).decode(ChannelsWovenTools.self).paused)
+  #expect(try json(#"{"paused": null, "groups": null}"#).decode(ChannelsWovenTools.self) == ChannelsWovenTools())
+  #expect(throws: (any Error).self) { try json(#""broken""#).decode(ChannelsWovenTools.self) }
 }
 
 @Test(.timeLimit(.minutes(1)))
 func theChannelsRuntimeGetsThisMachinesLocalModelServersAndHearsOfEachChange() async throws {
-  let runtime = StandInBotsRuntime()
+  let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }
   try await host.startChannels(try await host.connect(), runtime)

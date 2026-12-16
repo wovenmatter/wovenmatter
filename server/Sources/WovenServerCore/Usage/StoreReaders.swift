@@ -2,32 +2,33 @@ import Foundation
 import WovenLibrary
 import WovenProtocol
 
-// Pi Durable and the bots keep their conversations in Pi Durable's SQLite
-// storage: Pi Durable one table set per session (`s<session>_`), the bots
-// one per bot (`bot_<bot>_`, listed in `bot_bots`). Each set's `entries`
+// Pi Durable and the channels keep their conversations in Pi Durable's SQLite
+// storage: Pi Durable one table set per session (`s<session>_`), the channels
+// one per channel (`channel_<channel>_`, listed in `channels`). Each set's `entries`
 // hold the model's messages, every assistant message with its usage; the
 // `pi.usage` document of each conversation sums every model call, also
-// those no entry keeps (Pi Durable's compaction summaries). The bots keep
+// those no entry keeps (Pi Durable's compaction summaries). The channels keep
 // the calls they make outside a conversation (titles, memory, compaction)
-// in `bot_usage`.
+// in `channel_usage`.
 
 /// Which store a read is of.
 package enum PiStoreKind: Sendable {
   case piDurable
-  case bots
+  case channels
 
   var runtime: RuntimeKind {
     switch self {
     case .piDurable: .piDurable
-    case .bots: .bots
+    case .channels: .channels
     }
   }
 }
 
 /// How far one store has been read: per table set, the last entry with a
-/// digest of it, which must still be there, and the revision of each
+/// digest of it (empty when the store's records were converted since), which
+/// must still be there, and the revision of each
 /// conversation's `pi.usage` document last reconciled; and the last
-/// `bot_usage` row.
+/// `channel_usage` row.
 struct PiStorePlace: Codable, Sendable, Equatable {
   struct Entry: Codable, Sendable, Equatable {
     var id: Int64
@@ -58,10 +59,16 @@ enum PiStoreReader {
         guard tables.contains(set.prefix + "entries") else { continue }
         let entries = quoted(set.prefix + "entries")
         var start = place.entries[set.prefix]
-        // A place whose entry is gone or differs is in a store that was replaced.
-        if let known = start, try digest(database, entries, known.id) != known.digest {
-          start = nil
-          place.documents[set.prefix] = nil
+        if let known = start {
+          let current = try digest(database, entries, known.id)
+          // A place whose entry is gone or differs is in a store that was replaced. One without a
+          // digest, whose records were converted since it was saved, holds while its entry is there.
+          if current == nil || (!known.digest.isEmpty && current != known.digest) {
+            start = nil
+            place.documents[set.prefix] = nil
+          } else if known.digest.isEmpty, let current {
+            place.entries[set.prefix]?.digest = current
+          }
         }
         let resolve = try resolver(database, set: set, tables: tables)
         let page = try database.query("""
@@ -115,20 +122,20 @@ enum PiStoreReader {
         }
         if rows.count >= budget { return (found, place, true) }
       }
-      if kind == .bots, try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_usage'").isEmpty {
+      if kind == .channels, try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'channel_usage'").isEmpty {
         var resolvers: [String: (Int64) -> String] = [:]
-        for set in sets { if let bot = set.bot { resolvers[bot] = try resolver(database, set: set, tables: []) } }
-        let rows = try database.query("SELECT * FROM bot_usage WHERE id > ?1 ORDER BY id LIMIT ?2",
+        for set in sets { if let channel = set.channel { resolvers[channel] = try resolver(database, set: set, tables: []) } }
+        let rows = try database.query("SELECT * FROM channel_usage WHERE id > ?1 ORDER BY id LIMIT ?2",
                                       [.integer(place.usage), .integer(Int64(budget))])
         for row in rows {
           guard let id = row.integer("id") else { continue }
           place.usage = max(place.usage, id)
           guard let at = HistoryReader.date(row.integer("created_at").map(Double.init)) else { continue }
-          guard let bot = row.text("bot_id"), !bot.isEmpty else { continue }
+          guard let channel = row.text("channel_id"), !channel.isEmpty else { continue }
           let conversation = row.integer("conversation_id") ?? 0
-          let session = resolvers[bot]?(conversation) ?? "\(bot)/\(conversation)"
+          let session = resolvers[channel]?(conversation) ?? "\(channel)/\(conversation)"
           let call = row.text("call_id").flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)"
-          if let entry = entry(id: "bots:call:\(call)", kind: kind, session: session, model: modelName(row.text("provider"), row.text("model")),
+          if let entry = entry(id: "channels:call:\(call)", kind: kind, session: session, model: modelName(row.text("provider"), row.text("model")),
                                at: at, amounts: amounts(row)) {
             found.append(entry)
           }
@@ -145,12 +152,12 @@ enum PiStoreReader {
   }
 
   /// One table set of a store: its prefix, a short name for identifiers,
-  /// the bot it is, and the harness session a root conversation's usage is
+  /// the channel it is, and the harness session a root conversation's usage is
   /// filed under.
   struct TableSet {
     let prefix: String
     let name: String
-    let bot: String?
+    let channel: String?
     let session: (Int64) -> String
   }
 
@@ -168,13 +175,13 @@ enum PiStoreReader {
             defer { rest = rest.dropFirst(length) }
             return String(rest.prefix(length))
           }.joined(separator: "-").lowercased()
-          return TableSet(prefix: prefix, name: String(prefix.dropLast()), bot: nil, session: { _ in session })
+          return TableSet(prefix: prefix, name: String(prefix.dropLast()), channel: nil, session: { _ in session })
         }
-    case .bots:
-      guard try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_bots'").isEmpty else { return [] }
-      return try database.query("SELECT id, schema_prefix FROM bot_bots ORDER BY id").compactMap { row in
-        guard let bot = row.text("id"), let prefix = row.text("schema_prefix") else { return nil }
-        return TableSet(prefix: prefix, name: String(prefix.dropLast()), bot: bot, session: { root in "\(bot)/\(root)" })
+    case .channels:
+      guard try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'channels'").isEmpty else { return [] }
+      return try database.query("SELECT id, schema_prefix FROM channels ORDER BY id").compactMap { row in
+        guard let channel = row.text("id"), let prefix = row.text("schema_prefix") else { return nil }
+        return TableSet(prefix: prefix, name: String(prefix.dropLast()), channel: channel, session: { root in "\(channel)/\(root)" })
       }
     }
   }
