@@ -23,7 +23,8 @@ import { MemoryExtractor, memorySection } from "./memory.ts";
 import { LibraryMirror } from "./mirror.ts";
 import { exportChannel, importChannel, removeChannel } from "./move.ts";
 import { FileModelsStore } from "./model-catalog.ts";
-import { checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
+import { isLocalServer } from "./local-servers.ts";
+import { botLocalServers, checkModelRoles, createBotModels, refreshBotModels } from "./models.ts";
 import { wovenTools } from "./woven-tools.ts";
 import { ProfileStore } from "./profiles.ts";
 import { BotRuns } from "./runs.ts";
@@ -79,6 +80,8 @@ export async function startRuntime(
   let memory: MemoryExtractor | undefined;
   let mirror: LibraryMirror | undefined;
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
+  let loadLocalServers: () => Promise<void> = async () => {};
+  const stopLocalServers: (() => void)[] = [];
   const host = new HostLink(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
   const db = await openSharedDatabase(config.paths.database);
   const registry = new BotRegistry(db);
@@ -147,8 +150,23 @@ export async function startRuntime(
             store: new FileModelsStore(join(config.paths.dataDir, "provider-models")),
             ...(options.catalog ?? {}),
           },
+          onLocalServersChanged: (ids) => log(`local model servers: ${ids.join(", ")} changed`),
         });
     const models = options.models ?? (live as NonNullable<typeof live>);
+    // This machine's local model servers, from the server: on every connection, when it says they
+    // changed, and when someone opens a model list. Their keys are asked for again each time.
+    const localServers = live ? botLocalServers(live) : undefined;
+    loadLocalServers = async () => {
+      if (!live || !localServers || !host.connected) return;
+      await localServers
+        .load(() => host.call("localServers", {}))
+        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`));
+      for (const provider of live.getProviders()) if (isLocalServer(provider.id)) credentials.invalidate(provider.id);
+    };
+    stopLocalServers.push(
+      host.onConnected(() => void loadLocalServers()),
+      host.onLocalServersChanged(() => void loadLocalServers()),
+    );
     /** Load Pi's live catalog; a provider that can't be refreshed keeps the list it had. */
     const reported = new WeakSet<string[]>();
     refreshModels = async (how = {}) => {
@@ -371,8 +389,11 @@ export async function startRuntime(
       searchProvider,
       modelLimit: (ref) => availability.limit(ref),
       // Whoever opens a model list sees Pi's current one (fetched when the stored one is over
-      // four hours old); a slow catalog never holds the list up long.
-      refreshModels: () => refreshModels(),
+      // four hours old) and this machine's local model servers; a slow catalog never holds the
+      // list up long.
+      refreshModels: async () => {
+        await Promise.all([refreshModels(), loadLocalServers()]);
+      },
     });
     server = await startServer({
       manager: opened,
@@ -428,6 +449,7 @@ export async function startRuntime(
       },
       async close() {
         stopCarry();
+        for (const stop of stopLocalServers) stop();
         await server?.close();
         runs.close();
         await mirror?.close();
@@ -442,6 +464,7 @@ export async function startRuntime(
       },
     };
   } catch (error) {
+    for (const stop of stopLocalServers) stop();
     await server?.close().catch(() => {});
     await mirror?.close().catch(() => {});
     runs.close();

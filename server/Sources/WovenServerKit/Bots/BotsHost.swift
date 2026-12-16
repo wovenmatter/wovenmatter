@@ -52,6 +52,7 @@ actor BotsHost {
 
   let library: Library
   let peers: PeerSync
+  private let secrets: Secrets
   /// Keeps the channels' usage counted across a purge and a move.
   nonisolated let usage = BotsUsageHook()
   private let interface: BotsHostInterface
@@ -74,6 +75,7 @@ actor BotsHost {
   private var sharedSettings: JSONValue?
   private(set) var status: BotsStatus
   private var watcher: Task<Void, Never>?
+  private var localServersWatcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
   /// This machine is being removed from Woven: no channels start again.
   var machineGone = false
@@ -108,6 +110,7 @@ actor BotsHost {
        hosting: BotsHosting = .standard) {
     self.library = library
     self.peers = peers
+    self.secrets = secrets
     let tenure = BotsTenure(folder: dataFolder.appendingPathComponent("bots-runtime", isDirectory: true),
                             machineID: library.machineID)
     self.tenure = tenure
@@ -158,6 +161,13 @@ actor BotsHost {
     _ = try? send(.object(["type": .string("tools.refresh")]), .ignored)
   }
 
+  /// Has the runtime read this machine's local model servers again. A runtime
+  /// that connects later reads them then.
+  private func localServersChanged() {
+    guard connection != nil else { return }
+    _ = try? send(.object(["type": .string("localServers.changed")]), .ignored)
+  }
+
   // MARK: Lifetime
 
   func start() {
@@ -175,11 +185,18 @@ actor BotsHost {
       await self?.settingsChanged()
       for await _ in changes { await self?.settingsChanged() }
     }
+    // Added, changed, checked again or removed in Settings, as Pi Durable hears of it.
+    let servers = secrets.localModelServersChanged.stream()
+    localServersWatcher = Task { [weak self] in
+      for await _ in servers { await self?.localServersChanged() }
+    }
   }
 
   func stop() async {
     watcher?.cancel()
     watcher = nil
+    localServersWatcher?.cancel()
+    localServersWatcher = nil
     watchdog?.cancel()
     watchdog = nil
     await stopRuntime()
@@ -609,7 +626,8 @@ actor BotsHost {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
     }
     // Only this server asks these, for a move or a settings change.
-    if ["bots.suspend", "bots.resume", "bots.export", "bots.import", "bots.remove", "settings.changed", "tools.refresh"]
+    if ["bots.suspend", "bots.resume", "bots.export", "bots.import", "bots.remove", "settings.changed", "tools.refresh",
+        "localServers.changed"]
       .contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") is the server's own.")
     }

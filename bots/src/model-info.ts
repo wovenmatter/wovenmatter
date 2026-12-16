@@ -72,6 +72,7 @@ const ACCESS: Readonly<Record<string, ModelAccess>> = {
 export function modelAccess(provider: string, authType?: "api_key" | "oauth"): ModelAccess {
   const known = ACCESS[provider];
   if (known) return known;
+  if (provider.startsWith("local-server-")) return { kind: "api_key", label: "Local model server" };
   if (provider === "xai") {
     if (authType === "oauth") return { kind: "subscription", label: "Grok account" };
     if (authType === "api_key") return { kind: "api_key", label: "xAI API key" };

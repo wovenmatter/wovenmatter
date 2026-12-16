@@ -39,6 +39,9 @@ struct BotsHostInterface: Sendable {
       }
       try await secrets.setSubscription(provider, credential)
       return .object([:])
+    case "localServers":
+      // This machine's local model servers, as Pi Durable gets them; their keys come with `credentials`.
+      return .object(["servers": await secrets.piLocalServers()])
     case "tools.list":
       // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
       // so a changed setting applies then. The groups the bot may not use are left out. A

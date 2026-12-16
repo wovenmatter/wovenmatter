@@ -86,6 +86,13 @@ test('registration preserves distinct ceilings and leaves missing or invalid lim
   }
 });
 
+test('a saved server whose URL does not parse is left out, and the others still register', async t => {
+  const other = 'local-server-0190a000-0000-7000-8000-000000000003';
+  const runtime = await runtimeWith(t, [{ id: other, url: 'not a url', models: ['m'] }, { id, url: 'http://127.0.0.1:1/v1', models: ['ok'] }]);
+  assert.equal(runtime.getProvider(other), undefined);
+  assert.equal(runtime.getModel(id, 'ok').name, 'ok');
+});
+
 test('incomplete models stay selectable and fail before inference with the precise missing limits', async t => {
   const { data, cwd } = await folders(t);
   const server = await startModelServer(t, { catalog: [] });

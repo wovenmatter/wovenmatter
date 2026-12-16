@@ -41,7 +41,7 @@ private let unread: Set<String> = [
   "reply.thread.setPinned", "reply.thread.delete", "reply.thread.setTitle", "reply.onboarding.setMainModel",
   "reply.conversation.abort", "reply.conversation.close",
   "reply.message.send", "reply.message.send.duplicate",
-  "reply.tools.refresh", "reply.models.setContextWindow",
+  "reply.tools.refresh", "reply.localServers.changed", "reply.models.setContextWindow",
 ]
 
 /// The Swift type the UI decodes a fixture with: a named shape, a push

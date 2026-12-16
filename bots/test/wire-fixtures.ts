@@ -158,6 +158,15 @@ const catalog = {
         { id: "codex-x", name: "Codex X", reasoning: true, contextWindow: 200_000, pricing: { status: "unknown" } },
       ],
     },
+    {
+      id: "local-server-0190a000-0000-7000-8000-000000000001",
+      name: "127.0.0.1:10100",
+      access: { kind: "api_key", label: "Local model server" },
+      models: [
+        // A local model whose window was neither set nor reported.
+        { id: "hf:magnitudedev/Qwen4-35B-A3B-GGUF", name: "Qwen4 35B-A3B", reasoning: false, contextWindow: 0, input: ["text"], pricing: { status: "zero", source: "pi-ai catalog" } },
+      ],
+    },
   ],
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
@@ -223,6 +232,7 @@ const replies = {
   "models.catalog": catalog,
   "models.setContextWindow": { saved: true },
   "tools.refresh": { refreshing: true },
+  "localServers.changed": { refreshing: true },
   "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
@@ -244,6 +254,23 @@ const hostCalls = {
     "credentials.update",
     { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
     {},
+  ),
+  ...host(
+    "localServers",
+    {},
+    {
+      servers: [
+        {
+          id: "local-server-0190a000-0000-7000-8000-000000000001",
+          url: "http://127.0.0.1:10100/inference/v1",
+          models: ["qwen", "flash"],
+          contextWindows: { qwen: 65_536 },
+          maxOutputTokens: { qwen: 16_384 },
+          names: { qwen: "Qwen4 35B-A3B", flash: "flash" },
+          reasoning: { qwen: { efforts: ["none", "low", "high"], defaultEffort: "high", defaultEnabled: true, mandatory: false } },
+        },
+      ],
+    },
   ),
   ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 } }),
   ...host(

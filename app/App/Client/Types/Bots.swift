@@ -340,6 +340,26 @@ struct PiBotModelCatalog: Equatable, Sendable {
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
+    /// What `other`, another machine's list, has that this one lacks: a provider connected only
+    /// there, or a model only its list has. A local model server is that machine's own, so its
+    /// name says which machine.
+    mutating func add(_ other: PiBotModelCatalog, machine: String) {
+        for provider in other.providers {
+            if let index = providers.firstIndex(where: { $0.id == provider.id }) {
+                let known = Set(providers[index].models.map(\.id))
+                let added = provider.models.filter { !known.contains($0.id) }
+                guard !added.isEmpty else { continue }
+                let current = providers[index]
+                providers[index] = PiBotProviderModels(id: current.id, name: current.name, accessLabel: current.accessLabel,
+                                                       models: current.models + added)
+            } else {
+                let name = provider.id.hasPrefix("local-server-") ? "\(provider.name) on \(machine)" : provider.name
+                providers.append(PiBotProviderModels(id: provider.id, name: name, accessLabel: provider.accessLabel,
+                                                     models: provider.models))
+            }
+        }
+    }
+
     static func find(_ providers: [PiBotProviderModels], _ ref: String) -> (provider: PiBotProviderModels, model: PiBotModelOption)? {
         for provider in providers {
             if let model = provider.models.first(where: { "\(provider.id)/\($0.id)" == ref }) { return (provider, model) }

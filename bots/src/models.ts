@@ -16,6 +16,7 @@ import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { claudeAgentProvider } from "./claude/provider.ts";
 import type { ClaudeAgentOptions } from "./claude/runtime.ts";
 import type { ModelRef } from "./config.ts";
+import { isLocalServer, LocalServers } from "./local-servers.ts";
 import { type LiveCatalog, type LiveCatalogOptions, liveCatalog } from "./model-catalog.ts";
 
 export type BotModelsOptions = {
@@ -29,6 +30,8 @@ export type BotModelsOptions = {
     LiveCatalogOptions,
     "fetch" | "baseUrl" | "now" | "requestMs"
   >;
+  /** Hears of the local model servers that were added, changed or removed (`LocalServers`). */
+  readonly onLocalServersChanged?: (ids: readonly string[]) => void;
 };
 
 /**
@@ -54,6 +57,7 @@ function xaiApiProvider(): Provider {
  * provider connections in Woven settings). `claude-subscription` is Claude through the Claude Agent SDK,
  * with the models Claude Code offers.
  * With `catalog`, every provider also lists Pi's live catalog once `refreshBotModels` has loaded it.
+ * This machine's local model servers join once `botLocalServers(models)` has read them.
  */
 export function createBotModels(
   credentials: CredentialStore,
@@ -90,8 +94,18 @@ export function createBotModels(
   });
   models.setProvider(claude.provider);
   if (catalog) restores.set(claude.provider.id, claude.restore);
-  if (catalog) catalogs.set(models, { store: catalog.store, restores });
-  return models;
+  const local = new LocalServers(models, options.onLocalServersChanged);
+  const wrapped = local.wrap(models);
+  locals.set(wrapped, local);
+  if (catalog) catalogs.set(wrapped, { store: catalog.store, restores });
+  return wrapped;
+}
+
+const locals = new WeakMap<MutableModels, LocalServers>();
+
+/** The local model servers of the models `createBotModels` made. */
+export function botLocalServers(models: MutableModels): LocalServers | undefined {
+  return locals.get(models);
 }
 
 /** The longest a reader waits for the catalog, whatever is slow. */
@@ -162,10 +176,15 @@ export async function refreshBotModels(
   return catalog.reading;
 }
 
-/** Problems with the configured roles, for startup warnings (unknown provider or model). */
+/**
+ * Problems with the configured roles, for startup warnings (unknown provider or model). A local
+ * model server's are left out: the server says which this machine has only once it is connected,
+ * and a request on one this machine lacks says so.
+ */
 export function checkModelRoles(models: MutableModels, roles: Record<string, ModelRef>): string[] {
   const problems: string[] = [];
   for (const [role, ref] of Object.entries(roles)) {
+    if (isLocalServer(ref.provider)) continue;
     if (!models.getProvider(ref.provider)) {
       problems.push(`models.${role}: unknown provider "${ref.provider}"`);
     } else if (!models.getModel(ref.provider, ref.modelId)) {

@@ -1014,3 +1014,45 @@ func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
   #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
   #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
 }
+
+@Test(.timeLimit(.minutes(1)))
+func theChannelsRuntimeGetsThisMachinesLocalModelServersAndHearsOfEachChange() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.startChannels(try await host.connect(), runtime)
+  #expect(try await runtime.host("localServers", .object([:]))["servers"] == .array([]))
+  func told() -> Int { runtime.received.filter { $0["type"]?.string == "localServers.changed" }.count }
+  func waitUntilTold(_ count: Int) async throws {
+    for _ in 0..<400 where told() < count { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(told() == count)
+  }
+
+  // Connected in Settings: as Pi Durable gets it, its key with the other credentials.
+  let id = "local-server-0190a000-0000-7000-8000-000000000001"
+  let secrets = host.server.secretsForTests
+  let server = LocalModelServer(id: id, url: "http://127.0.0.1:10100/inference/v1", models: ["qwen", "flash"], verifiedAt: Date(),
+                                reportedContextWindows: ["qwen": 65536], reportedMaxOutputTokens: ["qwen": 16384],
+                                reportedNames: ["qwen": "Qwen4 35B-A3B (NVFP4)"],
+                                reportedReasoning: ["qwen": LocalModelReasoning(efforts: ["none", "high"], defaultEffort: "high")])
+  try await secrets.updateLocalModelServers { $0 = [Secrets.SavedModelServer(server: server, key: "server-key")] }
+  try await waitUntilTold(1)
+  let listed = try #require(try await runtime.host("localServers", .object([:]))["servers"]?.array?.first)
+  #expect(listed["id"] == .string(id))
+  #expect(listed["url"] == .string("http://127.0.0.1:10100/inference/v1"))
+  #expect(listed["models"] == .array([.string("qwen"), .string("flash")]))
+  // A model without a limit has none listed: a request on it says which to set.
+  #expect(listed["contextWindows"] == .object(["qwen": .integer(65536)]))
+  #expect(listed["maxOutputTokens"] == .object(["qwen": .integer(16384)]))
+  #expect(listed["names"]?["qwen"] == .string("Qwen4 35B-A3B"))
+  #expect(listed["reasoning"]?["qwen"]?["efforts"] == .array([.string("none"), .string("high")]))
+  #expect(listed["key"] == nil)
+  let credential = try await runtime.host("credentials", .object(["provider": .string(id)]))["credential"]
+  #expect(credential == .object(["type": .string("apiKey"), "key": .string("server-key")]))
+
+  // A save that changes nothing says nothing; removing it does.
+  try await secrets.updateLocalModelServers { _ in }
+  try await secrets.updateLocalModelServers { $0 = [] }
+  try await waitUntilTold(2)
+  #expect(try await runtime.host("localServers", .object([:]))["servers"] == .array([]))
+}

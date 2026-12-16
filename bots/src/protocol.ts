@@ -214,6 +214,8 @@ export const requestSchema = z.discriminatedUnion("type", [
   }),
   // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
   z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
+  // This machine's local model servers changed: the runtime reads them again (`localServers`).
+  z.strictObject({ id: requestId, type: z.literal("localServers.changed") }),
   // Every bot's chats with a turn running now; `runs.changed` pushes follow.
   z.strictObject({ id: requestId, type: z.literal("runs.list") }),
   // What bots call the user ("" clears it).
@@ -447,6 +449,7 @@ export type Replies = {
   "models.catalog": ModelCatalog;
   "models.setContextWindow": { saved: true };
   "tools.refresh": { refreshing: true };
+  "localServers.changed": { refreshing: true };
   /** Only the bots with something running. */
   "runs.list": { runs: BotRun[] };
   "user.get": { name: string };
@@ -466,6 +469,21 @@ export type HostCredential =
   | { type: "native" };
 
 export type SearchProviderId = "exa" | "brave" | "firecrawl";
+
+/** One local model server, as the server describes it (`Secrets.piLocalServers`). */
+export type LocalServerSettings = {
+  id: string;
+  url: string;
+  models: string[];
+  /** Only the models with a limit set or reported. */
+  contextWindows: Record<string, number>;
+  maxOutputTokens: Record<string, number>;
+  names: Record<string, string>;
+  reasoning: Record<
+    string,
+    { efforts: string[]; defaultEffort?: string; defaultEnabled?: boolean; mandatory?: boolean }
+  >;
+};
 
 export type MirrorConversation = {
   conversationId: number;
@@ -531,6 +549,14 @@ export type HostMethods = {
     data: { credential: HostCredential | null; searchProvider?: SearchProviderId };
   };
   "credentials.update": { params: { provider: string; credential: HostCredential }; data: Empty };
+  /**
+   * This machine's local model servers (Settings → Subscriptions & API Keys → Local model servers),
+   * as Pi Durable gets them: each `local-server-<uuid>` with its URL, its models, their names, the
+   * context window and output limit set or reported for each, and the reasoning each reported. Their
+   * keys come through `credentials`, under each server's id. Asked on every connection and on
+   * `localServers.changed`.
+   */
+  localServers: { params: Empty; data: { servers: LocalServerSettings[] } };
   /**
    * The Woven tools the bot may use (the groups it may not are left out) and their instructions,
    * when it may use them; asked on every connection and on `tools.refresh`.
