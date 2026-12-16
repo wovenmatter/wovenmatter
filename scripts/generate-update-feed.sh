@@ -95,5 +95,5 @@ else
   fatal "The assembled update failed to build or verify after $((SECONDS - started))s; the release stops without it."
 fi
 # Writes release-build.json and SHA256SUMS.txt, then checks the exact inventory.
-swift "$repo_root/scripts/verify-update-signatures.swift" "$output"
+swift "$repo_root/scripts/verify-update-signatures.swift" "$output" ${PROOF_PUBLIC_KEY:+"$PROOF_PUBLIC_KEY"}  # PROOF ONLY
 python3 "$repo_root/scripts/release-assets.py" prepare "$output" "$version" "$(git -C "$repo_root" rev-parse HEAD)" --build "$build"

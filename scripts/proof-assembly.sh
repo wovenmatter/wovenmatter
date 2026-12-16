@@ -3,8 +3,9 @@
 #   real      0.6.6 -> the published 0.6.7 app, with Apple trust checks
 #   trimmed   0.6.6 -> 0.6.7 without its Linux Chromiums (the next release's shape)
 #   failures  the feed script's timeout and build-failure paths must fail the step
+#   feed      the release's own generate-update-feed.sh on the published 0.6.7, Apple checks on
 set -euo pipefail
-mode="${1:?real|trimmed|failures}"
+mode="${1:?real|trimmed|failures|feed}"
 work="$RUNNER_TEMP/proof"
 rm -rf "$work"
 mkdir -p "$work/v066" "$work/v067" "$work/prev/assembly" "$work/out"
@@ -100,5 +101,23 @@ case "$mode" in
     tail -5 "$work/broken.log"
     grep -q 'does not match its signed index' "$work/broken.log" || { echo 'PROOF FAIL: broken pack failed for another reason'; exit 1; }
     check broken "$work/broken.log" "$status" "$work/broken"
+    ;;
+  feed)
+    # As build-release.sh leaves it: the notarized image under its download name.
+    cp "$work/v067/WovenMatter_0.6.7_2856_arm64.dmg" "$work/out/WovenMatter_0.6.7_arm64.dmg"
+    monitor & watcher=$!
+    started=$SECONDS
+    WOVENMATTER_SPARKLE_PRIVATE_KEY="$work/key" \
+      scripts/generate-update-feed.sh 0.6.7 2856 "$work/out/WovenMatter_0.6.7_arm64.dmg" "$work/out" "$work/prev"
+    kill "$watcher"
+    echo "PROOF FEED: generate-update-feed.sh finished in $((SECONDS - started))s"
+    ls -l "$work/out"
+    expected='SHA256SUMS.txt WovenMatter_0.6.7_2856_arm64.dmg WovenMatter_0.6.7_2856_arm64.pack WovenMatter_0.6.7_arm64.dmg appcast.xml assembly.json release-build.json'
+    actual="$(ls "$work/out" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    [ "$actual" = "$(echo "$expected" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')" ] \
+      || { echo "PROOF FAIL: release folder holds: $actual"; exit 1; }
+    ! hdiutil info | grep -q 'WovenMatter_' || { echo 'PROOF FAIL: a disk image stayed attached'; hdiutil info; exit 1; }
+    cat "$work/out/release-build.json"
+    echo 'PROOF OK: the release folder holds exactly the expected files and no image is attached'
     ;;
 esac
