@@ -461,15 +461,8 @@ func aPurgeWhoseUsageCannotBeReadIsRefused() async throws {
 func earlierChannelsStayOffUntilTheyConvert() async throws {
   let runtime = StandInChannelsRuntime()
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
-  let earlier = folder.appendingPathComponent("bots/bots.sqlite")
-  try FileManager.default.createDirectory(at: earlier.deletingLastPathComponent(), withIntermediateDirectories: true)
   // Something still has the store open, as Pi Durable keeps it.
-  var holder: Connection? = try Connection(path: earlier.path, readOnly: false)
-  _ = try holder?.query("PRAGMA journal_mode = WAL")
-  try holder?.execute("""
-    CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL);
-    INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_');
-    """)
+  var holder: Connection? = try earlierStoreInUse(in: folder)
   let host = try await TestServer.start(name: "Studio", runtime: runtime, folder: folder)
   defer { host.finishLater() }
   let status = await host.server.channels.status
@@ -481,11 +474,13 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
   #expect(runtime.launches == 0)
   #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("channels").path))
 
+  // Held open until here.
+  _ = try holder?.query("SELECT 1")
   holder = nil
   while runtime.launches == 0 { try await Task.sleep(for: .milliseconds(20)) }
   #expect(await host.server.channels.status.state != .failed)
   #expect(runtime.config["dataDir"]?.string == folder.appendingPathComponent("channels").path)
-  #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("bots").path))
+  #expect(!FileManager.default.fileExists(atPath: earlierChannelsFolder(folder).path))
   let store = try ReadOnlyDatabase(path: folder.appendingPathComponent("channels/channels.sqlite").path)
   #expect(try store.query("SELECT schema_prefix FROM channels").compactMap { $0.text("schema_prefix") } == ["channel_b1_"])
 }
@@ -857,7 +852,7 @@ func onceTheTargetBeginsToCommitNothingGivesTheMoveBack() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aSessionMessagesABotAsItself() async throws {
+func aSessionMessagesAChannelAsItself() async throws {
   let runtime = StandInChannelsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
   defer { host.finishLater() }

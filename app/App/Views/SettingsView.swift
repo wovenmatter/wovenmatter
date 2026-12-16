@@ -57,7 +57,7 @@ private enum SettingsRoute: Equatable {
     case mcpGateway
     case wovenMCP
     /// A channel's own Woven MCP page.
-    case wovenMCPBot(String)
+    case wovenMCPChannel(String)
     case devices(String?)
     case backgroundServer
     case dictation
@@ -176,15 +176,15 @@ struct SettingsView: View {
                     backTitle: backTitle(.wovenMCP),
                     onBack: { back(from: .wovenMCP) },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) },
-                    onOpenChannel: { route = .wovenMCPBot($0) }
+                    onOpenChannel: { route = .wovenMCPChannel($0) }
                 )
-            case .wovenMCPBot(let channelID):
+            case .wovenMCPChannel(let channelID):
                 SettingsChannelWovenMCPView(
                     channels: model.channels,
                     channelID: channelID,
                     reservesRailControlSpace: reservesRailControlSpace,
                     onBack: { route = .wovenMCP },
-                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(channelID)) }
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPChannel(channelID)) }
                 )
             case .devices(let machineID):
                 SettingsDevicesView(
@@ -327,7 +327,7 @@ struct SettingsView: View {
         case .mcp: "MCP"
         case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
-        case .wovenMCPBot(let channelID): model.channels.channels.first { $0.id == channelID }?.name ?? "Channel"
+        case .wovenMCPChannel(let channelID): model.channels.channels.first { $0.id == channelID }?.name ?? "Channel"
         case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"

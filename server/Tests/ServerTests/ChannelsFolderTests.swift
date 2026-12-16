@@ -70,6 +70,23 @@ private func earlierDataFolder(_ folder: URL) throws {
   try write("piece", folder.appendingPathComponent("bots-incoming/move-2/0"))
 }
 
+/// The channels' folder an earlier release kept in the data folder `folder`.
+func earlierChannelsFolder(_ folder: URL) -> URL { folder.appendingPathComponent("bots", isDirectory: true) }
+
+/// An earlier release's store in the data folder `folder`, with the channel
+/// Ada, held open, as Pi Durable keeps it, until the connection goes.
+func earlierStoreInUse(in folder: URL) throws -> Connection {
+  let store = earlierChannelsFolder(folder).appendingPathComponent("bots.sqlite")
+  try FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+  let connection = try Connection(path: store.path, readOnly: false)
+  _ = try connection.query("PRAGMA journal_mode = WAL")
+  try connection.execute("""
+    CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL);
+    INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_');
+    """)
+  return connection
+}
+
 /// Every file under `folder` but the library: a store as its schema and rows,
 /// the rest as its text, with the folder's own path as `D`.
 private func snapshot(_ folder: URL) throws -> [String: String] {
