@@ -231,6 +231,16 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
     stray.unlink()
     assets.verify(output, '0.3.0', 'a' * 40)
+    # Built from the copy the full update's check verified and kept, as releases are.
+    output = release('kept', new)
+    kept = root / 'kept-app'
+    kept.mkdir()
+    paths.verify(output, notarized=False, keep=kept)
+    assert paths.tree(kept / 'Woven Matter.app'), 'The verified copy was not kept'
+    assembly.build(output / 'WovenMatter_0.3.0_2_arm64.dmg', '0.3.0', 2, output / 'appcast.xml', output, keyfile, tools,
+                   previous, prefix=PREFIX, notarized=False, app=kept / 'Woven Matter.app')
+    assets.prepare(output, '0.3.0', 2, 'a' * 40)
+    run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public)
 
     # The next release's case: the patch base (build 12) published no assembled
     # update, so chains continue from, and unchanged files are copied out of,
