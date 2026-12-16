@@ -61,7 +61,7 @@ jobs:
     if: needs.checks.outputs.suites == 'full'
     runs-on: ubuntu-latest
     # The Swift release recorded in server/linux-build.json.
-    container: swift:6.4.3-noble
+    container: swift:6.4.4-noble
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@main
