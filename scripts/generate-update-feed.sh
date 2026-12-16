@@ -45,6 +45,10 @@ echo "Generating the update feed for $asset."
   --maximum-versions 1 --maximum-deltas 0 --versions "$build" \
   --full-release-notes-url "https://github.com/wovenmatter/wovenmatter/releases/tag/v${version}" \
   -o "$archives/appcast.xml" "$archives"
+if [ -n "${PROOF_PUBLIC_KEY:-}" ]; then  # PROOF ONLY: generate_appcast leaves the enclosure unsigned when the app's key differs
+  proof_signature="$("$tools/bin/sign_update" -p --ed-key-file "$WOVENMATTER_SPARKLE_PRIVATE_KEY" "$archives/$asset")"
+  sed -i '' "s|<enclosure url=\"\([^\"]*\)\"|<enclosure url=\"\1\" sparkle:edSignature=\"$proof_signature\"|" "$archives/appcast.xml"
+fi
 # Reconstructs the full update exactly as an installer would, and keeps that
 # verified copy for the assembled update, which then need not read the
 # compressed image again.
