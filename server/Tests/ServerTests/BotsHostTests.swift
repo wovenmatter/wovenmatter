@@ -703,6 +703,48 @@ func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async thro
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aChannelKeepsTheSessionsItStartedAsItMoves() async throws {
+  let machines = try await TwoMachines.start(channels: [adaPush()])
+  defer { machines.finishLater() }
+  let (a, b, onA, onB) = (machines.a, machines.b, machines.onA, machines.onB)
+  let main = BotConversation(id: 1)
+  func told(_ runtime: StandInBotsRuntime, by session: String, count: Int) async throws {
+    func sent() -> Int {
+      runtime.received.filter { $0["type"]?.string == "message.send" && $0["from"]?["sessionId"]?.string == session }.count
+    }
+    for _ in 0..<400 where sent() < count { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(sent() == count)
+  }
+  // One on the machine the channel leaves and one on the machine it goes to, each waiting on a question.
+  var started: [String] = []
+  for machine in [a, b] {
+    let reply = try await botCall(machines.runtimeA, "b1", "start_session", [
+      "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Paint"), "message": .string("Ask me: colour?"),
+      "machineID": .string(machine.server.machineID)], conversation: main)
+    started.append(try #require(reply.structuredContent?["sessionID"]?.string, Comment(rawValue: reply.textContent)))
+  }
+  for id in started { try await told(machines.runtimeA, by: id, count: 1) }
+  let chat = try #require(try await a.server.library.session(started[0])?.parentID)
+
+  try await move(onA, "b1", to: b)
+  try await chatsSettle([onA, onB], "b1", count: 1, on: b.server.machineID)
+  #expect(try await b.server.library.session(chat) == nil)
+  for id in started {
+    // Its old chat is gone, and it is still the channel's.
+    let session = try #require(try await b.server.library.session(id))
+    #expect(session.parentID == chat && session.independent == true && session.wakesParent)
+    // The question is asked again there, answered there, and the turn reports there.
+    try await told(machines.runtimeB, by: id, count: 1)
+    let answered = try await botCall(machines.runtimeB, "b1", "answer_session", [
+      "sessionID": .string(id), "promptID": .string("ask-1"), "text": .string("Red")], conversation: main)
+    #expect(!answered.isError, Comment(rawValue: answered.textContent))
+    try await told(machines.runtimeB, by: id, count: 2)
+    let stopped = try await botCall(machines.runtimeB, "b1", "stop_session", ["sessionID": .string(id)], conversation: main)
+    #expect(!stopped.isError, Comment(rawValue: stopped.textContent))
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
   let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)],
                                              runtimeB: StandInBotsRuntime(failImport: true))

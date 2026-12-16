@@ -330,7 +330,7 @@ private let sessionTools: [WovenTool] = [
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "projectID": text("Work in this project, in its folder on the machine; default the project of the chat that starts it."),
                    "machineID": text("Run on this machine; default where a new chat in the project given starts now, else this one."),
-                   "independent": flag("Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects."),
+                   "independent": flag("Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects, and for a channel."),
                    "wake": flag("Report results of turns you request (default true). Questions still reach you when false.")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
@@ -554,6 +554,7 @@ private extension WovenTools {
   /// that chat's folder, on another in the project's folder there, which the
   /// call names as it goes on; in none when the project has no folder there.
   func startingPlace(_ call: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
+    var call = call
     var session: Session? = nil
     if !call.forwarded,
        let starter = call.caller.sessionID ?? call.caller.botChatID {
@@ -565,17 +566,17 @@ private extension WovenTools {
     }
     if session?.archived == true { throw ToolFailure("Restore this chat before starting a session.") }
     let source = if let folderID = session?.folderID { try await library.folder(folderID) } else { Folder?.none }
-    // Resolve on the caller's server, before forwarding. An inherited
-    // project can be absent on the destination. That alone changes nothing.
-    if !call.forwarded, let project = call.arguments.optionalString("projectID"),
-       let source, source.projectID != project, case .object(var arguments) = call.arguments.value {
+    // A bot chat's start, in any project, and one into another project are
+    // independent. Resolve on the caller's server, before forwarding. An
+    // inherited project can be absent on the destination. That alone changes nothing.
+    let project = call.arguments.optionalString("projectID")
+    let across = if let project, let source { source.projectID != project } else { false }
+    if !call.forwarded, call.caller.botChatID != nil || across, case .object(var arguments) = call.arguments.value {
       arguments["independent"] = .bool(true)
-      let named = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
-                              name: call.name, forwarded: false, botFile: call.botFile)
-      let (owner, placed) = try await place(named)
-      return (named, owner, placed)
+      call = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
+                         name: call.name, forwarded: false, botFile: call.botFile)
     }
-    guard call.arguments.optionalString("projectID") == nil, let folder = source else {
+    guard project == nil, let folder = source else {
       let (machine, folder) = try await place(call)
       return (call, machine, folder)
     }

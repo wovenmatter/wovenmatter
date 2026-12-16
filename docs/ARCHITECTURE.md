@@ -683,17 +683,20 @@ links form the tree. Both kinds keep their manager after a turn ends and use
 the limits, reports and questions below. Channel starts retain their own rules
 for permissions and waits.
 
-- **Starting.** Within a project always start a subagent unless the person
-  explicitly requests a separate independent session. `start_session` defaults
-  `independent` to false. The caller's server forces true for two different
-  project ids before forwarding, even for an explicit false. With no project
-  specified, inherit the caller's folder locally or the same project's folder
-  on the target machine if present. A machine change, different folders of
-  the same project, or a missing project on either side alone never force
-  independence. Moving later leaves the relationship intact. Retries within
-  ten minutes match the launching chat, runtime, folder, title, message,
-  effective independence and wake choice. A detached, deleted or trashed
-  session is not reused. The session is listed before its first message.
+- **Starting.** Within a project a chat session always starts a subagent unless
+  the person explicitly requests a separate independent session.
+  `start_session` defaults `independent` to false. The caller's server forces
+  true before forwarding, even for an explicit false, for two different project
+  ids and for every start from a channel chat: a channel's session is always
+  managed independently, in any project. Sessions channels started as subagents
+  before keep that link. With no project specified, inherit the caller's folder
+  locally or the same project's folder on the target machine if present. A
+  machine change, different folders of the same project, or a missing project
+  on either side alone never force independence. Moving later leaves the
+  relationship intact. Retries within ten minutes match the launching chat,
+  runtime, folder, title, message, effective independence and wake choice. A
+  detached, deleted or trashed session is not reused. The session is listed
+  before its first message.
 - **Lifetime.** Stop follows only subagent links. Independent sessions keep
   working and remain ordinary entries in their project, Recents and Inbox.
   Trash archives attached subagents recursively in one library transaction.

@@ -423,7 +423,7 @@
           "type" : "string"
         },
         "independent" : {
-          "description" : "Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects.",
+          "description" : "Default false. Within a project set true only when the person explicitly requests an independent session. Always true across projects, and for a channel.",
           "type" : "boolean"
         },
         "machineID" : {
