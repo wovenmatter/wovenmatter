@@ -123,6 +123,10 @@ private func texts(_ path: String) throws -> [String: [String]] {
     SELECT json_type(m.value, '$.channelLimit') AS value FROM \(beaEntries), json_each(record, '$.model') m
     WHERE json_type(m.value, '$.channelLimit') IS NOT NULL
     """) == ["object"])
+  #expect(try values("""
+    SELECT json_extract(m.value, '$.channelIssue') AS value FROM \(beaEntries), json_each(record, '$.model') m
+    WHERE json_extract(m.value, '$.channelIssue') IS NOT NULL
+    """) == ["signIn"])
   let context = try values("SELECT id AS value FROM channel_\(bea)_documents WHERE kind = 'channel.native-context'")
   #expect(context.count == 1)
   #expect(try values("""
@@ -152,6 +156,7 @@ private func texts(_ path: String) throws -> [String: [String]] {
     ("'bot.native-context'", "'channel.native-context'"),
     (#""fromBot":{"botId""#, #""fromChannel":{"channelId""#),
     (#""botLimit""#, #""channelLimit""#),
+    (#""botIssue""#, #""channelIssue""#),
     (#""api":"bot-claude-agent""#, #""api":"channel-claude-agent""#),
     (#""remove":["bot-subagent","bot-preamble"]"#, #""remove":["channel-subagent","channel-preamble"]"#),
     ("'firstBot'", "'firstChannel'"),

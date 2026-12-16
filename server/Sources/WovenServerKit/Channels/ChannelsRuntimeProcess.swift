@@ -25,6 +25,9 @@ struct ChannelsHosting: Sendable {
   /// Called once a move's target has begun to make itself the channel's
   /// machine, before it writes the library row. Tests pause here.
   var committing: @Sendable () async -> Void = {}
+  /// Called once a retry has tried again to convert what earlier releases
+  /// saved, before it starts anything. Tests stop the server here.
+  var converted: @Sendable () async -> Void = {}
 
   static let standard = ChannelsHosting(launch: { try NodeChannelsRuntime(config: $0, log: $1) })
 }

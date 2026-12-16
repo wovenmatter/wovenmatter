@@ -224,12 +224,16 @@ actor ChannelsHost {
       try? await Task.sleep(for: .seconds(min(1 << min(failures - 1, 5), 30)))
       guard !Task.isCancelled, !machineGone else { return }
       let convert = convertEarlier
-      do {
-        try await Task.detached { try convert() }.value
+      let result = await Task.detached { Result { try convert() } }.value
+      await hosting.converted()
+      // Stopped, or this machine removed, while it converted: nothing starts.
+      guard !Task.isCancelled, !machineGone else { return }
+      switch result {
+      case .success:
         unconverted = nil
         setStatus(localStatus(.off))
         begin()
-      } catch {
+      case .failure(let error):
         unconverted = Self.unconvertedMessage(error)
         setStatus(localStatus(.failed, message: unconverted))
       }
@@ -243,8 +247,11 @@ actor ChannelsHost {
   }
 
   func stop() async {
-    converting?.cancel()
+    // A retry part way through a conversion finishes it, then starts nothing.
+    let retry = converting
     converting = nil
+    retry?.cancel()
+    await retry?.value
     watcher?.cancel()
     watcher = nil
     localServersWatcher?.cancel()

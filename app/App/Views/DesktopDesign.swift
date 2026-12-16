@@ -2,6 +2,7 @@ import SwiftUI
 
 enum AgentDisclosureKey {
     static let projects = "section:projects"
+    static let channelGroupPrefix = "channels:group:"
 }
 
 /// The disclosures the person changed from how they open by default: a

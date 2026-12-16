@@ -219,7 +219,7 @@ struct ChannelsSidebarSection: View {
 
     /// A group moves as its heading and its channels together.
     private func groupSection(_ item: ChannelSidebarLayout.Group) -> some View {
-        let key = "channels:group:" + item.group.id
+        let key = AgentDisclosureKey.channelGroupPrefix + item.group.id
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
         return VStack(alignment: .leading, spacing: 0) {
             groupHeading(item, key: key, expanded: expanded)

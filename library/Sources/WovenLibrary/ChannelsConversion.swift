@@ -417,10 +417,15 @@ public enum ChannelsConversion {
     kind.hasPrefix("bot.") ? "channel." + kind.dropFirst("bot.".count) : nil
   }
 
-  /// A model message: the API it came through, and a usage limit it ran into.
+  /// The API a model message came through.
+  private static let apiChange = JSONRule.Change.value { $0 == "bot-claude-agent" ? "channel-claude-agent" : nil }
+
+  /// A model message: the API it came through, and a usage limit or sign-in
+  /// failure it ran into.
   private static let messageRules: [JSONRule] = [
     JSONRule([], .renameKey("botLimit", "channelLimit")),
-    JSONRule([.key("api")], .value { $0 == "bot-claude-agent" ? "channel-claude-agent" : nil }),
+    JSONRule([], .renameKey("botIssue", "channelIssue")),
+    JSONRule([.key("api")], apiChange),
   ]
 
   /// An entry: its kind, the channel a message came from, and its model messages.
@@ -437,7 +442,7 @@ public enum ChannelsConversion {
 
   /// What each kind of document keeps, by its new kind.
   private static let documentRules: [String: [JSONRule]] = [
-    "channel.native-context": [JSONRule([.key("active"), .key("route"), .key("api")], messageRules[1].change)],
+    "channel.native-context": [JSONRule([.key("active"), .key("route"), .key("api")], apiChange)],
     "pi.agent": [
       JSONRule([.key("extensions"), .each], .value { extensionName($0) }),
       JSONRule([.key("extensions"), .key("add"), .each], .value { extensionName($0) }),
@@ -509,14 +514,17 @@ public enum ChannelsConversion {
          converted != [UInt8](data) {
         try replace(settings, with: Data(converted))
       }
-      notes += try move(store, to: url("channels"))
+      // The store last: once it is in the channels' folder, the steps above are
+      // skipped, so nothing may be left to move after it.
+      notes += try move(store, to: url("channels"), last: "channels.sqlite")
     }
     return notes
   }
 
   /// Moves `old` to `new` in one rename. When `new` is there already, what
-  /// `old` has that it lacks moves into it, and the rest stays.
-  private static func move(_ old: URL, to new: URL) throws -> [String] {
+  /// `old` has that it lacks moves into it, `last` after the rest, and the
+  /// rest stays.
+  private static func move(_ old: URL, to new: URL, last: String? = nil) throws -> [String] {
     let manager = FileManager.default
     guard manager.fileExists(atPath: old.path) else { return [] }
     if !manager.fileExists(atPath: new.path) {
@@ -525,7 +533,8 @@ public enum ChannelsConversion {
       }
       return []
     }
-    for name in try manager.contentsOfDirectory(atPath: old.path)
+    let names = try manager.contentsOfDirectory(atPath: old.path)
+    for name in names.filter({ $0 != last }) + names.filter({ $0 == last })
     where !manager.fileExists(atPath: new.appendingPathComponent(name).path) {
       guard rename(old.appendingPathComponent(name).path, new.appendingPathComponent(name).path) == 0 else {
         throw DatabaseError("Could not move \(name) into \(new.path): \(String(cString: strerror(errno))).")

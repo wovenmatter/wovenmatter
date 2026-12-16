@@ -1439,9 +1439,11 @@ keeps it for all its channels.
   converted store. Each step does nothing when there is nothing to convert and
   is safe to repeat after a crash. Until the folder is converted (its store is
   still in use, say) the channels stay off with the reason as their status,
-  nothing is started in their place, and the server tries again. Only
-  `ChannelsConversion.swift` knows the earlier names. Going back to an earlier
-  release afterwards is not supported.
+  nothing is started in their place, and the server tries again. The app
+  converts the sidebar's own preferences the same way as it launches. Only
+  `ChannelsConversion.swift` and the app's `ChannelsPreferenceConversion.swift`
+  know the earlier names. Going back to an earlier release afterwards is not
+  supported.
 - Earlier releases ran channel tools in a container engine. When its socket is
   still there, the runtime copies each channel's `woven-bot-<id>-workspace`
   volume into the channel's folder and removes that volume and its containers.

@@ -157,6 +157,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Platform/ServerLaunchAgent.swift \
           scripts/test-support/ServerLaunchAgentTests.swift -o "$scratch/check-server-launch"
         "$scratch/check-server-launch"
+        swiftc -swift-version 6 app/App/Platform/ChannelsPreferenceConversion.swift \
+          scripts/test-support/ChannelsPreferenceConversionTests.swift -o "$scratch/check-channels-preferences"
+        "$scratch/check-channels-preferences"
       )
     fi
     run_swift_tests "${1:---all}"

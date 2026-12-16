@@ -40,8 +40,9 @@ private final class StandInChannelsRuntime: Sendable {
 
   var hosting: ChannelsHosting { hosting() }
 
-  func hosting(committing: Gate? = nil) -> ChannelsHosting {
-    ChannelsHosting(launch: { config, _ in try self.launch(config) }, committing: { await committing?.pass() })
+  func hosting(committing: Gate? = nil, converted: @escaping @Sendable () async -> Void = {}) -> ChannelsHosting {
+    ChannelsHosting(launch: { config, _ in try self.launch(config) }, committing: { await committing?.pass() },
+                    converted: converted)
   }
 
   var received: [JSONValue] { state.withLock { $0.received } }
@@ -293,7 +294,8 @@ private struct TestServer {
 
   static func start(name: String, runtime: StandInChannelsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, channels: [JSONValue] = [], files: [String: Data] = [:],
-                    committing: Gate? = nil, folder: URL? = nil) async throws -> TestServer {
+                    committing: Gate? = nil, converted: @escaping @Sendable () async -> Void = {},
+                    folder: URL? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
@@ -315,7 +317,7 @@ private struct TestServer {
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
-    options.channelsHosting = runtime.hosting(committing: committing)
+    options.channelsHosting = runtime.hosting(committing: committing, converted: converted)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -473,6 +475,17 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
   }
   #expect(runtime.launches == 0)
   #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("channels").path))
+  // Nor does it answer a move's source, which would take an answer for what it holds.
+  let channels = host.server.channels
+  let answers: [@Sendable () async throws -> Void] = [
+    { _ = try await channels.receivedState("m1") },
+    { try await channels.abortReceived("m1") },
+    { try await channels.commitReceived("m1") },
+  ]
+  for answer in answers {
+    let refused = await #expect(throws: ProtocolError.self) { try await answer() }
+    #expect(refused?.code == .failed)
+  }
 
   // Held open until here.
   _ = try holder?.query("SELECT 1")
@@ -483,6 +496,31 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
   #expect(!FileManager.default.fileExists(atPath: earlierChannelsFolder(folder).path))
   let store = try ReadOnlyDatabase(path: folder.appendingPathComponent("channels/channels.sqlite").path)
   #expect(try store.query("SELECT schema_prefix FROM channels").compactMap { $0.text("schema_prefix") } == ["channel_b1_"])
+}
+
+/// A stop that comes as a retry converts waits for it, and nothing starts after.
+@Test(.timeLimit(.minutes(1)))
+func aServerStoppedAsItConvertsAgainStartsNothing() async throws {
+  let runtime = StandInChannelsRuntime()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+  var holder: Connection? = try earlierStoreInUse(in: folder)
+  let retried = AsyncStream<Void>.makeStream()
+  let ended = Mutex(false)
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, converted: {
+    retried.continuation.finish()
+    // The retry holds here until the stop has cancelled it, and a little after.
+    while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+    try? await Task.detached { try await Task.sleep(for: .milliseconds(200)) }.value
+    ended.withLock { $0 = true }
+  }, folder: folder)
+  _ = try holder?.query("SELECT 1")
+  holder = nil
+  for await _ in retried.stream {}
+  await host.finish()
+  #expect(ended.withLock { $0 })
+  // Long enough for a runtime started after the stop to have launched.
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(runtime.launches == 0)
 }
 
 @Test(.timeLimit(.minutes(1)))

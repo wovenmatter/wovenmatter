@@ -254,6 +254,30 @@ private func converted() throws -> [String: String] {
     .query("SELECT 1 FROM sqlite_master WHERE name = 'channels'").isEmpty)
 }
 
+/// A merge into a channels' folder moves the store last, so one stopped part
+/// way has the store still to move, and finishes when it runs again.
+@Test func aMergeStoppedBeforeItsStoreFinishes() throws {
+  let folder = try temporaryFolder()
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try earlierDataFolder(folder)
+  func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+  try write("newer", url("channels/provider-models/faux.json"))
+  // Stopped after the settings moved, before the store did.
+  try ChannelsConversion.convertStore(at: url("bots/bots.sqlite").path)
+  try FileManager.default.moveItem(at: url("bots/bots.sqlite"), to: url("bots/channels.sqlite"))
+  let settings = try String(contentsOf: url("bots/settings.json"), encoding: .utf8)
+  try write(settings.replacingOccurrences(of: "bot_to_bot", with: "channel_to_channel"), url("channels/settings.json"))
+  try FileManager.default.removeItem(at: url("bots/settings.json"))
+
+  let notes = try ChannelsConversion.convertDataFolder(folder, stopRuntime: { _ in })
+  #expect(notes.count == 1 && notes.first?.contains("is left with what") == true)
+  let after = try snapshot(folder)
+  #expect(Set(after.keys.filter { $0.hasPrefix("bots/") }) == ["bots/provider-models/faux.json"])
+  #expect(after["channels/settings.json"]?.contains("channel_to_channel") == true && after["channels/earlier-engine-emptied"] == "")
+  #expect(try !ReadOnlyDatabase(path: url("channels/channels.sqlite").path)
+    .query("SELECT 1 FROM sqlite_master WHERE name = 'channels'").isEmpty)
+}
+
 /// The usage an earlier release read from the store is not counted again
 /// once both are converted: the place it had read to holds.
 @Test func usageReadBeforeTheConversionIsNotCountedAgain() async throws {

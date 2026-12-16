@@ -130,6 +130,13 @@ extension ChannelsHost {
     (try? String(contentsOf: committedFile, encoding: .utf8)) == id
   }
 
+  /// Until what earlier releases saved is converted, this machine cannot tell
+  /// what it holds of a move, so it answers nothing about one. Not `.busy`:
+  /// that tells the source it has begun to take the channel.
+  private func answerableAfterConversion() throws {
+    if let unconverted { throw ProtocolError(.failed, unconverted) }
+  }
+
   func remove(_ url: URL) {
     try? FileManager.default.removeItem(at: url)
   }
@@ -503,6 +510,7 @@ extension ChannelsHost {
   /// `CommitReceivedChannels`: this machine takes the channel. Once begun,
   /// nothing gives the move back.
   func commitReceived(_ id: String) async throws {
+    try answerableAfterConversion()
     if committed(id) { return }
     guard let move = incoming, move.id == id else { throw ProtocolError(.notFound, "No such move.") }
     heard(id)
@@ -539,13 +547,15 @@ extension ChannelsHost {
   /// `AbortReceivedChannels`: replies once this machine holds nothing of the
   /// move; refused once it has begun to take the channel.
   func abortReceived(_ id: String) async throws {
+    try answerableAfterConversion()
     guard !committed(id), await abortIncoming(id) else {
       throw ProtocolError(.busy, "\(await name(of: thisMachine)) is taking the channel.")
     }
   }
 
   /// `ReceivedChannelsState`.
-  func receivedState(_ id: String) -> ReceivedChannelsOutcome {
+  func receivedState(_ id: String) throws -> ReceivedChannelsOutcome {
+    try answerableAfterConversion()
     heard(id)
     if committed(id) { return .committed }
     return incoming?.id == id || ending != nil ? .pending : .none
@@ -690,6 +700,6 @@ func registerChannelsMove(_ router: inout Router, channels: ChannelsHost) {
     return Done()
   }
   router.on(ReceivedChannelsState.self) { request, _ in
-    await channels.receivedState(request.transferID)
+    try await channels.receivedState(request.transferID)
   }
 }
