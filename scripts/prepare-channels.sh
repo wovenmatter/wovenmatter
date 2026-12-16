@@ -55,9 +55,9 @@ mkdir -p "$output/node_modules"
 rsync -a --delete "$dependency_root/node_modules/" "$output/node_modules/"
 find "$output/node_modules" -type f -name '*.map' -delete
 
-# Channels load the Pi Durable SDK copy the default agent runs (its active SDK update, or
+# The channels runtime loads the Pi Durable SDK copy the default agent runs (its active SDK update, or
 # Resources/default-agent), and the installed Claude Code (channels/src/pi-durable-sdk.ts).
-# Their own copy of those packages, and what only they depend on, is dropped here, so the
+# Its own copy of those packages, and what only they depend on, is dropped here, so the
 # runtime cannot load a different one. Nothing under Resources/channels is signed by the
 # build, so no native code may remain; a new native dependency has to be removed or
 # signed explicitly before it can ship (validate-release-code.py checks every image).

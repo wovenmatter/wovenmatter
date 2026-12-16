@@ -155,7 +155,7 @@ func childEnvironmentPointsGitAtTheServersFiles() {
   #expect(GitEnvironment.added(nil, to: own) == own)
 }
 
-/// Sessions get the channels' `ssh` launcher beside `gh`, so plain ssh reads the
+/// Sessions get the channels runtime's `ssh` launcher beside `gh`, so plain ssh reads the
 /// same configuration git does; it runs from the data folder's bin.
 @Test
 func sessionsGetTheSSHLauncherBesideGH() throws {

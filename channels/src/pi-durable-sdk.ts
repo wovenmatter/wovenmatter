@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { RuntimeConfig } from "./config.ts";
 
-/** The packages Pi Durable's SDK update installs; channels load each from Pi Durable's copy. */
+/** The packages Pi Durable's SDK update installs; the channels runtime loads each from Pi Durable's copy. */
 export const PI_DURABLE_SDK_PACKAGES = [
   "@earendil-works/pi-durable",
   "@earendil-works/pi-ai",
@@ -71,7 +71,7 @@ export async function sdkChanged(location: PiDurableLocation): Promise<boolean> 
 }
 
 /**
- * From now on, every import of an SDK package in this process (channels' own code and their other
+ * From now on, every import of an SDK package in this process (the runtime's own code and its other
  * dependencies alike) resolves from `root`, as if Pi Durable had imported it. A resolution that
  * lands outside `root` fails rather than loading another copy.
  */

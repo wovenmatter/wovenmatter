@@ -46,7 +46,7 @@ export const runtimeConfigSchema = z.strictObject({
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
   /**
-   * This machine's Pi Durable (absolute paths): channels load the SDK copy it runs
+   * This machine's Pi Durable (absolute paths): the channels runtime loads the SDK copy it runs
    * (`pi-durable-sdk.ts`). The server always sends it.
    */
   piDurable: z.strictObject({ bundle: absolute, directory: absolute }).optional(),

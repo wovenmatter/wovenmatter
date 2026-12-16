@@ -45,9 +45,10 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
-    compatible with. The two exceptions are the conversions of folders from
-    before projects into projects, and of pages and sheets into notes, both
-    described below.
+    compatible with. The three exceptions are the conversions of folders from
+    before projects into projects, of pages and sheets into notes, and of what
+    earlier releases saved under the channels' earlier name, all described
+    below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -976,8 +977,8 @@ page on any machine reads its own library and so shows every machine.
   marks it as made in Woven Matter.
 - **Pi Durable** and **channels** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
-  and, on a machine with channels, `channels/channels.sqlite`, both in the server's data
-  folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
+  and, on a machine with channels, `channels/channels.sqlite`, both in the
+  server's data folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
@@ -1404,9 +1405,10 @@ a new session each run the page lists those sessions.
 
 ## Channels
 
-The UI, prompts and tools use **channel** (`message_channel`, `list_channels`).
-Internal names stay intact, including the `channels/` runtime, `channels` and
-`channel_chats` tables, `channels` runtime kind and `channel:` session IDs.
+Everything says **channel**: the UI, prompts and tools (`message_channel`,
+`list_channels`), and the code, wire names and storage (the `channels/`
+runtime, the `channels` and `channel_chats` tables, the `channels` runtime kind
+and `channel:` session IDs).
 
 Each channel runs on the machine named by `channels.machine_id`. The person
 chooses it at creation and can move channels individually. A channel’s
@@ -1426,6 +1428,20 @@ keeps it for all its channels.
   start or a channel's next open; the sidebar's groups and order are
   `channels.layout`, which the app writes. A runtime that kept them on its own
   machine in an earlier release saves them there once.
+- Earlier releases gave channels another name, and used it in their tables,
+  identifiers, settings, the records the runtime keeps and the folders. On
+  every start, before anything opens them, the server converts what they saved
+  to the channels' names: the library as it opens, in one transaction that
+  keeps every stamp, so machines that synced convert alike and have nothing to
+  send each other; then, in the data folder, it stops any runtime an earlier
+  release left running and converts the runtime's store in place, in one
+  transaction, before moving it to `channels/`, so that path only ever holds a
+  converted store. Each step does nothing when there is nothing to convert and
+  is safe to repeat after a crash. Until the folder is converted (its store is
+  still in use, say) the channels stay off with the reason as their status,
+  nothing is started in their place, and the server tries again. Only
+  `ChannelsConversion.swift` knows the earlier names. Going back to an earlier
+  release afterwards is not supported.
 - Earlier releases ran channel tools in a container engine. When its socket is
   still there, the runtime copies each channel's `woven-bot-<id>-workspace`
   volume into the channel's folder and removes that volume and its containers.

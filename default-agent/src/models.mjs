@@ -53,7 +53,7 @@ export async function availableModels({ runtime, claude, credentials }) {
     .flatMap(id => newestFirst(runtime.getModels(id).filter(model => model.type === undefined || model.type === 'chat')));
 }
 
-// `models` newest release first, by the rule of the channels' `newestFirst`
+// `models` newest release first, by the rule of the channels runtime's `newestFirst`
 // (channels/src/model-catalog.ts): the version numbers in the id, else in the name
 // (Claude's `opus` is "Opus 5.5"), highest first, then the name. Dates and sizes
 // are not versions, a model with none goes last, a provider's own `default`

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Removes the channels runtime's own copy of Pi Durable's SDK from an installed channels/node_modules.
 
-Channels load the SDK copy the machine's Pi Durable runs (`channels/src/pi-durable-sdk.ts`), so the
+The channels runtime loads the SDK copy the machine's Pi Durable runs (`channels/src/pi-durable-sdk.ts`), so the
 packages Pi Durable's SDK update installs, and whatever only they depend on, are never loaded
-from channels/node_modules. This keeps every package that channels' other dependencies reach, by the
+from channels/node_modules. This keeps every package the runtime's other dependencies reach, by the
 committed lockfile's graph and Node's resolution, and deletes the rest. Usage:
 prune-channels-sdk.py <channels directory>
 """

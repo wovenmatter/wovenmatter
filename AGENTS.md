@@ -17,10 +17,13 @@
   never reads or changes the data of an installed app. `--port PORT` puts the
   instance's server on the tailnet; `--plan` prints the instance's profile
   without building.
-- Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” in UI, prompts
-  and docs. Keep internal `channels/` paths, wire names and storage keys.
+- Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” everywhere: UI,
+  prompts, docs, code, wire names and storage. The name earlier releases gave
+  them stays only in `ChannelsConversion.swift` and its tests, and in the names
+  of what those releases installed.
 - Validate: `scripts/test-changes.sh`. It checks the tree and tests the server
-  (including `library/` and `protocol/`), Pi Durable and channels (`channels/`).
+  (including `library/` and `protocol/`), Pi Durable and the channels runtime
+  (`channels/`).
   Macs also build the iOS server core and run iOS package tests. See
   CONTRIBUTING.md for Linux CI scope. Set `WOVEN_SWIFT_SCRATCH_PATH` for
   a separate Swift build folder. Tests must not consume provider services.

@@ -99,8 +99,13 @@ test ! -e "$channels/node_modules/typescript"
 test -f "$channels/node_modules/zod/package.json"
 test ! -e "$channels/node_modules/@anthropic-ai"
 test ! -e "$channels/node_modules/@earendil-works"
-# The bundled Node runs the channels CLI (channels have no version of their own).
+# The bundled Node runs the channels CLI (the runtime has no version of its own).
 "${resources}/default-agent/bin/node" "$channels/src/cli.ts" --help | grep '^Usage: ' >/dev/null
+# Only those two ship as Node packages. A runtime folder an earlier build made under
+# another name stays in an incrementally built app, and would ship stale code.
+packages="$(find "$resources" -mindepth 2 -maxdepth 2 -name package.json \
+  -not -path "${resources}/default-agent/*" -not -path "${channels}/*")"
+test -z "$packages" || { printf 'Node packages outside the two runtimes:\n%s\n' "$packages" >&2; exit 1; }
 test -f "${resources}/harnesses/catalog.json"
 test -x "${resources}/harnesses/codex-app-server.sh"
 test -f "${resources}/harnesses/codex-app-server.mjs"
