@@ -219,7 +219,7 @@ struct SettingsMCPGatewayView: View {
             if let draft, draft.replacing == nil {
                 GatewayServerForm(draft: binding(draft), busy: gateway.busy, onSave: save, onCancel: { self.draft = nil })
             } else if draft == nil {
-                Button { draft = GatewayDraft() } label: { BotSettingsActionLabel(title: "Add server", glyph: .plus) }
+                Button { draft = GatewayDraft() } label: { ChannelSettingsActionLabel(title: "Add server", glyph: .plus) }
                     .buttonStyle(SettingsQuietButtonStyle())
                     .padding(.top, 4)
             }
@@ -520,7 +520,7 @@ private struct GatewayServerForm: View {
                     }
                     Button {
                         draft.values.append(.init(name: "", value: "", isSecret: true, isSaved: false))
-                    } label: { BotSettingsActionLabel(title: "Add \(draft.valueTitle.lowercased())", glyph: .plus) }
+                    } label: { ChannelSettingsActionLabel(title: "Add \(draft.valueTitle.lowercased())", glyph: .plus) }
                         .buttonStyle(SettingsQuietButtonStyle())
                 }
             }

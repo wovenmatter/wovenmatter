@@ -23,7 +23,7 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCKFILES = ['default-agent', 'bots', 'harnesses/npm-runtime']
+LOCKFILES = ['default-agent', 'channels', 'harnesses/npm-runtime']
 SWIFT_GRAPHS = ['app/Package.resolved', 'server/Package.resolved', 'library/Package.resolved']
 SWIFT_MANIFESTS = ['server/Package.swift', 'library/Package.swift']
 PINNED_ACTIONS = ['.github/workflows/release.yml', '.github/workflows/pr-author.yml']

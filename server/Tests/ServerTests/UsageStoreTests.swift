@@ -7,7 +7,7 @@ import WovenProtocol
 @testable import WovenServerKit
 @testable import WovenServerCore
 
-// Pi Durable's and the bots' own stores, in Pi Durable's SQLite layout,
+// Pi Durable's and the channels' own stores, in Pi Durable's SQLite layout,
 // read into the usage ledger. The fixtures are synthetic.
 
 private func temporary(_ name: String) throws -> URL {
@@ -99,49 +99,49 @@ private func totals(_ library: Library) async throws -> UsageReport {
   #expect(next.found == 1 && next.added == 1)
 }
 
-private func botsStore(_ url: URL) throws -> DatabaseFile {
+private func channelsStore(_ url: URL) throws -> DatabaseFile {
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
   try DatabaseFile.create(at: url)
   let database = try DatabaseFile(url: url, isCopy: false)
   _ = try database.execute("""
-    CREATE TABLE bot_bots (id TEXT PRIMARY KEY, name TEXT, schema_prefix TEXT, created_at TEXT, deleted_at TEXT);
-    CREATE TABLE bot_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT UNIQUE, bot_id TEXT, conversation_id INTEGER, purpose TEXT,
+    CREATE TABLE channels (id TEXT PRIMARY KEY, name TEXT, schema_prefix TEXT, created_at TEXT, deleted_at TEXT);
+    CREATE TABLE channel_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT UNIQUE, channel_id TEXT, conversation_id INTEGER, purpose TEXT,
       created_at INTEGER, provider TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
       cost REAL, response_id TEXT);
-    INSERT INTO bot_bots VALUES ('b1', 'Ada', 'bot_b1_', '', NULL);
+    INSERT INTO channels VALUES ('b1', 'Ada', 'channel_b1_', '', NULL);
     """)
-  try tableSet(database, prefix: "bot_b1_")
+  try tableSet(database, prefix: "channel_b1_")
   return database
 }
 
-private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, purpose: String, at: Int64, input: Int) throws {
+private func channelUsage(_ database: DatabaseFile, channel: String, conversation: Int, purpose: String, at: Int64, input: Int) throws {
   _ = try database.execute("""
-    INSERT INTO bot_usage (call_id, bot_id, conversation_id, purpose, created_at, provider, model, input, output, cache_read,
-      cache_write, cost) VALUES ('\(UUID().uuidString)', '\(bot)', \(conversation), '\(purpose)', \(at), 'p', 'm', \(input), 1, 0, 0, 0);
+    INSERT INTO channel_usage (call_id, channel_id, conversation_id, purpose, created_at, provider, model, input, output, cache_read,
+      cache_write, cost) VALUES ('\(UUID().uuidString)', '\(channel)', \(conversation), '\(purpose)', \(at), 'p', 'm', \(input), 1, 0, 0, 0);
     """)
 }
 
-/// The bots' store counts every response in it once: a reply with nothing
+/// The channels' store counts every response in it once: a reply with nothing
 /// to show, one in a thread since deleted, and each title, memory extraction
 /// and compaction call. A chat saved
 /// after its usage was read takes it under its session.
-@Test func theBotsStoreCountsEveryModelCallOnce() async throws {
-  let data = try temporary("bots-data")
-  let url = data.appendingPathComponent("bots/bots.sqlite")
-  let database = try botsStore(url)
+@Test func theChannelsStoreCountsEveryModelCallOnce() async throws {
+  let data = try temporary("channels-data")
+  let url = data.appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let at = Int64(1_767_610_800_000)
   _ = try database.execute("""
-    INSERT INTO bot_b1_conversations VALUES (3, NULL, NULL, '{}');
-    INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1, response: "resp_1")),
+    INSERT INTO channel_b1_conversations VALUES (3, NULL, NULL, '{}');
+    INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1, response: "resp_1")),
       \(assistant(11, at: at, input: 20, output: 1, content: "[]")),
       \(assistant(12, conversation: 3, at: at, input: 30, output: 1));
     """)
-  try botUsage(database, bot: "b1", conversation: 3, purpose: "title", at: at, input: 5)
-  try botUsage(database, bot: "b1", conversation: 1, purpose: "memory", at: at, input: 6)
-  try botUsage(database, bot: "b1", conversation: 1, purpose: "compaction", at: at, input: 7)
+  try channelUsage(database, channel: "b1", conversation: 3, purpose: "title", at: at, input: 5)
+  try channelUsage(database, channel: "b1", conversation: 1, purpose: "memory", at: at, input: 6)
+  try channelUsage(database, channel: "b1", conversation: 1, purpose: "compaction", at: at, input: 7)
 
-  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url)])
+  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.channels, url)])
   #expect(await scanner.scan().added == 6)
   #expect(await scanner.scan().added == 0)
   var report = try await totals(library)
@@ -149,11 +149,11 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   let sessions = Dictionary(grouping: report.groups, by: { $0.nativeSessionID ?? "" }).mapValues { $0.reduce(0) { $0 + $1.amounts.requests } }
   #expect(sessions == ["b1/1": 4, "b1/3": 2])
 
-  try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
-    chats: [BotMirror.Chat(sessionID: "chat-1", botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
+  try await library.saveChannelMirror(ChannelMirror(
+    channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
+    chats: [ChannelMirror.Chat(sessionID: "chat-1", channelID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                            title: "Ada", pinned: false, createdAt: Date())],
-    items: [], checkpoint: "bot:b1", upTo: 0))
+    items: [], checkpoint: "channel:b1", upTo: 0))
   report = try await totals(library)
   #expect(report.groups.filter { $0.nativeSessionID == "b1/1" }.allSatisfy { $0.sessionID == "chat-1" && $0.inWoven })
 }
@@ -163,38 +163,38 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
 /// counts only what lies after it, and the old one nothing more of it, while
 /// it reads on for the channels that stay.
 @Test func aMovedChannelIsCountedOnceAcrossItsMachines() async throws {
-  let url = try temporary("bots-data").appendingPathComponent("bots/bots.sqlite")
-  let database = try botsStore(url)
-  _ = try database.execute("INSERT INTO bot_bots VALUES ('b2', 'Bo', 'bot_b2_', '', NULL);")
-  try tableSet(database, prefix: "bot_b2_")
+  let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
+  _ = try database.execute("INSERT INTO channels VALUES ('b2', 'Bo', 'channel_b2_', '', NULL);")
+  try tableSet(database, prefix: "channel_b2_")
   let at = Int64(1_767_610_800_000)
   let old = try await Library.open(folder: try temporary("usage-library"), machineName: "old")
-  let oldScanner = UsageScanner(library: old, home: try temporary("usage-home"), stores: [(.bots, url)])
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));")
-  _ = try database.execute("INSERT INTO bot_b2_entries VALUES \(assistant(20, at: at, input: 5, output: 1));")
+  let oldScanner = UsageScanner(library: old, home: try temporary("usage-home"), stores: [(.channels, url)])
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));")
+  _ = try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(20, at: at, input: 5, output: 1));")
   await oldScanner.scan()
   // The last read takes in what was written before the move.
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));")
-  let place = try #require(await oldScanner.channelPlace(prefix: "bot_b1_"))
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));")
+  let place = try #require(await oldScanner.channelPlace(prefix: "channel_b1_"))
   #expect(try await totals(old).totals.input == 35)
 
   // The channel reaches the new machine after its place, with what Pi Durable wrote since.
-  let moved = try temporary("bots-moved").appendingPathComponent("bots/bots.sqlite")
+  let moved = try temporary("channels-moved").appendingPathComponent("channels/channels.sqlite")
   let new = try await Library.open(folder: try temporary("usage-library"), machineName: "new")
-  let newScanner = UsageScanner(library: new, home: try temporary("usage-home"), stores: [(.bots, moved)])
-  try await newScanner.installChannelPlace(prefix: "bot_b1_", place)
-  let arrived = try botsStore(moved)
+  let newScanner = UsageScanner(library: new, home: try temporary("usage-home"), stores: [(.channels, moved)])
+  try await newScanner.installChannelPlace(prefix: "channel_b1_", place)
+  let arrived = try channelsStore(moved)
   _ = try arrived.execute("""
-    INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));
-    INSERT INTO bot_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));
-    INSERT INTO bot_b1_entries VALUES \(assistant(12, at: at, input: 40, output: 1));
+    INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));
+    INSERT INTO channel_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));
+    INSERT INTO channel_b1_entries VALUES \(assistant(12, at: at, input: 40, output: 1));
     """)
   #expect(await newScanner.scan().added == 1)
   #expect(try await totals(new).totals.input == 40)
 
   // The old machine's copy goes; it counts on for the channel that stayed.
-  _ = try database.execute("DROP TABLE bot_b1_entries; DELETE FROM bot_bots WHERE id = 'b1';")
-  _ = try database.execute("INSERT INTO bot_b2_entries VALUES \(assistant(21, at: at, input: 7, output: 1));")
+  _ = try database.execute("DROP TABLE channel_b1_entries; DELETE FROM channels WHERE id = 'b1';")
+  _ = try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(21, at: at, input: 7, output: 1));")
   #expect(await oldScanner.scan().added == 1)
   #expect(try await totals(old).totals.input == 42)
 }
@@ -238,14 +238,14 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
 /// A large store is read a page at a time, each saved with its place, and a
 /// pass whose time is up ends between pages; every response counts once.
 @Test func aLargeStoreIsReadAPageAtATime() async throws {
-  let url = try temporary("bots-data").appendingPathComponent("bots/bots.sqlite")
-  let database = try botsStore(url)
+  let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES "
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (10..<40).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)
-  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url)], storePage: 4,
+  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.channels, url)], storePage: 4,
                              slice: .seconds(3), clock: { ticks.withLock { $0 += 1; return .seconds($0) } })
   let first = await scanner.scan()
   #expect(first.left == 1 && first.added > 0 && first.added < 30)
@@ -257,18 +257,18 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
 /// A store read part-way early in a pass and again later in it goes on from
 /// the page it last saved, reading nothing twice.
 @Test func aStoreReadTwiceInOnePassGoesOnFromItsLastPage() async throws {
-  let url = try temporary("bots-data").appendingPathComponent("bots/bots.sqlite")
-  let database = try botsStore(url)
+  let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES \(assistant(10, at: at, input: 1, output: 1));")
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 1, output: 1));")
   let other = try temporary("pi-data").appendingPathComponent("pi-durable/pi-durable.sqlite")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)
-  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url), (.piDurable, other)],
+  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.channels, url), (.piDurable, other)],
                              storePage: 4, slice: .seconds(12), clock: { ticks.withLock { $0 += 1; return .seconds($0) } })
   #expect(await scanner.scan().added == 1)
-  // The bots' store, read before, is a tail; the new Pi Durable store waits behind it.
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES "
+  // The channels' store, read before, is a tail; the new Pi Durable store waits behind it.
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (11..<41).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
   try DatabaseFile.create(at: other)
@@ -285,24 +285,24 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   #expect(added == 31 && found == added)
 }
 
-/// A read of the bots' store before a purge counts as done only when it
+/// A read of the channels' store before a purge counts as done only when it
 /// reached the store's end: one stopped by its deadline or cancelled did not.
 @Test func aStoreReadStoppedShortIsNotDone() async throws {
-  let url = try temporary("bots-data").appendingPathComponent("bots/bots.sqlite")
-  let database = try botsStore(url)
+  let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
+  let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO bot_b1_entries VALUES "
+  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (10..<40).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)
-  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.bots, url)], storePage: 4,
+  let scanner = UsageScanner(library: library, home: try temporary("usage-home"), stores: [(.channels, url)], storePage: 4,
                              clock: { ticks.withLock { $0 += 1; return .seconds($0) } })
-  #expect(await scanner.readStores(.bots, deadline: .zero) == false)
+  #expect(await scanner.readStores(.channels, deadline: .zero) == false)
   let cancelled = Task { () -> Bool in
     withUnsafeCurrentTask { $0?.cancel() }
-    return await scanner.readStores(.bots)
+    return await scanner.readStores(.channels)
   }
   #expect(await cancelled.value == false)
-  #expect(await scanner.readStores(.bots) == true)
+  #expect(await scanner.readStores(.channels) == true)
   #expect(try await totals(library).totals.requests == 30)
 }

@@ -36,7 +36,7 @@ struct GitHubGitIdentity: Hashable, Sendable {
     var email = ""
 }
 
-/// Which places get the key: machines by machine ID, bots by bot ID. A place
+/// Which places get the key: machines by machine ID, channels by channel ID. A place
 /// never switched follows `newPlaces`.
 struct GitHubAccess: Hashable, Sendable {
     var newPlaces = true

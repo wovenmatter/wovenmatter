@@ -148,15 +148,15 @@ private struct LocalModelServerDetails: View {
 
     @ViewBuilder private var connectionActions: some View {
         Button { check(key: "") } label: {
-            BotSettingsActionLabel(title: operation == .checking ? "Checking…" : "Check again", glyph: .rotate)
+            ChannelSettingsActionLabel(title: operation == .checking ? "Checking…" : "Check again", glyph: .rotate)
         }
         .buttonStyle(SettingsQuietButtonStyle())
         .help("Reads the server's models, names and token limits again. Your overrides are kept.")
-        Button { replacingKey = true; key = "" } label: { BotSettingsActionLabel(title: "Replace key", glyph: .keyRound) }
+        Button { replacingKey = true; key = "" } label: { ChannelSettingsActionLabel(title: "Replace key", glyph: .keyRound) }
             .buttonStyle(SettingsQuietButtonStyle())
             .disabled(replacingKey)
         Button { confirmsRemoval = true } label: {
-            BotSettingsActionLabel(title: operation == .removing ? "Removing…" : "Remove…", glyph: .trash)
+            ChannelSettingsActionLabel(title: operation == .removing ? "Removing…" : "Remove…", glyph: .trash)
         }
         .buttonStyle(SettingsQuietButtonStyle())
     }

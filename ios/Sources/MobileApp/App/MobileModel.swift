@@ -154,9 +154,9 @@ final class MobileModel {
     }
 
     /// Shows a channel's main chat or thread on the showing tab's stack.
-    func open(bot target: BotTarget) {
-        guard paths[tab]?.last != .bot(target) else { return }
-        push(.bot(target))
+    func open(channel target: ChannelTarget) {
+        guard paths[tab]?.last != .channel(target) else { return }
+        push(.channel(target))
     }
 
     /// Shows a Settings page on the showing tab's stack, for a link from

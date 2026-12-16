@@ -221,11 +221,11 @@ actor Scheduler {
       guard let sessionID = draft.sessionID else { throw ProtocolError(.notFound, "This entry has no session.") }
       let source: ItemSource = entry.kind == .timer ? .timer : .wakeUp
       try await sessions.host(for: sessionID).send(draft.prompt, attachments: [],
-                                                   author: ItemAuthor(botID: nil, name: draft.title, source: source),
+                                                   author: ItemAuthor(channelID: nil, name: draft.title, source: source),
                                                    delivered: Self.delivered(entry), steers: false)
       return sessionID
     case .task:
-      let author = ItemAuthor(botID: nil, name: draft.title, source: .scheduledTask)
+      let author = ItemAuthor(channelID: nil, name: draft.title, source: .scheduledTask)
       // The session this machine's runs continue: the one it last ran in here, else the one chosen for the task.
       var projectID: String?
       if let id = draft.projectID { projectID = try await library.project(id)?.id }

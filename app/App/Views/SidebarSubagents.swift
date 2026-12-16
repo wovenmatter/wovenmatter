@@ -15,7 +15,7 @@ struct ProjectChatRow: Identifiable, Equatable, Sendable {
     private static let prefix = "subagents:"
 
     /// The caller supplies only this page's chats. A pin or a missing parent
-    /// (including a bot chat) gives a chat its own full row. A family is open
+    /// (including a channel chat) gives a chat its own full row. A family is open
     /// while it works and folds once it is done, unless the person changed it
     /// since; `stale` is what they changed before it last started or finished.
     static func rows(_ chats: [ConversationRowPresentation], matches: Set<String>?,

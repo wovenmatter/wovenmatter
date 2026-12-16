@@ -10,7 +10,7 @@ enum MobileRoute: Hashable {
     case project(String)
     case trash
     /// The channels.
-    case bots
+    case channels
     case settings(SettingsPage)
     case scheduledTasks, databases
     /// One scheduled task, by its entry's id.
@@ -22,14 +22,14 @@ enum MobileRoute: Hashable {
     /// The chat open on this stack.
     case chat
     /// A channel's main chat or one of its threads.
-    case bot(BotTarget)
+    case channel(ChannelTarget)
     case artifact(String)
 
     var hidesBar: Bool {
         switch self {
-        case .allProjects, .project, .trash, .bots, .settings, .scheduledTasks, .scheduledTask, .databases,
+        case .allProjects, .project, .trash, .channels, .settings, .scheduledTasks, .scheduledTask, .databases,
              .database, .databaseTable: false
-        case .chat, .bot, .artifact: true
+        case .chat, .channel, .artifact: true
         }
     }
 }
@@ -45,7 +45,7 @@ struct MobileRoutePage: View {
         case .allProjects: ProjectPage(model: model, projectID: nil).mobileBarInset()
         case .project(let id): ProjectPage(model: model, projectID: id).mobileBarInset()
         case .trash: TrashPage(model: model).mobileBarInset()
-        case .bots: BotsPage(model: model).mobilePageSurface().mobileBarInset()
+        case .channels: ChannelsPage(model: model).mobilePageSurface().mobileBarInset()
         case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
@@ -57,7 +57,7 @@ struct MobileRoutePage: View {
             DatabasesRowsPage(model: model, machineID: machineID, databaseID: databaseID, table: table)
                 .mobilePageSurface().mobileBarInset()
         case .chat: ChatPage(model: model, chat: model.chat(in: tab)).mobilePageSurface()
-        case .bot(let target): BotPage(model: model, target: target, embedded: false).mobilePageSurface()
+        case .channel(let target): ChannelPage(model: model, target: target, embedded: false).mobilePageSurface()
         case .artifact(let id): ArtifactPage(model: model, artifactID: id).mobilePageSurface()
         }
     }

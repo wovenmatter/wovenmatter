@@ -93,10 +93,10 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
                                                  environment: [GatewayValue(name: "API_KEY", isSecret: true)]))
 }
 
-/// The bots reach the gateway over the runtime's own connection, so the
+/// The channels reach the gateway over the runtime's own connection, so the
 /// server is their MCP client: it lists a server's tools and calls one.
 @Test(.timeLimit(.minutes(1)))
-func botsListAndCallAGatewayServersTools() async throws {
+func channelsListAndCallAGatewayServersTools() async throws {
   let folder = testDirectory.appendingPathComponent("woven-gateway-\(UUID().uuidString)")
   let library = try await Library.open(folder: folder, machineName: "Host")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
@@ -113,16 +113,16 @@ func botsListAndCallAGatewayServersTools() async throws {
                                                               environment: [GatewayValue(name: "ANSWER", isSecret: true)])),
     secrets: ["ANSWER": "from the gateway"]))
   try await gateway.store.setEnabled(true)
-  let bots = GatewayBots(gateway: gateway) {}
+  let channels = GatewayChannels(gateway: gateway) {}
 
-  let listed = await bots.list()["servers"]
+  let listed = await channels.list()["servers"]
   #expect(listed?.array?.first?["server"]?.string == "lookup")
   #expect(listed?.array?.first?["tools"]?.array?.first?["name"]?.string == "find")
-  let result = await bots.call(server: "lookup", name: "find", arguments: .object([:]))
+  let result = await channels.call(server: "lookup", name: "find", arguments: .object([:]))
   #expect(result["content"]?.array?.first?["text"]?.string == "from the gateway")
 
   try await gateway.store.setEnabled(false)
-  #expect(await bots.list()["servers"] == .array([]))
+  #expect(await channels.list()["servers"] == .array([]))
 
   // A sign-out outlasts a refreshed sign-in that another machine saves later.
   try await gateway.store.signIn("lookup", GatewayToken(

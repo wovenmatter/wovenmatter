@@ -6,11 +6,11 @@ import SwiftUI
 enum MovableItem: Hashable, Sendable {
     /// A note or app.
     case note(String)
-    /// A chat, or a bot chat in the Inbox, by its session.
+    /// A chat, or a channel chat in the Inbox, by its session.
     case conversation(String)
     case project(String)
-    case botGroup(String)
-    case bot(String)
+    case channelGroup(String)
+    case channel(String)
 }
 
 /// The places a target offers for one dragged item.
@@ -832,8 +832,8 @@ final class SidebarDragController {
             case .note(let id): "note:\(id)"
             case .conversation(let id): "conversation:\(id)"
             case .project(let id): "project:\(id)"
-            case .botGroup(let id): "botGroup:\(id)"
-            case .bot(let id): "bot:\(id)"
+            case .channelGroup(let id): "channelGroup:\(id)"
+            case .channel(let id): "channel:\(id)"
             case nil: "target"
             }
         }

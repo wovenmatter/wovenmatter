@@ -1,0 +1,391 @@
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocalChannelEnvironment } from "../src/env.ts";
+import { HostLink } from "../src/host/link.ts";
+import type {
+  AccountsSummary,
+  ChannelSummary,
+  HostMethods,
+  HostRequest,
+  MirrorChannel,
+  Replies,
+} from "../src/protocol.ts";
+import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
+import { echoModels, tempDir } from "./helpers.ts";
+import { startTestRuntime, type TestRuntime } from "./runtime.ts";
+import { FakeServer, type HostHandlers } from "./ws-client.ts";
+
+describe("the host interface", () => {
+  let dir: Awaited<ReturnType<typeof tempDir>>;
+  let app: TestRuntime | undefined;
+  beforeEach(async () => {
+    dir = await tempDir();
+  });
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+    await dir.cleanup();
+  });
+
+  it("asks the server on the server's own connection and uses its answer", async () => {
+    app = await startTestRuntime(dir.path, { models: echoModels().models });
+    const server = await FakeServer.open(app.socket, {
+      credentials: ({ provider }) => ({
+        credential: provider === "openai" ? { type: "apiKey", key: "sk-test" } : null,
+      }),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { accounts } = await server.request<AccountsSummary>("settings.accounts");
+      expect(accounts.find((account) => account.id === "openai")?.configured).toBe(true);
+      expect(accounts.find((account) => account.id === "anthropic")?.configured).toBe(false);
+      expect(server.calls("credentials")).toContainEqual({ provider: "openai" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("replies to the sending channel's thread by default and can explicitly choose its main chat", async () => {
+    const { models, faux } = echoModels();
+    app = await startTestRuntime(dir.path, { models });
+    const ada = await app.manager.get((await app.manager.create("Ada")).id);
+    const grace = await app.manager.get((await app.manager.create("Grace")).id);
+    const ctx = BACKGROUND_CONTEXT;
+    const fork = async (channel: typeof ada) => {
+      const { conversation, submission } = await channel.send("Start here.");
+      await submission.wait(ctx);
+      const entry = (await conversation.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
+      if (!entry) throw new Error("no message to fork from");
+      return channel.fork({ entryId: entry.id });
+    };
+    const thread = await fork(ada);
+    const graceThread = await fork(grace);
+    await app.manager.registry.setThreadTitle(ada.id, thread.conversationId, "Build changes");
+
+    faux.setResponses(Array.from({ length: 16 }, () => (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "user") {
+        const text = JSON.stringify(last.content);
+        if (text.includes("Ask Grace.")) {
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: grace.id, threadID: graceThread.conversationId, text: "Check the build.",
+          })], { stopReason: "toolUse" });
+        }
+        if (text.includes("Check the build.")) {
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: ada.id, text: "The build passed.",
+          })], { stopReason: "toolUse" });
+        }
+        if (text.includes("Update Ada's main chat.")) {
+          return fauxAssistantMessage([fauxToolCall("message_channel", {
+            channelID: ada.id, mainChat: true, text: "Available for review.",
+          })], { stopReason: "toolUse" });
+        }
+      }
+      return fauxAssistantMessage([fauxText("OK")]);
+    }));
+
+    await (await ada.send("Ask Grace.", thread.conversationId)).submission.wait(ctx);
+    await (await grace.conversation(graceThread.conversationId)).waitForIdle(ctx);
+    await (await ada.conversation(thread.conversationId)).waitForIdle(ctx);
+    const inputs = async (channel: typeof ada, id: number) => {
+      const messages: string[] = [];
+      for await (const entry of channel.ownEntries(id)) {
+        const shown = displayEntry(entry);
+        if (shown?.role === "user") messages.push(shown.text);
+      }
+      return messages;
+    };
+    expect((await inputs(grace, graceThread.conversationId)).at(-1)).toContain(
+      `in its thread “Build changes” (conversation ${thread.conversationId})`,
+    );
+    expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+    const adaMain = await ada.main();
+    expect(await inputs(ada, adaMain.id)).toEqual(["Start here."]);
+
+    await (await grace.send("Update Ada's main chat.", graceThread.conversationId)).submission.wait(ctx);
+    await adaMain.waitForIdle(ctx);
+    expect((await inputs(ada, adaMain.id)).at(-1)).toContain("Available for review.");
+    expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+
+    // The Woven MCP's runtime request uses the same destination validation.
+    const server = await FakeServer.open(app.socket);
+    try {
+      await server.request("thread.delete", { channelId: ada.id, conversationId: thread.conversationId });
+      const request = { channelId: ada.id, conversationId: thread.conversationId, text: "Session report." };
+      await expect(server.request("message.send", { ...request, routing: "thread" })).rejects.toThrow(/no thread/);
+      await expect(server.request<Replies["message.send"]>("message.send", { ...request, routing: "reply" }))
+        .resolves.toMatchObject({ conversationId: (await ada.main()).id });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("shows a channel the images attached to a chat message, read from the server's content", async () => {
+    // A 1×1 PNG, kept where the server would keep content.
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const digest = createHash("sha256").update(png).digest("hex");
+    const file = join(dir.path, digest);
+    await writeFile(file, png);
+    const attachment = { name: "Pasted Image.png", mimeType: "image/png", digest, size: png.length };
+    const seen: { text: string; images: string[] }[] = [];
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 20 }, () => (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "user" && Array.isArray(last.content)) {
+        seen.push({
+          text: last.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+          images: last.content.flatMap((block) => (block.type === "image" ? [block.data] : [])),
+        });
+      }
+      return fauxAssistantMessage([fauxText("I see it.")]);
+    }));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models });
+    const channels: MirrorChannel[] = [];
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "content.file": ({ digest: asked }) => {
+        if (asked !== digest) throw new Error("That attachment is not on this machine.");
+        return { path: file };
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": (push) => (channels.push(push), {}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      // An image alone is a message; the model gets the image itself.
+      await server.request("message.send", { channelId: channel.id, text: "", attachments: [attachment] });
+      await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      expect(seen[0]?.images).toEqual([png.toString("base64")]);
+      const ada = await app.manager.get(channel.id);
+      const shown: DisplayEntry[] = [];
+      for await (const entry of ada.ownEntries((await ada.main()).id)) {
+        const display = displayEntry(entry);
+        if (display?.role === "user") shown.push(display);
+      }
+      expect(shown.map((entry) => entry.attachments)).toEqual([[attachment]]);
+      await vi.waitFor(() =>
+        expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
+      { timeout: 5000 });
+
+      await expect(server.request("message.send", { channelId: channel.id, text: " " })).rejects.toThrow(/text or an image/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("moves one channel to another machine's runtime and leaves the others", async () => {
+    const handlers = {
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+      "mirror.purge": () => ({}),
+    };
+    const folders = { a: join(dir.path, "a-folders"), b: join(dir.path, "b-folders") };
+    app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalChannelEnvironment(folders.a) });
+    const there = await startTestRuntime(join(dir.path, "b"), {
+      models: echoModels().models,
+      env: new LocalChannelEnvironment(folders.b),
+    });
+    const here = await FakeServer.open(app.socket, handlers);
+    const away = await FakeServer.open(there.socket, handlers);
+    type Channel = { channel: ChannelSummary };
+    const names = async (server: FakeServer) =>
+      (await server.request<{ channels: ChannelSummary[] }>("channels.list")).channels.map((channel) => channel.name);
+    try {
+      const ada = (await here.request<Channel>("channels.create", { name: "Ada" })).channel;
+      await here.request<Channel>("channels.create", { name: "Bo" });
+      // Each channel has a folder of its own, named after it.
+      const folder = join(folders.a, "Ada");
+      expect((await app.manager.record(ada.id)).folder).toBe(folder);
+      await writeFile(join(folder, "notes.md"), "kept");
+      const sent = await (await app.manager.get(ada.id)).send("remember me");
+      await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
+
+      // Stopped here while it moves: listed as moving, never opened.
+      await here.request("channels.suspend", { channelId: ada.id });
+      const moving = (await here.request<{ channels: ChannelSummary[] }>("channels.list")).channels.find((channel) => channel.id === ada.id);
+      expect(moving?.moving).toBe(true);
+      await expect(here.request("message.send", { channelId: ada.id, text: "hi" })).rejects.toThrow(/moving/);
+
+      const out = join(dir.path, "move");
+      await mkdir(out);
+      await here.request("channels.export", { channelId: ada.id, dir: out });
+      expect(await away.request("channels.import", { dir: out })).toEqual({ channelId: ada.id });
+      await here.request("channels.remove", { channelId: ada.id });
+
+      expect(await names(here)).toEqual(["Bo"]);
+      expect(await names(away)).toEqual(["Ada"]);
+      // Its folder went with it.
+      expect(existsSync(folder)).toBe(false);
+      const arrived = join(folders.b, "Ada");
+      expect((await there.manager.record(ada.id)).folder).toBe(arrived);
+      expect(await readFile(join(arrived, "notes.md"), "utf8")).toBe("kept");
+      const moved = await there.manager.get(ada.id);
+      const shown: string[] = [];
+      for await (const entry of moved.ownEntries((await moved.main()).id)) {
+        const display = displayEntry(entry);
+        if (display?.role === "user") shown.push(display.text);
+      }
+      expect(shown).toEqual(["remember me"]);
+      const again = await moved.send("still you?");
+      await expect(again.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
+    } finally {
+      await here.close();
+      await away.close();
+      await there.close();
+    }
+  });
+
+  type Listing = HostMethods["tools.list"]["data"];
+  const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
+
+  /**
+   * A runtime whose server lists Woven tools with `list`, and one channel, Ada: how often the channel has
+   * asked, and a check that its next turn offers the Woven tools expected.
+   */
+  const withWovenTools = async (list: () => Listing, extra: HostHandlers = {}) => {
+    // The tools each model request offered: its system messages, replayed.
+    const offered: string[][] = [];
+    const faux = fauxProvider({ tokensPerSecond: 5000 });
+    type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
+    const step = (context: unknown) => {
+      const tools = new Set<string>();
+      for (const message of (context as { messages: System[] }).messages) {
+        if (message.role !== "system") continue;
+        for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+        for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
+      }
+      offered.push([...tools]);
+      return fauxAssistantMessage([fauxText("ok")]);
+    };
+    faux.setResponses(Array.from({ length: 40 }, () => step));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models });
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+      "mirror.purge": () => ({}),
+      "tools.list": () => list(),
+      ...extra,
+    });
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const asked = () => server.calls("tools.list").filter((call) => call.channelId === channel.id).length;
+    const turn = async () => {
+      const before = offered.length;
+      await server.request("message.send", { channelId: channel.id, text: "again" });
+      await vi.waitFor(() => expect(offered.length).toBeGreaterThan(before), { timeout: 5000 });
+      // The Woven tools, and the gateway's (`<server>__<tool>`).
+      return (offered.at(-1) ?? []).filter((name) => name.startsWith("woven_") || name.includes("__"));
+    };
+    // The list is installed once its reply arrives, so a turn may start just before.
+    const offers = (expected: string[]) =>
+      vi.waitFor(async () => expect(await turn()).toEqual(expected), { timeout: 5000, interval: 50 });
+    return { server, channel, asked, offers };
+  };
+
+  it("offers a channel the Woven tools the server lists, again when the server says they changed", async () => {
+    let listing: Listing = { allowed: true, instructions: "", tools: [tool("list_places")] };
+    const { server, asked, offers } = await withWovenTools(() => listing);
+    try {
+      await vi.waitFor(() => expect(asked()).toBe(1), { timeout: 5000 });
+      await offers(["woven_list_places"]);
+
+      listing = { allowed: true, instructions: "", tools: [tool("list_places"), tool("computer")] };
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 5000 });
+      await offers(["woven_list_places", "woven_computer"]);
+
+      listing = { allowed: false };
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(3), { timeout: 5000 });
+      await offers([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("offers every channel the MCP gateway's tools, again when the server says they changed", async () => {
+    let servers = [{ server: "lookup", tools: [tool("find")] }];
+    const { server, offers } = await withWovenTools(() => ({ allowed: false }), {
+      "gateway.list": () => ({ servers }),
+    });
+    try {
+      await offers(["lookup__find"]);
+      servers = [];
+      await server.request("tools.refresh");
+      await offers([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("asks again after a failed list, and a closed harness asks for nothing more", async () => {
+    let failing = true;
+    const { server, channel, asked, offers } = await withWovenTools(() => {
+      if (failing) throw new Error("library busy");
+      return { allowed: true, instructions: "", tools: [tool("list_places")] };
+    });
+    try {
+      await vi.waitFor(() => expect(asked()).toBe(1), { timeout: 5000 });
+      failing = false;
+      await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 5000 });
+      await offers(["woven_list_places"]);
+
+      // A list that fails after one was installed leaves nothing offered until one succeeds.
+      failing = true;
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(3), { timeout: 5000 });
+      await offers([]);
+      failing = false;
+      await offers(["woven_list_places"]);
+
+      // Deleting the channel closes its harness; restoring and using it opens a new one.
+      await server.request("channels.delete", { channelId: channel.id });
+      await server.request("channels.restore", { channelId: channel.id });
+      await offers(["woven_list_places"]);
+      const before = asked();
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(before + 1), { timeout: 5000 });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(asked()).toBe(before + 1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("fails a request the server refuses, with the server's message", async () => {
+    const link = new HostLink();
+    link.attach((request) =>
+      queueMicrotask(() => link.deliver({ type: "host.error", id: request.id, message: "No such channel." })),
+    );
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow("No such channel.");
+  });
+
+  it("fails plainly with no server, without an answer in time, and when the server goes away", async () => {
+    const link = new HostLink({ timeoutMs: 50 });
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow(
+      "The Woven server is not connected.",
+    );
+    const sent: HostRequest[] = [];
+    const detach = link.attach((request) => sent.push(request));
+    await expect(link.call("mirror.purge", { channelId: "x" })).rejects.toThrow(/did not answer mirror.purge in time/);
+    const waiting = link.call("mirror.purge", { channelId: "y" });
+    detach();
+    await expect(waiting).rejects.toThrow("The Woven server disconnected.");
+    expect(sent.map((request) => request.method)).toEqual(["mirror.purge", "mirror.purge"]);
+  });
+});

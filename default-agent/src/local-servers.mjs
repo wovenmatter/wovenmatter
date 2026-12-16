@@ -1,5 +1,5 @@
 // The model servers saved in Settings → Subscriptions & API Keys → Local model servers, as both
-// Pi Durable (models.mjs) and the channels runtime (bots/src/local-servers.ts) run them: each a
+// Pi Durable (models.mjs) and the channels runtime (channels/src/local-servers.ts) run them: each a
 // provider `local-server-<uuid>` on the OpenAI Responses API, its key with the other credentials.
 // This module imports no package, so each runtime passes in its own pi-ai (`localStreams`).
 

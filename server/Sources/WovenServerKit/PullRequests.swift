@@ -271,7 +271,7 @@ struct PullRequestNews: Sendable, Equatable {
       + news.map { $0.lines.joined(separator: "\n") }.joined(separator: "\n\n") + tail
   }
 
-  static let author = ItemAuthor(botID: nil, name: "GitHub", source: .pullRequest)
+  static let author = ItemAuthor(channelID: nil, name: "GitHub", source: .pullRequest)
 }
 
 /// This machine's reads of its chats' pull requests and runs, and the wakes
@@ -447,7 +447,7 @@ actor PullRequestWatcher {
 
   private func deliverNow(_ sessionID: String) async -> Delivery {
     guard let session = try? await library.session(sessionID), session.machineID == library.machineID,
-          !session.archived, session.runtime != .bots,
+          !session.archived, session.runtime != .channels,
           let rows = try? await library.pullRequestRows(sessionID: sessionID) else { return .done }
     var news = rows.compactMap(PullRequestNews.of)
     let silent = news.filter(\.silent)

@@ -654,7 +654,7 @@ struct ConversationRowLabel: View {
 }
 
 extension View {
-    /// Shared padding and background for chat rows and the two-line bot list.
+    /// Shared padding and background for chat rows and the two-line channel list.
     func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
         padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -672,11 +672,11 @@ extension View {
     }
 }
 
-/// A bot's main chat or own thread, listed like a chat.
-struct BotChatRow: View {
+/// A channel's main chat or own thread, listed like a chat.
+struct ChannelChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
-    let chat: BotChatSummary
+    let chat: ChannelChatSummary
     let device: String
     let selected: Bool
     let isRunning: Bool
@@ -689,7 +689,7 @@ struct BotChatRow: View {
     var body: some View {
         let (subtitle, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
         case .main: ("Main chat", .bot, "Channel")
-        case .thread: (chat.botName ?? "Channel", .messageSquare, "Untitled thread")
+        case .thread: (chat.channelName ?? "Channel", .messageSquare, "Untitled thread")
         }
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
         let time = shortTime(chat.lastActivityAt)
@@ -727,7 +727,7 @@ struct BotChatRow: View {
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
-        .scrollAwareHover($hovered, token: "bot-chat:\(chat.sessionID)")
+        .scrollAwareHover($hovered, token: "channel-chat:\(chat.sessionID)")
     }
 }
 
@@ -805,7 +805,7 @@ struct ConversationHoverCard: View {
                 HoverCardRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
                 if let managerID = presentation.conversation.managerID {
                     let workspace = model?.workspace
-                    let manager = workspace?.conversation(id: managerID) ?? workspace?.botChat(id: managerID)
+                    let manager = workspace?.conversation(id: managerID) ?? workspace?.channelChat(id: managerID)
                     let name = manager.flatMap { $0.title.isEmpty ? nil : $0.title } ?? "another chat"
                     HoverCardRow(icon: .gitBranch, text: presentation.conversation.parentID == nil
                         ? "Managed by \(name)" : "Subagent of \(name)")

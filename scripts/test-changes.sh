@@ -131,7 +131,7 @@ run_ios_package_tests() {
 # or older than the lockfile, then runs its tests with the repository's Node.
 run_node_tests() {
   local install=(npm ci --no-audit --no-fund)
-  # The agent uses the installed CLI. Bots also need optional native binaries
+  # The agent uses the installed CLI. Channels also need optional native binaries
   # for TypeScript and Vitest, so keep their full locked graph.
   if [ "$1" = default-agent ]; then install+=(--omit=optional); fi
   (cd "$node_root/$1" && {
@@ -149,13 +149,13 @@ run_children() {
     python3 - "$node_root" <<'PYTHON'
 from pathlib import Path
 import shutil, sys
-for package in ("default-agent", "bots"):
+for package in ("default-agent", "channels"):
     shutil.copytree(package, Path(sys.argv[1]) / package, symlinks=True,
                     ignore=shutil.ignore_patterns("node_modules", ".build", ".git"))
 PYTHON
   fi
   run_node_tests default-agent
-  run_node_tests bots
+  run_node_tests channels
 }
 
 # Linked worktrees are often created for one validation and left on disk.
@@ -191,6 +191,12 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Platform/ServerLaunchAgent.swift \
           scripts/test-support/ServerLaunchAgentTests.swift -o "$scratch/check-server-launch"
         "$scratch/check-server-launch"
+        swiftc -swift-version 6 app/App/Platform/ChannelsPreferenceConversion.swift \
+          scripts/test-support/ChannelsPreferenceConversionTests.swift -o "$scratch/check-channels-preferences"
+        "$scratch/check-channels-preferences"
+        swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
+          scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
+        "$scratch/check-app-links"
       )
     fi
     run_swift_tests "${1:---all}"

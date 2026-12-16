@@ -136,11 +136,11 @@ private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func sessionsAndBotsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
+func sessionsAndChannelsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
   let runtime = ChooserRuntime()
   let (server, client) = try await startMachine(runtime)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
 
   // The lead session's runtime opens once it exists and says what it offers.
@@ -218,7 +218,7 @@ func aModelAskedForTakesTheLevelANewChatWithItWould() async throws {
   await runtime.release.open()
   let (server, client) = try await startMachine(runtime)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   let lead = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Lead"))
   while server.sessions.configurations.configuration(ChooserRuntime.kind) == nil { try await Task.sleep(for: .milliseconds(5)) }
   _ = try await client.call(ConfigureSession(sessionID: lead.id, thinking: "high"))
@@ -262,7 +262,7 @@ func aChoiceTheRuntimeDoesNotOfferStartsNoSession() async throws {
   await runtime.release.open()
   let (server, client) = try await startMachine(runtime)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
   let lead = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Lead"))
   let caller = ToolCaller(machineID: server.machineID, sessionID: lead.id)
@@ -300,7 +300,7 @@ func anAgentsChoicesOnARuntimeNotYetRunLeaveThePersonsOwnAlone() async throws {
   let folder = testDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
   let (server, client) = try await startMachine(runtime, folder: folder)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
   let agent = ToolCaller(machineID: server.machineID)
   // The person's default level for new chats, which the runtime's first model lacks; no chat has run yet.
@@ -377,7 +377,7 @@ func aModelNamedBeforeItsRuntimeRanTakesTheLevelItsIdWould() async throws {
   await runtime.release.open()
   let (server, _) = try await startMachine(runtime)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   // Last used on another machine; this one's runtime has not said what it offers.
   _ = try await server.library.setSetting(RuntimeChoices.lastUsedSetting(ChooserRuntime.kind),
                                           to: RuntimeChoices(model: "large", thinking: "high").json)
@@ -410,7 +410,7 @@ func theAppStartsAChatWithItsChoicesToolsAndFirstMessageInOneRequest() async thr
     let saved = try await server.library.session(session.id)
     return saved?.model == "large" && saved?.thinking == "xhigh" && saved?.permission == "auto"
   })
-  #expect(await (try #require(await server.bots.toolsForTests)).enabledGroups(sessionID: session.id) == [.sessions])
+  #expect(await (try #require(await server.channels.toolsForTests)).enabledGroups(sessionID: session.id) == [.sessions])
   // The text alone is saved; the context reached only the runtime.
   #expect(try await userMessages(client, session.id) == ["Build it."])
   // The person's choices are what the runtime was last used with.

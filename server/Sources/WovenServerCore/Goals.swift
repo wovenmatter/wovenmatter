@@ -15,7 +15,7 @@ import WovenProtocol
 //   person's next message resumes it.
 
 package enum Goals {
-  package static let author = ItemAuthor(botID: nil, name: "Goal", source: .goal)
+  package static let author = ItemAuthor(channelID: nil, name: "Goal", source: .goal)
 
   /// What the chat shows for a turn that continues toward the goal.
   package static let continuedText = "Continue toward the goal."

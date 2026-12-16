@@ -196,7 +196,7 @@ final class LibraryItemsStore {
 
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
         let place: String
-        if item.runtime == .bots {
+        if item.runtime == .channels {
             place = "Channels"
         } else {
             place = item.projectID.flatMap { id in projects.first { $0.id == id }?.name } ?? "No project"

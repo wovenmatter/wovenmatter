@@ -11,7 +11,7 @@ extension LibraryItemKind {
   }
 }
 
-/// Who sent a Library item: the person, or an agent or bot to them.
+/// Who sent a Library item: the person, or an agent or channel to them.
 enum LibrarySender: String, Codable, CaseIterable, Sendable {
   case me, agents
   var title: String { self == .me ? "Sent by me" : "Sent to me" }
@@ -60,12 +60,12 @@ struct LibraryQuery: Equatable, Sendable {
 }
 
 /// The runtimes the Agent type filter offers, in the order it lists them,
-/// with bots as one.
+/// with channels as one.
 enum LibraryAgentType {
-  static let all: [RuntimeKind] = [.bots] + AgentRuntimeKind.presentationOrder.map(\.runtime)
+  static let all: [RuntimeKind] = [.channels] + AgentRuntimeKind.presentationOrder.map(\.runtime)
 
   static func name(_ runtime: RuntimeKind) -> String {
-    runtime == .bots ? "Channels" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
+    runtime == .channels ? "Channels" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
   }
 }
 

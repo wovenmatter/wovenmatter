@@ -10,7 +10,7 @@ extension RuntimeKind {
   /// `usage_hours`. Every runtime does.
   public var usageFromHistory: Bool { Self.keepingHistory.contains(self) }
 
-  static let keepingHistory: [RuntimeKind] = [.codex, .claudeCode, .grokBuild, .openCode, .piCLI, .piDurable, .bots]
+  static let keepingHistory: [RuntimeKind] = [.codex, .claudeCode, .grokBuild, .openCode, .piCLI, .piDurable, .channels]
 }
 
 /// One model response found in a harness's own history: counts only.
@@ -308,13 +308,13 @@ extension Library {
   }
 
   /// The Woven Matter session a harness session's usage is filed under. A
-  /// bot's chat is `<bot>/<conversation>`, as the bots' store names it, among
+  /// channel's chat is `<channel>/<conversation>`, as the channels' store names it, among
   /// this machine's chats; any other harness session is the one
   /// `native_sessions` names, or names among a session's earlier ones
   /// (`earlier_native_sessions`). Several sessions can name one harness
   /// session; the first by identifier is it.
   private static func wovenSession(runtime: String, nativeSession: String, machine: String, _ db: Connection) throws -> String? {
-    guard runtime == RuntimeKind.bots.rawValue else {
+    guard runtime == RuntimeKind.channels.rawValue else {
       // A continued chat waiting for its new native session has an empty handle.
       guard !nativeSession.isEmpty else { return nil }
       return try db.query("""
@@ -326,8 +326,8 @@ extension Library {
     let parts = nativeSession.split(separator: "/", maxSplits: 1).map(String.init)
     guard parts.count == 2, let conversation = Int64(parts[1]) else { return nil }
     return try db.query("""
-      SELECT MIN(c.session_id) AS id FROM bot_chats c JOIN sessions s ON s.id = c.session_id
-      WHERE c.bot_id = ? AND c.conversation_id = ? AND c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ?
+      SELECT MIN(c.session_id) AS id FROM channel_chats c JOIN sessions s ON s.id = c.session_id
+      WHERE c.channel_id = ? AND c.conversation_id = ? AND c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ?
       """, [.text(parts[0]), .integer(conversation), .text(machine)]).first?.text("id")
   }
 

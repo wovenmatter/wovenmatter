@@ -182,9 +182,9 @@ bundled Node dependencies.
 
 ## Channel runtime
 
-The channel runtime (`bots/`, shipped under `Resources/bots`) derives from Woven
-Matter’s Pi Bot server. It shares Pi Durable’s SDK. Dependencies in
-`bots/package-lock.json` include `@earendil-works/pi-durable`, `@earendil-works/pi-ai` and
+The channel runtime (`channels/`, shipped under `Resources/channels`) derives from
+Woven Matter’s earlier channel server. It shares Pi Durable’s SDK. Dependencies in
+`channels/package-lock.json` include `@earendil-works/pi-durable`, `@earendil-works/pi-ai` and
 `@earendil-works/chord` from
 [Earendil Works Pi](https://github.com/earendil-works/pi) (MIT,
 `Copyright (c) 2025 Mario Zechner`), `typebox` (MIT), `undici` (MIT), `ws`

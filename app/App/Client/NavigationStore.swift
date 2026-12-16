@@ -12,10 +12,10 @@ final class NavigationStore {
     var pendingDefaultAgentSettingsScope: String?
     /// The provider to select when Pi Durable settings open.
     var pendingDefaultAgentModelProvider: String?
-    /// Open Settings on Bots.
-    var pendingBotsSettings = false
+    /// Open Settings on Channels.
+    var pendingChannelsSettings = false
     /// Open Settings on the channels' profiles.
-    var pendingBotProfiles = false
+    var pendingChannelProfiles = false
     /// A library item chosen to send into the chat it came from.
     var libraryMessageTarget: WorkspaceLibraryItem?
 

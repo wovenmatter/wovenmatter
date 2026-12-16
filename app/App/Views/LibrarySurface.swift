@@ -85,7 +85,7 @@ struct LibrarySurface: View {
         }
     }
 
-    /// The projects with items, then No project and Bots.
+    /// The projects with items, then No project and Channels.
     private var projectFilter: some View {
         filter(projectLabel, active: !query.places.isEmpty, help: "Project") {
             choice("All projects", on: query.places.isEmpty) { library.query.places = [] }
@@ -167,7 +167,7 @@ struct LibrarySurface: View {
     }
 
     /// Places with items, and any chosen that no longer have them, so a filter can always be
-    /// turned off: projects by name, then No project, then Bots.
+    /// turned off: projects by name, then No project, then Channels.
     private var places: [LibraryPlace] {
         (library.places + query.places.filter { !library.places.contains($0) }).sorted { first, second in
             func rank(_ place: LibraryPlace) -> Int { place.projectID == nil ? 2 : place.projectID == "" ? 1 : 0 }

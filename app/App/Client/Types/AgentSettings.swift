@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// A provider Pi Durable and bots can use: a subscription, an API key or a web
+/// A provider Pi Durable and channels can use: a subscription, an API key or a web
 /// search key. Sign-ins and keys are per machine.
 enum ProviderConnectionID: String, CaseIterable, Identifiable, Hashable, Sendable {
     case chatGPT = "openai-codex"

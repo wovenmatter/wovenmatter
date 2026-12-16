@@ -503,7 +503,7 @@ func aStartWhoseRuntimeOpensSlowlyRepliesAtOnceAndARepeatFindsTheSameSession() a
   options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
   let server = try await WovenServer.start(options)
   defer { server.stopLater() }
-  let tools = try #require(await server.bots.toolsForTests)
+  let tools = try #require(await server.channels.toolsForTests)
   tools.replyLimit.withLock { $0 = .milliseconds(200) }
   let agent = ToolCaller(machineID: server.machineID)
   let arguments = JSONValue.object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Builder"),
@@ -576,14 +576,14 @@ func backgroundAccessNeedsTheSignedMacWindow() async throws {
     _ = try await client.call(SetSetting(key: BackgroundAccess.key(machine: id), value: .bool(true)))
   }
   await #expect(throws: ProtocolError.self) {
-    _ = try await client.call(SetBackgroundAccess(key: "", machine: id, bot: nil, enabled: true))
+    _ = try await client.call(SetBackgroundAccess(key: "", machine: id, channel: nil, enabled: true))
   }
   await #expect(throws: ProtocolError.self) {
     _ = try await client.call(RelayLiveBrowser(command: .init(.list, tab: nil, viewer: UUID())))
   }
   let secrets = FileSecretStore(file: machine.folder.appendingPathComponent("secrets.json"))
   let key = try secrets.read(browserWindowSecret)?.base64EncodedString() ?? "AA=="
-  let grant = SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: true)
+  let grant = SetBackgroundAccess(key: key, machine: id, channel: nil, enabled: true)
   if MachinePlatform.current != .mac {
     await #expect(throws: ProtocolError.self) { _ = try await client.call(grant) }
     await #expect(throws: ProtocolError.self) { _ = try await client.call(ListBrowserCookies(key: key)) }
@@ -597,7 +597,7 @@ func backgroundAccessNeedsTheSignedMacWindow() async throws {
   #expect(unattended.output?.contains("Background browser") == true)
   #expect(window.calls.count == 1)
   #expect(try await !callTool(client, from: session.id, "browser", tabs).failed)
-  _ = try await client.call(SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: false))
+  _ = try await client.call(SetBackgroundAccess(key: key, machine: id, channel: nil, enabled: false))
   #expect(try await callTool(client, from: session.id, "browser", tabs).failed)
 }
 
@@ -613,7 +613,7 @@ func backgroundBrowserAcrossServers() async throws {
     .read(browserWindowSecret)).base64EncodedString()
   let session = try await host.call(CreateSession(runtime: StandInRuntime.kind, title: "Live"))
   let id = b.server.machineID
-  _ = try await viewer.call(SetBackgroundAccess(key: key, machine: id, bot: nil, enabled: true))
+  _ = try await viewer.call(SetBackgroundAccess(key: key, machine: id, channel: nil, enabled: true))
   try await until { try await host.call(ListSettings()).contains { $0.key == BackgroundAccess.key(machine: id) } }
   let call = try await callTool(host, from: session.id, "browser", #"{"action":"open","url":"about:blank"}"#)
   try #require(!call.failed, "Opening failed: \(call.output ?? "")")

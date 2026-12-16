@@ -60,7 +60,7 @@ exit(7)
         self.assertTrue((self.root / "mine/built").exists())
 
     def test_node_runs_away_from_existing_installs(self):
-        for package in ("bots", "default-agent"):
+        for package in ("channels", "default-agent"):
             modules = self.root / package / "node_modules"
             modules.mkdir(parents=True)
             (modules / "keep").touch()
@@ -68,14 +68,14 @@ exit(7)
 [[ "$PWD" == "$TMPDIR"/* ]]
 if [[ "$2" == ci ]]; then
   mkdir node_modules
-  if [[ "$PWD" == */bots ]]; then [[ "$*" != *--omit=optional* ]]
+  if [[ "$PWD" == */channels ]]; then [[ "$*" != *--omit=optional* ]]
   else [[ "$*" == *--omit=optional* ]]; fi
 else
   test -d node_modules
   touch "$HOME/${PWD##*/}.tested"
 fi""")
         self.invoke("test-changes.sh", "--node")
-        for package in ("bots", "default-agent"):
+        for package in ("channels", "default-agent"):
             self.assertTrue((self.root / f"{package}.tested").exists())
             self.assertTrue((self.root / package / "node_modules/keep").exists())
 

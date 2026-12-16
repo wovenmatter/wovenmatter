@@ -7,7 +7,7 @@ import WovenProtocol
 
 /// The whole catalog on a machine, in catalog order.
 func wovenToolCatalog() -> [WovenTool] {
-  secretTools + coreTools + databaseTools + placeTools + botTools + simulatorTools + uiTools + scheduleTools + goalTools
+  secretTools + coreTools + databaseTools + placeTools + channelTools + simulatorTools + uiTools + scheduleTools + goalTools
     + pullRequestTools
 }
 
@@ -40,7 +40,7 @@ private let secretTools: [WovenTool] = [
       "clientRequestId": text("Optional retry key for this request within the running turn."),
       "timeoutMs": integer("Wait from 1000 to 3600000 ms. Default ten minutes.")
     ], required: ["label", "reason"]),
-    output: secretResult.schema, forBots: false,
+    output: secretResult.schema, forChannels: false,
     run: { call in
       guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
         throw ToolFailure("Only the running chat can ask for a secret.")
@@ -77,7 +77,7 @@ private let secretTools: [WovenTool] = [
     name: "use_secret",
     description: "Consume a secretRef once for the exact operation approved in request_secret. Returns status only.",
     input: schema(["secretRef": text("The reference, never the password.")], required: ["secretRef"]),
-    output: secretResult.schema, forBots: false,
+    output: secretResult.schema, forChannels: false,
     run: { call in
       guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
         throw ToolFailure("Only the requesting chat can use this reference.")
@@ -276,27 +276,27 @@ private let placeTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Bots
+// MARK: Channels
 
-private let botListing = Listing(name: "channels", item: Shape([
+private let channelListing = Listing(name: "channels", item: Shape([
   "id": Field.string, "name": Field.string, "machineID": Field.string,
 ], required: ["id"]))
 
-private let botMessageShape = Shape([
+private let channelMessageShape = Shape([
   "channelID": Field.string, "conversationID": Field.integer,
 ], required: ["channelID", "conversationID"])
 
-private let botTools: [WovenTool] = [
+private let channelTools: [WovenTool] = [
   WovenTool(
     name: "list_channels",
     description: "The person's channels: id, name and the machine each runs on.\nTheir chats are sessions you can read with `read_session` (see `list_sessions`).",
     input: schema([:]),
-    output: botListing.shape.schema,
+    output: channelListing.shape.schema,
     readOnly: true,
-    forBots: false,
+    forChannels: false,
     run: { call in
-      botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name), "machineID": .string($0.hostMachineID)])
+      channelListing.result(try await call.tools.library.savedChannels().channels.filter { !$0.trashed }.map {
+        channelListing.item(["id": .string($0.id), "name": .string($0.name), "machineID": .string($0.hostMachineID)])
       })
     }),
   WovenTool(
@@ -312,15 +312,15 @@ private let botTools: [WovenTool] = [
                    "threadID": integer("An existing thread of this channel."),
                    "mainChat": flag("Send to the main chat.")],
                   required: ["channelID", "text"]),
-    output: botMessageShape.schema,
-    forBots: false,
+    output: channelMessageShape.schema,
+    forChannels: false,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
       let author = try await tools.author(call.caller)
-      let botID = try call.arguments.string("channelID")
+      let channelID = try call.arguments.string("channelID")
       var request: [String: JSONValue] = [
-        "type": .string("message.send"), "botId": .string(botID),
+        "type": .string("message.send"), "channelId": .string(channelID),
         "text": .string(try call.arguments.string("text")),
         "context": .string(author.sessionID.map {
           "This message is from the agent session “\(author.name)” (\($0)), not the person; `send_to_session` reaches it."
@@ -336,16 +336,16 @@ private let botTools: [WovenTool] = [
         request["conversationId"] = .integer(Int64(threadID))
         request["routing"] = .string("thread")
       } else if !mainChat, let sessionID = author.sessionID,
-                let conversation = try await tools.sessions.host(for: sessionID).botReplyConversation(for: botID) {
+                let conversation = try await tools.sessions.host(for: sessionID).channelReplyConversation(for: channelID) {
         request["conversationId"] = .integer(Int64(conversation.id))
         request["routing"] = .string("reply")
       }
-      // Saved in the bot's chat as from that session, not the person.
+      // Saved in the channel's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
       }
-      let reply = try await call.machine.bots.call(.object(request), caller: tools.localCaller)
-      return botMessageShape.result(["channelID": .string(botID), "conversationID": reply["conversationId"]])
+      let reply = try await call.machine.channels.call(.object(request), caller: tools.localCaller)
+      return channelMessageShape.result(["channelID": .string(channelID), "conversationID": reply["conversationId"]])
     }),
 ]
 
@@ -393,7 +393,7 @@ private let simulatorTools: [WovenTool] = [
                   required: ["action"]),
     output: simulatorShape.schema,
     images: true,
-    forBots: false,
+    forChannels: false,
     run: { call in
       let action = try call.arguments.string("action")
       let devices = try await Simulators.devices()
@@ -571,8 +571,8 @@ private let uiTools: [WovenTool] = [
     readOnly: true,
     run: { call in
       // A channel's visual reply carries its images itself: nothing on disk is read for it.
-      let fromBot = call.caller.botID != nil
-      let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromBot: fromBot), readingDisk: !fromBot)
+      let fromChannel = call.caller.channelID != nil
+      let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromChannel: fromChannel), readingDisk: !fromChannel)
       let width = call.arguments.int("width") ?? 720
       guard call.arguments["width"] == nil || call.arguments.int("width") != nil, (240...1600).contains(width) else {
         throw ToolFailure("Give `width` from 240 to 1600.")

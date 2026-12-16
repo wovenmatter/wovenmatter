@@ -4,7 +4,7 @@ import UIKit
 /// The app's five tabs, each with its own
 /// navigation stack and state, switched by the bottom bar on iPhone and a
 /// leading rail on iPad.
-/// A chat, a bot's page, a note or an app takes the whole screen, with the
+/// A chat, a channel's page, a note or an app takes the whole screen, with the
 /// bar gone.
 struct MobileShell: View {
     @Bindable var model: MobileModel

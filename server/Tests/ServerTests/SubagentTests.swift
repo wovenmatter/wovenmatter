@@ -187,7 +187,7 @@ private struct Node {
   let client: Client
   let folder: URL
   let socket: String
-  var tools: WovenTools { get async throws { try #require(await server.bots.toolsForTests) } }
+  var tools: WovenTools { get async throws { try #require(await server.channels.toolsForTests) } }
 
   static func start(_ runtimes: [any Runtime], name: String = "Studio", folder: URL? = nil, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false) async throws -> Node {
@@ -299,18 +299,18 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   let quiet = try await machine.start(crew, from: lead.id, title: "Quiet", message: "Done", more: ["wake": .bool(false)])
   #expect(try await machine.server.library.session(quiet)?.wakesParent == false)
 
-  // A bot with no chat here gives its sessions no parent, and its tool list has none of the new tools.
+  // A channel with no chat here gives its sessions no parent, and its tool list has none of the new tools.
   let tools = try await machine.tools
-  let byBot = await tools.call("start_session", arguments: .object([
+  let byChannel = await tools.call("start_session", arguments: .object([
     "runtime": .string("crewA"), "title": .string("For a channel"), "message": .string("Done")]),
-    caller: ToolCaller(machineID: machine.server.machineID, botID: "bot"), forwarded: true)
-  let botChild = try #require(byBot.structuredContent?["sessionID"]?.string, "\(text(byBot))")
-  #expect(try await machine.server.library.session(botChild)?.parentID == nil)
-  #expect(byBot.structuredContent?["next"] == nil)
-  let botTools = tools.listing(forBots: true).compactMap { $0["name"]?.string }
-  #expect(!botTools.contains("wait_session") && botTools.contains("answer_session") && botTools.contains("start_session"))
+    caller: ToolCaller(machineID: machine.server.machineID, channelID: "channel"), forwarded: true)
+  let channelChild = try #require(byChannel.structuredContent?["sessionID"]?.string, "\(text(byChannel))")
+  #expect(try await machine.server.library.session(channelChild)?.parentID == nil)
+  #expect(byChannel.structuredContent?["next"] == nil)
+  let channelTools = tools.listing(forChannels: true).compactMap { $0["name"]?.string }
+  #expect(!channelTools.contains("wait_session") && channelTools.contains("answer_session") && channelTools.contains("start_session"))
   let refused = await tools.call("wait_session", arguments: .object([:]), caller: ToolCaller(machineID: machine.server.machineID,
-                                                                                              botID: "bot"))
+                                                                                              channelID: "channel"))
   #expect(refused.isError)
 }
 
@@ -387,7 +387,7 @@ func aFinishedSubagentWakesItsIdleParentOnceWithItsResult() async throws {
     if case .notice(let notice) = item.content { notice.kind == .subagentReport } else { false }
   })
   #expect(record.author?.sessionID == child && record.author?.source == .subagent)
-  #expect(try await !machine.server.library.hasItem(in: lead.id, from: ItemAuthor(botID: nil, name: "Review", sessionID: child)))
+  #expect(try await !machine.server.library.hasItem(in: lead.id, from: ItemAuthor(channelID: nil, name: "Review", sessionID: child)))
   // The parent's turn ended, and nothing more is due.
   #expect(try await eventually { !machine.isRunning(lead.id) })
   try await settle()
@@ -732,7 +732,7 @@ func aMoveThatCouldNotGoOnEndsTheTurnItStopped() async throws {
   let lead = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Lead")
   let child = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Child", parentID: lead.id,
                                               wakesParent: true)
-  let parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  let parent = ItemAuthor(channelID: nil, name: "Lead", sessionID: lead.id)
   _ = try await library.appendItem(sessionID: child.id, content: .userMessage(text: "Go"), author: parent)
   _ = try await library.appendItem(sessionID: child.id, content: .assistantMessage(text: "Working"))
   _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")))
@@ -760,7 +760,7 @@ func aMoveThatWentNoFurtherIsEndedByStopOrARestart() async throws {
     return first != nil && second != nil
   })
   // Each asked again, and stopped for a move that was to go on, which went no further.
-  let library = machine.server.library, parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  let library = machine.server.library, parent = ItemAuthor(channelID: nil, name: "Lead", sessionID: lead.id)
   for id in [stopped, lost] {
     _ = try await library.appendItem(sessionID: id, content: .userMessage(text: "Again"), author: parent)
     _ = try await library.appendItem(sessionID: id, content: .notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")))
@@ -793,7 +793,7 @@ func aSubagentsStandingCountsItsTurnsAndTheOneUnderWay() async throws {
                                               wakesParent: true)
   let start = Date(timeIntervalSince1970: 1_000_000)
   func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
-  let parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  let parent = ItemAuthor(channelID: nil, name: "Lead", sessionID: lead.id)
   func standing() async throws -> SubagentStanding? {
     try await library.sessions(ids: [child.id], standing: true).first?.subagent
   }
@@ -1333,31 +1333,31 @@ func aParentWhoseOwnModeAsksForNothingAllowsItsSubagentsApprovalOnceOnly() async
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
+func aChannelHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])
   defer { machine.server.stopLater() }
-  let prefix = "bot:\(UUID().uuidString):b1"
+  let prefix = "channel:\(UUID().uuidString):b1"
   let threadID = "\(prefix):7", mainID = "\(prefix):1"
-  try await machine.server.library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
-    chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
+  try await machine.server.library.saveChannelMirror(ChannelMirror(
+    channel: ChannelMirror.Channel(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
+    chats: [ChannelMirror.Chat(sessionID: mainID, channelID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
                            pinned: false, createdAt: Date()),
-            BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
+            ChannelMirror.Chat(sessionID: threadID, channelID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
                            title: "Colours", pinned: false, createdAt: Date())],
-    items: [], checkpoint: "bot:b1", upTo: 0))
+    items: [], checkpoint: "channel:b1", upTo: 0))
   let tools = try await machine.tools
-  // Taken once by delivery id, as the bots runtime takes them.
+  // Taken once by delivery id, as the channels runtime takes them.
   let sent = Mutex<[JSONValue]>([])
-  await tools.subagents.setBotDelivery { request in
+  await tools.subagents.setChannelDelivery { request in
     sent.withLock { sent in
       if !sent.contains(where: { $0["deliveryId"] == request["deliveryId"] }) { sent.append(request) }
     }
     return .object([:])
   }
-  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Colours"))
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 7, threadTitle: "Colours"))
   func call(_ name: String, _ arguments: [String: JSONValue]) async -> ToolResult {
-    await tools.call(name, arguments: .object(arguments), caller: bot)
+    await tools.call(name, arguments: .object(arguments), caller: channel)
   }
   let started = await call("start_session", ["runtime": .string("crewA"), "title": .string("Asker"),
                                              "message": .string("Ask me: which colour?")])
@@ -1366,7 +1366,7 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   let managed = try #require(try await machine.server.library.session(child))
   #expect(managed.parentID == threadID && managed.independent == true && managed.subagentParentID == nil)
 
-  // Its question reaches the bot in its thread once, saved there.
+  // Its question reaches the channel in its thread once, saved there.
   #expect(try await eventually { sent.withLock { $0.count } == 1 })
   let asked = try #require(sent.withLock { $0.first })
   #expect(asked["conversationId"] == .integer(7) && asked["from"]?["sessionId"]?.string == child, "\(asked)")
@@ -1384,12 +1384,12 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   #expect(try await eventually { sent.withLock { $0.count } == 2 })
   #expect(sent.withLock { $0[1]["text"]?.string?.contains("Answered") } == true)
 
-  // The same bot in another chat cannot answer. The person still can.
+  // The same channel in another chat cannot answer. The person still can.
   _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Ask me: which shape?")])
   #expect(try await eventually { sent.withLock { $0.count } == 3 })
   let denied = await tools.call("answer_session", arguments: .object([
     "sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")]),
-    caller: ToolCaller(machineID: machine.server.machineID, botID: "b1"))
+    caller: ToolCaller(machineID: machine.server.machineID, channelID: "b1"))
   #expect(denied.isError)
   _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: "question-2", answer: .option("blue")))
   let late = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")])
@@ -1418,28 +1418,28 @@ func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async th
   defer { machine.server.stopLater() }
   let library = machine.server.library
   let site = try await machine.client.call(CreateFolder(name: "Site"))
-  let prefix = "bot:\(UUID().uuidString):b1"
+  let prefix = "channel:\(UUID().uuidString):b1"
   let threadID = "\(prefix):7", mainID = "\(prefix):1"
-  try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
-    chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
+  try await library.saveChannelMirror(ChannelMirror(
+    channel: ChannelMirror.Channel(id: "b1", name: "Scout", trashed: false, createdAt: Date()),
+    chats: [ChannelMirror.Chat(sessionID: mainID, channelID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
                            pinned: false, createdAt: Date()),
-            BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
+            ChannelMirror.Chat(sessionID: threadID, channelID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
                            title: "Site", pinned: false, createdAt: Date())],
-    items: [], checkpoint: "bot:b1", upTo: 0))
+    items: [], checkpoint: "channel:b1", upTo: 0))
   let tools = try await machine.tools
   let sent = Mutex<[JSONValue]>([])
-  await tools.subagents.setBotDelivery { request in
+  await tools.subagents.setChannelDelivery { request in
     sent.withLock { sent in
       if !sent.contains(where: { $0["deliveryId"] == request["deliveryId"] }) { sent.append(request) }
     }
     return .object([:])
   }
-  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Site"))
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 7, threadTitle: "Site"))
   func start(_ more: [String: JSONValue]) async -> ToolResult {
     await tools.call("start_session", arguments: .object([
       "runtime": .string("crewA"), "title": .string("Build"), "message": .string("hold:build reply:Built"),
-      "projectID": .string(site.projectID)].merging(more) { _, given in given }), caller: bot)
+      "projectID": .string(site.projectID)].merging(more) { _, given in given }), caller: channel)
   }
 
   // In a project, even asked for a subagent, it is a managed session of the thread it was started from.
@@ -1480,7 +1480,7 @@ func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async th
   #expect(report["conversationId"] == .integer(7) && report["from"]?["sessionId"]?.string == id, "\(report)")
 
   // Stop on it is its starter's to give.
-  let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(id)]), caller: bot)
+  let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(id)]), caller: channel)
   #expect(!stopped.isError, "\(text(stopped))")
 }
 
@@ -1490,10 +1490,10 @@ func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async th
 func chatSessionsAloneAreTaughtSubagents() {
   #expect(WovenInstructions.text.contains("Within a project always start subagents"))
   // A channel starts managed sessions only, and keeps its own subagents to hand off its own work.
-  #expect(!WovenInstructions.forBots.contains("start subagents") && !WovenInstructions.forBots.contains("start a subagent"))
-  #expect(WovenInstructions.forBots.contains("managed session") && WovenInstructions.forBots.contains("`run_subagent`"))
+  #expect(!WovenInstructions.forChannels.contains("start subagents") && !WovenInstructions.forChannels.contains("start a subagent"))
+  #expect(WovenInstructions.forChannels.contains("managed session") && WovenInstructions.forChannels.contains("`run_subagent`"))
   // What chats alone are taught (subagents, the simulator, pull requests) stays short.
-  #expect(WovenInstructions.text.utf8.count - WovenInstructions.forBots.utf8.count < 1_500)
+  #expect(WovenInstructions.text.utf8.count - WovenInstructions.forChannels.utf8.count < 1_500)
 }
 
 @Test(.timeLimit(.minutes(1)))

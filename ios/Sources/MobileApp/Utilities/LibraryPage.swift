@@ -182,12 +182,12 @@ struct LibraryPage: View {
     /// machine that runs the channel, a chat, or the message itself for a chat
     /// the device no longer lists.
     private func openChat(_ item: WorkspaceLibraryItem) {
-        if let chat = item.item.bot {
-            let botID = chat.botID
-            let machine = model.app.bots.machineID(of: botID) ?? item.item.machineID
-            let target = BotTarget(machineID: machine, botID: botID,
+        if let chat = item.item.channel {
+            let channelID = chat.channelID
+            let machine = model.app.channels.machineID(of: channelID) ?? item.item.machineID
+            let target = ChannelTarget(machineID: machine, channelID: channelID,
                                    conversationID: chat.kind == .thread ? chat.conversationID : nil)
-            model.open(bot: target)
+            model.open(channel: target)
         } else if model.app.workspace.conversation(id: item.conversationID) != nil {
             model.open(sessionID: item.conversationID)
         } else {

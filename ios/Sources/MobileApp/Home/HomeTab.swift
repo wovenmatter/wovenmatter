@@ -26,7 +26,7 @@ struct HomeTab: View {
                 }
             }
             List {
-                row(glyph: .bot, title: "Channels", identifier: "home-bots") { model.push(.bots) }
+                row(glyph: .bot, title: "Channels", identifier: "home-channels") { model.push(.channels) }
                 projectsSection
                 recents
             }

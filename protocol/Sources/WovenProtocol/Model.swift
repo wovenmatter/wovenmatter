@@ -127,7 +127,7 @@ public struct RuntimeKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let grokBuild = RuntimeKind(rawValue: "grokBuild")
   public static let openCode = RuntimeKind(rawValue: "openCode")
   public static let piDurable = RuntimeKind(rawValue: "piDurable")
-  public static let bots = RuntimeKind(rawValue: "bots")
+  public static let channels = RuntimeKind(rawValue: "channels")
   /// The Pi coding agent's own CLI. Woven Matter does not run it; only its
   /// usage is read, from its session files.
   public static let piCLI = RuntimeKind(rawValue: "piCLI")
@@ -165,7 +165,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// When a message was last sent to it, by the person, a schedule or an
   /// agent, or a turn last ended, however it ended or was cut short; else
   /// when it was created. The work in between does not count, so a running
-  /// chat keeps its place in a list. A bot chat's is its newest item's.
+  /// chat keeps its place in a list. A channel chat's is its newest item's.
   public var lastActivityAt: Date
   /// The start of its last user or assistant message.
   public var preview: String?
@@ -181,7 +181,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
-  /// The sole managing session or bot chat. Legacy links are subagents.
+  /// The sole managing session or channel chat. Legacy links are subagents.
   public var parentID: String?
   public var independent: Bool?
   public var subagentParentID: String? { independent == true ? nil : parentID }
@@ -242,7 +242,7 @@ public struct SessionItem: Codable, Sendable, Hashable, Identifiable {
   public var sequence: Int
   public var createdAt: Date
   public var content: ItemContent
-  /// Who sent it, when another session or a bot did. Nil is the person, or
+  /// Who sent it, when another session or a channel did. Nil is the person, or
   /// the session's own runtime.
   public var author: ItemAuthor?
 
@@ -450,8 +450,8 @@ public func sessionItemOrder<Value>(_ items: [(start: ToolCallStart?, sequence: 
   return ordered + items.filter { $0.start == nil && $0.sequence == nil }.map(\.value)
 }
 
-/// A bot's main chat (no thread title) or one of its threads. The id is scoped to the bot.
-public struct BotConversation: Codable, Sendable, Hashable {
+/// A channel's main chat (no thread title) or one of its threads. The id is scoped to the channel.
+public struct ChannelConversation: Codable, Sendable, Hashable {
   public var id: Int
   public var threadTitle: String?
 
@@ -461,27 +461,27 @@ public struct BotConversation: Codable, Sendable, Hashable {
   }
 }
 
-/// The speaker of an item in a chat with several: a bot by its identifier,
+/// The speaker of an item in a chat with several: a channel by its identifier,
 /// or another session that sent it through the Woven MCP, with the name it
 /// had when it spoke. A message the server sent for a goal, a timer, a
 /// wake-up or a scheduled task names that as its `source`.
 public struct ItemAuthor: Codable, Sendable, Hashable {
-  public var botID: String?
+  public var channelID: String?
   public var name: String
   public var sessionID: String?
   public var source: ItemSource?
 
-  public var botConversation: BotConversation?
-  /// Another chat of the same bot may send messages without requesting a report.
-  public var otherBotChat: Bool?
+  public var channelConversation: ChannelConversation?
+  /// Another chat of the same channel may send messages without requesting a report.
+  public var otherChannelChat: Bool?
 
-  public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
-              botConversation: BotConversation? = nil) {
-    self.botID = botID
+  public init(channelID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
+              channelConversation: ChannelConversation? = nil) {
+    self.channelID = channelID
     self.name = name
     self.sessionID = sessionID
     self.source = source
-    self.botConversation = botConversation
+    self.channelConversation = channelConversation
   }
 }
 
@@ -783,7 +783,7 @@ public struct VisualReply: Codable, Sendable, Hashable {
   public var size: Int64
   /// Whether the page starts with its own title (its first text a heading
   /// or a table's caption that reads as the title), read from its source
-  /// when it was published. None when it was not read (a bot's visual reply).
+  /// when it was published. None when it was not read (a channel's visual reply).
   public var opensWithTitle: Bool?
 
   public init(title: String, height: Int, width: Int? = nil, digest: String, size: Int64, opensWithTitle: Bool? = nil) {

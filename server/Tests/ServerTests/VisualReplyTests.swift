@@ -40,19 +40,19 @@ func localImagesInAVisualReplyAreEmbeddedOnceAndAMissingOneIsNamed() throws {
 }
 
 /// A large page can come from a file the agent wrote on this machine instead
-/// of its HTML; exactly one of them, and never from a bot, whose files are
+/// of its HTML; exactly one of them, and never from a channel, whose files are
 /// elsewhere. A script's call keeps the path.
 @Test
 func aVisualReplyCanComeFromAFileOnThisMachine() throws {
   let page = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<h1>Sales</h1>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
-  func authored(_ fields: [String: JSONValue], fromBot: Bool = false) -> String {
-    do { return try VisualReplies.authored(Arguments(value: .object(fields)), fromBot: fromBot) } catch { return "\(error)" }
+  func authored(_ fields: [String: JSONValue], fromChannel: Bool = false) -> String {
+    do { return try VisualReplies.authored(Arguments(value: .object(fields)), fromChannel: fromChannel) } catch { return "\(error)" }
   }
   #expect(authored(["path": .string(page.path)]) == "<h1>Sales</h1>")
   #expect(authored(["html": .string("<p>Hi</p>"), "path": .string("")]) == "<p>Hi</p>")
-  #expect(authored(["path": .string(page.path)], fromBot: true).contains("give the HTML itself as `html`"))
+  #expect(authored(["path": .string(page.path)], fromChannel: true).contains("give the HTML itself as `html`"))
   #expect(authored(["html": .string("<p>Hi</p>"), "path": .string(page.path)]) == "Give `html` or `path`, not both.")
   #expect(authored([:]) == "Give `html`, or the `path` of an HTML file.")
   #expect(authored(["path": .string("page.html")]).contains("absolute"))
@@ -98,14 +98,14 @@ func everyRuntimesReportOfTheCallIsKeptWithoutTheVisualReply() {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aBotIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() async throws {
+func aChannelIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() async throws {
   let machine = try await VisualReplyServer.start(tailnet: StandInTailnet())
   defer { machine.server.stopLater() }
-  let tools = try #require(await machine.server.bots.toolsForTests)
-  let offered = tools.listing(forBots: true).compactMap { $0["name"]?.string }
+  let tools = try #require(await machine.server.channels.toolsForTests)
+  let offered = tools.listing(forChannels: true).compactMap { $0["name"]?.string }
   #expect(["render_html", "preview_html", "browser", "computer"].allSatisfy(offered.contains))
-  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1")
-  #expect(await tools.call("list_channels", arguments: .object([:]), caller: bot) == .error("Channels cannot use list_channels."))
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1")
+  #expect(await tools.call("list_channels", arguments: .object([:]), caller: channel) == .error("Channels cannot use list_channels."))
 
   let image = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
   try (Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 24)).write(to: image)
@@ -121,14 +121,14 @@ func aBotIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() asyn
     }
     return nil
   }
-  let previewed = await tools.call("preview_html", arguments: .object(["html": .string(html)]), caller: bot)
+  let previewed = await tools.call("preview_html", arguments: .object(["html": .string(html)]), caller: channel)
   #expect(try #require(try await asked.value).arguments["html"]?.string == html)
   guard case .text(let text)? = previewed.content.first else { Issue.record("No preview text"); return }
   let output = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
   #expect(output["missingImages"]?.array == [.string(image.path)])
   #expect(previewed.structuredContent == output)
 
-  let result = await tools.call("render_html", arguments: .object(["html": .string(html)]), caller: bot)
+  let result = await tools.call("render_html", arguments: .object(["html": .string(html)]), caller: channel)
   #expect(!result.isError)
   let digest = try #require(result.meta?["wovenVisualReply"]?["digest"]?.string)
   #expect(try await machine.server.library.content(digest)?.data == Data(html.utf8))

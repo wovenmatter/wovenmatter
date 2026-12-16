@@ -47,7 +47,7 @@ public struct ToolResult: Codable, Sendable, Hashable {
   /// MCP's `structuredContent`: what a script gets from the call.
   public var structuredContent: JSONValue?
   /// MCP's `_meta`: what the agent is not shown. `render_html` gives the visual
-  /// reply it published as `wovenVisualReply` (a `VisualReply`), for the bots runtime's chat.
+  /// reply it published as `wovenVisualReply` (a `VisualReply`), for the channels runtime's chat.
   public var meta: JSONValue?
 
   private enum CodingKeys: String, CodingKey {
@@ -78,12 +78,12 @@ public struct ToolResult: Codable, Sendable, Hashable {
   }
 }
 
-/// Who calls a Woven tool: a session, or a bot, on a machine.
+/// Who calls a Woven tool: a session, or a channel, on a machine.
 public struct ToolCaller: Codable, Sendable, Hashable {
   public var machineID: String
   public var sessionID: String?
-  public var botID: String?
-  public var botConversation: BotConversation?
+  public var channelID: String?
+  public var channelConversation: ChannelConversation?
   /// The machine whose app the person sent the message from that the
   /// caller's turn answers, when the person sent one: its window takes the
   /// turn's browser calls.
@@ -97,32 +97,32 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// For a chat session, the Woven tool groups it may use now: the most the
   /// sessions it starts may use. Set by its own server with `permission`.
   public var toolGroups: Set<ToolGroup>?
-  /// For a bot: the session of its chat it speaks in, which the sessions it
+  /// For a channel: the session of its chat it speaks in, which the sessions it
   /// starts report to. Set by its machine's server before a call goes to
   /// another machine's.
-  public var botChatID: String?
+  public var channelChatID: String?
 
-  public init(machineID: String, sessionID: String? = nil, botID: String? = nil,
-              botConversation: BotConversation? = nil, fromMachine: String? = nil, permission: String? = nil,
-              permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil, botChatID: String? = nil) {
+  public init(machineID: String, sessionID: String? = nil, channelID: String? = nil,
+              channelConversation: ChannelConversation? = nil, fromMachine: String? = nil, permission: String? = nil,
+              permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil, channelChatID: String? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
-    self.botID = botID
-    self.botConversation = botConversation
+    self.channelID = channelID
+    self.channelConversation = channelConversation
     self.fromMachine = fromMachine
     self.permission = permission
     self.permissionRank = permissionRank
     self.toolGroups = toolGroups
-    self.botChatID = botChatID
+    self.channelChatID = channelChatID
   }
 
-  /// A chat session, rather than a bot or an agent outside Woven Matter:
+  /// A chat session, rather than a channel or an agent outside Woven Matter:
   /// the sessions it starts are its subagents.
-  public var isChatSession: Bool { sessionID != nil && botID == nil }
+  public var isChatSession: Bool { sessionID != nil && channelID == nil }
 }
 
-/// A group of Woven tools a session or a bot may be allowed or refused. Tools
-/// in no group (goals, places, bots) are always offered.
+/// A group of Woven tools a session or a channel may be allowed or refused. Tools
+/// in no group (goals, places, channels) are always offered.
 public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
   case notes, history, sessions, timers, scheduledTasks, library, browser, computer
 
@@ -141,7 +141,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
     }
   }
 
-  /// What a session or a bot may use when neither it nor any setting says otherwise.
+  /// What a session or a channel may use when neither it nor any setting says otherwise.
   public static let standard: Set<ToolGroup> = Set(allCases).subtracting([.computer])
 
   /// The groups a device's sessions are not given by default: a device
@@ -210,7 +210,7 @@ public struct UIToolCall: Codable, Sendable, Hashable, Identifiable {
   /// The session that made the call, when a session did.
   public var sessionID: String?
   /// The machine a browser tab the call opens belongs to: its localhost is
-  /// that machine's own. Nil for this machine's, and for a bot's.
+  /// that machine's own. Nil for this machine's, and for a channel's.
   public var machineID: String?
 
   public init(id: String, tool: String, arguments: JSONValue, sessionID: String?, machineID: String? = nil) {
