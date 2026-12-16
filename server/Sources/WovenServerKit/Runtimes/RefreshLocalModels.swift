@@ -9,8 +9,7 @@ extension PiDurableRuntime {
     let saved = try await secrets.localModelServers()
     guard !saved.isEmpty else { return }
     let servers = saved.map { JSONValue.object(["url": .string($0.server.url), "key": .string($0.key)]) }
-    let result = try await control(.object(["action": .string("local-catalogs"), "servers": .array(servers)]),
-                                   events: { _ in }, answers: nil)
+    let result = try await control(.object(["action": .string("local-catalogs"), "servers": .array(servers)]))
     guard let catalogs = result.array, catalogs.count == saved.count else {
       throw RuntimeError.failed("Pi Durable could not read the local model catalogs.")
     }

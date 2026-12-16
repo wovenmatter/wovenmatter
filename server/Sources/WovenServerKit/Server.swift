@@ -60,8 +60,11 @@ public final class WovenServer: Sendable {
     /// installed: written onto this machine's row before anything can read it.
     public var sshRoute: (host: String, user: String?)?
     /// The home folder whose harness histories (Codex, Claude Code, Grok
-    /// Build, OpenCode, the Pi CLI) this server counts usage from; nil for none.
+    /// Build, OpenCode, the Pi CLI) this server counts usage from, and whose
+    /// Codex and Grok Build sign-ins Pi Durable and channels use; nil for none.
     public var harnessHome: URL?
+    /// Reads the harnesses' sign-ins in place of `harnessHome`'s; tests give a stand-in.
+    var harnessCredentials: HarnessCredentials?
     /// It sends anonymous usage statistics. Only a release server does.
     public var sendsAnalytics = false
     /// Where those statistics go; tests give a stand-in.
@@ -151,9 +154,15 @@ public final class WovenServer: Sendable {
     if let route = options.sshRoute {
       try await library.setSSHRoute(of: library.machineID, host: route.host, user: route.user)
     }
+    let harness = options.harnessCredentials ?? options.harnessHome.map {
+      HarnessCredentials(home: $0, scratch: options.dataFolder.appendingPathComponent("scratch/sign-ins", isDirectory: true))
+    } ?? .nothing()
     let secrets = try await Secrets.open(library: library, store: options.secretStore ?? standardSecretStore(
-      dataFolder: options.dataFolder, machineID: library.machineID))
-    for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
+      dataFolder: options.dataFolder, machineID: library.machineID), harness: harness)
+    for runtime in options.runtimes {
+      (runtime as? PiDurableRuntime)?.credentials.attach(secrets)
+      (runtime as? ACPRuntime)?.signIns?.attach(harness)
+    }
     // Made before the window asks, so it can read it from the Keychain.
     if MachinePlatform.current == .mac { _ = try await secrets.browserWindowKey() }
     // Before any runtime starts, so every one inherits the git environment.

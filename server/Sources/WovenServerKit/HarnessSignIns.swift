@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenProtocol
 
 // Harness CLIs' own sign-ins on this machine: the catalog's sign-in and
@@ -19,8 +20,19 @@ private func harnessEnvironment(cli: String) -> [String: String] {
   return ["PATH": "\(folder):\(path)", "BROWSER": "/usr/bin/false", "NO_OPEN_BROWSER": "1"]
 }
 
-/// The account a status command names, when it names one (Claude Code's JSON).
-func reportedAccounts(_ kind: RuntimeKind, _ output: String) -> [RuntimeAccount] {
+/// The account a status command names, when it names one: Claude Code's JSON,
+/// and how Codex says it is signed in. Grok Build's account is the one its
+/// sign-in file names (`grokAuth`), when the server reads one.
+func reportedAccounts(_ kind: RuntimeKind, _ output: String, grokAuth: URL?) -> [RuntimeAccount] {
+  if kind == .codex {
+    if output.range(of: "using ChatGPT", options: .caseInsensitive) != nil { return [RuntimeAccount(method: "ChatGPT subscription", name: nil)] }
+    if output.range(of: "API key", options: .caseInsensitive) != nil { return [RuntimeAccount(method: "API key", name: nil)] }
+    return []
+  }
+  if kind == .grokBuild {
+    guard let grokAuth, case .found(let token?) = HarnessCredentials.grokToken(at: grokAuth) else { return [] }
+    return [RuntimeAccount(method: "Grok subscription", name: token.account)]
+  }
   guard kind == .claudeCode, let data = output.data(using: .utf8),
         let json = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return [] }
   let name = json["email"]?.string ?? json["apiKeyName"]?.string
@@ -33,17 +45,22 @@ func reportedAccounts(_ kind: RuntimeKind, _ output: String) -> [RuntimeAccount]
 
 /// A harness's sign-in on this machine, for `StartSignIn` with a runtime.
 /// Events carry the link and code the command prints; answers (a code from
-/// the sign-in page) go to its standard input.
-func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, answer: String)>)
+/// the sign-in page) go to its standard input. `locate` finds the CLI.
+func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, answer: String)>,
+                   locate: (String) -> String? = { ChildProcess.find($0) })
   throws -> AsyncThrowingStream<SignInEvent, any Error> {
   guard let runtime = request.runtime, let harness = Harness.named(runtime),
         let method = harness.authentication?.methods?.first(where: { $0.id == request.signInMethod }) else {
     throw ProtocolError(.badRequest, "\(request.runtime?.rawValue ?? request.provider) has no such sign-in.")
   }
-  guard let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap({ ChildProcess.find($0) }) else {
+  guard let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
     throw ProtocolError(.failed, "\(harness.displayName) is not installed on this machine.")
   }
   var environment = harnessEnvironment(cli: cli)
+  if let login = method.appServerLogin {
+    return codexAppServerSignIn(login, cli: cli, environment: environment, name: harness.displayName, runtime: runtime,
+                                deviceCode: method.id == HarnessCredentials.Provider.chatGPT.signInMethod)
+  }
   var command = method.command
   if method.inputSecret == true {
     guard let key = request.key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
@@ -54,7 +71,7 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
     command = #"printf '%s\n' "$WOVEN_SIGN_IN_KEY" | "# + command
   }
   let marker = "woven-sign-in-exit"
-  let process = try ChildProcess(executable: "/bin/sh", arguments: ["-c", "\(command) 2>&1; echo \"\(marker) $?\""],
+  let process = try ChildProcess(executable: "/bin/sh", arguments: ["-c", "\(command) 2>&1; woven_status=$?; echo; echo \"\(marker) $woven_status\""],
                                  directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment)
   let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
   let name = harness.displayName
@@ -77,7 +94,9 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
       continuation.yield(.finished(SignIn(provider: runtime.rawValue, name: name, kind: .subscription, connected: true)))
     } else if !Task.isCancelled {
       let tail = SignInLink.sanitized(output).trimmingCharacters(in: .whitespacesAndNewlines).suffix(1500)
-      continuation.yield(.failed(message: tail.isEmpty ? "\(name)'s sign-in did not finish." : String(tail)))
+      let refused = runtime == .codex && method.id == HarnessCredentials.Provider.chatGPT.signInMethod
+        ? chatGPTDeviceCodeFailure(String(tail)) : nil
+      continuation.yield(.failed(message: refused ?? (tail.isEmpty ? "\(name)'s sign-in did not finish." : String(tail))))
     }
     continuation.finish()
   }
@@ -92,11 +111,112 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
   return events
 }
 
+/// Codex's ChatGPT sign-in, run by its app server (`account/login/start` of
+/// type `login`): unlike `codex login`, which deletes Codex's sign-in as it
+/// starts, it keeps the one Codex has until the new one succeeds, so a sign-in
+/// that is cancelled, fails or expires changes nothing. Its link (and the
+/// one-time code of `chatgptDeviceCode`) are passed on; the app server stays up
+/// until Codex says the sign-in completed, and is told to cancel it when the
+/// sign-in is abandoned. Codex applies its own settings, such as a forced
+/// sign-in method or where it keeps the sign-in.
+func codexAppServerSignIn(_ login: String, cli: String, environment: [String: String], name: String, runtime: RuntimeKind,
+                          deviceCode: Bool, patience: Duration = .seconds(60), limit: Duration = .seconds(20 * 60))
+  -> AsyncThrowingStream<SignInEvent, any Error> {
+  let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
+  let (completions, completed) = AsyncStream<(id: String?, success: Bool, error: String?)>.makeStream()
+  let loginID = Mutex<String?>(nil)
+  let work = Task {
+    let child: ChildProcess
+    do {
+      child = try ChildProcess(executable: cli, arguments: ["app-server", "-c", "model_provider=openai"],
+                               directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment)
+    } catch {
+      continuation.yield(.failed(message: "\(name) could not start its sign-in: \(error)"))
+      continuation.finish()
+      return
+    }
+    let connection = ACPConnection(child: child)
+    await connection.start(receive: { incoming in
+      switch incoming {
+      case .notification(let method, let params) where method == "account/login/completed":
+        completed.yield((params["loginId"]?.string, params["success"]?.bool == true, params["error"]?.string))
+      case .request(let id, _, _):
+        await connection.respond(id, error: "Woven Matter only signs in here.", code: -32601)
+      default: break
+      }
+    }, ended: { completed.finish() })
+    func failed(_ message: String) -> SignInEvent {
+      .failed(message: (deviceCode ? chatGPTDeviceCodeFailure(message) : nil) ?? message)
+    }
+    do {
+      _ = try await connection.request("initialize", .object(["clientInfo": .object([
+        "name": .string(ACPProfile.clientName), "version": .string("1")])]), timeout: patience)
+      await connection.notify("initialized", .object([:]))
+      let started = try await connection.request("account/login/start", .object(["type": .string(login)]), timeout: patience)
+      let id = started["loginId"]?.string
+      loginID.withLock { $0 = id }
+      guard let url = (started["authUrl"] ?? started["verificationUrl"])?.string else {
+        throw RuntimeError.failed("\(name) did not give a sign-in link.")
+      }
+      continuation.yield(.open(url: url, code: started["userCode"]?.string, instructions: nil))
+      let timer = Task {
+        try await Task.sleep(for: limit)
+        completed.yield((id, false, "The sign-in was not completed in time."))
+      }
+      var outcome: SignInEvent = failed("\(name)'s sign-in did not finish.")
+      for await completion in completions where completion.id == nil || completion.id == id {
+        outcome = completion.success
+          ? .finished(SignIn(provider: runtime.rawValue, name: name, kind: .subscription, connected: true))
+          : failed(completion.error ?? "\(name)'s sign-in did not finish.")
+        break
+      }
+      timer.cancel()
+      if case .finished = outcome { loginID.withLock { $0 = nil } }
+      if !Task.isCancelled { continuation.yield(outcome) }
+    } catch {
+      if !Task.isCancelled { continuation.yield(failed("\(error)")) }
+    }
+    // A sign-in that did not succeed is cancelled; Codex's sign-in stays as it was.
+    if let id = loginID.withLock({ $0 }) {
+      _ = try? await connection.request("account/login/cancel", .object(["loginId": .string(id)]), timeout: .seconds(5))
+    }
+    await connection.stop()
+    continuation.finish()
+  }
+  continuation.onTermination = { _ in
+    work.cancel()
+    // Wakes the wait, which then cancels the sign-in and stops the app server.
+    completed.yield((loginID.withLock { $0 }, false, nil))
+  }
+  return events
+}
+
+/// ChatGPT turns its device code sign-in on per account (security settings) or
+/// per workspace (an admin's permissions), and Codex doesn't say which refused
+/// it. So a clear refusal (not enabled, or a 401 or 403) and a code that
+/// expires name that setting; nil for any other failure, which keeps Codex's own words.
+func chatGPTDeviceCodeFailure(_ output: String) -> String? {
+  let setting = "Turn on device code sign-in in ChatGPT's security settings, or for a workspace account ask its admin to allow it "
+    + "in the workspace permissions. Then sign in again."
+  func has(_ pattern: String) -> Bool { output.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+  let status = output.range(of: #"status \d{3}"#, options: .regularExpression).map { String(output[$0].suffix(3)) }
+  if has("device code login is not enabled")
+    || (has("device (code request|auth) failed") && (status == "401" || status == "403" || has("denied|disabled|not[ _]enabled"))) {
+    return "ChatGPT refused the one-time code\(status.map { " (status \($0))" } ?? ""). \(setting)"
+  }
+  if has("device (code has expired|auth timed out)") {
+    return "The one-time code expired before ChatGPT confirmed the sign-in. If ChatGPT wouldn't accept it, "
+      + "device code sign-in may be off. \(setting)"
+  }
+  return nil
+}
+
 /// Signs a harness out on this machine with the catalog's command; for
 /// OpenCode, removes one saved account (`credential` is "integration credential").
-func harnessSignOut(_ runtime: RuntimeKind, credential: String?) async throws {
+func harnessSignOut(_ runtime: RuntimeKind, credential: String?,
+                    locate: (String) -> String? = { ChildProcess.find($0) }) async throws {
   guard let harness = Harness.named(runtime),
-        let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap({ ChildProcess.find($0) }) else {
+        let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
     throw ProtocolError(.failed, "\(runtime.rawValue) is not installed on this machine.")
   }
   let result: (status: Int32, output: String, errors: String)

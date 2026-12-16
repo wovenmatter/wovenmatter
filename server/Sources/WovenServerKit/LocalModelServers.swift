@@ -30,8 +30,7 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
     let entered = request.key.trimmingCharacters(in: .whitespacesAndNewlines)
     let key = entered.isEmpty ? existing.map { saved[$0].key } ?? "" : entered
     let url = existing.map { saved[$0].server.url } ?? request.url
-    let probed = try await pi.control(.object(["action": .string("probe-local-server"), "url": .string(url), "key": .string(key)]),
-                                      events: { _ in }, answers: nil)
+    let probed = try await pi.control(.object(["action": .string("probe-local-server"), "url": .string(url), "key": .string(key)]))
     guard let checked = probed["url"]?.string, let models = probed["models"]?.array?.compactMap(\.string) else {
       throw ProtocolError(.failed, "Pi Durable could not check the server.")
     }

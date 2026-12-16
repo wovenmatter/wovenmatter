@@ -236,10 +236,33 @@ public struct InstallRuntime: Request {
 /// One way Pi Durable reaches a model provider, on the machine asked.
 public struct SignIn: Codable, Sendable, Hashable {
   public enum Kind: String, Codable, Sendable, Hashable {
-    /// A subscription (ChatGPT, Claude, Grok). Kept on this machine only.
+    /// A subscription (ChatGPT, Claude, Grok): the sign-in of the harness that
+    /// owns it (Codex, Claude Code, Grok Build) on this machine.
     case subscription
     /// An API key. Synced, sealed separately for each machine.
     case apiKey
+  }
+
+  /// How a subscription that a harness owns stands on the machine asked.
+  public struct State: RawRepresentable, Codable, Sendable, Hashable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.singleValueContainer()
+      try container.encode(rawValue)
+    }
+
+    /// The harness is not on that machine.
+    public static let notInstalled = State(rawValue: "notInstalled")
+    public static let signedOut = State(rawValue: "signedOut")
+    public static let signedIn = State(rawValue: "signedIn")
+    /// The harness is signed in with an API key, which is not the subscription.
+    public static let apiKeyOnly = State(rawValue: "apiKeyOnly")
+    /// The harness could not renew its sign-in: sign in again.
+    public static let needsReconnect = State(rawValue: "needsReconnect")
+    /// The harness did not say how it is signed in: ask again.
+    public static let couldNotCheck = State(rawValue: "couldNotCheck")
   }
 
   public var provider: String
@@ -248,13 +271,23 @@ public struct SignIn: Codable, Sendable, Hashable {
   public var connected: Bool
   /// The signed-in account, when the provider names it (Claude Code's email).
   public var account: String?
+  /// For a subscription a harness owns, how it stands there.
+  public var state: State?
+  /// What the person should know about `state`, such as why to sign in again.
+  public var message: String?
+  /// The harness whose own sign-in this subscription is (Codex, Claude Code, Grok Build).
+  public var runtime: RuntimeKind?
 
-  public init(provider: String, name: String, kind: Kind, connected: Bool, account: String? = nil) {
+  public init(provider: String, name: String, kind: Kind, connected: Bool, account: String? = nil,
+              state: State? = nil, message: String? = nil, runtime: RuntimeKind? = nil) {
     self.provider = provider
     self.name = name
     self.kind = kind
     self.connected = connected
     self.account = account
+    self.state = state
+    self.message = message
+    self.runtime = runtime
   }
 }
 
@@ -313,8 +346,8 @@ public enum SignInEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// Runs a sign-in flow on the machine asked: a Pi Durable subscription's
-/// (`provider`), or a harness CLI's own sign-in (`runtime`, with the catalog's
+/// Runs a sign-in flow on the machine asked: a subscription's (`provider`),
+/// which is the owning harness's own sign-in, or a harness CLI's own sign-in (`runtime`, with the catalog's
 /// `signInMethod` and, for a key method, the `key`). The reply is the flow's
 /// identifier (for `AnswerSignIn`); events follow until it finishes or fails.
 /// Unsubscribing cancels it.
@@ -393,8 +426,8 @@ public struct ListProviderModels: Request {
   public init(refresh: Bool = false) { self.refresh = refresh }
 }
 
-/// Removes a subscription's sign-in from the machine asked, or signs a harness
-/// CLI out there (`runtime`; `credential` removes one OpenCode account).
+/// Signs a subscription out on the machine asked, which signs its harness out
+/// there, or signs a harness CLI out there (`runtime`; `credential` removes one OpenCode account).
 public struct SignOut: Request {
   public static let method = "signIns.signOut"
   public typealias Reply = Done

@@ -60,10 +60,11 @@ async function sdkQuery(options) {
 
 // Whether Claude Code on this machine is signed in with a Claude subscription. `signedIn` is
 // undefined when Claude Code gave no answer (it timed out or printed something unreadable),
-// which says nothing either way.
+// which says nothing either way. `installed` is false without Claude Code; `apiKey` is true when
+// it is signed in another way (an API key or the Anthropic Console), which is not the subscription.
 export async function claudeStatus() {
   let executable, stdout;
-  try { executable = claudeExecutable(); } catch { return { signedIn: false }; }
+  try { executable = claudeExecutable(); } catch { return { signedIn: false, installed: false }; }
   try {
     ({ stdout } = await execute(executable, ['auth', 'status', '--json'], { env: claudeEnvironment(), timeout: 10000, maxBuffer: 65536 }));
   } catch (error) {
@@ -73,7 +74,8 @@ export async function claudeStatus() {
   }
   try {
     const value = JSON.parse(stdout);
-    return { signedIn: value.loggedIn === true && value.authMethod === 'claude.ai', account: typeof value.email === 'string' ? value.email : undefined };
+    const signedIn = value.loggedIn === true && value.authMethod === 'claude.ai';
+    return { signedIn, account: typeof value.email === 'string' ? value.email : undefined, ...(value.loggedIn === true && !signedIn ? { apiKey: true } : {}) };
   } catch { return {}; }
 }
 

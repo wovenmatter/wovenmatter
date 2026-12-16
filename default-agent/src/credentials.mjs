@@ -1,45 +1,77 @@
-// The server owns every credential. This process holds them in memory only,
-// asks the server for them with `woven/credentials`, and reports a renewed
-// OAuth credential with `woven/credentials/update` so the server can store it.
+// The server owns every credential. This process holds them in memory only and asks the
+// server for them with `woven/credentials`. It never renews one: the ChatGPT and Grok
+// subscriptions are access tokens borrowed from Codex and Grok Build, which renew them, and
+// the server hands out the current one.
 
-// Wire form ({type: "apiKey" | "oauth" | "native"}) to pi-ai's form and back.
+// Wire form ({type: "apiKey" | "oauth" | "native"}) to pi-ai's form.
 export function fromWire(credential) {
   if (credential?.type === 'apiKey' && typeof credential.key === 'string') return { type: 'api_key', key: credential.key };
   if (credential?.type === 'oauth' && typeof credential.access === 'string') return { ...credential };
   if (credential?.type === 'native') return { type: 'native' };
   return undefined;
 }
-export function toWire(credential) {
-  if (credential?.type === 'api_key') return { type: 'apiKey', key: credential.key };
-  return credential ? { ...credential } : undefined;
-}
 
 const refetchAfterMs = 2000;
-const expiresSoon = credential => credential?.type === 'oauth' && Number(credential.expires) <= Date.now() + 60000;
+// The subscriptions the server borrows from a harness. A reply for one provider leaves out the
+// others' tokens when it has none in hand yet, so their absence there says nothing.
+const borrowed = new Set(['openai-codex', 'xai']);
+// How long a borrowed token is used before the server is asked again, so a sign-out or another
+// account in Settings reaches a running agent. The server answers from what it holds, at once.
+export const borrowedMaxAgeMs = 60 * 1000;
+// Longer than pi-ai's own five minutes, so a token near its end is asked of the server, which
+// has its harness renew it, before pi-ai would try to renew it here.
+export const expiryMarginMs = 10 * 60 * 1000;
+const expiresSoon = credential => credential?.type === 'oauth' && Number(credential.expires) <= Date.now() + expiryMarginMs;
+const usable = credential => credential?.type !== 'oauth' || Number(credential.expires) > Date.now();
 
 // pi-ai's CredentialStore, backed by the server.
 export class ServerCredentials {
-  constructor({ fetch, report }) {
-    this.fetchFromServer = fetch; this.report = report;
-    this.values = new Map(); this.fetchedAt = 0; this.fetching = undefined; this.chains = new Map();
+  constructor({ fetch }) {
+    this.fetchFromServer = fetch;
+    this.values = new Map(); this.fetchedAt = 0; this.fetching = new Map();
+    // When the server last gave each borrowed subscription.
+    this.borrowedAt = new Map();
   }
-  async refresh() {
-    this.fetching ??= (async () => {
-      try {
-        const reply = await this.fetchFromServer();
-        this.values = new Map(Object.entries(reply?.credentials ?? {}).flatMap(([id, value]) => {
-          const credential = fromWire(value);
-          return credential ? [[id, credential]] : [];
-        }));
-        this.fetchedAt = Date.now();
-      } finally { this.fetching = undefined; }
-    })();
-    return this.fetching;
+  // Every credential. Naming the provider it is for lets the server wait only for that
+  // provider's harness; one asked for everything waits, briefly, for both.
+  async refresh(providerId) {
+    const key = providerId ?? '';
+    let fetching = this.fetching.get(key);
+    if (!fetching) {
+      fetching = (async () => {
+        try {
+          const reply = await this.fetchFromServer(providerId);
+          const values = new Map(Object.entries(reply?.credentials ?? {}).flatMap(([id, value]) => {
+            const credential = fromWire(value);
+            return credential ? [[id, credential]] : [];
+          }));
+          // A reply for every provider replaces what was held; one for a single provider keeps
+          // the other borrowed subscriptions it was not asked to wait for.
+          const now = Date.now();
+          const borrowedAt = new Map([...values.keys()].filter(id => borrowed.has(id)).map(id => [id, now]));
+          if (providerId !== undefined) {
+            for (const [id, credential] of this.values) {
+              if (borrowed.has(id) && id !== providerId && !values.has(id)) {
+                values.set(id, credential);
+                borrowedAt.set(id, this.borrowedAt.get(id) ?? 0);
+              }
+            }
+          }
+          this.values = values;
+          this.borrowedAt = borrowedAt;
+          this.fetchedAt = Date.now();
+        } finally { this.fetching.delete(key); }
+      })();
+      this.fetching.set(key, fetching);
+    }
+    return fetching;
   }
-  // Ask the server at first need, and again when a credential is missing or about to expire.
+  // Ask the server at first need, again when a credential is missing or near its end, and again
+  // when a borrowed subscription was given more than a minute ago.
   async current(providerId) {
     const value = this.values.get(providerId);
-    if (!this.fetchedAt || ((!value || expiresSoon(value)) && Date.now() - this.fetchedAt > refetchAfterMs)) await this.refresh();
+    const stale = value !== undefined && borrowed.has(providerId) && Date.now() - (this.borrowedAt.get(providerId) ?? 0) > borrowedMaxAgeMs;
+    if (!this.fetchedAt || stale || ((!value || expiresSoon(value)) && Date.now() - this.fetchedAt > refetchAfterMs)) await this.refresh(providerId);
     return this.values.get(providerId);
   }
   async providers() {
@@ -55,18 +87,14 @@ export class ServerCredentials {
     if (!this.fetchedAt) await this.refresh();
     return [...this.values].filter(([, value]) => value.type !== 'native').map(([providerId, value]) => ({ providerId, type: value.type }));
   }
-  modify(providerId, fn) {
-    const run = async () => {
-      const before = await this.read(providerId);
-      const next = await fn(before);
-      if (next === undefined) return before;
-      this.values.set(providerId, structuredClone(next));
-      if (JSON.stringify(next) !== JSON.stringify(before)) await this.report(providerId, toWire(next));
-      return structuredClone(next);
-    };
-    const result = (this.chains.get(providerId) ?? Promise.resolve()).then(run, run);
-    this.chains.set(providerId, result.catch(() => {}));
-    return result;
+  // pi-ai's renewal path. Its renewal (`fn`) never runs here: the server is asked for its
+  // current credential instead, which its harness keeps renewed.
+  async modify(providerId) {
+    await this.refresh(providerId);
+    const value = this.values.get(providerId);
+    if (value === undefined || value.type === 'native') return undefined;
+    if (!usable(value)) throw new Error(`The ${providerId === 'xai' ? 'Grok' : providerId === 'openai-codex' ? 'ChatGPT' : providerId} sign-in has ended. Sign in again in Settings → Subscriptions & API Keys.`);
+    return structuredClone(value);
   }
   async delete(providerId) { this.values.delete(providerId); }
 }

@@ -459,13 +459,14 @@ export type Replies = {
 // --- The host interface: runtime → server, on the same connection --------------------------------
 
 /**
- * A provider credential as the server stores it for Pi Durable: an API key, a subscription's OAuth
- * credential (Pi Durable's JSON, renewed here and reported back with `credentials.update`), or
- * `native`: Claude Code's own sign-in on this machine, used with its default configuration.
+ * A provider credential as the server gives it to Pi Durable: an API key; a subscription's current
+ * access token, borrowed from the harness that owns the sign-in (Codex for ChatGPT, Grok Build for
+ * Grok), which alone renews it, so it comes without a refresh token; or `native`: Claude Code's own
+ * sign-in on this machine, used with its default configuration.
  */
 export type HostCredential =
   | { type: "apiKey"; key: string }
-  | { type: "oauth"; access: string; refresh: string; expires: number; [field: string]: unknown }
+  | { type: "oauth"; access: string; expires: number; accountId?: string; email?: string }
   | { type: "native" };
 
 export type SearchProviderId = "exa" | "brave" | "firecrawl";
@@ -548,7 +549,6 @@ export type HostMethods = {
     /** `searchProvider` only for `provider: "web-search"`. */
     data: { credential: HostCredential | null; searchProvider?: SearchProviderId };
   };
-  "credentials.update": { params: { provider: string; credential: HostCredential }; data: Empty };
   /**
    * This machine's local model servers (Settings → Subscriptions & API Keys → Local model servers),
    * as Pi Durable gets them: each `local-server-<uuid>` with its URL, its models, their names, the

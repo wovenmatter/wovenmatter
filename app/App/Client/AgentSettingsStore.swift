@@ -24,6 +24,12 @@ final class AgentSettingsStore {
     func attach(_ machines: MachinesStore, settings: SettingsStore) {
         self.machines = machines
         store = settings
+        // ChatGPT, Claude and Grok are Codex's, Claude Code's and Grok Build's sign-ins: one
+        // changed on an agent page shows here too.
+        machines.onHarnessSignInChange = { [weak self] machineID in
+            guard let self, self.machineConnections[machineID] != nil else { return }
+            self.loadAccounts(on: machineID)
+        }
     }
 
     /// Every machine's settings, as the synced settings hold them.
@@ -251,7 +257,8 @@ final class AgentSettingsStore {
             for signIn in list {
                 connections.accounts[signIn.provider] = signIn.connected
                     ? [ProviderAccount(id: signIn.provider, label: signIn.account ?? signIn.name, createdAt: nil, isSelected: true)] : []
-                connections.providers.append(ProviderStatus(id: signIn.provider, connected: signIn.connected))
+                connections.providers.append(ProviderStatus(id: signIn.provider, connected: signIn.connected,
+                                                            state: signIn.state, message: signIn.message))
             }
             machineConnections[machineID] = connections
         } catch {
@@ -306,7 +313,16 @@ final class AgentSettingsStore {
         guard signInProvider == provider else { return }
         cancel()
         signInOutcome = ProviderSignInOutcome(provider: provider, notice: notice, error: error)
-        Task { await readAccounts(on: machineID) }
+        Task {
+            await readAccounts(on: machineID)
+            await refreshHarness(of: provider, on: machineID)
+        }
+    }
+
+    /// A subscription is its harness's sign-in: that harness's agent page shows the change too.
+    private func refreshHarness(of provider: String, on machineID: String) async {
+        guard let harness = ProviderConnectionID(rawValue: provider)?.harness else { return }
+        await machines?.refreshSignIn(harness, on: machineID)
     }
 
     /// Answers the sign-in's prompt: a code or a redirect URL.
@@ -354,7 +370,8 @@ final class AgentSettingsStore {
         }
     }
 
-    /// Signs a subscription out on that machine, or removes an API key from every machine.
+    /// Signs a subscription out on that machine, which signs its harness out there,
+    /// or removes an API key from every machine.
     func removeAccount(_ id: String, provider: String, on machineID: String?) async {
         guard let machineID, let server = connectedServer(for: machineID) else { return }
         busy = true
@@ -368,6 +385,7 @@ final class AgentSettingsStore {
             error = nil
             signInOutcome = nil
             await readAccounts(on: machineID)
+            await refreshHarness(of: provider, on: machineID)
         } catch {
             self.error = error.localizedDescription
         }
