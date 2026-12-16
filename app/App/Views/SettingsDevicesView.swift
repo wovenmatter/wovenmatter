@@ -431,7 +431,7 @@ struct SettingsDevicesView: View {
         case .checking: "Checking the machine…"
         case .packing: "Packing Woven Matter…"
         case .sending: "Sending to \(trimmedHost)…"
-        case .node: "Installing Node…"
+        case .node: "Installing Node and Chromium…"
         case .starting: "Starting the server…"
         case .connecting: "Connecting…"
         }

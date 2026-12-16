@@ -6,8 +6,8 @@ import { createInterface } from 'node:readline';
 import { browserAction } from './browser-action.mjs';
 import { fileURLToPath } from 'node:url';
 
-const folder = process.platform === 'darwin' ? 'bin/browser' : process.arch === 'arm64' ? 'browser-aarch64' : 'browser-x86_64';
-const executable = fileURLToPath(new URL('../' + folder + '/chrome-headless-shell', import.meta.url));
+// The app's own Chromium on a Mac; on Linux, the one the install downloaded.
+const executable = fileURLToPath(new URL('../bin/browser/chrome-headless-shell', import.meta.url));
 
 function setupError(error) {
   const message = String(error?.message);
@@ -15,7 +15,7 @@ function setupError(error) {
   if (missing) return 'Chromium needs ' + missing[1] + '. Install the Chromium system libraries on this host.';
   if (/sandbox|namespace|zygote|Operation not permitted/i.test(message))
     return 'Chromium cannot start its sandbox. Check the host’s user namespace and AppArmor policy.';
-  return 'Bundled Chromium could not start. Update this host and check its browser dependencies.';
+  return 'Chromium could not start. Update this host and check its browser dependencies.';
 }
 
 const viewport = { width: 1280, height: 800 };
