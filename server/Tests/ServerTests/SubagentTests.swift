@@ -1466,7 +1466,7 @@ func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async th
   let own = try await machine.start(crew, from: id, title: "Helper", message: "hold:help", more: ["wake": .bool(false)])
   #expect(try await library.session(own)?.subagentParentID == id)
 
-  // Stop on the thread leaves it working; its result still reaches the thread.
+  // The Stop cascade from the thread passes it by; its result still reaches the thread.
   #expect(try await eventually { machine.isRunning(id) && machine.isRunning(own) })
   _ = await tools.subagents.cascade(from: threadID)
   try await settle()
@@ -1488,7 +1488,7 @@ func aChannelAlwaysStartsAManagedSessionAndAChatInItsProjectASubagent() async th
 @Test
 func chatSessionsAloneAreTaughtSubagents() {
   #expect(WovenInstructions.text.contains("Within a project always start subagents"))
-  // A channel starts managed sessions only, and keeps its own subagents for help in the background.
+  // A channel starts managed sessions only, and keeps its own subagents to hand off its own work.
   #expect(!WovenInstructions.forBots.contains("start subagents") && !WovenInstructions.forBots.contains("start a subagent"))
   #expect(WovenInstructions.forBots.contains("managed session") && WovenInstructions.forBots.contains("`run_subagent`"))
   // What chats alone are taught (subagents, the simulator, pull requests) stays short.
