@@ -519,6 +519,19 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   await b.close()
 }
 
+@Test func missingSettleTimesUseTheLastCoveredItemWithoutRewritingHistory() async throws {
+  let library = try await makeLibrary("a")
+  let first = try await library.createSession(runtime: .codex, title: "First")
+  let second = try await library.createSession(runtime: .codex, title: "Second")
+  let time = Int64(Date().timeIntervalSince1970 * 1000) + 60_000
+  try await library.put("sessions", id: first.id, ["settled_at": .integer(time)])
+  try await library.put("sessions", id: second.id, ["settled_at": .integer(time + 1)])
+  let older = try #require(try await library.session(first.id)?.settledOrder)
+  let newer = try #require(try await library.session(second.id)?.settledOrder)
+  #expect(older < newer)
+  #expect(try await library.row("sessions", id: first.id)?.values["settled_order"] == .text(""))
+}
+
 @Test func settlingOrdersChatsAcrossMachinesIndependentlyOfActivity() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b")
   let chat = try await a.createSession(runtime: .codex, title: "Older chat")

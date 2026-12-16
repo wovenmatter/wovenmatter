@@ -315,10 +315,8 @@ extension Library {
         return false
       }
       try Self.endWatches(of: sessionID, writer)
-      let newest = try writer.db.query(
-        "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
-        [.text(sessionID)]).first?.integer("newest") ?? 0
-      try writer.put("sessions", id: sessionID, ["settled_at": .integer(max(newest, session.integer("created_at") ?? 0, 1))])
+      let changes = try Self.inboxChanges(writer, id: sessionID, session: session, settled: true)
+      try writer.put("sessions", id: sessionID, changes)
       return true
     }
   }

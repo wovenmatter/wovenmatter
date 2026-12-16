@@ -213,6 +213,25 @@ extension Library {
         AND kind IN ('userMessage', 'assistantMessage') ORDER BY sequence DESC LIMIT 1)
     """
 
+  private static let unsettled: [String: SQLValue] = ["settled_at": .integer(0), "settled_order": .text("")]
+
+  /// Manual and automatic settling use the same clock. Only the settle action
+  /// orders the shelf. The item time tells us when a newer message reopens it.
+  static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
+                           settled: Bool?) throws -> [String: SQLValue] {
+    let newest = try writer.db.query(
+      "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
+      [.text(id)]).first?.integer("newest") ?? 0
+    var changes = settled == false ? unsettled : [:]
+    if let read { changes["read_at"] = .integer(read ? newest : 0) }
+    if settled == true {
+      changes["settled_at"] = .integer(max(newest, session.integer("created_at") ?? 0, 1))
+      changes["settled_order"] = .text(writer.nextStamp())
+      changes["inbox_pinned"] = .integer(0)
+    }
+    return changes
+  }
+
   /// Changes a session's title, folder, archived or pinned flag, goal or tool
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
@@ -241,26 +260,17 @@ extension Library {
       }
       var changes = fixed
       if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
-      if settled == true || inboxPinned == false {
+      if inboxPinned == false {
         changes["inbox_pinned"] = .integer(0)
       } else if inboxPinned == true {
-        changes["settled_at"] = .integer(0)
-        changes["settled_order"] = .text("")
+        changes.merge(Self.unsettled) { _, new in new }
         if !row.bool("inbox_pinned") { changes["inbox_pinned"] = .integer(Self.newPinOrder()) }
       } else if let inboxPinOrder, inboxPinOrder > 0, row.bool("inbox_pinned") {
         changes["inbox_pinned"] = .integer(inboxPinOrder)
       }
       if read != nil || settled != nil {
-        // Up to the newest item, by the owner's clock that stamped it.
-        let newest = try writer.db.query(
-          "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
-          [.text(id)]).first?.integer("newest") ?? 0
-        if let read { changes["read_at"] = .integer(read ? newest : 0) }
-        // A session with nothing in it yet is settled as of its creation.
-        if let settled {
-          changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
-          changes["settled_order"] = .text(settled ? writer.nextStamp() : "")
-        }
+        let inbox = try Self.inboxChanges(writer, id: id, session: row, read: read, settled: settled)
+        changes.merge(inbox) { _, new in new }
       }
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] != nil, let archived {
@@ -723,7 +733,7 @@ extension Library {
     // Even a turn without a new message, or one in the same millisecond as
     // the last item, brings the session back after it leaves Working.
     if try writer.row("sessions", sessionID)?.bool("settled_at") == true {
-      try writer.put("sessions", id: sessionID, ["settled_at": .integer(0), "settled_order": .text("")])
+      try writer.put("sessions", id: sessionID, Self.unsettled)
     }
   }
 
@@ -1105,8 +1115,13 @@ extension Library {
   private static func session(_ row: Row) -> Session {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
-    let settledAt = row.integer("settled_at") ?? 0
-    let settled = settledAt > 0 && shownAt <= settledAt
+    let settledThrough = row.integer("settled_at") ?? 0
+    var settledOrder: String?
+    if settledThrough > 0 && shownAt <= settledThrough {
+      // Older automatic settlements recorded only the time of the last covered item.
+      let stamp = row.text("settled_order") ?? ""
+      settledOrder = stamp.isEmpty ? Stamp(time: settledThrough, count: 0, machine: "").text : stamp
+    }
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
@@ -1114,7 +1129,7 @@ extension Library {
                    archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
-                   unread: unread, settledOrder: settled ? row.text("settled_order") : nil,
+                   unread: unread, settledOrder: settledOrder,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
