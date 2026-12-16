@@ -8,6 +8,7 @@ Verified as a client would use it: the signed archive is rebuilt from nothing
 and from the previous release's app, byte for byte, then unpacked the way
 Sparkle unpacks it into exactly the signed app."""
 import argparse
+import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
@@ -32,7 +33,10 @@ def tool(*args):
     return subprocess.check_output([str(TOOL), *map(str, args)], text=True)
 
 
-def build(dmg, version, build_number, appcast, output, key, tools, previous_release=None, prefix=None, notarized=True):
+def build(dmg, version, build_number, appcast, output, key, tools, previous_release=None, prefix=None, notarized=True,
+          app=None):
+    """app: the disk image's app, already copied off it and verified
+    (verify-update-paths.py --keep); otherwise the image is mounted."""
     pack_name = f'WovenMatter_{version}_{build_number}_arm64.pack'
     prefix = prefix or f'https://github.com/wovenmatter/wovenmatter/releases/download/v{version}/'
     pack_url = prefix + pack_name
@@ -48,7 +52,8 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         previous_pack = published / previous_url.rsplit('/', 1)[-1]
         if not previous_pack.is_file():
             raise ValueError(f'The published assembled update lacks its pack {previous_pack.name}')
-    with paths.mounted_app(dmg) as app, tempfile.TemporaryDirectory(prefix='wovenmatter-assembly-') as temp:
+    with (contextlib.nullcontext(app) if app else paths.mounted_app(dmg)) as app, \
+            tempfile.TemporaryDirectory(prefix='wovenmatter-assembly-') as temp:
         work = Path(temp)
         # macOS tar, which Sparkle unpacks archives with, rewrites non-ASCII names.
         odd = [str(p.relative_to(app)) for p in app.rglob('*') if not str(p.relative_to(app)).isascii()]
@@ -60,7 +65,7 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         args = ['build', '--app', app, '--version', version, '--build', build_number, '--pack-url', pack_url,
                 '--full', dmg.stat().st_size, '--appcast', appcast, '--key', key,
                 '--sign-update', tools / 'bin/sign_update', '--public-key', public, '--out', work / 'out']
-        with paths.mounted_app(previous_dmgs[0]) if previous_dmgs else nullcontext() as previous:
+        with paths.mounted_app(previous_dmgs[0]) if previous_dmgs else contextlib.nullcontext() as previous:
             if previous:
                 args += ['--previous-app', previous]
                 if previous_index:
@@ -121,14 +126,6 @@ def build(dmg, version, build_number, appcast, output, key, tools, previous_rele
         print(f'Assembled update verified: {(output / pack_name).stat().st_size:,}-byte pack; a client downloads {sizes}.')
 
 
-class nullcontext:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
-
-
 if __name__ == '__main__':
     # Stopped at its time limit, it still detaches its disk images and removes its files.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(124))
@@ -140,9 +137,10 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--key', type=Path, required=True)
     parser.add_argument('--tools', type=Path, required=True)
+    parser.add_argument('--app', type=Path, help="the disk image's app, verified and copied off it")
     parser.add_argument('--previous', type=Path,
                         help='folder holding the published release and, in assembly/, '
                              'the newest published assembled update (scripts/prepare-previous-release.py)')
     args = parser.parse_args()
     build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous,
-          notarized=not os.environ.get('PROOF_NOT_NOTARIZED'))  # PROOF ONLY
+          app=args.app, notarized=not os.environ.get('PROOF_NOT_NOTARIZED'))  # PROOF ONLY

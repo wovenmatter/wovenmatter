@@ -162,7 +162,8 @@ stapled, with only that image and `--maximum-deltas 0`: releases offer no
 Sparkle deltas, which work only from the one release before.
 
 After the feed is signed, `scripts/build-update-assembly.py` builds the
-assembled update from the notarized disk image's app (`scripts/update-assembly.sh`,
+assembled update from the notarized disk image's app, using the copy the
+full-update check made and verified (`scripts/update-assembly.sh`,
 which compiles `scripts/update-assembly.swift` with the app's own
 `UpdateAssembly.swift`), with patches from the published release's app and
 chains continued from the newest published `assembly.json`. A file that pack

@@ -34,8 +34,6 @@ def digest(path):
     return h.hexdigest()
 
 
-
-
 def record(tag, names, folder):
     """The release's verified record and checksums, downloaded into folder."""
     if not {'release-build.json', 'SHA256SUMS.txt'} <= names:

@@ -18,7 +18,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
 assembly="$(mktemp -d)"
-trap 'rm -rf "$archives" "$assembly"' EXIT
+verified="$(mktemp -d)"
+trap 'rm -rf "$archives" "$assembly" "$verified"' EXIT
 asset="WovenMatter_${version}_${build}_arm64.dmg"
 
 found=()
@@ -44,8 +45,11 @@ echo "Generating the update feed for $asset."
   --maximum-versions 1 --maximum-deltas 0 --versions "$build" \
   --full-release-notes-url "https://github.com/wovenmatter/wovenmatter/releases/tag/v${version}" \
   -o "$archives/appcast.xml" "$archives"
-# Reconstructs the full update exactly as an installer would.
-python3 "$repo_root/scripts/verify-update-paths.py" "$archives"
+# Reconstructs the full update exactly as an installer would, and keeps that
+# verified copy for the assembled update, which then need not read the
+# compressed image again.
+python3 "$repo_root/scripts/verify-update-paths.py" "$archives" --keep "$verified"
+app="$(find "$verified" -mindepth 1 -maxdepth 1 -name '*.app')"
 
 # The verified files are copied byte for byte; the signature and checksum checks
 # below bind the published copies to them.
@@ -62,7 +66,7 @@ started=$SECONDS
 status=0
 python3 - "$assembly_limit" "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
   "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
-  ${previous:+--previous "$previous"} <<'PY' || status=$?
+  --app "$app" --previous "$previous" <<'PY' || status=$?
 import os, signal, subprocess, sys
 # Its own process group, so passing the limit stops every tool it started:
 # asked first, so it detaches its disk images and removes its files.

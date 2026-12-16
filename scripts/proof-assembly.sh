@@ -45,10 +45,15 @@ assemble() {
     --maximum-versions 1 --maximum-deltas 0 --versions "$build" -o "$work/feed/appcast.xml" "$work/feed"
   monitor & local watcher=$!
   local started=$SECONDS
+  rm -rf "$work/verified"; mkdir -p "$work/verified"
+  python3 scripts/verify-update-paths.py "$work/feed" --keep "$work/verified"
+  echo "PROOF VERIFY: full update checked and copy kept in $((SECONDS - started))s"
+  local assembling=$SECONDS
   /usr/bin/time -l python3 scripts/build-update-assembly.py "$work/feed/WovenMatter_${version}_${build}_arm64.dmg" \
-    "$version" "$build" "$work/feed/appcast.xml" "$work/out" --key "$work/key" --tools "$tools" --previous "$work/prev"
+    "$version" "$build" "$work/feed/appcast.xml" "$work/out" --key "$work/key" --tools "$tools" --previous "$work/prev" \
+    --app "$work/verified/Woven Matter.app"
   kill "$watcher"
-  echo "PROOF TOTAL: assembled update built and verified in $((SECONDS - started))s"
+  echo "PROOF TOTAL: assembled update built and verified in $((SECONDS - assembling))s (with the full-update check, $((SECONDS - started))s)"
   ls -l "$work/out"
 }
 
