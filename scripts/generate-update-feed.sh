@@ -1,38 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
-version="${1:?VERSION BUILD DMG OUTPUT [PREVIOUS_RELEASE]}"
+version="${1:?VERSION BUILD DMG OUTPUT PREVIOUS_RELEASE}"
 build="${2:?}"
 dmg="${3:?}"
 output="${4:?}"
-# A folder holding the published release's signed DMG and assembly.json
-# (scripts/prepare-previous-release.py), whose patch chains the assembled update
-# continues. Empty or absent: it starts fresh.
-previous="${5:-}"
+# A folder holding the published release's signed DMG, which the assembled
+# update patches from, and in assembly/ the newest published assembled update,
+# whose chains it continues and whose compressed files it copies
+# (scripts/prepare-previous-release.py). Required: a release always continues
+# the published one.
+previous="${5:?The previous release folder is required}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
-# How long building and verifying the assembled update may take before the
-# release ships without it.
-assembly_limit="${WOVENMATTER_ASSEMBLY_TIME_LIMIT:-900}"
+# A guard against a hung build: the assembled update takes a few minutes, and
+# a release without one fails.
+assembly_limit=900
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
 assembly="$(mktemp -d)"
-trap 'rm -rf "$archives" "$assembly"' EXIT
+verified="$(mktemp -d)"
+trap 'rm -rf "$archives" "$assembly" "$verified"' EXIT
 asset="WovenMatter_${version}_${build}_arm64.dmg"
 
-if [ -n "$previous" ] && [ -d "$previous" ]; then
-  found=()
+found=()
+if [ -d "$previous" ]; then
   while IFS= read -r -d '' candidate; do found+=("$candidate"); done \
     < <(find "$previous" -maxdepth 1 -type f -name 'WovenMatter_*_arm64.dmg' -print0)
-  [ "${#found[@]}" -le 1 ] || { echo 'Expected at most one published release.' >&2; exit 65; }
-  [ "${#found[@]}" -eq 1 ] || previous=''
-else
-  previous=''
 fi
+[ "${#found[@]}" -eq 1 ] && [ -f "$previous/assembly/assembly.json" ] \
+  || { echo 'The previous release folder lacks the published release or its assembled update.' >&2; exit 65; }
 
-# A generator bug, not a slow patch: annotated so a green release run shows it.
-warn() {
-  echo "$1"
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$1"; fi
+# Annotated so the failed release run shows why.
+fatal() {
+  echo "$1" >&2
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$1"; fi
+  exit 1
 }
 
 cp "$dmg" "$archives/$asset"
@@ -43,8 +45,11 @@ echo "Generating the update feed for $asset."
   --maximum-versions 1 --maximum-deltas 0 --versions "$build" \
   --full-release-notes-url "https://github.com/wovenmatter/wovenmatter/releases/tag/v${version}" \
   -o "$archives/appcast.xml" "$archives"
-# Reconstructs the full update exactly as an installer would.
-python3 "$repo_root/scripts/verify-update-paths.py" "$archives"
+# Reconstructs the full update exactly as an installer would, and keeps that
+# verified copy for the assembled update, which then need not read the
+# compressed image again.
+python3 "$repo_root/scripts/verify-update-paths.py" "$archives" --keep "$verified"
+app="$(find "$verified" -mindepth 1 -maxdepth 1 -name '*.app')"
 
 # The verified files are copied byte for byte; the signature and checksum checks
 # below bind the published copies to them.
@@ -54,14 +59,14 @@ cp "$archives/$asset" "$archives/appcast.xml" "$output/"
 
 # The assembled update (docs/DESKTOP_UPDATES.md): what an installed earlier
 # release downloads instead of the disk image, continuing the published
-# release's patch chains. One that fails to build or verify is left out, and
-# installed apps download the disk image.
+# release's patch chains. Without it every installed app downloads the whole
+# disk image, so a release whose assembled update fails to build or verify fails.
 echo "Building the assembled update, limited to ${assembly_limit}s."
 started=$SECONDS
 status=0
 python3 - "$assembly_limit" "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
   "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
-  --patch-limit $((assembly_limit / 2)) ${previous:+--previous "$previous"} <<'PY' || status=$?
+  --app "$app" --previous "$previous" <<'PY' || status=$?
 import os, signal, subprocess, sys
 # Its own process group, so passing the limit stops every tool it started:
 # asked first, so it detaches its disk images and removes its files.
@@ -85,9 +90,9 @@ if [ "$status" -eq 0 ]; then
   cp "$assembly/assembly.json" "$assembly/WovenMatter_${version}_${build}_arm64.pack" "$output/"
   echo "Built and verified the assembled update in $((SECONDS - started))s."
 elif [ "$status" -eq 124 ]; then
-  warn "The assembled update passed its ${assembly_limit}s limit; this release ships without it."
+  fatal "The assembled update passed its ${assembly_limit}s limit; the release stops without it."
 else
-  warn "The assembled update failed to build or verify after $((SECONDS - started))s; this release ships without it."
+  fatal "The assembled update failed to build or verify after $((SECONDS - started))s; the release stops without it."
 fi
 # Writes release-build.json and SHA256SUMS.txt, then checks the exact inventory.
 swift "$repo_root/scripts/verify-update-signatures.swift" "$output"

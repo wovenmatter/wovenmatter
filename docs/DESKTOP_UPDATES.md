@@ -52,7 +52,7 @@ download again.
 
 Names with non-ASCII characters are refused when the pack is built: macOS
 `tar` changes their Unicode form when it unpacks them, which would break the
-app's signature. A release with one ships without an assembled update. The release pipeline signs the archive and the feed with a
+app's signature. A release with one fails. The release pipeline signs the archive and the feed with a
 dedicated Ed25519 key. The public key is in Info.plist; the private key is the
 `SPARKLE_PRIVATE_KEY` secret in the `release` environment. Keep a secure
 offline backup of it and never rotate it casually: installed apps trust that
@@ -148,32 +148,42 @@ image.
 
 Before any signing key reaches the runner, `scripts/prepare-previous-release.py`
 downloads the signed disk image of the latest published release, never a draft
-or prerelease, with its `assembly.json` when it has one, and checks them
-against that release's `SHA256SUMS.txt`; a mismatch stops the release. Signing
+or prerelease, and the `assembly.json` and pack of the newest published release
+that has an assembled update (the same release, or an earlier one when the
+latest has none), and checks each against its release's `SHA256SUMS.txt`; a
+mismatch stops the release. Signing
 (`scripts/resign-release-app.py`) keeps the signed bytes of code unchanged
-since that image. With no published release record, or no older
-build, the assembled update starts fresh.
+since that image. No published release, a latest release without a record or
+with a build not older than the new one, or no published assembled update at
+all stops the release.
 
 The feed is generated once, after the disk image is signed, notarized and
 stapled, with only that image and `--maximum-deltas 0`: releases offer no
 Sparkle deltas, which work only from the one release before.
 
 After the feed is signed, `scripts/build-update-assembly.py` builds the
-assembled update from the notarized disk image's app (`scripts/update-assembly.sh`,
+assembled update from the notarized disk image's app, using the copy the
+full-update check made and verified (`scripts/update-assembly.sh`,
 which compiles `scripts/update-assembly.swift` with the app's own
 `UpdateAssembly.swift`), with patches from the published release's app and
-chains continued from its `assembly.json`. The step has `WOVENMATTER_ASSEMBLY_TIME_LIMIT`
-seconds (900) and its patches half of that; a file without a patch is fetched
-whole. The signed archive is then rebuilt as a client
-would, from nothing and from the published release's app, and must match byte for byte; it
-is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the trust
-checks and match the signed app file for file. The archive itself is never
-uploaded. An assembled update that fails to build or verify, or passes the
-limit, is left out with a warning; the release ships without it.
+chains continued from the newest published `assembly.json`. A file that pack
+already holds is copied from it, checked against its signed piece hash, so only
+new and changed files are compressed, largest first. Every larger changed file
+gets its patch; one that cannot be made fails the step, and 900 seconds is only
+a guard against a hung build. The signed archive is then rebuilt as a client
+would, from nothing (every file from the new pack alone) and from the published
+release's app; each must match its signed length and SHA-256, and the rebuild
+from nothing must equal the signed file byte for byte. At the same
+time it is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the
+trust checks and match the signed app file for file. The archive itself is never
+uploaded. An assembled update that fails to build or verify, passes the
+guard, or that the published release's app would not use (a download not
+clearly smaller than the disk image) fails the release: without one every
+installed app downloads the whole disk image.
 
 The exact asset inventory is the two names of the disk image (one with the
 build number for the feed, one without for the download link), the pack and
-`assembly.json` named in `release-build.json`'s `assembly_assets`, if any, `appcast.xml`,
+`assembly.json` named in `release-build.json`'s `assembly_assets`, `appcast.xml`,
 `release-build.json` and `SHA256SUMS.txt`; anything else fails the release.
 The index must name the release's version, build, pack and disk image length,
 and its signature and the pack's manifest and feed are verified with the

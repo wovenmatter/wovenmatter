@@ -3,9 +3,10 @@
 //
 //   build    --app APP --version V --build B --pack-url URL --full BYTES --appcast APPCAST
 //            --key KEYFILE --sign-update TOOL --public-key KEY --out DIR
-//            [--previous-index FILE --previous-app APP] [--patch-limit SECONDS]
+//            [--previous-index FILE --previous-pack FILE] [--previous-app APP]
 //      Writes DIR/assembly.json (signed), the pack named by URL, and the canonical
-//      archive (for verification only; it is never uploaded).
+//      archive (for verification only; it is never uploaded). With the previous
+//      index's own pack, files it already holds are copied from it, not compressed again.
 //   assemble --index FILE --public-key KEY --out DIR [--installed APP] [--pack URL=FILE ...]
 //      Rebuilds the archive as a client would and prints what it transferred.
 import CryptoKit
@@ -36,6 +37,9 @@ func fail(_ message: String) -> Never {
 }
 
 func log(_ message: String) { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+
+/// Seconds since `start`, to the tenth, for the stage timings in the log.
+func since(_ start: Date) -> String { String(format: "%.1fs", Date().timeIntervalSince(start)) }
 
 /// Local packs by URL (a release not yet uploaded), the web for the rest.
 final class Mapped: UA.Source, @unchecked Sendable {
@@ -119,19 +123,29 @@ func build(_ arguments: Arguments) async throws {
     let key = arguments.required("key"), signer = arguments.required("sign-update")
     guard let build = Int(arguments.required("build")), let full = Int(arguments.required("full")) else { fail("Invalid number") }
     let version = arguments.required("version")
-    let patchLimit = Double(arguments.optional("patch-limit") ?? "900")!
     let started = Date()
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
     let members = try UA.members(of: app)
     let hashes = try UA.hashes(of: app, members)
-    log("Indexed \(members.count) members of \(app.lastPathComponent).")
+    log("Indexed and hashed \(members.count) members of \(app.lastPathComponent) in \(since(started)).")
 
-    // The previous release: its manifest's patch chains, and its app for new patches.
+    // The previous release: its manifest's patch chains, its pack's compressed
+    // files, and its app for new patches.
     var previous: [String: UA.Manifest.Entry] = [:]
+    var reusable: [String: UA.Piece] = [:]  // sha -> its compressed copy in the previous pack
+    var previousPack: FileHandle?
+    defer { try? previousPack?.close() }
     if let indexFile = arguments.optional("previous-index") {
         let index = try UA.signedIndex(Data(contentsOf: URL(fileURLWithPath: indexFile)), publicKey: publicKey)
-        let (manifest, _, _) = try await UA.manifest(index, source: Mapped([:]))
+        let packFile = arguments.optional("previous-pack").map { URL(fileURLWithPath: $0) }
+        let (manifest, _, _) = try await UA.manifest(index, source: Mapped(packFile.map { [index.pack: $0] } ?? [:]))
+        if let packFile {
+            previousPack = try FileHandle(forReadingFrom: packFile)
+            for entry in manifest.entries where entry.blob != nil && entry.blob?.url == nil {
+                if let sha = entry.sha256 { reusable[sha] = entry.blob }
+            }
+        }
         for var entry in manifest.entries {
             // Pieces of that release's own pack name it from here on.
             if entry.blob != nil, entry.blob?.url == nil { entry.blob?.url = index.pack }
@@ -146,10 +160,12 @@ func build(_ arguments: Arguments) async throws {
     }
     let previousApp = arguments.optional("previous-app").map { URL(fileURLWithPath: $0) }
     var previousHashes: [String: String] = [:]
+    let previousStarted = Date()
     if let previousApp {
         let changed = Set(members.filter { $0.kind == .file && $0.size >= 256 << 10 }.map(\.path))
         let candidates = try UA.members(of: previousApp).filter { $0.kind == .file && changed.contains($0.path) }
         previousHashes = try UA.hashes(of: previousApp, candidates)
+        log("Hashed \(candidates.count) larger files of the previous app in \(since(previousStarted)).")
     }
 
     // Every distinct file, compressed on its own.
@@ -164,14 +180,35 @@ func build(_ arguments: Arguments) async throws {
     var compressed = [Data](repeating: Data(), count: shas.count)
     let lock = NSLock()
     var failure: Error?
-    DispatchQueue.concurrentPerform(iterations: shas.count) { index in
+    // A file the previous pack holds is copied from it, checked against its signed
+    // piece hash; verification rebuilds every file from this pack alone.
+    let sizes = Dictionary(files.map { (hashes[$0.path]!, $0.size) }, uniquingKeysWith: { first, _ in first })
+    var copied = 0
+    if let previousPack {
+        for (index, sha) in shas.enumerated() {
+            guard let piece = reusable[sha] else { continue }
+            try previousPack.seek(toOffset: UInt64(piece.offset))
+            guard let data = try previousPack.read(upToCount: piece.length), data.count == piece.length,
+                  UA.sha256(data) == piece.sha256 else {
+                throw UA.Failure("The previous pack's copy of \(unique[sha]!) does not match its signed index.")
+            }
+            compressed[index] = data
+            copied += 1
+        }
+    }
+    // The rest, largest first, so one big file does not hold up the end.
+    let pending = shas.indices.filter { compressed[$0].isEmpty }.sorted { sizes[shas[$0]]! > sizes[shas[$1]]! }
+    let compressStarted = Date()
+    DispatchQueue.concurrentPerform(iterations: pending.count) { item in
+        let index = pending[item]
         do {
             let data = try UA.compress(Data(contentsOf: app.appendingPathComponent(unique[shas[index]]!)))
             lock.withLock { compressed[index] = data }
         } catch { lock.withLock { failure = error } }
     }
     if let failure { throw failure }
-    log("Compressed \(shas.count) distinct files in \(Int(Date().timeIntervalSince(started)))s.")
+    log("Copied \(copied) unchanged files from the previous pack and compressed \(pending.count) "
+        + "(\(pending.reduce(0) { $0 + sizes[shas[$1]]! }) bytes) in \(since(compressStarted)).")
 
     // Patches from the previous release's copy of each larger changed file.
     struct Job { var path: String; var from: String; var size: Int }
@@ -181,18 +218,21 @@ func build(_ arguments: Arguments) async throws {
     }.sorted { $0.size > $1.size }
     var patches: [String: Data] = [:]
     let budget = Budget(Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.45))
-    let deadline = Date().addingTimeInterval(patchLimit)
     let patchStarted = Date()
+    // Every changed larger file gets its patch: one left out would make every
+    // installed app download that file whole, so any that cannot be made fails.
     DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
         let job = jobs[index]
-        // A patch needs about twelve times the file in memory; one that cannot fit is left out.
-        let cost = job.size * 12
-        guard Date() < deadline, let previousApp, cost <= budget.total else { return }
+        // A patch needs about twelve times the file in memory; one larger than the budget runs alone.
+        let cost = min(job.size * 12, budget.total)
+        guard let previousApp else { return }
         budget.take(cost)
         defer { budget.give(cost) }
-        guard Date() < deadline,
-              let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),
-              let new = try? Data(contentsOf: app.appendingPathComponent(job.path)) else { return }
+        guard let old = try? Data(contentsOf: previousApp.appendingPathComponent(job.path)),
+              let new = try? Data(contentsOf: app.appendingPathComponent(job.path)) else {
+            lock.withLock { failure = UA.Failure("Could not read both copies of \(job.path) to patch it.") }
+            return
+        }
         let patch = UA.Patch.make(old: old, new: new)
         guard let applied = try? UA.Patch.apply(old: old, patch: patch), applied == new,
               let packed = try? UA.compress(patch) else {
@@ -215,6 +255,7 @@ func build(_ arguments: Arguments) async throws {
         return UA.Piece(url: nil, offset: offset, length: data.count, sha256: UA.sha256(data))
     }
     var blobs: [String: UA.Piece] = [:]
+    let writeStarted = Date()
     for (index, sha) in shas.enumerated() { blobs[sha] = try append(compressed[index]) }
     compressed = []
     var newPatches: [String: UA.Piece] = [:]
@@ -272,6 +313,7 @@ func build(_ arguments: Arguments) async throws {
     }
     try write(UA.Archive.end)
     try archive.close()
+    log("Wrote the pack's files and patches and the \(archiveLength)-byte archive in \(since(writeStarted)).")
     let archiveInfo = UA.Index.Archive(name: archiveName, root: root, length: archiveLength,
                                        sha256: UA.hex(archiveHash.finalize()), mtime: mtime)
     let archiveSignature = try run(signer, ["-p", "--ed-key-file", key, archiveFile.path])
@@ -284,6 +326,8 @@ func build(_ arguments: Arguments) async throws {
 
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
+    // Every file is in this pack: a full download never depends on an earlier release's pack.
+    guard entries.allSatisfy({ $0.blob?.url == nil }) else { throw UA.Failure("A file points outside this pack.") }
     let manifestPiece = try append(UA.compress(encoder.encode(UA.Manifest(entries: entries))))
     let feedPiece = try append(Data(contentsOf: feedFile))
     try pack.close()
