@@ -154,6 +154,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
           scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
         "$scratch/check-update-patches"
+        swiftc -swift-version 6 app/App/Platform/ServerLaunchAgent.swift \
+          scripts/test-support/ServerLaunchAgentTests.swift -o "$scratch/check-server-launch"
+        "$scratch/check-server-launch"
       )
     fi
     run_swift_tests "${1:---all}"

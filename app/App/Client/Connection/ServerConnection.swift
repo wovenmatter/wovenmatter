@@ -25,6 +25,11 @@ final class ServerConnection {
     /// Followers waiting for a new connection, woken when one opens.
     @ObservationIgnored private var connectionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
+    #if os(macOS)
+    /// Pause automatic recovery after a launchd failure until an explicit retry.
+    var recoveryError: String?
+    #endif
+
     #if os(iOS)
     @ObservationIgnored private var retryDelay: Task<Void, Never>?
     private let expectedMachineID: String?
@@ -73,6 +78,9 @@ final class ServerConnection {
 
     private func run() async {
         var delay = Duration.milliseconds(250)
+        #if os(macOS)
+        var restartDeadline: ContinuousClock.Instant?
+        #endif
         while !Task.isCancelled {
             do {
                 let (transport, closed) = try await open()
@@ -85,6 +93,21 @@ final class ServerConnection {
                     throw ConnectionClosed()
                 }
                 identityChanged = false
+                #elseif os(macOS)
+                // Only the old local process should act on an update. A late
+                // launchctl command from the UI could kill its replacement.
+                if case .unix = endpoint, remote.appVersion != hello.appVersion,
+                   ServerEntry.installedVersion() == hello.appVersion,
+                   restartDeadline.map({ .now < $0 }) ?? true {
+                    // Leave a usable connection if this server cannot restart.
+                    if restartDeadline == nil { restartDeadline = .now + .seconds(10) }
+                    _ = try? await client.call(ControlServer(machineID: remote.machine.id, action: .restart, confirmed: true),
+                                               timeout: .seconds(3))
+                    await client.close()
+                    throw ConnectionClosed()
+                }
+                if remote.appVersion == hello.appVersion { restartDeadline = nil }
+                recoveryError = nil
                 #endif
                 guard !Task.isCancelled else {
                     await client.close()
@@ -100,7 +123,16 @@ final class ServerConnection {
                 await client.close()
                 if self.client === client { self.client = nil }
                 isConnected = false
-            } catch {}
+            } catch {
+                #if os(macOS)
+                // A job that was still unloading when we opened can vanish
+                // even after a successful connection. Use the socket backoff.
+                if case .unix = endpoint, delay >= .seconds(1), recoveryError == nil, !Task.isCancelled {
+                    do { try await ThisMachineServer.start(onlyIfMissing: true) }
+                    catch { recoveryError = error.localizedDescription }
+                }
+                #endif
+            }
             #if os(iOS)
             guard !Task.isCancelled else { return }
             let interval = delay
@@ -109,7 +141,12 @@ final class ServerConnection {
             await pause.value
             retryDelay = nil
             #else
-            try? await Task.sleep(for: delay)
+            // Retry as soon as the old server becomes eligible again. A
+            // full backoff here could outlast the window's opening timeout.
+            let now = ContinuousClock.now
+            var retry = now + delay
+            if let restartDeadline, restartDeadline > now { retry = min(retry, restartDeadline) }
+            try? await Task.sleep(until: retry)
             #endif
             delay = min(delay * 2, .seconds(10))
         }

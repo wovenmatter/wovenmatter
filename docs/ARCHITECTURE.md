@@ -1611,6 +1611,15 @@ Background** there, or turning the app off under Background App Activity in
 System Settings, stops the server and whatever it is running. Opening the app
 starts it again.
 
+The server gets its release from its own bundle. The launchd job stays the
+same across releases. The relaunched window asks the old local server to
+restart before subscribing. If an update installs on quit, the server can
+also notice the new release on disk. Both requests go through the same
+server control so only launchd replaces the process. When the job itself
+must change, the app waits for launchd to unload it before replacing the
+file. A window reopened during that wait can finish the change. The window
+shows the workspace once it has read the first project and chat lists.
+
 The app updates through Sparkle. Another Mac's UI can ask this Mac's server to
 update it (`UpdateApp`): the server opens the app if it is closed and hands the
 request to it, and the app downloads the newest release, installs it with no

@@ -23,11 +23,24 @@ enum ClientError: LocalizedError, Equatable {
 @Observable
 final class ApplicationModel {
     enum State: Equatable {
+        #if os(macOS)
+        case opening
+        #endif
         case ready
         case failed(String)
     }
 
+    #if os(macOS)
+    private var openingError: String?
+    @ObservationIgnored private var openingTimeout: Task<Void, Never>?
+    var state: State {
+        if workspace.hasLoaded { return .ready }
+        if let error = openingError ?? server?.recoveryError { return .failed(error) }
+        return .opening
+    }
+    #else
     private(set) var state: State = .ready
+    #endif
     /// This Mac's permanent machine identifier, once its server has answered.
     var thisMachineID: String? { server?.remote?.machine.id }
     /// The connection to this Mac's server, once it has been started.
@@ -66,24 +79,42 @@ final class ApplicationModel {
 
     #if os(macOS)
     func retry() {
-        state = .ready
-        Task { await connect() }
+        Task { await openWorkspace() }
     }
 
-    /// Starts this Mac's server if it is not running, connects to it, and
-    /// keeps the stores level with its library for as long as the app runs.
     func connect() async {
         // Each window calls this; only the first starts the server.
-        guard server == nil, !connecting else { return }
+        guard server == nil else { return }
+        await openWorkspace()
+    }
+
+    /// Start the local server on first open or Try Again. Reuse the
+    /// connection and its subscriptions if the first library read failed.
+    private func openWorkspace() async {
+        guard !connecting, !workspace.hasLoaded else { return }
         connecting = true
         defer { connecting = false }
+        openingTimeout?.cancel()
+        openingError = nil
+        server?.recoveryError = nil
         do {
             try await ThisMachineServer.start()
         } catch {
-            state = .failed(error.localizedDescription)
+            openingError = error.localizedDescription
             return
         }
-        attach(ServerConnection(endpoint: .unix(path: ThisMachineServer.socketPath)))
+        if let server {
+            // Retry can follow a failed read on a live connection.
+            if server.isConnected { Task { await workspace.refresh() } }
+        } else {
+            attach(ServerConnection(endpoint: .unix(path: ThisMachineServer.socketPath)))
+        }
+        openingTimeout = Task {
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            if state == .opening {
+                openingError = "The server hasn’t loaded your workspace yet. You can try again while it reconnects."
+            }
+        }
     }
     #else
     /// Connects to the device's own core, the UI's server on an iPhone or
@@ -139,7 +170,6 @@ final class ApplicationModel {
         following = Task { [weak self] in
             await server.follow(SubscribeLibrary(), reply: { [weak self] event in
                 #if os(macOS)
-                self?.restartIfAnotherRelease(server.remote)
                 self?.reportOpened(server)
                 #endif
                 self?.requestReload(event.tables, sessions: event.sessions)
@@ -211,17 +241,6 @@ final class ApplicationModel {
     }
 
     #if os(macOS)
-    /// A server left running by another release of the app is restarted once,
-    /// so this Mac's server is always the app's own program.
-    private func restartIfAnotherRelease(_ remote: Hello?) {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        guard let remote, remote.appVersion != version, !restarted else { return }
-        restarted = true
-        Task { try? await ThisMachineServer.restart() }
-    }
-
-    @ObservationIgnored private var restarted = false
-
     /// Tells this Mac's server once per launch that the app opened, for its
     /// anonymous usage statistics: the app's own release, not one about to be restarted.
     private func reportOpened(_ server: ServerConnection) {

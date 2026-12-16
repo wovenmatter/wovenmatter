@@ -22,54 +22,39 @@ enum ThisMachineServer {
     static var socketPath: String { SocketFolder.directory(for: dataFolder).appending(path: "server.sock").path }
     static var isDevelopmentInstance: Bool { !(AppDataFolder.developmentInstance ?? "").isEmpty }
 
-    private static var domain: String { "gui/\(getuid())" }
-    private static var service: String { domain + "/" + label }
-
     private static var jobFile: URL {
         isDevelopmentInstance
             ? dataFolder.appending(path: label + ".plist")
             : FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents/" + label + ".plist")
     }
 
-    /// Starts the server if it is not running. Never restarts a running one.
-    static func start() async throws {
-        try await Task.detached(priority: .userInitiated) {
-            let changed = try writeJob()
-            if try launchctl(["print", service]) != 0 {
-                try checked(["bootstrap", domain, jobFile.path])
-            } else if changed {
-                // An updated, rebuilt or moved app: load the new job.
-                _ = try launchctl(["bootout", service])
-                try await waitUntilUnloaded()
-                try checked(["bootstrap", domain, jobFile.path])
+    private static var agent: ServerLaunchAgent { ServerLaunchAgent(label: label, file: jobFile) }
+    @MainActor private static var starting: (task: Task<Void, Error>, onlyIfMissing: Bool)?
+
+    /// Share the handoff across windows, retries and Settings.
+    @MainActor static func start(onlyIfMissing: Bool = false) async throws {
+        if let starting {
+            // An explicit Start must also start a loaded but stopped job,
+            // even when the preceding recovery attempt failed.
+            if starting.onlyIfMissing && !onlyIfMissing {
+                _ = try? await starting.task.value
+                return try await start()
             }
-            try checked(["kickstart", service])
-        }.value
-    }
-
-    /// Seconds launchd gives the server to end after SIGTERM before killing it.
-    private static let exitTimeOut = 60
-
-    /// bootout returns once the old server is signalled, and launchd refuses
-    /// the new job until the old one has exited and been removed.
-    private static func waitUntilUnloaded() async throws {
-        let deadline = ContinuousClock.now + .seconds(exitTimeOut + 5)
-        while try launchctl(["print", service]) == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
+            return try await starting.task.value
         }
-    }
-
-    /// Restarts the server, for a server left running by another app release.
-    static func restart() async throws {
-        try await Task.detached(priority: .userInitiated) {
-            try checked(["kickstart", "-k", service])
-        }.value
+        let task = Task {
+            defer { starting = nil }
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
+                try await agent.start(with: jobData(), onlyIfMissing: onlyIfMissing)
+            }.value
+        }
+        starting = (task, onlyIfMissing)
+        try await task.value
     }
 
     private static func arguments() -> [String] {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        var arguments = [Bundle.main.executableURL?.path ?? "", ServerEntry.argument, dataFolder.path,
-                         "--app-version", version]
+        var arguments = [Bundle.main.executableURL?.path ?? "", ServerEntry.argument, dataFolder.path]
         if isDevelopmentInstance {
             arguments += ["--folders", dataFolder.appending(path: "Folders").path, "--stand-in-runtime",
                           "--instance", AppDataFolder.developmentInstance ?? "dev"]
@@ -89,8 +74,7 @@ enum ThisMachineServer {
         return arguments
     }
 
-    /// Writes the job file; true when it changed.
-    private static func writeJob() throws -> Bool {
+    private static func jobData() throws -> Data {
         let log = dataFolder.appending(path: "server.log").path
         let job: [String: Any] = [
             "Label": label,
@@ -100,7 +84,7 @@ enum ThisMachineServer {
             // a machine another one removed all stay stopped.
             "KeepAlive": ["Crashed": true],
             "ThrottleInterval": 5,
-            "ExitTimeOut": exitTimeOut,
+            "ExitTimeOut": ServerLaunchAgent.exitTimeOut,
             "LimitLoadToSessionType": "Aqua",
             // Not Background: the sessions' tools (agents, compilers) inherit the
             // server's background QoS and would run on the efficiency cores only.
@@ -109,33 +93,6 @@ enum ThisMachineServer {
             "StandardOutPath": log,
             "StandardErrorPath": log,
         ]
-        let data = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
-        try FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: jobFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? Data(contentsOf: jobFile)) == data { return false }
-        try data.write(to: jobFile, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: jobFile.path)
-        return true
-    }
-
-    private static func checked(_ arguments: [String]) throws {
-        let status = try launchctl(arguments)
-        guard status == 0 else {
-            throw NSError(domain: "ThisMachineServer", code: Int(status), userInfo: [
-                NSLocalizedDescriptionKey: "The Woven server could not be started (launchctl \(arguments[0]) \(status))."
-            ])
-        }
-    }
-
-    private static func launchctl(_ arguments: [String]) throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
+        return try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
     }
 }
