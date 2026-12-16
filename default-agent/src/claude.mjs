@@ -89,8 +89,8 @@ function modelName(model) {
   return number ? `${title} ${number.replace('-', '.')}` : model.displayName;
 }
 
-// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it, as bots read it
-// (bots/src/claude/window.ts). A model with room for a million tokens runs at 400,000, as Claude Code
+// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it, as the channels runtime reads it
+// (channels/src/claude/window.ts). A model with room for a million tokens runs at 400,000, as Claude Code
 // runs it, or at the million when chosen. Opus 4.6 and Sonnet 4.6 run at 200,000 unless Claude Code is
 // asked for their million as `[1m]`. A model newer than the catalog takes what Claude Code reported
 // running it with, until then 200,000.

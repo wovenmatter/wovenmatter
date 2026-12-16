@@ -28,7 +28,7 @@ struct SettingsUpdatesView: View {
         }
         .task {
             updates.loadIfNeeded()
-            await model.bots.refresh()
+            await model.channels.refresh()
         }
     }
 
@@ -129,13 +129,13 @@ struct SettingsUpdatesView: View {
         }
     }
 
-    private func hasBots(_ machine: Machine) -> Bool { model.bots.channelMachines.contains(machine.id) }
+    private func hasChannels(_ machine: Machine) -> Bool { model.channels.channelMachines.contains(machine.id) }
 
     /// "Woven Matter 0.4.3 · Channels", the version it's on and whether channels run there.
     private func machineSummary(_ machine: Machine) -> String {
         let product = machine.isThisMachine ? thisMacProduct
             : (machine.platform == .linux ? "Woven server" : "Woven Matter") + (machine.appVersion.map { " " + $0 } ?? "")
-        return [product, hasBots(machine) ? "Channels" : nil].compactMap { $0 }.joined(separator: " · ")
+        return [product, hasChannels(machine) ? "Channels" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A machine's name and version. Opening it shows its Update buttons.

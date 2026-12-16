@@ -8,15 +8,15 @@ import WovenProtocol
 struct MachineToolsHost: ToolsHost {
   let peers: PeerSync
   let databaseList: Databases
-  let bots: BotsHost
+  let channels: ChannelsHost
   let ui: UIToolBroker
   let background: BackgroundBrowsers
   let gateway: GatewayStore
   let privateFiles: URL
   var pullRequests: PullRequestWatcher? = nil
 
-  func callBot(_ request: JSONValue) async throws -> JSONValue {
-    try await bots.call(request, caller: WovenTools.localCaller)
+  func callChannel(_ request: JSONValue) async throws -> JSONValue {
+    try await channels.call(request, caller: WovenTools.localCaller)
   }
 
   func forward(_ call: ToolRequest, to owner: String, named name: String, timeout: Duration?) async throws -> ToolResult {

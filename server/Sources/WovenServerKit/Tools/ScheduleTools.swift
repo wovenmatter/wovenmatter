@@ -3,7 +3,7 @@ import WovenLibrary
 import WovenProtocol
 
 // The scheduler's entries in the one Woven tool catalog.
-// Bots keep their own schedules in the bots' database, so these are not
+// Channels keep their own schedules in the channels' database, so these are not
 // offered to them.
 
 private func schema(_ properties: [String: JSONValue], required: [String] = []) -> JSONValue {
@@ -131,7 +131,7 @@ let scheduleTools: [WovenTool] = [
                                     "description": .string("Only this kind.")])]),
     output: scheduleListing.schema,
     readOnly: true,
-    forBots: false,
+    forChannels: false,
     groups: [.scheduledTasks, .timers],
     run: { call in
       let id = call.arguments.optionalString("scheduleID")
@@ -149,7 +149,7 @@ let scheduleTools: [WovenTool] = [
     description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its project's devices while that one is offline, even while no one has the app open.",
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
-    forBots: false,
+    forChannels: false,
     groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
@@ -171,7 +171,7 @@ let scheduleTools: [WovenTool] = [
     input: schema(taskFields
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
-    forBots: false,
+    forChannels: false,
     groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
@@ -197,7 +197,7 @@ let scheduleTools: [WovenTool] = [
     description: "Delete a scheduler entry (a scheduled task, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
     input: schema(["scheduleID": text("The entry.")], required: ["scheduleID"]),
     output: deletedShape.schema,
-    forBots: false,
+    forChannels: false,
     groups: [.scheduledTasks, .timers],
     run: { call in
       let tools = call.tools
@@ -214,7 +214,7 @@ let scheduleTools: [WovenTool] = [
                    "repeatMinutes": integer("Fire again every this many minutes."), "title": text("A short name for it.")],
                   required: ["afterSeconds", "instruction"]),
     output: scheduleActionShape.schema,
-    forBots: false,
+    forChannels: false,
     groups: [.timers],
     run: { call in
       let tools = call.tools
@@ -234,7 +234,7 @@ let scheduleTools: [WovenTool] = [
     input: schema(["at": text("When, as ISO 8601 with a time zone offset."), "message": text("What you will be told then.")],
                   required: ["at", "message"]),
     output: scheduleActionShape.schema,
-    forBots: false,
+    forChannels: false,
     groups: [.timers],
     run: { call in
       let tools = call.tools

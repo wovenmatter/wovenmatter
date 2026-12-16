@@ -19,7 +19,7 @@ for every package update. Three separate mechanisms do that:
 | Record | Kind | Updated by |
 | --- | --- | --- |
 | `package.json` minimum-only ranges (`>=version`) | Declaration. The floor is the current tested release; there is no upper cap on stable releases. | Maintenance PRs raise floors, including majors |
-| `default-agent/package-lock.json`, `bots/package-lock.json`, `harnesses/npm-runtime/package-lock.json` | Exact tested snapshot with integrity hashes, installed with `npm ci` | The same PRs |
+| `default-agent/package-lock.json`, `channels/package-lock.json`, `harnesses/npm-runtime/package-lock.json` | Exact tested snapshot with integrity hashes, installed with `npm ci` | The same PRs |
 | `library/Package.resolved` | The library's Swift graph, including swift-crypto and swift-asn1 | `swift package resolve --package-path library` during maintenance |
 | `docs/assets/lucide-provenance.json` | Lucide icon source and recorded selection | Regenerate icons, notices and provenance together |
 | `server/Package.resolved` | The server's Swift graph: swift-nio, swift-crypto and their transitive packages (swift-asn1, swift-atomics, swift-collections, swift-system) | `swift package resolve` during maintenance |
@@ -111,11 +111,11 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   installed (`npm ci --omit=optional`) or shipped. Pi Durable and channels run
   the machine's installed Claude Code (`claude` on the path) for queries and
   for its sign-in, so the Claude subscription needs Claude Code installed there.
-- **Channel runtime** (`bots/`) declares the same Pi family, Chord, Claude Agent
+- **Channel runtime** (`channels/`) declares the same Pi family, Chord, Claude Agent
   SDK and ws selections as `default-agent` for its type check and tests. At
   run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
-  (`bots/src/pi-durable-sdk.ts`), and packaging removes the duplicate
-  (`scripts/prune-bots-sdk.py`). One SDK update covers both. Channel tools use
+  (`channels/src/pi-durable-sdk.ts`), and packaging removes the duplicate
+  (`scripts/prune-channels-sdk.py`). One SDK update covers both. Channel tools use
   programs already installed on their machine.
 
 ## SDK updates on installed apps

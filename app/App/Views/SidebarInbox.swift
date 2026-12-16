@@ -1,28 +1,28 @@
 import SwiftUI
 
-/// Which threads the Inbox's filter shows: chats and bot chats together, or one of them.
+/// Which threads the Inbox's filter shows: chats and channel chats together, or one of them.
 enum InboxKind: String, CaseIterable, Sendable {
     case all
     case chats
-    case bots
+    case channels
 }
 
-/// One Inbox row: a chat, or a bot's main chat or thread.
+/// One Inbox row: a chat, or a channel's main chat or thread.
 private enum InboxItem: Identifiable {
     case chat(WorkspaceConversationRecord)
-    case bot(BotChatSummary)
+    case channel(ChannelChatSummary)
 
     var id: String {
         switch self {
         case .chat(let chat): "chat:\(chat.id)"
-        case .bot(let chat): "bot:\(chat.sessionID)"
+        case .channel(let chat): "channel:\(chat.sessionID)"
         }
     }
 
     var sessionID: String {
         switch self {
         case .chat(let chat): chat.id
-        case .bot(let chat): chat.sessionID
+        case .channel(let chat): chat.sessionID
         }
     }
 
@@ -33,7 +33,7 @@ private enum InboxItem: Identifiable {
         items.map { InboxSectionRow(section: section, item: $0) }
     }
 
-    /// Dragged onto a project, it moves there: an agent's chat, not a bot's.
+    /// Dragged onto a project, it moves there: an agent's chat, not a channel's.
     var movesToProject: Bool {
         if case .chat(let chat) = self { chat.runtimeKind != nil } else { false }
     }
@@ -41,7 +41,7 @@ private enum InboxItem: Identifiable {
     var date: Date {
         switch self {
         case .chat(let chat): chat.lastMessageAt ?? .distantPast
-        case .bot(let chat): chat.lastActivityAt
+        case .channel(let chat): chat.lastActivityAt
         }
     }
 
@@ -49,7 +49,7 @@ private enum InboxItem: Identifiable {
     var pinOrder: Int64 {
         switch self {
         case .chat(let chat): chat.inboxPinOrder
-        case .bot(let chat): chat.inboxPinOrder
+        case .channel(let chat): chat.inboxPinOrder
         }
     }
 
@@ -60,7 +60,7 @@ private enum InboxItem: Identifiable {
     var settledOrder: String? {
         switch self {
         case .chat(let chat): chat.settledOrder
-        case .bot(let chat): chat.settledOrder
+        case .channel(let chat): chat.settledOrder
         }
     }
 }
@@ -71,7 +71,7 @@ private struct InboxSectionRow: Identifiable {
     var id: String { "\(section):\(item.id)" }
 }
 
-/// Every chat and bot chat the person has not settled, from every
+/// Every chat and channel chat the person has not settled, from every
 /// project, newest first. Above them, under Pinned, are those pinned in the Inbox,
 /// which is apart from a chat's pin in its project, and below them, under Working,
 /// every other thread with a turn running, those waiting on the person first.
@@ -81,14 +81,14 @@ struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
     let conversations: [WorkspaceConversationRecord]
-    let bots: BotsStore
+    let channels: ChannelsStore
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
     let projects: [ProjectRecord]
     let folders: [WorkspaceFolderRecord]
     let selection: SidebarSelection
-    let selectedBotTarget: BotTarget?
+    let selectedChannelTarget: ChannelTarget?
     /// Off when the navigation rail's New buttons are beside the page.
     let showsNew: Bool
     let onCollapse: () -> Void
@@ -99,7 +99,7 @@ struct SidebarInboxPage: View {
     @State private var query = ""
     @State private var machineID: String?
     @State private var projectID: String?
-    @State private var botID: String?
+    @State private var channelID: String?
     @State private var groupID: String?
     @State private var pinnedOpen = true
     @State private var workingOpen = true
@@ -186,8 +186,8 @@ struct SidebarInboxPage: View {
             case .working: return .working
             case .idle, .failed: return runningConversationIDs.contains(chat.id) ? .working : nil
             }
-        case .bot(let chat):
-            return bots.isRunning(chat.target) ? .working : nil
+        case .channel(let chat):
+            return channels.isRunning(chat.target) ? .working : nil
         }
     }
 
@@ -245,21 +245,21 @@ struct SidebarInboxPage: View {
                     && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
             }.map(InboxItem.chat)
         }
-        if showsBots {
-            items += bots.chatSummaries.filter { chat in
-                botFilter(chat.target.botID)
-                    && matches(chat.title, chat.preview, chat.botName)
-            }.map(InboxItem.bot)
+        if showsChannels {
+            items += channels.chatSummaries.filter { chat in
+                channelFilter(chat.target.channelID)
+                    && matches(chat.title, chat.preview, chat.channelName)
+            }.map(InboxItem.channel)
         }
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    /// A device or project choice narrows the list to chats, and a bot or group
-    /// choice to bots.
-    private var showsChats: Bool { kind != .bots && !botFiltered }
-    private var showsBots: Bool { kind != .chats && !chatFiltered }
+    /// A device or project choice narrows the list to chats, and a channel or group
+    /// choice to channels.
+    private var showsChats: Bool { kind != .channels && !channelFiltered }
+    private var showsChannels: Bool { kind != .chats && !chatFiltered }
     private var chatFiltered: Bool { machineID != nil || projectID != nil }
-    private var botFiltered: Bool { botID != nil || groupID != nil }
+    private var channelFiltered: Bool { channelID != nil || groupID != nil }
 
     private func matches(_ fields: String?...) -> Bool {
         query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
@@ -268,8 +268,8 @@ struct SidebarInboxPage: View {
     private func isSelected(_ item: InboxItem) -> Bool {
         switch item {
         case .chat(let chat): selection.isSelected(chat.id)
-        case .bot(let chat):
-            selectedBotTarget?.botID == chat.target.botID && selectedBotTarget?.conversationID == chat.target.conversationID
+        case .channel(let chat):
+            selectedChannelTarget?.channelID == chat.target.channelID && selectedChannelTarget?.conversationID == chat.target.conversationID
         }
     }
 
@@ -298,7 +298,7 @@ struct SidebarInboxPage: View {
     private func open(_ item: InboxItem) {
         switch item {
         case .chat(let chat): actions.onSelectConversation(chat.id)
-        case .bot(let chat): actions.onSelectBot(chat.target)
+        case .channel(let chat): actions.onSelectChannel(chat.target)
         }
     }
 
@@ -334,16 +334,16 @@ struct SidebarInboxPage: View {
                 }
             }
             .transition(.opacity)
-        case .bot(let chat):
-            BotChatRow(
+        case .channel(let chat):
+            ChannelChatRow(
                 chat: chat,
                 device: machines.first { $0.id == chat.target.machineID }?.name ?? "Unknown",
                 selected: isSelected(item),
-                isRunning: bots.isRunning(chat.target),
+                isRunning: channels.isRunning(chat.target),
                 inboxAction: inboxAction(item, order: order),
                 inboxPin: pin(item, neighbors: pinnedNeighbors)
             ) {
-                actions.onSelectBot(chat.target)
+                actions.onSelectChannel(chat.target)
             }
             .transition(.opacity)
         }
@@ -351,31 +351,31 @@ struct SidebarInboxPage: View {
 
     // MARK: Filters
 
-    private var isFiltering: Bool { kind != .all || chatFiltered || botFiltered }
+    private var isFiltering: Bool { kind != .all || chatFiltered || channelFiltered }
 
-    /// The bot passes the Bot and Group choices.
-    private func botFilter(_ id: String) -> Bool {
-        guard botID == nil || id == botID else { return false }
-        let bot = bots.bots.first { $0.id == id }
-        if let groupID, bot?.groupId != groupID { return false }
+    /// The channel passes the Channel and Group choices.
+    private func channelFilter(_ id: String) -> Bool {
+        guard channelID == nil || id == channelID else { return false }
+        let channel = channels.channels.first { $0.id == id }
+        if let groupID, channel?.groupId != groupID { return false }
         return true
     }
 
-    /// What each filter can still choose, so none points at a device, project, bot or group
+    /// What each filter can still choose, so none points at a device, project, channel or group
     /// that is gone, or a project that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
         for project in model.projects { choices.insert("project:\(project.id)") }
-        for bot in bots.bots { choices.insert("bot:\(bot.id)") }
-        for group in bots.groups { choices.insert("group:\(group.id)") }
+        for channel in channels.channels { choices.insert("channel:\(channel.id)") }
+        for group in channels.groups { choices.insert("group:\(group.id)") }
         return choices
     }
 
     private func dropRemovedFilters(_ choices: Set<String>) {
         if let machineID, !choices.contains("machine:\(machineID)") { self.machineID = nil }
         if let projectID, !choices.contains("project:\(projectID)") { self.projectID = nil }
-        if let botID, !choices.contains("bot:\(botID)") { self.botID = nil }
+        if let channelID, !choices.contains("channel:\(channelID)") { self.channelID = nil }
         if let groupID, !choices.contains("group:\(groupID)") { self.groupID = nil }
     }
 
@@ -383,13 +383,13 @@ struct SidebarInboxPage: View {
         kind = .all
         machineID = nil
         projectID = nil
-        botID = nil
+        channelID = nil
         groupID = nil
     }
 
     /// One filter button in the header's corner, as a project has, opening the
-    /// choices: what to show, then device and project for chats, bot and group
-    /// for bots.
+    /// choices: what to show, then device and project for chats, channel and group
+    /// for channels.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
                          help: "Filter by chats or channels, device, project, channel or group") {
@@ -408,8 +408,8 @@ struct SidebarInboxPage: View {
         RailFilterSection(title: "Show")
         RailFilterChoice(title: "Chats and channels", chosen: kind == .all) { kind = .all }
         RailFilterChoice(title: "Chats", chosen: kind == .chats) { chooseChats { kind = .chats } }
-        RailFilterChoice(title: "Channels", chosen: kind == .bots) { chooseBots { kind = .bots } }
-        if kind != .bots {
+        RailFilterChoice(title: "Channels", chosen: kind == .channels) { chooseChannels { kind = .channels } }
+        if kind != .channels {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
             ForEach(machines) { machine in
@@ -430,15 +430,15 @@ struct SidebarInboxPage: View {
         }
         if kind != .chats {
             RailFilterSection(title: "Channel")
-            RailFilterChoice(title: "All channels", chosen: botID == nil) { botID = nil }
-            ForEach(bots.bots) { bot in
-                RailFilterChoice(title: bot.name, chosen: botID == bot.id) { chooseBots { botID = bot.id } }
+            RailFilterChoice(title: "All channels", chosen: channelID == nil) { channelID = nil }
+            ForEach(channels.channels) { channel in
+                RailFilterChoice(title: channel.name, chosen: channelID == channel.id) { chooseChannels { channelID = channel.id } }
             }
-            if !bots.groups.isEmpty {
+            if !channels.groups.isEmpty {
                 RailFilterSection(title: "Group")
                 RailFilterChoice(title: "All groups", chosen: groupID == nil) { groupID = nil }
-                ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                    RailFilterChoice(title: group.name, chosen: groupID == group.id) { chooseBots { groupID = group.id } }
+                ForEach(channels.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                    RailFilterChoice(title: group.name, chosen: groupID == group.id) { chooseChannels { groupID = group.id } }
                 }
             }
         }
@@ -449,15 +449,15 @@ struct SidebarInboxPage: View {
     }
 
 
-    /// A device or project choice clears the bot choices, which would hide every chat.
+    /// A device or project choice clears the channel choices, which would hide every chat.
     private func chooseChats(_ choose: () -> Void) {
         choose()
-        botID = nil
+        channelID = nil
         groupID = nil
     }
 
-    /// A bot or group choice clears the chat choices, which would hide every bot.
-    private func chooseBots(_ choose: () -> Void) {
+    /// A channel or group choice clears the chat choices, which would hide every channel.
+    private func chooseChannels(_ choose: () -> Void) {
         choose()
         machineID = nil
         projectID = nil

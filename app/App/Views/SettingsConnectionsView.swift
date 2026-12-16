@@ -61,7 +61,7 @@ struct SettingsConnectionsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { removal in
-            Text("This also signs \(removal.harness) out on \(placeName). \(removal.harness), Pi Durable and bots there stop using it until you sign in again.")
+            Text("This also signs \(removal.harness) out on \(placeName). \(removal.harness), Pi Durable and channels there stop using it until you sign in again.")
         }
     }
 

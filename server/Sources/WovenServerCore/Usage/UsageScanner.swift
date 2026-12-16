@@ -34,7 +34,7 @@ package actor UsageScanner {
   /// device, which reads only its stores.
   private let home: URL?
   private let environment: [String: String]
-  /// Pi Durable's and the bots' stores in this server's data folder.
+  /// Pi Durable's and the channels' stores in this server's data folder.
   private let stores: [(kind: PiStoreKind, url: URL)]
   private let chunk: Int
   private let slice: Duration
@@ -814,7 +814,7 @@ package actor UsageScanner {
     }
   }
 
-  // MARK: Pi Durable and bots
+  // MARK: Pi Durable and channels
 
   /// A Pi Durable store is read on from its place in each table set, which
   /// must still be there; one replaced is read again. It is read a page at
@@ -822,12 +822,12 @@ package actor UsageScanner {
   /// until the read reaches its end or the slice is used up.
   private func readStore(_ path: String, source: String, kind: PiStoreKind, size: Int64, modified: Int64, known: UsageSource?,
                          deadline: Duration? = nil, failing: Bool = false, into pass: inout Pass) async throws -> Bool {
-    if kind == .bots {
+    if kind == .channels {
       // While a moved channel's place goes in, the store is not read.
-      guard !botsHeld else { return true }
-      readingBots += 1
+      guard !channelsHeld else { return true }
+      readingChannels += 1
     }
-    defer { if kind == .bots { readingBots -= 1 } }
+    defer { if kind == .channels { readingChannels -= 1 } }
     // The place as last saved, which a read since this pass began may have moved.
     let known = try await library.usageSources()[source] ?? known
     guard let counted = try await begin(known, id: source, size: size, modified: modified) else {
@@ -864,15 +864,15 @@ package actor UsageScanner {
   /// The rows of a store read in one step.
   private let storePage: Int
 
-  /// This machine's bots store.
-  static let botsStoreSource = source("bots", "store")
+  /// This machine's channels store.
+  static let channelsStoreSource = source("channels", "store")
 
   private static func storeSource(_ kind: PiStoreKind, _ url: URL) -> String {
-    kind == .bots ? botsStoreSource : source(kind.runtime.rawValue, url.path)
+    kind == .channels ? channelsStoreSource : source(kind.runtime.rawValue, url.path)
   }
 
   /// Reads the stores of `kind` to their end at once, outside the passes,
-  /// by `deadline` when one is given: the bots' before a channel is purged or
+  /// by `deadline` when one is given: the channels' before a channel is purged or
   /// moves. Returns whether each was read to its end.
   @discardableResult
   package func readStores(_ kind: PiStoreKind, deadline: Duration? = nil) async -> Bool {
@@ -908,34 +908,34 @@ package actor UsageScanner {
   }
 
   /// A channel's usage place is not read over while a move puts it in place.
-  private var botsHeld = false
-  /// The reads of the bots' store under way.
-  private var readingBots = 0
+  private var channelsHeld = false
+  /// The reads of the channels' store under way.
+  private var readingChannels = 0
 
-  /// Waits for the reads of the bots' store under way, and starts none until `body` has run.
-  private func holdingBots<T>(_ body: () async throws -> T) async rethrows -> T {
-    botsHeld = true
-    defer { botsHeld = false }
-    while readingBots > 0 { try? await Task.sleep(for: .milliseconds(20)) }
+  /// Waits for the reads of the channels' store under way, and starts none until `body` has run.
+  private func holdingChannels<T>(_ body: () async throws -> T) async rethrows -> T {
+    channelsHeld = true
+    defer { channelsHeld = false }
+    while readingChannels > 0 { try? await Task.sleep(for: .milliseconds(20)) }
     return try await body()
   }
 
-  private func botsPlace() async throws -> PiStorePlace {
-    guard let known = try await library.usageSources()[Self.botsStoreSource], known.boundary == Self.start,
+  private func channelsPlace() async throws -> PiStorePlace {
+    guard let known = try await library.usageSources()[Self.channelsStoreSource], known.boundary == Self.start,
           let place = try? JSONDecoder().decode(PiStorePlace.self, from: Data(known.state.utf8)) else { return PiStorePlace() }
     return place
   }
 
-  private func saveBotsPlace(_ place: PiStorePlace) async throws {
+  private func saveChannelsPlace(_ place: PiStorePlace) async throws {
     // No size or change time: the store is read again at the next pass.
-    try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: Self.start, state: try Self.encode(place)))
+    try await library.saveUsage([], source: UsageSource(id: Self.channelsStoreSource, boundary: Self.start, state: try Self.encode(place)))
   }
 
-  /// A channel's part of this machine's bots store as far as it is read, to hand over with the
+  /// A channel's part of this machine's channels store as far as it is read, to hand over with the
   /// channel when it moves: the store is read to its end first. Nil when it could not be.
   package func channelPlace(prefix: String) async -> String? {
-    guard await readStores(.bots, deadline: clock() + .seconds(30)),
-          let place = try? await botsPlace() else { return nil }
+    guard await readStores(.channels, deadline: clock() + .seconds(30)),
+          let place = try? await channelsPlace() else { return nil }
     let part = PiStorePlace(entries: place.entries[prefix].map { [prefix: $0] } ?? [:],
                             documents: place.documents[prefix].map { [prefix: $0] } ?? [:])
     return try? Self.encode(part)
@@ -945,11 +945,11 @@ package actor UsageScanner {
   /// only what the machine it came from did not count is counted here.
   package func installChannelPlace(prefix: String, _ part: String) async throws {
     guard let moved = try? JSONDecoder().decode(PiStorePlace.self, from: Data(part.utf8)) else { return }
-    try await holdingBots {
-      var place = try await botsPlace()
+    try await holdingChannels {
+      var place = try await channelsPlace()
       place.entries[prefix] = moved.entries[prefix]
       place.documents[prefix] = moved.documents[prefix]
-      try await saveBotsPlace(place)
+      try await saveChannelsPlace(place)
     }
   }
 

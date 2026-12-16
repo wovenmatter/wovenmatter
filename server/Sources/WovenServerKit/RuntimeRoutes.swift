@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import WovenProtocol
 
-/// Requests about the runtimes on this machine and the sign-ins Pi Durable and the bots use.
+/// Requests about the runtimes on this machine and the sign-ins Pi Durable and channels use.
 func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets: Secrets) {
   let flows = SignInFlows()
 

@@ -142,7 +142,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(created?.failed == false)
   #expect(try await phone.artifacts().map(\.title) == ["Groceries"])
   // The channels' saved chats are read from the device's own library.
-  #expect(try await ui.call(ListSavedBots()).bots.isEmpty)
+  #expect(try await ui.call(ListSavedChannels()).channels.isEmpty)
   #expect(try await phone.session(chat.id)?.machineID == phone.machineID)
 
   let device = try #require(try await phone.machine(phone.machineID))

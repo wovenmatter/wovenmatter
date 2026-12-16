@@ -1,0 +1,623 @@
+import SwiftUI
+
+/// Thread dropdowns start closed. Everything else in the sidebar starts open and
+/// stores collapsed keys, so these keep their own store of opened channels.
+enum ChannelThreadDisclosure {
+    static let storageKey = "wovenmatter.sidebar.expanded-channel-threads"
+
+    static func decode(_ raw: String) -> Set<String> {
+        guard let data = raw.data(using: .utf8), let values = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(values)
+    }
+
+    static func encode(_ values: Set<String>) -> String {
+        guard let data = try? JSONEncoder().encode(values.sorted()), let raw = String(data: data, encoding: .utf8) else { return "[]" }
+        return raw
+    }
+}
+
+/// The channels on every machine, which the Channels row opens where a folder's
+/// contents open.
+struct SidebarChannelsPage: View {
+    let side: SidebarSide
+    @Bindable var channels: ChannelsStore
+    let selectedTarget: ChannelTarget?
+    let isWorkspaceDestination: Bool
+    @Binding var disclosureRaw: String
+    let onCollapse: () -> Void
+    let onBack: (() -> Void)?
+    let actions: SidebarActions
+
+    @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
+                SidebarPageTitle(title: "Channels", subtitle: subtitle)
+                    .modifier(ChannelsMenu(channels: channels, onOpenSettings: actions.onOpenChannelSettings))
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    list
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 24)
+            }
+            .scrollIndicators(.never)
+            .environment(\.scrollHoverCoordinator, scrollHoverCoordinator)
+            .onScrollPhaseChange { _, phase in
+                scrollHoverCoordinator.setScrolling(phase.isScrolling)
+            }
+        }
+    }
+
+    private var list: some View {
+        ChannelsSidebarSection(
+            channels: channels,
+            selectedTarget: selectedTarget,
+            isWorkspaceDestination: isWorkspaceDestination,
+            disclosureRaw: $disclosureRaw,
+            onSelect: actions.onSelectChannel,
+            onOpenSettings: actions.onOpenChannelSettings)
+    }
+
+    private var subtitle: String {
+        // Until the channels load, a count of none would be wrong.
+        guard channels.hasLoadedChannels else { return " " }
+        let count = channels.channels.count
+        return "\(count) \(count == 1 ? "channel" : "channels")"
+    }
+}
+
+/// The Channels row's and the Channels page title's right-click menu.
+struct ChannelsMenu: ViewModifier {
+    @Bindable var channels: ChannelsStore
+    let onOpenSettings: () -> Void
+
+    @State private var creatingGroup = false
+    @State private var newGroupName = ""
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button("New group…") {
+                    newGroupName = ""
+                    creatingGroup = true
+                }
+                Button("Channel settings…", action: onOpenSettings)
+            }
+            .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
+                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                               onCancel: { creatingGroup = false }) {
+                    let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    creatingGroup = false
+                    Task { await channels.createGroup(name: name) }
+                }
+            }
+    }
+}
+
+struct ChannelsSidebarSection: View {
+    @Bindable var channels: ChannelsStore
+    let selectedTarget: ChannelTarget?
+    let isWorkspaceDestination: Bool
+    @Binding var disclosureRaw: String
+    let onSelect: (ChannelTarget) -> Void
+    let onOpenSettings: () -> Void
+
+    @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
+    @State private var creatingChannel = false
+    @State private var newChannelName = ""
+    @State private var newChannelMachineID = ""
+    @State private var renamingChannelID: String?
+    @State private var renamedChannelName = ""
+    @State private var deletingChannel: ChannelSummary?
+    @State private var creatingGroupForChannelID: String?
+    @State private var newGroupName = ""
+    @State private var renamingGroupID: String?
+    @State private var renamedGroupName = ""
+    @State private var deletingGroup: ChannelGroup?
+
+    private var layout: ChannelSidebarLayout { channels.layout }
+    private var expandedThreads: Set<String> { ChannelThreadDisclosure.decode(expandedThreadsRaw) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .task(id: selectedTarget) {
+            // A thread opened from chat must be visible in the sidebar.
+            if let target = selectedTarget, target.conversationID != nil { setExpanded(target.channelID, true) }
+        }
+        .task(id: channels.channels.filter { channels.isLive($0.id) }.map(\.id)) { await loadExpandedThreads() }
+    }
+
+    @ViewBuilder private var content: some View {
+        newChannelRow
+        statusRow
+        ForEach(layout.ungrouped) { row in channelItem(row) }
+        // Groups come last: no space between groups, and 8 points between them and the rows above.
+        if !layout.groups.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(layout.groups) { group in groupSection(group) }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        ForEach(statusTexts, id: \.self) { text in
+            Button(action: onOpenSettings) {
+                Text(text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: WovenMetrics.rowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// What keeps a machine's channels from running, once for each different reason.
+    private var statusTexts: [String] {
+        var texts: [String] = []
+        for machine in channels.channelMachines {
+            let text: String? = switch channels.state(of: machine) {
+            case .ready: nil
+            case .starting: "Starting channels…"
+            case .off: "Channels are off"
+            case .unreachable: "\(channels.displayName(of: machine)) is unavailable"
+            case .failed: "Channels could not start"
+            }
+            if let text, !texts.contains(text) { texts.append(text) }
+        }
+        return texts
+    }
+
+    /// Machines a new channel can start on: this Mac first.
+    private var newChannelMachines: [Machine] { channels.machineChoices.filter(\.isOnline) }
+
+    private var newChannelRow: some View {
+        RailRow(icon: .plus, title: "New channel", hoverID: "channels:new") {
+            newChannelName = ""
+            newChannelMachineID = newChannelMachines.first?.id ?? ""
+            creatingChannel = true
+        }
+        .disabled(newChannelMachines.isEmpty)
+        .popover(isPresented: $creatingChannel, arrowEdge: .trailing) {
+            ChannelNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newChannelName,
+                           onCancel: { creatingChannel = false }) {
+                let name = trimmed(newChannelName)
+                let machineID = newChannelMachineID
+                // The person's first channel greets them and helps choose a model.
+                let first = channels.hasLoadedChannels && !channels.hasChannels
+                creatingChannel = false
+                Task {
+                    if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                        onSelect(ChannelTarget(machineID: machineID, channelID: channel.id))
+                    }
+                }
+            } accessory: {
+                HStack {
+                    Text("Runs on").font(.system(size: 12.5))
+                    Spacer()
+                    Picker("Runs on", selection: $newChannelMachineID) {
+                        ForEach(newChannelMachines) { machine in
+                            Text(channels.displayName(of: machine.id)).tag(machine.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    /// A group moves as its heading and its channels together.
+    private func groupSection(_ item: ChannelSidebarLayout.Group) -> some View {
+        let key = AgentDisclosureKey.channelGroupPrefix + item.group.id
+        let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+        return VStack(alignment: .leading, spacing: 0) {
+            groupHeading(item, key: key, expanded: expanded)
+            if expanded {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(item.rows) { row in channelItem(row) }
+                    if item.rows.isEmpty {
+                        Text("No channels in this group")
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .dragContainer(.channelGroup(item.group.id), target: groupTarget(item.group))
+    }
+
+    @ViewBuilder private func groupHeading(_ item: ChannelSidebarLayout.Group, key: String, expanded: Bool) -> some View {
+        DisclosureHeading(title: item.group.name, expanded: expanded) {
+            AgentDisclosureStore.toggle(key, in: &disclosureRaw)
+        }
+        .dragHandle(.channelGroup(item.group.id))
+        .dropTarget(groupHeadingTarget(item.group))
+        .contextMenu { groupMenu(item.group) }
+        .popover(isPresented: Binding(get: { renamingGroupID == item.group.id },
+                                      set: { if !$0, renamingGroupID == item.group.id { renamingGroupID = nil } }), arrowEdge: .trailing) {
+            ChannelNamePopover(title: "Rename group", placeholder: "Group name", actionTitle: "Rename", name: $renamedGroupName,
+                           onCancel: { renamingGroupID = nil }) {
+                let name = trimmed(renamedGroupName)
+                renamingGroupID = nil
+                Task { await channels.renameGroup(id: item.group.id, name: name) }
+            }
+        }
+        .confirmationDialog("Remove the \(item.group.name) group?", isPresented: Binding(
+            get: { deletingGroup?.id == item.group.id }, set: { if !$0 { deletingGroup = nil } }
+        ), titleVisibility: .visible) {
+            Button("Remove group", role: .destructive) {
+                deletingGroup = nil
+                Task { await channels.deleteGroup(id: item.group.id) }
+            }
+            Button("Cancel", role: .cancel) { deletingGroup = nil }
+        } message: {
+            Text("Its channels stay and move back to the main list.")
+        }
+    }
+
+    /// Another group reorders around this one.
+    private func groupTarget(_ group: ChannelGroup) -> DropTarget {
+        DropTarget { dropped in
+            if case .channelGroup(let id) = dropped, id != group.id { .reorder } else { nil }
+        } resolve: { dropped, placement in
+            guard case .channelGroup(let id) = dropped, channels.canMoveGroup(id: id, to: group.id, placement) else { return nil }
+            return { channels.moveGroup(id: id, to: group.id, placement); return nil }
+        }
+    }
+
+    /// A channel that can change group, as Move to group allows, moves into it.
+    private func groupHeadingTarget(_ group: ChannelGroup) -> DropTarget {
+        func movable(_ dropped: MovableItem) -> String? {
+            guard case .channel(let id) = dropped, let channel = channels.channels.first(where: { $0.id == id }),
+                  channel.groupId != group.id else { return nil }
+            return id
+        }
+        return DropTarget { dropped in movable(dropped) == nil ? nil : .into } resolve: { dropped, _ in
+            guard let id = movable(dropped) else { return nil }
+            return { channels.setGroup(channelID: id, groupID: group.id); return nil }
+        }
+    }
+
+    /// Another channel reorders around it, moving to its list first when it can.
+    private func channelTarget(_ target: ChannelSummary) -> DropTarget {
+        func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
+            layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
+        }
+        return DropTarget { dropped in
+            guard case .channel(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
+            return .reorder
+        } resolve: { dropped, placement in
+            guard case .channel(let id) = dropped, reorders(id, placement) else { return nil }
+            return { channels.moveChannel(id: id, to: target.id, placement); return nil }
+        }
+    }
+
+    private func channelItem(_ row: ChannelSidebarLayout.Row) -> some View {
+        channelRow(row).dragContainer(.channel(row.id), target: channelTarget(row.channel))
+    }
+
+    @ViewBuilder private func groupMenu(_ group: ChannelGroup) -> some View {
+        Button("Rename group") {
+            renamedGroupName = group.name
+            renamingGroupID = group.id
+        }
+        Button("Move up") { channels.moveGroup(id: group.id, by: -1) }
+        Button("Move down") { channels.moveGroup(id: group.id, by: 1) }
+        Divider()
+        Button("Remove group…", role: .destructive) { deletingGroup = group }
+    }
+
+    private func channelRow(_ row: ChannelSidebarLayout.Row) -> AnyView {
+        let channel = row.channel
+        let expanded = expandedThreads.contains(channel.id)
+        let onMain = isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == nil
+        let main = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
+        // While its threads are hidden, the channel's row also shows theirs.
+        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id))
+        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
+            ChannelListRow(
+                icon: .bot,
+                name: channel.name,
+                hoverID: "channel:" + channel.id,
+                lastMessage: channels.lastMessage(channelID: channel.id, includingThreads: !expanded),
+                status: statusLabel(channel),
+                selected: onMain,
+                isRunning: running,
+                isUnread: unread,
+                threadsExpanded: expanded,
+                onToggleThreads: { toggleThreads(channel.id) }
+            ) {
+                onSelect(main)
+            }
+            .contextMenu { channelMenu(channel) }
+            .dragHandle(.channel(channel.id))
+            .popover(isPresented: Binding(get: { renamingChannelID == channel.id },
+                                          set: { if !$0, renamingChannelID == channel.id { renamingChannelID = nil } }), arrowEdge: .trailing) {
+                ChannelNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $renamedChannelName,
+                               onCancel: { renamingChannelID = nil }) {
+                    let name = trimmed(renamedChannelName)
+                    renamingChannelID = nil
+                    Task { await channels.rename(channelID: channel.id, name: name) }
+                }
+            }
+            .popover(isPresented: Binding(get: { creatingGroupForChannelID == channel.id },
+                                          set: { if !$0, creatingGroupForChannelID == channel.id { creatingGroupForChannelID = nil } }), arrowEdge: .trailing) {
+                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                               onCancel: { creatingGroupForChannelID = nil }) {
+                    let name = trimmed(newGroupName)
+                    creatingGroupForChannelID = nil
+                    Task { await channels.createGroup(name: name, adding: channel.id) }
+                }
+            }
+            .confirmationDialog("Delete \(channel.name)?", isPresented: Binding(
+                get: { deletingChannel?.id == channel.id }, set: { if !$0 { deletingChannel = nil } }
+            ), titleVisibility: .visible) {
+                Button("Delete channel", role: .destructive) {
+                    deletingChannel = nil
+                    Task { await channels.delete(channelID: channel.id) }
+                }
+                Button("Cancel", role: .cancel) { deletingChannel = nil }
+            } message: {
+                Text("You can restore it from Settings → Channels.")
+            }
+            if expanded { threadRows(channel) }
+        })
+    }
+
+    @ViewBuilder private func threadRows(_ channel: ChannelSummary) -> some View {
+        let threads = channels.threads(for: channel.id)
+        VStack(alignment: .leading, spacing: 0) {
+            if threads.isEmpty {
+                Text(channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+            }
+            ForEach(threads) { thread in
+                let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
+                RailRow(
+                    icon: .messageSquare,
+                    title: thread.label,
+                    hoverID: "channel-thread:\(channel.id):\(thread.conversationId)",
+                    showsPin: thread.isPinned,
+                    selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
+                    isRunningConversation: channels.isRunning(target),
+                    isUnread: channels.isUnread(target),
+                    pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
+                    onTogglePin: {
+                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                    }
+                ) {
+                    onSelect(target)
+                }
+            }
+        }
+        .padding(.leading, 8)
+    }
+
+    @ViewBuilder private func channelMenu(_ channel: ChannelSummary) -> some View {
+        Button("Rename") {
+            renamedChannelName = channel.name
+            renamingChannelID = channel.id
+        }
+        Button("Move up") { channels.moveChannel(id: channel.id, by: -1) }
+            .disabled(layout.order(moving: channel.id, by: -1) == nil)
+        Button("Move down") { channels.moveChannel(id: channel.id, by: 1) }
+            .disabled(layout.order(moving: channel.id, by: 1) == nil)
+        Divider()
+        moveToGroupMenu(channel)
+        moveToMachineMenu(channel)
+        Divider()
+        Button("Delete…", role: .destructive) { deletingChannel = channel }
+    }
+
+    @ViewBuilder private func moveToGroupMenu(_ channel: ChannelSummary) -> some View {
+        Menu("Move to group") {
+            ForEach(channels.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                Button(group.name) { channels.setGroup(channelID: channel.id, groupID: group.id) }
+                    .disabled(channel.groupId == group.id)
+            }
+            if !channels.groups.isEmpty { Divider() }
+            Button("New group…") {
+                newGroupName = ""
+                creatingGroupForChannelID = channel.id
+            }
+            if channel.groupId != nil {
+                Divider()
+                Button("Remove from group") { channels.setGroup(channelID: channel.id, groupID: nil) }
+            }
+        }
+    }
+
+    /// Other machines the channel can move to.
+    @ViewBuilder private func moveToMachineMenu(_ channel: ChannelSummary) -> some View {
+        let others = channels.machineChoices.filter { $0.id != channel.machineID }
+        if !others.isEmpty {
+            Menu("Move to") {
+                ForEach(others) { machine in
+                    Button(channels.displayName(of: machine.id)) { Task { await channels.move(channelID: channel.id, to: machine.id) } }
+                        .disabled(!machine.isOnline)
+                }
+            }
+            .disabled(isMoving(channel) || !channels.isLive(channel.id))
+        }
+    }
+
+    private func isMoving(_ channel: ChannelSummary) -> Bool { channel.moving || channels.moving(channel.id) != nil }
+
+    private func statusLabel(_ channel: ChannelSummary) -> String? {
+        if let move = channels.moving(channel.id) {
+            if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
+                return "Moving \(Int(Double(sent) / Double(total) * 100))%"
+            }
+            return "Moving…"
+        }
+        if channel.moving { return "Moving…" }
+        switch channel.modelStatus?.kind {
+        case .paused: return "Out of usage"
+        case .fallback: return "Fallback"
+        case .returned, nil: return nil
+        }
+    }
+
+    private func toggleThreads(_ channelID: String) {
+        let opening = !expandedThreads.contains(channelID)
+        setExpanded(channelID, opening)
+        if opening { Task { await channels.loadThreads(channelID: channelID) } }
+    }
+
+    private func setExpanded(_ channelID: String, _ expanded: Bool) {
+        var values = expandedThreads
+        if expanded { values.insert(channelID) } else { values.remove(channelID) }
+        expandedThreadsRaw = ChannelThreadDisclosure.encode(values)
+    }
+
+    private func loadExpandedThreads() async {
+        let present = Set(channels.channels.filter { channels.isLive($0.id) }.map(\.id))
+        for channelID in expandedThreads.intersection(present) where channels.threadsByChannel[channelID] == nil {
+            await channels.loadThreads(channelID: channelID)
+        }
+    }
+
+    private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// A channel's row, the size of a chat's: its icon and name, then the last
+/// message under them, with a chevron on the right for its threads.
+private struct ChannelListRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    let icon: LucideGlyph
+    let name: String
+    let hoverID: String
+    let lastMessage: ChannelsStore.LastMessage?
+    /// A word on the name's line, before the time.
+    let status: String?
+    let selected: Bool
+    let isRunning: Bool
+    let isUnread: Bool
+    let threadsExpanded: Bool
+    let onToggleThreads: () -> Void
+    let action: () -> Void
+
+    private static let chevronWidth: CGFloat = 24
+
+    var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(RailButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(name)
+            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+                .compactMap { $0 }.joined(separator: ". "))
+            .overlay(alignment: .trailing) { chevron }
+            .scrollAwareHover($hovered, token: hoverID)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                LucideIcon(glyph: icon, size: 13)
+                    .frame(width: 15, height: 15)
+                Text(name)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isUnread { UnreadDot() }
+                if let status {
+                    Text(status)
+                        .font(.system(size: 10))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if let at = lastMessage?.at {
+                    Text(shortTime(at))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            if let lastMessage {
+                Text(lastMessage.text)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.trailing, Self.chevronWidth - 4)
+        .conversationRowFrame(
+            selected: selected,
+            hovered: hovered,
+            activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion)
+        )
+    }
+
+    private var chevron: some View {
+        Button(action: onToggleThreads) {
+            LucideIcon(glyph: .chevronDown, size: 12)
+                .rotationEffect(.degrees(threadsExpanded ? 0 : -90))
+                .frame(width: Self.chevronWidth, height: WovenMetrics.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .padding(.trailing, 4)
+        .help(threadsExpanded ? "Hide threads" : "Show threads")
+        .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")
+    }
+}
+
+private struct ChannelNamePopover<Accessory: View>: View {
+    let title: String
+    let placeholder: String
+    let actionTitle: String
+    @Binding var name: String
+    let onCancel: () -> Void
+    let onCommit: () -> Void
+    /// More choices under the name.
+    @ViewBuilder var accessory: () -> Accessory
+    @FocusState private var focused: Bool
+
+    private var canCommit: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            TextField(placeholder, text: $name)
+                .focused($focused)
+                .quietTextInput()
+                .onSubmit { if canCommit { onCommit() } }
+                .onChange(of: name) { _, value in if value.count > 80 { name = String(value.prefix(80)) } }
+            accessory()
+            HStack {
+                Spacer()
+                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
+                Button(actionTitle, action: onCommit).keyboardShortcut(.defaultAction).disabled(!canCommit)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
+        .task { focused = true }
+    }
+}
+
+extension ChannelNamePopover where Accessory == EmptyView {
+    init(title: String, placeholder: String, actionTitle: String, name: Binding<String>,
+         onCancel: @escaping () -> Void, onCommit: @escaping () -> Void) {
+        self.init(title: title, placeholder: placeholder, actionTitle: actionTitle, name: name,
+                  onCancel: onCancel, onCommit: onCommit, accessory: { EmptyView() })
+    }
+}

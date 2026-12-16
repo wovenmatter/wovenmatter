@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// Model lists newest release first, by the rule the bots runtime and Pi Durable
-/// keep for theirs (`bots/src/model-catalog.ts`, `default-agent/src/models.mjs`).
+/// Model lists newest release first, by the rule the channels runtime and Pi Durable
+/// keep for theirs (`channels/src/model-catalog.ts`, `default-agent/src/models.mjs`).
 /// The harnesses report no release dates, so the version numbers in a model's id
 /// decide, highest first (gpt-6.2 before gpt-6.1 before gpt-6 before gpt-5.6),
 /// then the name. An id with no version takes its name's (Claude Code's `opus`

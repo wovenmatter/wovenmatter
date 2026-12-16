@@ -18,7 +18,7 @@ enum LibraryIndex {
 
   /// What one session item adds: a message's attachments, then the links in
   /// its text. Only the person's own messages and the agents' replies count;
-  /// a message one agent or bot sent another, a schedule's or a goal's
+  /// a message one agent or channel sent another, a schedule's or a goal's
   /// prompt, tool calls, visual replies and notices do not.
   static func entries(kind: String, body: String, author: String?) -> [Entry] {
     guard kind == "userMessage" || kind == "assistantMessage",
@@ -30,7 +30,7 @@ enum LibraryIndex {
       guard author == nil else { return [] }
       (text, attachments) = (message, sent)
     case .assistantMessage(let message, let handed):
-      // The files an agent or bot handed back (`send_file`).
+      // The files an agent or channel handed back (`send_file`).
       (text, attachments) = (message, handed)
     default:
       return []
@@ -108,7 +108,7 @@ extension Library {
         var any: [String] = []
         for place in places {
           guard let projectID = place.projectID else {
-            any.append("s.runtime = 'bots'")
+            any.append("s.runtime = 'channels'")
             continue
           }
           // A project chosen before it joined another stands for the one it joined.
@@ -117,7 +117,7 @@ extension Library {
           let inPlace = projectID.isEmpty
             ? "NOT (" + Self.oneOf("COALESCE(f.project_id, '')", map.ids.filter { map.live($0) != nil }, &values) + ")"
             : Self.oneOf("f.project_id", filed, &values)
-          any.append("(s.runtime <> 'bots' AND \(inPlace))")
+          any.append("(s.runtime <> 'channels' AND \(inPlace))")
         }
         conditions.append(any.isEmpty ? "0" : "(" + any.joined(separator: " OR ") + ")")
       }
@@ -139,11 +139,11 @@ extension Library {
       let limit = min(max(1, request.limit), 500), offset = max(0, request.offset)
       let rows = try db.query("""
         SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, f.project_id,
-          b.bot_id, b.conversation_id, b.kind AS chat_kind
+          b.channel_id, b.conversation_id, b.kind AS chat_kind
         FROM library_items li
         JOIN sessions s ON s.id = li.session_id AND s.deleted = 0
         LEFT JOIN folders f ON f.id = s.folder_id AND f.deleted = 0
-        LEFT JOIN bot_chats b ON b.id = s.id AND b.deleted = 0
+        LEFT JOIN channel_chats b ON b.id = s.id AND b.deleted = 0
         WHERE \(conditions.joined(separator: " AND "))
         ORDER BY li.sent_at \(order), li.session_id \(order), li.sequence \(order), li.rowid \(order)
         LIMIT ? OFFSET ?
@@ -161,10 +161,10 @@ extension Library {
         let runtime = RuntimeKind(rawValue: row.text("runtime") ?? "")
         if !runtimes.contains(runtime) { runtimes.append(runtime) }
         let projectID = row.text("project_id").flatMap(map.live) ?? ""
-        let place = runtime == .bots ? LibraryPlace.bots : LibraryPlace(projectID: projectID)
+        let place = runtime == .channels ? LibraryPlace.channels : LibraryPlace(projectID: projectID)
         guard !places.contains(place) else { continue }
         places.append(place)
-        if !projectID.isEmpty, runtime != .bots {
+        if !projectID.isEmpty, runtime != .channels {
           projects.append(LibraryProject(id: projectID, name: map.names[projectID] ?? ""))
         }
       }
@@ -181,25 +181,25 @@ extension Library {
 
   private static func libraryItem(_ row: Row, _ map: ProjectMap) -> LibraryItem {
     let sessionItemID = row.text("session_item_id") ?? ""
-    let bot = row.text("chat_kind").flatMap(SavedBotChat.Kind.init(rawValue:)).map { kind in
-      LibraryBotChat(botID: row.text("bot_id") ?? "",
+    let channel = row.text("chat_kind").flatMap(SavedChannelChat.Kind.init(rawValue:)).map { kind in
+      LibraryChannelChat(channelID: row.text("channel_id") ?? "",
                      conversationID: Int(row.integer("conversation_id") ?? 0), kind: kind,
-                     entry: botEntry(sessionItemID))
+                     entry: channelEntry(sessionItemID))
     }
     return LibraryItem(
       id: row.text("id") ?? "", sessionID: row.text("session_id") ?? "", sessionItemID: sessionItemID,
       sequence: Int(row.integer("sequence") ?? 0), sessionTitle: row.text("session_title") ?? "",
       machineID: row.text("machine_id") ?? "", runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""),
-      projectID: row.text("project_id").flatMap(map.live), bot: bot, fromPerson: row.bool("from_person"),
+      projectID: row.text("project_id").flatMap(map.live), channel: channel, fromPerson: row.bool("from_person"),
       kind: LibraryItemKind(rawValue: row.text("kind") ?? "") ?? .file, title: row.text("title") ?? "",
       url: row.text("url"),
       attachment: row.text("attachment").flatMap { try? Wire.decoder.decode(Attachment.self, from: Data($0.utf8)) },
       sentAt: row.date("sent_at"))
   }
 
-  /// The bots runtime's entry a bot chat's item was saved from:
+  /// The channels runtime's entry a channel chat's item was saved from:
   /// the item's id ends with it (`…:12`, or `…:12.1` for the second item of entry 12).
-  static func botEntry(_ sessionItemID: String) -> Int? {
+  static func channelEntry(_ sessionItemID: String) -> Int? {
     guard let last = sessionItemID.split(separator: ":").last else { return nil }
     return Int(last.split(separator: ".").first ?? "")
   }

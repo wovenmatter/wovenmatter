@@ -6,14 +6,14 @@ import WovenProtocol
 /// Codex and Grok Build CLIs installed here. The CLIs keep and renew them.
 /// This server only reads the current access token (Codex through its app
 /// server, Grok Build from its sign-in file) and hands it to Pi Durable and
-/// the bots, which never renew it. A token near its end is renewed by asking
+/// channels, which never renew it. A token near its end is renewed by asking
 /// the harness to do it, in the background and one renewal at a time per
 /// provider, while the token in hand is used. Only without a token to use does
 /// anyone wait for a renewal. A failed renewal is tried again a minute later.
 /// Nothing here writes a harness's files.
 ///
 /// Claude's subscription is Claude Code's sign-in too, but Pi Durable and the
-/// bots run Claude Code itself with it, so no token passes through here.
+/// channels run Claude Code itself with it, so no token passes through here.
 actor HarnessCredentials {
   enum Provider: String, CaseIterable, Sendable {
     case chatGPT = "openai-codex"
@@ -46,7 +46,7 @@ actor HarnessCredentials {
     /// The ChatGPT workspace, which Codex's token names.
     var accountID: String?
 
-    /// The token as Pi Durable and the bots take it: OAuth without a refresh
+    /// The token as Pi Durable and channels take it: OAuth without a refresh
     /// token, so they cannot renew it.
     var piCredential: JSONValue {
       var fields: [String: JSONValue] = ["type": .string("oauth"), "access": .string(access),

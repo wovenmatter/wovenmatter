@@ -201,12 +201,12 @@ extension BrowserSignIns {
   }
 }
 
-/// Separate, explicit grants for each host and for each bot on that host.
+/// Separate, explicit grants for each host and for each channel on that host.
 /// The values are individual settings so unrelated edits cannot replace one another.
 public enum BackgroundAccess {
   public static let prefix = "browser.background."
-  public static func key(machine: String, bot: String? = nil) -> String {
-    prefix + machine + (bot.map { ".bot." + $0 } ?? "")
+  public static func key(machine: String, channel: String? = nil) -> String {
+    prefix + machine + (channel.map { ".channel." + $0 } ?? "")
   }
 }
 
@@ -215,13 +215,13 @@ public struct SetBackgroundAccess: Request {
   public typealias Reply = Done
   public let key: String
   public let machine: String
-  public let bot: String?
+  public let channel: String?
   public let enabled: Bool
 
-  public init(key: String, machine: String, bot: String?, enabled: Bool) {
+  public init(key: String, machine: String, channel: String?, enabled: Bool) {
     self.key = key
     self.machine = machine
-    self.bot = bot
+    self.channel = channel
     self.enabled = enabled
   }
 }

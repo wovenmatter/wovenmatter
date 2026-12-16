@@ -379,7 +379,7 @@ actor Secrets {
   /// How long a request for credentials waits for a harness with no token in hand.
   static let harnessPatience = 5.0
 
-  /// Every credential Pi Durable and the bots may use on this machine, in
+  /// Every credential Pi Durable and channels may use on this machine, in
   /// their shape: the API keys, the Claude marker (they run Claude Code with
   /// its own sign-in), and the ChatGPT and Grok access tokens Codex and Grok
   /// Build hold now, which they use without ever renewing. A token in hand is

@@ -379,7 +379,7 @@ private struct SettingsAgentModelsView: View {
             if item.contextWindows.count > 1 {
                 SettingsPicker("Context window of \(item.name)", selection: contextWindow(of: item),
                                options: item.contextWindows, popoverWidth: 160) {
-                    PiBotModelFacts.tokens(Double($0)) + " context"
+                    ChannelModelFacts.tokens(Double($0)) + " context"
                 }
                 .fixedSize()
             }

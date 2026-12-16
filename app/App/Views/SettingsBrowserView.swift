@@ -36,10 +36,10 @@ struct SettingsBrowserView: View {
                     let enabled = settings.values[BackgroundAccess.key(machine: machine.id)]?.bool == true
                     SettingsToggleRow(title: machine.name, detail: machine.platform.displayName,
                                       isOn: grant(machine.id))
-                    ForEach(model.bots.bots.filter { $0.machineID == machine.id }
-                        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { bot in
-                        SettingsToggleRow(title: bot.name, detail: "Channel on " + machine.name,
-                                          isOn: grant(machine.id, bot: bot.id))
+                    ForEach(model.channels.channels.filter { $0.machineID == machine.id }
+                        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { channel in
+                        SettingsToggleRow(title: channel.name, detail: "Channel on " + machine.name,
+                                          isOn: grant(machine.id, channel: channel.id))
                             .padding(.leading, 20).disabled(!enabled)
                     }
                 }
@@ -53,9 +53,9 @@ struct SettingsBrowserView: View {
         }
     }
 
-    private func grant(_ machine: String, bot: String? = nil) -> Binding<Bool> {
+    private func grant(_ machine: String, channel: String? = nil) -> Binding<Bool> {
         Binding(get: {
-            settings.values[BackgroundAccess.key(machine: machine, bot: bot)]?.bool == true
+            settings.values[BackgroundAccess.key(machine: machine, channel: channel)]?.bool == true
         }, set: { enabled in
             guard !saving, let server = model.server, let local = model.thisMachineID,
                   let key = ServerEntry.browserWindowKey(machine: local) else {
@@ -68,7 +68,7 @@ struct SettingsBrowserView: View {
                 defer { saving = false }
                 do {
                     _ = try await server.call(SetBackgroundAccess(key: key.base64EncodedString(), machine: machine,
-                                                                  bot: bot, enabled: enabled))
+                                                                  channel: channel, enabled: enabled))
                     await settings.reload()
                 } catch { failure = error.localizedDescription }
             }

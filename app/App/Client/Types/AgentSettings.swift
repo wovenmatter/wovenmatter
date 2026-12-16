@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// A provider Pi Durable and bots can use: a subscription, an API key or a web
+/// A provider Pi Durable and channels can use: a subscription, an API key or a web
 /// search key. Sign-ins and keys are per machine.
 enum ProviderConnectionID: String, CaseIterable, Identifiable, Hashable, Sendable {
     case chatGPT = "openai-codex"
@@ -49,7 +49,7 @@ enum ProviderConnectionID: String, CaseIterable, Identifiable, Hashable, Sendabl
 }
 
 extension AgentRuntimeKind {
-    /// The subscription Pi Durable and bots use that is this harness's own sign-in.
+    /// The subscription Pi Durable and channels use that is this harness's own sign-in.
     var subscriptionName: String? {
         switch self {
         case .codex: "ChatGPT"
@@ -61,7 +61,7 @@ extension AgentRuntimeKind {
 
     /// What signing this harness out also ends, for its confirmation.
     var signOutAlsoEnds: String {
-        subscriptionName.map { " Pi Durable and bots there stop using its \($0) subscription too." } ?? ""
+        subscriptionName.map { " Pi Durable and channels there stop using its \($0) subscription too." } ?? ""
     }
 }
 

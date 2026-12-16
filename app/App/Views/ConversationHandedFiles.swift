@@ -21,7 +21,7 @@ struct ConversationHandedFiles: View {
         ForEach(documents(files), id: \.digest) { ConversationHandedFileChip(file: $0) }
     }
 
-    /// Where a message has no action row (bot chats): pictures,
+    /// Where a message has no action row (channel chats): pictures,
     /// then a wrapping row of chips.
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.labelGap) {

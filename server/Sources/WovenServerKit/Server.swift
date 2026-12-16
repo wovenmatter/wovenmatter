@@ -39,8 +39,8 @@ public final class WovenServer: Sendable {
     /// Where this machine's private key and subscription sign-ins are kept;
     /// nil for the Keychain on a Mac and a private file on Linux.
     public var secretStore: (any SecretStore)?
-    /// How this machine runs the bots when it is their host; tests give a stand-in.
-    var botsHosting: BotsHosting = .standard
+    /// How this machine runs the channels when it is their host; tests give a stand-in.
+    var channelsHosting: ChannelsHosting = .standard
     /// The scheduler's clock; tests move it.
     var schedulerClock: @Sendable () -> Date = { Date() }
     /// How pull requests and runs are read; tests give a stand-in for `gh`.
@@ -61,7 +61,7 @@ public final class WovenServer: Sendable {
     public var sshRoute: (host: String, user: String?)?
     /// The home folder whose harness histories (Codex, Claude Code, Grok
     /// Build, OpenCode, the Pi CLI) this server counts usage from, and whose
-    /// Codex and Grok Build sign-ins Pi Durable and the bots use; nil for none.
+    /// Codex and Grok Build sign-ins Pi Durable and channels use; nil for none.
     public var harnessHome: URL?
     /// Reads the harnesses' sign-ins in place of `harnessHome`'s; tests give a stand-in.
     var harnessCredentials: HarnessCredentials?
@@ -109,7 +109,7 @@ public final class WovenServer: Sendable {
   private let peers: PeerSync
   private let secrets: Secrets
   private let github: GitHub
-  let bots: BotsHost
+  let channels: ChannelsHost
   private let listeners: [Listener]
   private let tailnetListener: TailnetListener?
   /// Copies where the tailnet listener listens into the core, for this machine's status.
@@ -130,6 +130,22 @@ public final class WovenServer: Sendable {
   let socketPath: String?
 
   public static func start(_ options: Options) async throws -> WovenServer {
+    // Before anything opens the library or the channels' folders: what earlier
+    // releases saved under the channels' earlier name. The library converts its
+    // own part as it opens. Until the folder's part is done, the channels stay off.
+    let dataFolder = options.dataFolder
+    let convertChannels: @Sendable () throws -> Void = {
+      for note in try ChannelsConversion.convertDataFolder(dataFolder, stopRuntime: { stopRuntimes(configuredBy: $0) }) {
+        FileHandle.standardError.write(Data("woven-server: \(note)\n".utf8))
+      }
+    }
+    var unconverted: String?
+    do {
+      try convertChannels()
+    } catch {
+      unconverted = ChannelsHost.unconvertedMessage(error)
+      FileHandle.standardError.write(Data("woven-server: \(unconverted ?? "")\n".utf8))
+    }
     let library = try await Library.open(folder: options.dataFolder, machineName: options.machineName)
     guard let machine = try await library.machine(library.machineID) else {
       throw ProtocolError(.failed, "The library has no row for this machine.")
@@ -214,16 +230,17 @@ public final class WovenServer: Sendable {
     registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
-    let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
-                        foldersRoot: options.foldersRoot, instance: options.instance, hosting: options.botsHosting)
-    registerBots(&routes, bots: bots, library: library, sessions: sessions)
-    registerBotsMove(&routes, bots: bots)
+    let channels = ChannelsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
+                                foldersRoot: options.foldersRoot, instance: options.instance, hosting: options.channelsHosting,
+                                unconverted: unconverted, convertEarlier: convertChannels)
+    registerChannels(&routes, channels: channels, library: library, sessions: sessions)
+    registerChannelsMove(&routes, channels: channels)
     let browser = BrowserStore(library: library, secrets: secrets)
     let background = BackgroundBrowsers(store: browser)
     registerBrowser(&routes, browser: browser, background: background, peers: peers)
     let ui = UIToolBroker()
     let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
-                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui, background: background,
+                           host: MachineToolsHost(peers: peers, databaseList: databases, channels: channels, ui: ui, background: background,
                                                   gateway: gateway.store, privateFiles: privateFiles,
                                                   pullRequests: pullRequests), peers: peers)
     registerTools(&routes, tools: tools, ui: ui)
@@ -232,8 +249,8 @@ public final class WovenServer: Sendable {
     registerMCPGateway(&routes, gateway: gateway)
     let loopback = Loopback(peers: peers)
     registerLoopback(&routes, loopback: loopback, library: library)
-    await bots.offerTools(tools)
-    await bots.offerGateway(gateway)
+    await channels.offerTools(tools)
+    await channels.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
     #if os(macOS)
@@ -251,14 +268,14 @@ public final class WovenServer: Sendable {
     let keepAwake = KeepAwake(library: library)
     let stores: [(kind: PiStoreKind, url: URL)] = [
       (.piDurable, options.dataFolder.appendingPathComponent("pi-durable/pi-durable.sqlite")),
-      (.bots, options.dataFolder.appendingPathComponent("bots/bots.sqlite")),
+      (.channels, options.dataFolder.appendingPathComponent("channels/channels.sqlite")),
     ]
     let usage = options.harnessHome.map {
       UsageScanner(library: library, home: $0, environment: ProcessInfo.processInfo.environment, stores: stores)
     }
     if let usage {
       sessions.historyTurns.set { Task { await usage.nudge() } }
-      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) },
+      channels.usage.set(ChannelsUsageHook.Actions(read: { await usage.readStores(.channels) },
                                            channelPlace: { await usage.channelPlace(prefix: $0) },
                                            installChannel: { try await usage.installChannelPlace(prefix: $0, $1) }))
     }
@@ -269,7 +286,7 @@ public final class WovenServer: Sendable {
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let core = ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
                           foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
-    await bots.offerTitles(core.titles)
+    await channels.offerTitles(core.titles)
     let pending = PendingServer()
     let tailnet = options.tailnet
 
@@ -325,13 +342,13 @@ public final class WovenServer: Sendable {
     }
     let server = WovenServer(core: core, control: control, dataFolder: options.dataFolder, socketPath: options.socketPath,
                              port: listeners.compactMap(\.port).first, fixedHost: options.listen?.host,
-                             peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
+                             peers: peers, secrets: secrets, github: github, channels: channels, listeners: listeners,
                              tailnetListener: tailnetListener, following: following,
                              endpoint: endpoint, scheduler: scheduler, keepAwake: keepAwake, usage: usage,
                              subagents: tools.subagents, loopback: loopback, browser: browser, background: background)
     pending.server.withLock { $0 = server }
     await peers.start()
-    await bots.start()
+    await channels.start()
     await scheduler.start()
     await tools.subagents.start()
     await keepAwake.start(board: sessions.board)
@@ -342,7 +359,7 @@ public final class WovenServer: Sendable {
   }
 
   private init(core: ServerCore, control: LocalServerControl, dataFolder: URL, socketPath: String?, port: Int?, fixedHost: String?,
-               peers: PeerSync, secrets: Secrets, github: GitHub, bots: BotsHost, listeners: [Listener],
+               peers: PeerSync, secrets: Secrets, github: GitHub, channels: ChannelsHost, listeners: [Listener],
                tailnetListener: TailnetListener?, following: Task<Void, Never>?,
                endpoint: MCPEndpoint, scheduler: Scheduler, keepAwake: KeepAwake, usage: UsageScanner?,
                subagents: Subagents, loopback: Loopback, browser: BrowserStore, background: BackgroundBrowsers) {
@@ -365,7 +382,7 @@ public final class WovenServer: Sendable {
     self.peers = peers
     self.secrets = secrets
     self.github = github
-    self.bots = bots
+    self.channels = channels
     self.listeners = listeners
   }
 
@@ -410,7 +427,7 @@ public final class WovenServer: Sendable {
     endpoint.stop()
     await background.stop()
     await loopback.stop()
-    await bots.stop()
+    await channels.stop()
     await peers.stop()
     for transport in connections.withLock({ Array($0.values) }) { transport.close() }
     await sessions.closeAll()
@@ -434,7 +451,7 @@ public final class WovenServer: Sendable {
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
       // The channels stop once any move has ended.
       await self.background.stop()
-      await self.bots.machineRemoved()
+      await self.channels.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true
         defer { state.waiters.removeAll() }

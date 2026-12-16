@@ -119,7 +119,7 @@ final class MachinesStore {
     /// in a project start.
     @ObservationIgnored var onOnlineChange: (@MainActor () -> Void)?
     /// Called with a machine whose Codex, Claude Code or Grok Build sign-in changed: they
-    /// are the ChatGPT, Claude and Grok subscriptions Pi Durable and bots use there.
+    /// are the ChatGPT, Claude and Grok subscriptions Pi Durable and channels use there.
     @ObservationIgnored var onHarnessSignInChange: (@MainActor (String) -> Void)?
 
     /// A machine that joins while an install runs reads as starting until it connects.

@@ -295,10 +295,10 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     }
   }
   /// A channel's chat is renamed and deleted in its runtime, on the channel's
-  /// machine (`registerBots` replaces these handlers on every machine), so
+  /// machine (`registerChannels` replaces these handlers on every machine), so
   /// these are sent on there; nil for any other session.
   @Sendable func channelMachine(_ sessionID: String) async throws -> Client? {
-    guard let chat = try await library.botChat(sessionID), let host = try await library.botHost(chat.botID) else { return nil }
+    guard let chat = try await library.channelChat(sessionID), let host = try await library.channelHost(chat.channelID) else { return nil }
     guard let client = await peers.client(for: host) else {
       let name = (try? await library.machine(host))?.name ?? "Its machine"
       throw ProtocolError(.ownerUnreachable, "\(name) runs this channel and is not reachable.",
@@ -421,8 +421,8 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
 
   // The channels' chats as saved in the library, for reading while a
   // channel's machine is away.
-  router.on(ListSavedBots.self) { _, _ in
-    try await library.savedBots()
+  router.on(ListSavedChannels.self) { _, _ in
+    try await library.savedChannels()
   }
   router.on(ListSettings.self) { _, _ in
     try await library.settings()

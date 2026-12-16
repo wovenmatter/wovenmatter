@@ -351,25 +351,25 @@ extension WorkspaceConversationRecord {
     var commandNavigation: (ComposerNavigationDirection) -> Bool = { _ in false }
 }
 
-/// What a bot panel shows: a panel is made again only when this changes.
-struct BotPanelInputs: Equatable {
+/// What a channel panel shows: a panel is made again only when this changes.
+struct ChannelPanelInputs: Equatable {
     let panelID: ChatPanelID
-    let target: BotTarget
+    let target: ChannelTarget
     let isActive: Bool
     let context: String?
-    let headerInsets: BotHeaderInsets
+    let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool
 }
 
-/// A bot panel's actions, given the window's newest closures on every pass.
-@MainActor final class BotPanelActions {
+/// A channel panel's actions, given the window's newest closures on every pass.
+@MainActor final class ChannelPanelActions {
     var activate: () -> Void = {}
     var close: () -> Void = {}
     var add: () -> Void = {}
-    var route: (BotTarget) -> Void = { _ in }
+    var route: (ChannelTarget) -> Void = { _ in }
     var openSettings: () -> Void = {}
     var openConnections: () -> Void = {}
     var openProfiles: () -> Void = {}

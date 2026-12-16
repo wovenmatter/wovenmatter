@@ -73,10 +73,10 @@ struct SidebarActions {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let onUnavailableMutation: (String) -> Void
-    /// Opens the Inbox or the bots where a project's contents open.
+    /// Opens the Inbox or the channels where a project's contents open.
     let onShowPage: (SidebarWorkspaceContent) -> Void
-    let onSelectBot: (BotTarget) -> Void
-    let onOpenBotSettings: () -> Void
+    let onSelectChannel: (ChannelTarget) -> Void
+    let onOpenChannelSettings: () -> Void
 }
 
 /// The sidebar's actions for the window's life, each calling the window's
@@ -113,8 +113,8 @@ final class SidebarActionsForwarder {
         onNoteAction: { [weak self] in self?.current?.onNoteAction($0, $1) },
         onUnavailableMutation: { [weak self] in self?.current?.onUnavailableMutation($0) },
         onShowPage: { [weak self] in self?.current?.onShowPage($0) },
-        onSelectBot: { [weak self] in self?.current?.onSelectBot($0) },
-        onOpenBotSettings: { [weak self] in self?.current?.onOpenBotSettings() })
+        onSelectChannel: { [weak self] in self?.current?.onSelectChannel($0) },
+        onOpenChannelSettings: { [weak self] in self?.current?.onOpenChannelSettings() })
 
     /// The same actions on every pass, after making `actions` the ones they call.
     func forwarding(_ actions: SidebarActions) -> SidebarActions {
@@ -188,9 +188,9 @@ struct SidebarRail: View, Equatable {
     let selectedProjectID: String?
     let selection: SidebarSelection
     let selectedNoteID: String?
-    let bots: BotsStore
-    let selectedBotTarget: BotTarget?
-    /// What the content-rail page lists: a project's contents, the Inbox or the bots.
+    let channels: ChannelsStore
+    let selectedChannelTarget: ChannelTarget?
+    /// What the content-rail page lists: a project's contents, the Inbox or the channels.
     let workspaceContent: SidebarWorkspaceContent
     /// The content-rail page on screen, whose row is selected.
     let shownPage: SidebarWorkspaceContent?
@@ -204,8 +204,8 @@ struct SidebarRail: View, Equatable {
             && lhs.projects == rhs.projects
             && lhs.conversations == rhs.conversations && lhs.notes == rhs.notes && lhs.apps == rhs.apps
             && lhs.runningConversationIDs == rhs.runningConversationIDs && lhs.selectedProjectID == rhs.selectedProjectID
-            && lhs.selection === rhs.selection && lhs.selectedNoteID == rhs.selectedNoteID && lhs.bots === rhs.bots
-            && lhs.selectedBotTarget == rhs.selectedBotTarget && lhs.workspaceContent == rhs.workspaceContent
+            && lhs.selection === rhs.selection && lhs.selectedNoteID == rhs.selectedNoteID && lhs.channels === rhs.channels
+            && lhs.selectedChannelTarget == rhs.selectedChannelTarget && lhs.workspaceContent == rhs.workspaceContent
             && lhs.shownPage == rhs.shownPage && lhs.destination == rhs.destination
     }
 
@@ -221,7 +221,7 @@ struct SidebarRail: View, Equatable {
                     switch workspaceContent {
                     case .project: projectPage
                     case .inbox: inboxPage
-                    case .bots: botsPage
+                    case .channels: channelsPage
                     }
                     if style == .single {
                         SidebarUtilityBar(model: model, destination: destination, actions: actions)
@@ -306,14 +306,14 @@ struct SidebarRail: View, Equatable {
             model: model,
             side: side,
             conversations: conversations,
-            bots: bots,
+            channels: channels,
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
             projects: projects,
             folders: folders,
             selection: selection,
-            selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
+            selectedChannelTarget: destination == .workspace ? selectedChannelTarget : nil,
             showsNew: !adaptiveExpanded,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
@@ -321,11 +321,11 @@ struct SidebarRail: View, Equatable {
         )
     }
 
-    private var botsPage: some View {
-        SidebarBotsPage(
+    private var channelsPage: some View {
+        SidebarChannelsPage(
             side: side,
-            bots: bots,
-            selectedTarget: selectedBotTarget,
+            channels: channels,
+            selectedTarget: selectedChannelTarget,
             isWorkspaceDestination: destination == .workspace,
             disclosureRaw: $agentDisclosureRaw,
             onCollapse: { actions.onCollapse(side) },
@@ -405,7 +405,7 @@ struct SidebarNavigationPage: View {
 
     /// Laid out as a content-rail page's header: the buttons in the same band, the
     /// title on the same line. Inbox starts right below the band, as far below the logo
-    /// as Projects starts below Bots.
+    /// as Projects starts below Channels.
     private var railHeader: some View {
         // No gaps but the spacer's, so the title fits beside three buttons.
         HStack(alignment: .top, spacing: 0) {
@@ -431,7 +431,7 @@ struct SidebarNavigationPage: View {
         }
         .padding(.horizontal, SidebarHeaderMetrics.side)
         .padding(.top, SidebarHeaderMetrics.top)
-        // 13 points of clear space from the logo to Inbox, as from Bots to Projects.
+        // 13 points of clear space from the logo to Inbox, as from Channels to Projects.
         .padding(.bottom, 1)
     }
 
@@ -481,19 +481,19 @@ struct SidebarNavigationPage: View {
             RailRow(
                 icon: .bot,
                 title: "Channels",
-                hoverID: "page:bots",
-                selected: shownPage == .bots
+                hoverID: "page:channels",
+                selected: shownPage == .channels
             ) {
-                actions.onShowPage(.bots)
+                actions.onShowPage(.channels)
             }
-            .modifier(BotsMenu(bots: model.bots, onOpenSettings: actions.onOpenBotSettings))
+            .modifier(ChannelsMenu(channels: model.channels, onOpenSettings: actions.onOpenChannelSettings))
         }
         .padding(.bottom, 3)
     }
 
-    /// Chats and bot chats with a reply the person has not seen.
+    /// Chats and channel chats with a reply the person has not seen.
     private var inboxCount: Int {
-        conversations.filter(\.unread).count + model.bots.chatSummaries.filter(\.unread).count
+        conversations.filter(\.unread).count + model.channels.chatSummaries.filter(\.unread).count
     }
 
     /// All projects, New project, the projects and Trash, under a Projects heading that collapses like Recents.
@@ -1942,7 +1942,7 @@ enum ListTimeContext {
     }
 }
 
-/// The header of the page a folder, the Inbox or the bots open in.
+/// The header of the page a folder, the Inbox or the channels open in.
 struct SidebarPageHeader<Heading: View, Accessory: View>: View {
     let side: SidebarSide
     let onCollapse: () -> Void

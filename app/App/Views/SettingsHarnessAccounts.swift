@@ -30,7 +30,7 @@ struct SettingsHarnessAccounts: View {
                 SettingsEmpty("This device is no longer configured.")
             }
             if let subscription = runtimeKind.subscriptionName, !inScope.isEmpty {
-                SettingsNote("On each device, this sign-in is also the \(subscription) subscription Pi Durable and bots use there, in Subscriptions & API Keys.")
+                SettingsNote("On each device, this sign-in is also the \(subscription) subscription Pi Durable and channels use there, in Subscriptions & API Keys.")
             }
         }
         if !inScope.isEmpty {

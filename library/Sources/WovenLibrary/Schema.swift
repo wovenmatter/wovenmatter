@@ -319,21 +319,21 @@ public enum Schema {
       .integer("copied_at"),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // The bots, as their host's runtime reports them, so any machine
+    // The channels, as their host's runtime reports them, so any machine
     // can list them and read their chats while the host is away.
-    // `id` is the bot's own identifier; `machine_id` is the host.
-    Table("bots", .newestWins, [
+    // `id` is the channel's own identifier; `machine_id` is the host.
+    Table("channels", .newestWins, [
       .text("machine_id", ""),
       .text("name", ""),
       // Deleted in the runtime but restorable there.
       .integer("trashed", 0),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // Which bot conversation a session holds. `id` is the
+    // Which channel conversation a session holds. `id` is the
     // session's identifier.
-    Table("bot_chats", .newestWins, [
+    Table("channel_chats", .newestWins, [
       .text("session_id", ""),
-      .text("bot_id", ""),
+      .text("channel_id", ""),
       // The runtime's conversation.
       .integer("conversation_id", 0),
       // "main" or "thread".
@@ -436,7 +436,7 @@ public enum Schema {
       .integer("created_at", 0),
     ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["session_id", "sequence"]]),
     // Usage read from each runtime's own record (Codex, Claude Code, Grok
-    // Build, OpenCode, the Pi CLI, Pi Durable, bots): one row per machine, harness session,
+    // Build, OpenCode, the Pi CLI, Pi Durable, channels): one row per machine, harness session,
     // model, hour and whether the history says Woven Matter made it, holding
     // the sums of that machine's `usage_responses` in the group. Only the
     // owning machine writes its rows, and rewrites one whenever its sums
@@ -542,11 +542,11 @@ public enum Schema {
       .text("thinking", ""),
       .text("permission", ""),
     ], indexes: [["runtime", "handle"], ["session_id"]]),
-    // How far the bots runtime's finished entries are saved here: "bot:<id>"
-    // for a bot's conversations. Kept by the library,
-    // not the bots' folder, so a channel moved to another machine saves its
+    // How far the channels runtime's finished entries are saved here: "channel:<id>"
+    // for a channel's conversations. Kept by the library,
+    // not the channels' folder, so a channel moved to another machine saves its
     // history again there, in sessions that machine owns.
-    Table("bot_checkpoints", .local, [
+    Table("channel_checkpoints", .local, [
       .key("key"),
       .integer("entry", 0),
     ]),
@@ -623,7 +623,7 @@ public enum Schema {
       .text("session_id", ""),
       .text("session_item_id", ""),
       .integer("sequence", 0),
-      // The person sent it; otherwise an agent or bot sent it to them.
+      // The person sent it; otherwise an agent or channel sent it to them.
       .integer("from_person", 0),
       // "link", "image" or "file".
       .text("kind", ""),
@@ -656,10 +656,11 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Changes only what `convertEarlier`,
-  /// `convertFolders` and `convertPagesAndSheets` find.
+  /// missing columns and indexes. Changes only what
+  /// `ChannelsConversion.convertLibrary`, `convertFolders` and
+  /// `convertPagesAndSheets` find.
   static func apply(to connection: Connection) throws {
-    try convertEarlier(connection)
+    try ChannelsConversion.convertLibrary(connection)
     for table in tables {
       let existing = Set(try connection.query("SELECT name FROM pragma_table_info(?)", [.text(table.name)])
         .compactMap { $0.text("name") })
@@ -678,21 +679,6 @@ public enum Schema {
     }
     try convertFolders(connection)
     try convertPagesAndSheets(connection)
-  }
-
-  /// Columns earlier releases kept that are gone now, each found by its
-  /// name and removed.
-  static func convertEarlier(_ connection: Connection) throws {
-    // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
-    if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
-      try connection.execute("ALTER TABLE bots DROP COLUMN kind")
-    }
-    // `bots.manager`, `manager_id` and `orchestrator` held teams; there are none now.
-    for column in ["manager", "manager_id", "orchestrator"] {
-      if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = ?", [.text(column)]).isEmpty {
-        try connection.execute("ALTER TABLE bots DROP COLUMN \(column)")
-      }
-    }
   }
 
   /// Earlier releases had no projects: each machine's folders were in the sidebar

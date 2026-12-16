@@ -24,13 +24,13 @@ class ReleaseCheckTests(unittest.TestCase):
             with self.subTest(body=body, status=status), patch.object(
                     subprocess, 'run', return_value=subprocess.CompletedProcess([], status, body)):
                 with self.assertRaises(ValueError):
-                    checker.npm('bots', 'audit')
+                    checker.npm('channels', 'audit')
 
     def test_audit_with_and_without_findings(self):
         for items in [{}, {'sample': {'severity': 'high', 'via': ['dependency']}}]:
             with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess(
                     [], int(bool(items)), audit(items))):
-                self.assertEqual(checker.npm('bots', 'audit'), items)
+                self.assertEqual(checker.npm('channels', 'audit'), items)
 
     def test_swift_package_names_and_advisories(self):
         def lookup(url, payload):

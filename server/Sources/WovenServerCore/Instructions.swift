@@ -1,7 +1,7 @@
 import WovenProtocol
 
 /// What every runtime is told about Woven, through its own instruction
-/// mechanism. The one text, with a bot's own line about visual replies, a
+/// mechanism. The one text, with a channel's own line about visual replies, a
 /// code-mode runtime's own part and a device's own shorter one; nothing else
 /// describes Woven to an agent.
 public enum WovenInstructions {
@@ -35,8 +35,8 @@ public enum WovenInstructions {
     Woven's `computer` when offered. Never switch tools to get around denied access or replay an uncertain action.
     """
 
-  /// The server embeds none of a bot's files.
-  package static let forBots = about(preview: """
+  /// The server embeds none of a channel's files.
+  package static let forChannels = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a channel.
     """, reports: """
     To hand off part of your own work, use your own subagents (`run_subagent`). When the person asks you to start or \
@@ -181,8 +181,8 @@ public enum WovenInstructions {
     are allowed to do.
     """
 
-  /// `subagents`: what a chat session is told of its subagents, a bullet of its own; none for a bot.
-  /// `simulator`: what a chat session is told of `simulator`, which bots are not offered.
+  /// `subagents`: what a chat session is told of its subagents, a bullet of its own; none for a channel.
+  /// `simulator`: what a chat session is told of `simulator`, which channels are not offered.
   private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \

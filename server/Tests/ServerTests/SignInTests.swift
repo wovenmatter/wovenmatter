@@ -58,7 +58,7 @@ func chatGPTAndGrokSignInAndOutThroughTheirHarnessesAndPiDurableBorrowsTheirToke
   #expect(harnesses.calls == ["login chatgpt"])
   #expect(try await listed("openai-codex")?.account == "person@example.com")
 
-  // Pi Durable and the bots get the token Codex holds, without a way to renew it; nothing is saved.
+  // Pi Durable and channels get the token Codex holds, without a way to renew it; nothing is saved.
   let credentials = await server.secretsForTests.piCredentials()
   #expect(credentials["openai-codex"]?["access"]?.string == token)
   #expect(credentials["openai-codex"]?["refresh"] == nil)
@@ -122,7 +122,7 @@ func claudeSubscriptionFollowsClaudeCodesOwnSignInWithoutAClick() async throws {
   }
   let marker = { try FileSecretStore(file: secrets).read("sign-in/claude-subscription") }
 
-  // Claude Code is signed in: Settings shows it, and its marker is saved for sessions and bots.
+  // Claude Code is signed in: Settings shows it, and its marker is saved for sessions and channels.
   #expect(try await listed("true") == true)
   #expect(try marker() != nil)
   // No answer from Claude Code says nothing: the marker stays.

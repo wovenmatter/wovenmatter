@@ -18,7 +18,7 @@ struct InboxList: View {
     /// Opens a chat, by its session.
     let onOpenChat: (String) -> Void
     /// Opens a channel's main chat or one of its threads.
-    let onOpenBot: (BotTarget) -> Void
+    let onOpenChannel: (ChannelTarget) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.wovenTheme) private var theme
@@ -56,8 +56,8 @@ struct InboxList: View {
                 WovenSearchField(text: $query, prompt: "Search inbox")
                     .accessibilityIdentifier("inbox-search")
                 InboxFilterMenu(filter: $filter, devices: devices, projects: places.projects,
-                                bots: app.bots.hasChannels ? app.bots.bots : nil,
-                                groups: app.bots.groups)
+                                channels: app.channels.hasChannels ? app.channels.channels : nil,
+                                groups: app.channels.groups)
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -203,16 +203,16 @@ struct InboxList: View {
                 menus.chat(chat, pin: pin(item, neighbors: neighbors))
             }
             .modifier(InboxRowGestures(settle: settleButton(item), pin: pinButton(item), first: first))
-        case .bot(let chat):
-            let label = InboxBotChatLabel(chat)
+        case .channel(let chat):
+            let label = InboxChannelChatLabel(chat)
             InboxRow(title: label.title, place: label.place, date: item.date, unread: chat.unread,
                      isPinned: item.isPinned, activity: InboxContent.activity(item, model: model),
-                     settled: settled, identifier: "inbox-bot-\(chat.sessionID)") {
+                     settled: settled, identifier: "inbox-channel-\(chat.sessionID)") {
                 HomeGlyph(glyph: label.glyph)
             } action: {
                 // Opening a channel chat reads it, as on the Mac.
-                app.bots.markRead(chat.target)
-                onOpenBot(chat.target)
+                app.channels.markRead(chat.target)
+                onOpenChannel(chat.target)
             }
             .contextMenu {
                 settleButton(item, glyph: false)
@@ -281,10 +281,10 @@ struct InboxList: View {
             choices.machines = Set(app.machines.machines.map(\.id) + (places.deviceID.map { [$0] } ?? []))
             choices.projects = Set(overview.projects.map(\.id))
         }
-        let bots = app.bots
-        if bots.hasLoadedBots {
-            choices.bots = Set(bots.bots.map(\.id))
-            choices.groups = Set(bots.groups.map(\.id))
+        let channels = app.channels
+        if channels.hasLoadedChannels {
+            choices.channels = Set(channels.channels.map(\.id))
+            choices.groups = Set(channels.groups.map(\.id))
         }
         return choices
     }

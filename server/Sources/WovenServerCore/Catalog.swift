@@ -4,7 +4,7 @@ import WovenProtocol
 
 // The one Woven tool catalog. Each entry is what an agent sees and how this
 // server carries it out. These are the tools every host offers; a machine
-// adds its own groups (databases, places, bots, the UI's, the scheduler's).
+// adds its own groups (databases, places, channels, the UI's, the scheduler's).
 
 /// The tools every host offers, in catalog order: sessions and their
 /// subagents, visual replies, files handed to the person, notes and the
@@ -318,7 +318,7 @@ private let sessionTools: [WovenTool] = [
       var fields = await call.tools.fields(of: session, caller: call.caller).merging(runState(session, in: states)) { first, _ in first }
       fields["text"] = .string(result.joined(separator: "\n"))
       fields["lastSequence"] = items.last.map { .count($0.sequence) }
-      if call.caller.botID == nil {
+      if call.caller.channelID == nil {
         fields.merge(await call.tools.subagentFields(of: session, states: states, caller: call.caller)) { first, _ in first }
       }
       return transcriptShape.result(fields)
@@ -335,7 +335,7 @@ private let sessionTools: [WovenTool] = [
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
-    forBots: true,
+    forChannels: true,
     groups: [.sessions],
     run: { given in
       let tools = given.tools
@@ -352,7 +352,7 @@ private let sessionTools: [WovenTool] = [
         started = try await tools.startHere(call, folderID: folderID)
       }
       let childID = started.isError ? nil : started.structuredContent?["sessionID"]?.string
-      guard let parentID, let underway else { return await tools.startedByBot(started, call) }
+      guard let parentID, let underway else { return await tools.startedByChannel(started, call) }
       let result = await tools.subagentStarted(started, call)
       // Stop on this chat came while it started: it stops too.
       if let childID, let child = try? await tools.library.session(childID),
@@ -369,7 +369,7 @@ private let sessionTools: [WovenTool] = [
                    "timeout": integer("Seconds to wait at most (default 30, at most 45).")]),
     output: waitedShape.schema,
     readOnly: true,
-    forBots: false,
+    forChannels: false,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
@@ -414,7 +414,7 @@ private let sessionTools: [WovenTool] = [
                    "values": .object(["type": .string("object"), "description": .string("A form's values, by field id.")])],
                   required: ["sessionID", "promptID"]),
     output: answeredShape.schema,
-    forBots: true,
+    forChannels: true,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
@@ -437,7 +437,7 @@ private let sessionTools: [WovenTool] = [
       }
       if prompt.kind == .approval {
         // Only once, and only what the caller's own mode lets through: never more than it could do itself.
-        let mayApprove = call.caller.botID != nil || (call.caller.permissionRank ?? 0) >= 3
+        let mayApprove = call.caller.channelID != nil || (call.caller.permissionRank ?? 0) >= 3
         guard mayApprove, await !host.asksItself(promptID), let once = prompt.options.first(where: \.allowsOnce) else {
           throw ToolFailure("That is an approval, which only the person gives, in “\(session.title)”.")
         }
@@ -463,8 +463,8 @@ private extension WovenTools {
       let wakes = call.arguments.bool("wake") ?? true
       let independent = call.arguments.bool("independent") ?? false
       let parent = call.caller.isChatSession ? call.caller.sessionID.map { (id: $0, wakes: wakes) } : nil
-      // A bot's reports go to the chat it starts the session from; its start has no ceiling.
-      let starter = parent ?? call.caller.botChatID.map { (id: $0, wakes: wakes) }
+      // A channel's reports go to the chat it starts the session from; its start has no ceiling.
+      let starter = parent ?? call.caller.channelChatID.map { (id: $0, wakes: wakes) }
       // A forwarded call without the caller's mode is held to the narrowest.
       let ceiling = parent == nil ? nil : call.caller.permissionRank ?? 0
       // Nor a tool group its own lacks; a forwarded call without them, none.
@@ -486,7 +486,7 @@ private extension WovenTools {
       let chosen = given
       // Stop on the parent, here or from its machine, that overtakes the start.
       let underway = if let parent { await subagents.underway(from: parent.id, to: nil) } else { Subagents.Underway?.none }
-      let caller = starter?.id ?? call.caller.botID.map { "bot:\($0)" } ?? "machine:\(call.caller.machineID)"
+      let caller = starter?.id ?? call.caller.channelID.map { "channel:\($0)" } ?? "machine:\(call.caller.machineID)"
       let key = SessionStarts.Key(caller: caller, runtime: runtime.rawValue, folderID: folderID, title: title, message: message,
                                   independent: independent, wake: wakes)
       let sessions = tools.sessions
@@ -549,32 +549,32 @@ private extension WovenTools {
   }
 
   /// Where `start_session` starts: as `place` says, and with no project
-  /// given, in the project of the chat or bot chat that starts it (a thread
-  /// not saved yet, its bot's main chat). On that chat's machine it works in
+  /// given, in the project of the chat or channel chat that starts it (a thread
+  /// not saved yet, its channel's main chat). On that chat's machine it works in
   /// that chat's folder, on another in the project's folder there, which the
   /// call names as it goes on; in none when the project has no folder there.
   func startingPlace(_ call: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
     var call = call
     var session: Session? = nil
     if !call.forwarded,
-       let starter = call.caller.sessionID ?? call.caller.botChatID {
+       let starter = call.caller.sessionID ?? call.caller.channelChatID {
       session = try? await library.session(starter)
-      if session == nil, let botID = call.caller.botID,
-         let main = try? await library.botChatSession(botID: botID, conversationID: nil) {
+      if session == nil, let channelID = call.caller.channelID,
+         let main = try? await library.channelChatSession(channelID: channelID, conversationID: nil) {
         session = try? await library.session(main)
       }
     }
     if session?.archived == true { throw ToolFailure("Restore this chat before starting a session.") }
     let source = if let folderID = session?.folderID { try await library.folder(folderID) } else { Folder?.none }
-    // A bot chat's start, in any project, and one into another project are
+    // A channel chat's start, in any project, and one into another project are
     // independent. Resolve on the caller's server, before forwarding. An
     // inherited project can be absent on the destination. That alone changes nothing.
     let project = call.arguments.optionalString("projectID")
     let across = if let project, let source { source.projectID != project } else { false }
-    if !call.forwarded, call.caller.botChatID != nil || across, case .object(var arguments) = call.arguments.value {
+    if !call.forwarded, call.caller.channelChatID != nil || across, case .object(var arguments) = call.arguments.value {
       arguments["independent"] = .bool(true)
       call = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
-                         name: call.name, forwarded: false, botFile: call.botFile)
+                         name: call.name, forwarded: false, channelFile: call.channelFile)
     }
     guard project == nil, let folder = source else {
       let (machine, folder) = try await place(call)
@@ -587,17 +587,17 @@ private extension WovenTools {
     arguments["projectID"] = .string(folder.projectID)
     arguments["machineID"] = .string(machine)
     let named = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
-                            name: call.name, forwarded: call.forwarded, botFile: call.botFile)
+                            name: call.name, forwarded: call.forwarded, channelFile: call.channelFile)
     let (owner, placed) = try await place(named)
     return (named, owner, placed)
   }
 
-  /// A bot started a session from one of its chats: the session's turns it
+  /// A channel started a session from one of its chats: the session's turns it
   /// asks for report to that chat, so it is told not to poll.
-  func startedByBot(_ started: ToolResult, _ call: ToolRequest) async -> ToolResult {
-    guard call.caller.botChatID != nil, !call.forwarded, !started.isError,
+  func startedByChannel(_ started: ToolResult, _ call: ToolRequest) async -> ToolResult {
+    guard call.caller.channelChatID != nil, !call.forwarded, !started.isError,
           case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
-          let child = try? await library.session(id), child.parentID == call.caller.botChatID else { return started }
+          let child = try? await library.session(id), child.parentID == call.caller.channelChatID else { return started }
     fields["next"] = .string(child.wakesParent
       ? "Its result comes to this chat when the turn you asked for ends: do not wait on it or poll it."
       : "Its questions still reach you. For results, read its result with `read_session` when you need it.")
@@ -704,8 +704,8 @@ private let sessionManagementTools: [WovenTool] = [
     run: { call in
       let session = try await call.tools.session(try call.arguments.string("sessionID"))
       guard session.id != call.caller.sessionID else { throw ToolFailure("That is your own session.") }
-      guard session.runtime != .bots else {
-        throw ToolFailure(call.caller.botID == nil ? "That is a channel chat; use `message_channel`." : "That is a channel chat, not an agent session.")
+      guard session.runtime != .channels else {
+        throw ToolFailure(call.caller.channelID == nil ? "That is a channel chat; use `message_channel`." : "That is a channel chat, not an agent session.")
       }
       // A parent's message to its subagent that Stop on the parent overtakes is stopped with it:
       // checked where the parent's row is, and where the subagent runs as the message lands.
@@ -728,7 +728,7 @@ private let sessionManagementTools: [WovenTool] = [
       }
       let text = try call.arguments.string("text")
       var sender = try await call.tools.author(call.caller)
-      if sender.botID != nil && !starter { sender.otherBotChat = true }
+      if sender.channelID != nil && !starter { sender.otherChannelChat = true }
       let author = sender
       let sending = Task {
         try await host.send(text, attachments: [], author: author)
@@ -746,12 +746,12 @@ private let sessionManagementTools: [WovenTool] = [
     description: "Stop the running turn of an agent session you started, on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running, and `state` what the session does once the turn has ended, or `running` while it is still ending. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to stop.")], required: ["sessionID"]),
     output: stoppedShape.schema,
-    forBots: true,
+    forChannels: true,
     groups: [.sessions],
     run: { call in
       let session = try await call.tools.session(try call.arguments.string("sessionID"))
       guard session.id != call.caller.sessionID else { throw ToolFailure("That is your own session.") }
-      guard session.runtime != .bots else { throw ToolFailure("That is a channel chat, not an agent session.") }
+      guard session.runtime != .channels else { throw ToolFailure("That is a channel chat, not an agent session.") }
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
       let author = try await call.tools.manager(of: session, call.caller, "stop")
       let subagents = call.tools.subagents
@@ -770,12 +770,12 @@ private let sessionManagementTools: [WovenTool] = [
     description: "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you started, on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn may go on as it started; the change applies from its next turn at the latest. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to change.")].merging(choiceInputs) { first, _ in first }, required: ["sessionID"]),
     output: configuredShape.schema,
-    forBots: true,
+    forChannels: true,
     groups: [.sessions],
     run: { call in
       let session = try await call.tools.session(try call.arguments.string("sessionID"))
       guard session.id != call.caller.sessionID else { throw ToolFailure("That is your own session.") }
-      guard session.runtime != .bots else { throw ToolFailure("That is a channel chat, not an agent session.") }
+      guard session.runtime != .channels else { throw ToolFailure("That is a channel chat, not an agent session.") }
       let given = try call.arguments.sessionChoices()
       guard !given.isEmpty else { throw ToolFailure("Give `model`, `thinking` or `permission`.") }
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
@@ -804,7 +804,7 @@ private let sessionManagementTools: [WovenTool] = [
     groups: [.sessions],
     run: { call in
       let tools = call.tools
-      guard let own = call.caller.sessionID, call.caller.botID == nil else { throw ToolFailure("Only an agent session moves itself.") }
+      guard let own = call.caller.sessionID, call.caller.channelID == nil else { throw ToolFailure("Only an agent session moves itself.") }
       let session = try await tools.session(own)
       let library = tools.library
       let current = if let folderID = session.folderID, let folder = try await library.folder(folderID) {
@@ -892,11 +892,11 @@ private let sessionManagementTools: [WovenTool] = [
       if let sessionID = call.arguments.optionalString("sessionID") {
         // A session's own fields are its history, as `read_session` has them.
         if !call.forwarded, !(await tools.allows(.history, call.caller)) {
-          let who = call.caller.sessionID != nil ? "this session" : call.caller.botID != nil ? "this channel" : "outside agents"
+          let who = call.caller.sessionID != nil ? "this session" : call.caller.channelID != nil ? "this channel" : "outside agents"
           throw ToolFailure("\(ToolGroup.history.title) is disabled for \(who).")
         }
         let found = try await tools.session(sessionID)
-        guard found.runtime != .bots else { throw ToolFailure("That is a channel chat, not an agent session.") }
+        guard found.runtime != .channels else { throw ToolFailure("That is a channel chat, not an agent session.") }
         session = found
         owner = found.machineID
       } else if call.arguments.optionalString("projectID") != nil {
@@ -951,13 +951,13 @@ private extension WovenTools {
       .merging(choiceValues(session.model, session.thinking, session.permission)) { first, _ in first }
   }
 
-  /// The chat session or bot that started `session`, whose reports and
+  /// The chat session or channel that started `session`, whose reports and
   /// questions go to it, is `caller`.
   func startedBy(_ caller: ToolCaller, _ session: Session) async throws -> Bool {
     if caller.isChatSession { return session.parentID != nil && session.parentID == caller.sessionID }
-    guard let botID = caller.botID, let chat = caller.botChatID, session.parentID != nil else { return false }
+    guard let channelID = caller.channelID, let chat = caller.channelChatID, session.parentID != nil else { return false }
     if session.parentID == chat { return true }
-    return try await library.transferredManager(chat, botID: botID, of: session.id)
+    return try await library.transferredManager(chat, channelID: channelID, of: session.id)
   }
 
   /// Only the designated manager may act. Decided on the owning machine, from what
@@ -981,15 +981,15 @@ extension WovenTools {
     if let sessionID = caller.sessionID {
       // Named by its id even before its row reaches this machine, so it counts as the sender it is.
       if let session = try await library.session(sessionID) {
-        return ItemAuthor(botID: nil, name: session.title, sessionID: sessionID)
+        return ItemAuthor(channelID: nil, name: session.title, sessionID: sessionID)
       }
-      if caller.botID == nil { return ItemAuthor(botID: nil, name: "An agent session", sessionID: sessionID) }
+      if caller.channelID == nil { return ItemAuthor(channelID: nil, name: "An agent session", sessionID: sessionID) }
     }
-    if let botID = caller.botID {
-      let name = (try? await library.savedBots())?.bots.first { $0.id == botID }?.name
-      return ItemAuthor(botID: botID, name: name ?? "A channel", botConversation: caller.botConversation)
+    if let channelID = caller.channelID {
+      let name = (try? await library.savedChannels())?.channels.first { $0.id == channelID }?.name
+      return ItemAuthor(channelID: channelID, name: name ?? "A channel", channelConversation: caller.channelConversation)
     }
-    return ItemAuthor(botID: nil, name: "An agent")
+    return ItemAuthor(channelID: nil, name: "An agent")
   }
 }
 
@@ -1021,7 +1021,7 @@ private let visualReplyTools: [WovenTool] = [
                    "width": integer("How wide it needs to be, 240 to 1600 CSS pixels (the chat shows at most 720), for something narrower than the chat such as a small table (one usually needs about 320); leave it out to fill the chat's width.")]),
     output: shownShape.schema,
     run: { call in
-      let html = try VisualReplies.authored(call.arguments, fromBot: call.caller.botID != nil)
+      let html = try VisualReplies.authored(call.arguments, fromChannel: call.caller.channelID != nil)
       let given = call.arguments.optionalString("title")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let title = given.isEmpty ? VisualReplies.title(of: html) ?? "" : given
       guard title.count <= 200 else { throw ToolFailure("Give a `title` of at most 200 characters.") }
@@ -1034,20 +1034,20 @@ private let visualReplyTools: [WovenTool] = [
         throw ToolFailure("Give `width` from 240 to 1600, or leave it out.")
       }
       // A channel's visual reply carries its images itself: nothing on disk is read for it.
-      let fromBot = call.caller.botID != nil
-      let prepared = try VisualReplies.prepare(html, readingDisk: !fromBot)
-      guard fromBot || prepared.missingImages.isEmpty else {
+      let fromChannel = call.caller.channelID != nil
+      let prepared = try VisualReplies.prepare(html, readingDisk: !fromChannel)
+      guard fromChannel || prepared.missingImages.isEmpty else {
         throw ToolFailure("These local images are missing, unreadable or not images, so nothing was shown: "
                           + prepared.missingImages.joined(separator: ", "))
       }
-      guard call.caller.sessionID != nil || call.caller.botID != nil else {
+      guard call.caller.sessionID != nil || call.caller.channelID != nil else {
         throw ToolFailure("`render_html` shows a visual reply in a Woven Matter chat, and this caller is not in one.")
       }
       let tools = call.tools
       let data = Data(prepared.html.utf8)
       var published = VisualReply(title: title, height: height, width: width, digest: try await tools.library.storeContent(data),
                                size: Int64(data.count))
-      // A bot's chat is its runtime's own; the visual reply reaches it with the call's result.
+      // A channel's chat is its runtime's own; the visual reply reaches it with the call's result.
       guard let sessionID = call.caller.sessionID else {
         return shownShape.result([
           "shownIn": .string("chat"), "title": .text(title),
@@ -1064,7 +1064,7 @@ private let visualReplyTools: [WovenTool] = [
 ]
 
 /// What `render_html` returns: where the visual reply is shown, with its
-/// title, and from a bot the local images it could not embed.
+/// title, and from a channel the local images it could not embed.
 private let shownShape = Shape(["shownIn": Field.choice(["chat"]), "title": Field.string,
                                 "missingImages": Field.strings, "note": Field.string], required: ["shownIn"])
 
@@ -1090,17 +1090,17 @@ private let handedFileTools: [WovenTool] = [
                   required: ["path"]),
     output: handedShape.schema,
     run: { call in
-      guard call.caller.sessionID != nil || call.caller.botID != nil else {
+      guard call.caller.sessionID != nil || call.caller.channelID != nil else {
         throw ToolFailure("`send_file` hands a file to the person in a Woven Matter chat, and this caller is not in one.")
       }
       let caption = call.arguments.optionalString("caption")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       guard caption.count <= 2_000 else { throw ToolFailure("Give a `caption` of at most 2,000 characters.") }
-      let file = try HandedFiles.file(call.arguments, botFile: call.botFile, fromBot: call.caller.botID != nil)
+      let file = try HandedFiles.file(call.arguments, channelFile: call.channelFile, fromChannel: call.caller.channelID != nil)
       let attachment = Attachment(name: file.name, mimeType: file.mimeType,
                                   digest: try await call.tools.library.storeContent(file.data), size: Int64(file.data.count))
       let fields: [String: JSONValue?] = ["name": .string(attachment.name), "mimeType": .string(attachment.mimeType),
                                           "size": .count(Int(attachment.size))]
-      // A bot's chat is its runtime's own; the file reaches it with the call's result.
+      // A channel's chat is its runtime's own; the file reaches it with the call's result.
       guard let sessionID = call.caller.sessionID else {
         var sent = fields
         sent["sentIn"] = .string("chat")
@@ -1304,7 +1304,7 @@ private let goalMet = WovenTool(
   description: "Say that this session's goal is met, with what shows it.\nThe goal is cleared and you are no longer asked to continue toward it. Only call it when the goal truly is met.",
   input: schema(["evidence": text("What shows the goal is met.")], required: ["evidence"]),
   output: goalShape.schema,
-  forBots: false,
+  forChannels: false,
   run: { call in
     let session = try await call.callingSession()
     if let forwarded = try await call.forward(to: session.machineID) { return forwarded }

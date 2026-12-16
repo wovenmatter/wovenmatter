@@ -15,7 +15,7 @@ enum ServerEntry {
     }
 
     static func run(_ arguments: [String]) -> Never {
-        // The harness catalog, Pi Durable and the bots runtime ship inside the
+        // The harness catalog, Pi Durable and the channels runtime ship inside the
         // app, with the Node that runs them.
         if let resources = Bundle.main.resourcePath {
             setenv("WOVEN_RESOURCES", resources, 0)

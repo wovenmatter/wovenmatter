@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
-/// The images on a message, shown as pictures in sessions and bot chats
+/// The images on a message, shown as pictures in sessions and channel chats
 /// alike: those the person sent, in their bubble, and those an agent
 /// handed back (`send_file`), under its reply. Each loads by digest through
 /// this Mac's server, which fetches it from the machine that holds it, and
