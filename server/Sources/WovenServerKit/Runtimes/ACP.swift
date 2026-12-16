@@ -80,6 +80,8 @@ struct ACPRuntime: Runtime {
   /// runtime's own history, once it has ended; nil for one that keeps none
   /// before a first turn.
   var forget: (@Sendable (_ nativeHandle: String, _ directory: String) async -> Void)?
+  /// Where Codex and Grok Build read their sign-ins from, once the server has opened its secrets.
+  var signIns: HarnessCredentialSource?
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     try await ACPSession.open(profile: try await profile(start), start: start)

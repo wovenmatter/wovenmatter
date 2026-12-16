@@ -114,6 +114,9 @@ final class MachinesStore {
     /// Called when a machine comes online or goes offline, which moves where new chats
     /// in a project start.
     @ObservationIgnored var onOnlineChange: (@MainActor () -> Void)?
+    /// Called with a machine whose Codex, Claude Code or Grok Build sign-in changed: they
+    /// are the ChatGPT, Claude and Grok subscriptions Pi Durable and bots use there.
+    @ObservationIgnored var onHarnessSignInChange: (@MainActor (String) -> Void)?
 
     /// A machine that joins while an install runs reads as starting until it connects.
     private func setStatuses(_ new: [MachineStatus]) {

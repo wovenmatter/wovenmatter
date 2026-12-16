@@ -10,14 +10,24 @@ Claude and Grok) belong to the machine you sign in on and are never copied to
 another one; sign in again on each machine that needs them. API keys are
 shared with every machine.
 
-**Sign in** shows the provider's steps beneath its row: ChatGPT shows a link
-and code, and **Sign in with Claude** opens Anthropic's sign-in, after which you
-paste the code it returns and choose **Continue**. Saved rows show the account
-or key label and the date added, never the secret. **Remove** disconnects a
-connection.
+Each subscription is the sign-in of a harness on that machine: ChatGPT is
+Codex's, Claude is Claude Code's and Grok is Grok Build's. When the harness is
+not installed there, its row offers to install it. **Sign in with ChatGPT**
+opens ChatGPT's sign-in in your browser when you sign in on this Mac; for
+another machine it shows a link and a one-time code beneath the row. If ChatGPT
+refuses the code, turn on device code sign-in in ChatGPT's security settings
+(for a workspace account, its admin allows it) and sign in again. **Sign in
+with Grok** shows a link and a one-time code, and **Sign in with Claude** opens
+Anthropic's sign-in, after which you paste the code it returns and choose
+**Continue**. Signing in also signs that harness in on the machine, and
+**Remove** signs it out there, after you confirm. Where the harness is signed in
+with an API key, signing in replaces that, after you confirm. A sign-in that has
+ended shows **Sign in again**, and one that couldn't be checked or renewed, for
+example while offline, shows **Retry** beside the sign-in. A sign-in you cancel
+or that doesn't finish leaves the harness signed in as before. Saved rows show the account or key label, never the secret.
 
-Pi Durable, the bots and Usage use these connections. Codex, Claude Code, Grok
-Build and OpenCode keep their own sign-ins.
+Pi Durable, the bots, Usage and the harnesses themselves use these sign-ins.
+OpenCode keeps its own.
 
 ## GitHub
 

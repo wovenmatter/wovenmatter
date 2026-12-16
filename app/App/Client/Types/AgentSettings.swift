@@ -21,6 +21,16 @@ enum ProviderConnectionID: String, CaseIterable, Identifiable, Hashable, Sendabl
     var isSubscription: Bool { self == .chatGPT || self == .grok || self == .claudeSubscription }
     var id: String { rawValue }
 
+    /// The harness whose own sign-in a subscription is on each machine.
+    var harness: AgentRuntimeKind? {
+        switch self {
+        case .chatGPT: .codex
+        case .grok: .grokBuild
+        case .claudeSubscription: .claudeCode
+        default: nil
+        }
+    }
+
     var name: String {
         switch self {
         case .chatGPT: "ChatGPT subscription"
@@ -38,6 +48,23 @@ enum ProviderConnectionID: String, CaseIterable, Identifiable, Hashable, Sendabl
     }
 }
 
+extension AgentRuntimeKind {
+    /// The subscription Pi Durable and bots use that is this harness's own sign-in.
+    var subscriptionName: String? {
+        switch self {
+        case .codex: "ChatGPT"
+        case .claudeCode: "Claude"
+        case .grokBuild: "Grok"
+        default: nil
+        }
+    }
+
+    /// What signing this harness out also ends, for its confirmation.
+    var signOutAlsoEnds: String {
+        subscriptionName.map { " Pi Durable and bots there stop using its \($0) subscription too." } ?? ""
+    }
+}
+
 /// The sign-in or key a provider has on one machine.
 struct ProviderAccount: Identifiable, Hashable, Sendable {
     let id: String
@@ -46,10 +73,14 @@ struct ProviderAccount: Identifiable, Hashable, Sendable {
     var isSelected: Bool
 }
 
-/// Whether a provider's credentials on a machine work.
+/// Whether a provider's credentials on a machine work, and for a subscription
+/// how its harness's sign-in stands there.
 struct ProviderStatus: Identifiable, Hashable, Sendable {
     let id: String
     var connected: Bool
+    var state: SignIn.State? = nil
+    /// Why it needs a new sign-in, or what else to know about `state`.
+    var message: String? = nil
 }
 
 /// What the last sign-in for a provider ended with.

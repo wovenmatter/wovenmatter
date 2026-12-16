@@ -1720,26 +1720,6 @@
       "searchProvider": "exa"
     }
   },
-  "host.credentials.update": {
-    "type": "host",
-    "id": "h-credentials.update",
-    "method": "credentials.update",
-    "params": {
-      "provider": "openai-codex",
-      "credential": {
-        "type": "oauth",
-        "access": "access",
-        "refresh": "refresh",
-        "expires": 1795080600000,
-        "accountId": "acct"
-      }
-    }
-  },
-  "host.credentials.update.result": {
-    "type": "host.result",
-    "id": "h-credentials.update",
-    "data": {}
-  },
   "host.git.setup": {
     "type": "host",
     "id": "h-git.setup",

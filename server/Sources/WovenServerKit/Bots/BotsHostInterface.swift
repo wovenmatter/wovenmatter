@@ -27,14 +27,6 @@ struct BotsHostInterface: Sendable {
     case "credentials":
       guard let provider = params["provider"]?.string else { throw RuntimeError.failed("credentials needs a provider.") }
       return try await credentials(provider)
-    case "credentials.update":
-      // A subscription the runtime renewed: kept as Pi Durable's renewals are.
-      guard let provider = params["provider"]?.string, PiDurableRuntime.subscriptions.contains(provider),
-            let credential = params["credential"], credential != .null else {
-        throw RuntimeError.failed("credentials.update needs a subscription provider and its credential.")
-      }
-      try await secrets.setSubscription(provider, credential)
-      return .object([:])
     case "git.setup":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("git.setup needs a botId.") }
       return try await gitSetup(botID)
@@ -144,7 +136,7 @@ struct BotsHostInterface: Sendable {
   /// is the search provider chosen in Pi Durable's settings (else the first
   /// with a key), with its key.
   private func credentials(_ provider: String) async throws -> JSONValue {
-    let all = await secrets.piCredentials(subscriptions: PiDurableRuntime.subscriptions)
+    let all = await secrets.piCredentials(for: provider)
     guard provider == "web-search" else { return .object(["credential": all[provider] ?? .null]) }
     let preferred = await secrets.piSettings()["searchProvider"]?.string
     let order = ["exa", "brave", "firecrawl"]

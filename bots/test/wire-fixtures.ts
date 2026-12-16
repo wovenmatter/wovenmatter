@@ -376,11 +376,6 @@ const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"],
 
 const hostCalls = {
   ...host("credentials", { provider: "web-search" }, { credential: { type: "apiKey", key: "exa-key" }, searchProvider: "exa" }),
-  ...host(
-    "credentials.update",
-    { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
-    {},
-  ),
   ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", hasToken: true, identity: { name: "Sam", email: "sam@example.com" } }),
   ...host("git.agent", { botId: ADA, message: "AAAAAQs=" }, { message: "AAAAAQw=" }),
   ...host("tools.access", { botId: ADA }, { allowed: false }),

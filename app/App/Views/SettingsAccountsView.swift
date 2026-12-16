@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The one place for provider sign-ins and API keys. Each machine keeps its own; this
-/// page manages the selected machine's. Native harnesses keep their own sign-in on
-/// their agent pages.
+/// page manages the selected machine's. The ChatGPT, Claude and Grok subscriptions are
+/// the Codex, Claude Code and Grok Build sign-ins there, which their agent pages show too.
 struct SettingsAccountsView: View {
     @Bindable var model: ApplicationModel
     /// A machine ID, or "global" for this Mac.
@@ -82,7 +82,7 @@ struct SettingsAccountsView: View {
 /// other machines, each by name.
 enum SignInMachinePicker {
     static let title = "Sign in on"
-    static let pageDetail = "Used by Pi Durable and bots on the selected device. Codex, Claude Code, Grok Build, and OpenCode sign in on their own pages. Usage limits shows the accounts signed in on all your machines."
+    static let pageDetail = "Used by Pi Durable and bots on the selected device. ChatGPT, Claude, and Grok are the Codex, Claude Code, and Grok Build sign-ins there, for those agents too. OpenCode signs in on its own page. Usage limits shows the accounts signed in on all your machines."
     /// Marks the machine whose bots use its sign-ins.
     static let botsMark = "Bots"
 

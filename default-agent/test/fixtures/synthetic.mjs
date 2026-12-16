@@ -85,7 +85,7 @@ export const synthetic = {
   auth: {
     apiKey: { name: 'Synthetic key', resolve: async ({ credential }) => credential?.key ? { auth: { apiKey: credential.key } } : undefined },
     oauth: { name: 'Synthetic sign-in', login: async () => { throw new Error('No sign-in in tests.'); },
-      refresh: async credential => ({ ...credential, access: 'test-key', refresh: 'renewed', expires: Date.now() + 3600000 }),
+      refresh: async () => { throw new Error('Pi Durable renewed a credential itself.'); },
       toAuth: async credential => ({ apiKey: credential.access }) },
   },
   getModels: () => [model, other], getAllModels: () => [model, other], stream, streamSimple: stream,

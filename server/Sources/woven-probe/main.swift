@@ -9,7 +9,7 @@ let usage = """
   usage: woven-probe [--socket PATH|DATA-FOLDER] COMMAND
     runtimes                         which runtimes are installed and signed in here
     install RUNTIME                  install or update a runtime
-    sign-ins                         Pi Durable's providers on this machine
+    sign-ins                         Pi Durable's providers on this machine, with each subscription's harness and account
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
     set-key PROVIDER [KEY]           set (or, without KEY, remove) an API key everywhere
@@ -212,7 +212,9 @@ do {
     out(json(try await client.call(InstallRuntime(runtime: RuntimeKind(rawValue: argument(0, "RUNTIME"))))))
   case "sign-ins":
     for signIn in try await client.call(ListSignIns()) {
-      out("\(signIn.provider)\t\(signIn.kind.rawValue)\t\(signIn.connected ? "connected" : "-")\t\(signIn.name)")
+      // A subscription adds how its harness's sign-in stands, the account, and why it needs a new one.
+      let harness = [signIn.runtime?.rawValue, signIn.state?.rawValue, signIn.account, signIn.message].compactMap { $0 }
+      out(([signIn.provider, signIn.kind.rawValue, signIn.connected ? "connected" : "-", signIn.name] + harness).joined(separator: "\t"))
     }
   case "sign-in":
     let flow = try await client.subscribe(StartSignIn(provider: argument(0, "PROVIDER")))

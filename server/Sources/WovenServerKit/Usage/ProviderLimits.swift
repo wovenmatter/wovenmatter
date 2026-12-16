@@ -10,10 +10,10 @@ import Crypto
 import WovenLibrary
 import WovenProtocol
 
-/// Live plan limits of every account this machine holds: Woven Matter's own
-/// sign-ins (the ChatGPT subscription; the Claude subscription, which is
-/// Claude Code's; the synced OpenCode Go and OpenRouter keys) and the
-/// harnesses' own (Codex, Grok Build and OpenCode). Each provider is asked
+/// Live plan limits of every account this machine holds: the harnesses'
+/// sign-ins (Codex's, which is the ChatGPT subscription; Claude Code's, which
+/// is the Claude subscription; Grok Build's, which is the Grok subscription;
+/// OpenCode's) and the synced OpenCode Go and OpenRouter keys. Each provider is asked
 /// what is left the way its own app asks, so a plan shows only the windows it
 /// has. Nothing is stored and nothing signs in anew. An account held twice
 /// here is one; the Usage page joins the machines' answers the same way.
@@ -27,11 +27,9 @@ struct ProviderLimits: Sendable {
 
   /// How long one provider may take before it is reported as not answering.
   static let patience = 30.0
-  /// Woven Matter's ChatGPT subscription, as Pi Durable names it.
-  static let chatGPTSubscription = "openai-codex"
 
   func read() async -> [UsageLimit] {
-    async let fromPi = timed("ChatGPT and Claude") { await self.fromPi() }
+    async let fromPi = timed("Claude") { await self.claudeCode() }
     async let codex = timed("Codex") { await self.codexCLI().map { [$0] } ?? [] }
     async let grok = timed("Grok") { await self.grok().map { [$0] } ?? [] }
     async let openCode = timed("OpenCode Go") { await self.openCodeGo() }
@@ -44,53 +42,17 @@ struct ProviderLimits: Sendable {
     await firstOf(seconds: Self.patience, or: []) { await body() }
   }
 
-  // MARK: ChatGPT and Claude, through Pi Durable
+  // MARK: Claude, through Pi Durable
 
-  /// Woven Matter's ChatGPT subscription, its token renewed by Pi Durable when
-  /// it has expired, and Claude Code's limits, which only its SDK reads.
-  private func fromPi() async -> [UsageLimit] {
+  /// Claude Code's limits, which only its SDK reads.
+  private func claudeCode() async -> [UsageLimit] {
     guard let pi else { return [] }
-    let chatGPT = (try? await secrets.subscription(Self.chatGPTSubscription)) ?? nil
-    var credentials: [String: JSONValue] = [:]
-    if let chatGPT { credentials[Self.chatGPTSubscription] = chatGPT }
-    let request = JSONValue.object(["action": .string("limits"), "credentials": .object(credentials)])
-    // Pi Durable gives up on Claude Code before this, so a slow Claude never costs the ChatGPT reading.
-    let answer: Result<JSONValue, any Error>? = await firstOf(seconds: Self.patience - 3, or: nil) {
-      do { return .success(try await pi.control(request, events: { _ in }, answers: nil)) } catch { return .failure(error) }
+    // Pi Durable gives up on Claude Code before this.
+    let answer = await firstOf(seconds: Self.patience - 3, or: JSONValue?.none) {
+      try? await pi.control(.object(["action": .string("limits")]))
     }
-    guard case .success(let result) = answer else {
-      guard let chatGPT else { return [] }
-      let why = if case .failure(let error) = answer { "\(error)" } else { "it did not answer in time." }
-      return [Self.codexFailure(email: Self.chatGPTEmail(chatGPT["access"]?.string), accountID: chatGPT["accountId"]?.string,
-                                error: "Pi Durable could not read the ChatGPT sign-in: " + why)]
-    }
-    if let chatGPT, let renewed = result["renewed"]?[Self.chatGPTSubscription], renewed != .null {
-      try? await secrets.renewSubscription(Self.chatGPTSubscription, from: chatGPT, to: renewed)
-    }
-    var limits: [UsageLimit] = []
-    if let reading = result["chatgpt"], reading != .null {
-      limits.append(await chatGPTLimits(reading, credential: chatGPT))
-    }
-    if let reading = result["claude"], reading != .null, let limit = Self.claude(reading) {
-      limits.append(limit)
-    }
-    return limits
-  }
-
-  private func chatGPTLimits(_ reading: JSONValue, credential: JSONValue?) async -> UsageLimit {
-    let email = Self.chatGPTEmail(credential?["access"]?.string)
-    let accountID = credential?["accountId"]?.string ?? Self.chatGPTAccountID(credential?["access"]?.string)
-    guard let access = reading["access"]?.string else {
-      return Self.codexFailure(email: email, accountID: accountID, error: reading["error"]?.string ?? "The ChatGPT sign-in could not be renewed.")
-    }
-    do {
-      let usage = try await Self.fetchJSON(URL(string: "https://chatgpt.com/backend-api/wham/usage")!, bearer: access,
-                                           headers: Self.chatGPTAccountID(access).map { ["ChatGPT-Account-Id": $0] } ?? [:])
-      return Self.codex(wham: usage, now: Date())
-    } catch {
-      return Self.codexFailure(email: Self.chatGPTEmail(access) ?? email, accountID: Self.chatGPTAccountID(access) ?? accountID,
-                               error: "\(error)")
-    }
+    guard let reading = answer?["claude"], reading != .null, let limit = Self.claude(reading) else { return [] }
+    return [limit]
   }
 
   // MARK: Codex
@@ -168,21 +130,6 @@ struct ProviderLimits: Sendable {
                       checkedAt: now)
   }
 
-  /// ChatGPT's own usage reply (`wham/usage`), which the ChatGPT subscription reads.
-  static func codex(wham usage: JSONValue, now: Date) -> UsageLimit {
-    func window(_ raw: JSONValue?) -> CodexWindow? {
-      guard let raw, let used = raw["used_percent"]?.double else { return nil }
-      return CodexWindow(usedPercent: used, minutes: raw["limit_window_seconds"]?.int.map { $0 / 60 }, resetsAt: epoch(raw["reset_at"]))
-    }
-    let planType = usage["plan_type"]?.string
-    let email = usage["email"]?.string
-    return UsageLimit(provider: "codex", account: codexAccount(accountID: usage["account_id"]?.string, email: email),
-                      accountLabel: email ?? "ChatGPT", plan: codexPlan(planType),
-                      windows: codexWindows(primary: window(usage["rate_limit"]?["primary_window"]),
-                                            secondary: window(usage["rate_limit"]?["secondary_window"]), planType: planType),
-                      checkedAt: now)
-  }
-
   private static func codexFailure(email: String?, accountID: String?, error: String) -> UsageLimit {
     UsageLimit(provider: "codex", account: codexAccount(accountID: accountID, email: email),
                accountLabel: email ?? "ChatGPT", error: error)
@@ -203,24 +150,6 @@ struct ProviderLimits: Sendable {
                  "team": "Business", "business": "Business", "self_serve_business_usage_based": "Business",
                  "self_serve_business_prolite": "Business Premium", "enterprise": "Enterprise", "edu": "Edu"]
     return "ChatGPT " + (names[planType] ?? planType.replacingOccurrences(of: "_", with: " ").capitalized)
-  }
-
-  /// The claims of a ChatGPT access token, which is a JWT.
-  private static func chatGPTClaims(_ token: String?) -> JSONValue? {
-    let parts = token?.split(separator: ".") ?? []
-    guard parts.count == 3 else { return nil }
-    var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-    payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-    guard let data = Data(base64Encoded: payload) else { return nil }
-    return try? Wire.decoder.decode(JSONValue.self, from: data)
-  }
-
-  private static func chatGPTEmail(_ token: String?) -> String? {
-    chatGPTClaims(token)?["https://api.openai.com/profile"]?["email"]?.string
-  }
-
-  private static func chatGPTAccountID(_ token: String?) -> String? {
-    chatGPTClaims(token)?["https://api.openai.com/auth"]?["chatgpt_account_id"]?.string
   }
 
   // MARK: Claude
@@ -273,14 +202,7 @@ struct ProviderLimits: Sendable {
   /// plan's billing, which its own /usage shows. Who is signed in comes from
   /// its sign-in file; only the account's names are read from it.
   private func grok() async -> UsageLimit? {
-    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else {
-      // Only Grok Build reports the limits, and giving it Woven Matter's own sign-in could renew that
-      // sign-in in Grok Build's files and end it in Woven Matter. So that sign-in alone says why.
-      let woven = (try? await secrets.subscription("xai")) ?? nil
-      guard woven != nil else { return nil }
-      return UsageLimit(provider: "grok", account: "", accountLabel: "Grok",
-                        error: "Grok's limits are read from Grok Build. Sign in to Grok Build on this machine to see them.")
-    }
+    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
     do {
       return try await ask(grok, ["agent", "stdio"]) { connection in
         _ = try await connection.request("initialize", .object(["protocolVersion": .integer(1), "clientCapabilities": .object([:])]),
@@ -299,10 +221,9 @@ struct ProviderLimits: Sendable {
     var label: String
   }
 
-  /// Who Grok Build is signed in as, from `~/.grok/auth.json` (or
-  /// `GROK_AUTH_PATH`). Nil when it is not signed in.
+  /// Who Grok Build is signed in as, from its sign-in file. Nil when it is not signed in.
   func grokAccount() -> GrokAccount? {
-    let path = environment["GROK_AUTH_PATH"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".grok/auth.json")
+    let path = HarnessCredentials.grokAuthFile(environment: environment, home: home)
     guard let data = try? Data(contentsOf: path), let file = try? Wire.decoder.decode(JSONValue.self, from: data) else { return nil }
     return Self.grokAccount(file)
   }

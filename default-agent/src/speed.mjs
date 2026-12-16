@@ -67,7 +67,7 @@ export class Speeds {
   }
 
   // The signed-in ChatGPT account and its token; undefined with no ChatGPT sign-in. Throws when there
-  // is one that cannot be read now, such as a token that could not be renewed offline.
+  // is one that cannot be read now, such as a sign-in that has ended.
   async chatgpt() {
     const resolved = await this.runtime.getAuth(codexProvider);
     const token = resolved?.auth?.apiKey;

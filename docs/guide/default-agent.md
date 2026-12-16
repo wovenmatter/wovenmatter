@@ -8,10 +8,12 @@ the Woven tools. You do not need to install Pi, Node or Claude Code.
 
 Open **Settings → Subscriptions & API Keys**:
 
-- **OpenAI:** a ChatGPT subscription, an OpenAI API key, or both.
+- **OpenAI:** a ChatGPT subscription through **Sign in with ChatGPT**, an
+  OpenAI API key, or both.
 - **Anthropic:** a Claude subscription through **Sign in with Claude**, a Claude
   API key, or both. They are separate connections and billed separately.
-- **Grok · xAI:** a Grok subscription or an xAI API key.
+- **Grok · xAI:** a Grok subscription through **Sign in with Grok**, or an
+  xAI API key.
 - **OpenRouter** and **OpenCode:** an API key.
 - **Web search:** an Exa, Brave or Firecrawl key, then choose which one to use.
   Exa and Firecrawl can also read web pages; Brave only searches. Chats work
@@ -40,12 +42,15 @@ It applies to new conversations; the parent agent does not count.
 
 ## Where sign-ins are kept
 
-Each machine keeps its own subscription sign-ins: in the Keychain on a Mac and
-in a private file on Linux. They never enter your library. API keys are kept
-sealed in your library separately for each machine, so only that machine can
-open its copy. Agents never receive a key; the server uses it for them.
+Each machine keeps its own subscription sign-ins. They are the sign-ins of
+the harnesses on that machine: ChatGPT is Codex's, Claude is Claude Code's and
+Grok is Grok Build's, so that harness has to be installed there. Signing in on
+**Subscriptions & API Keys** signs that harness in, and **Remove** signs it out;
+its agent page shows the same sign-in. The harness keeps and renews the
+sign-in; Pi Durable and the bots only use it. They never enter your library.
 
-Signing in for Pi Durable does not sign in Codex, Claude Code, Grok Build or
-OpenCode, and their own credentials are not imported.
+API keys are kept sealed in your library separately for each machine, so only
+that machine can open its copy. Agents never receive a key; the server uses it
+for them. OpenCode keeps its own sign-ins.
 
 Next: [Connections and dictation](connections-and-dictation.md).

@@ -38,7 +38,16 @@
             "id": "chatgpt",
             "displayName": "Sign in with Codex",
             "kind": "device-code",
-            "command": "codex login --device-auth",
+            "command": "codex app-server -c model_provider=openai",
+            "appServerLogin": "chatgptDeviceCode",
+            "acceptsInput": false
+          },
+          {
+            "id": "chatgpt-browser",
+            "displayName": "Sign in with ChatGPT in a browser on this machine",
+            "kind": "browser",
+            "command": "codex app-server -c model_provider=openai",
+            "appServerLogin": "chatgpt",
             "acceptsInput": false
           },
           {

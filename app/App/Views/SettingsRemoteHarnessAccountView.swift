@@ -29,7 +29,7 @@ struct SettingsRemoteHarnessAccountView: View {
             Button("Remove account", role: .destructive) { Task { await model.signOut(runtimeKind, on: machine.id) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(runtimeKind.displayName) signs out on \(machine.name). Sign in again to use it there.")
+            Text("\(runtimeKind.displayName) signs out on \(machine.name). Sign in again to use it there.\(runtimeKind.signOutAlsoEnds)")
         }
     }
 

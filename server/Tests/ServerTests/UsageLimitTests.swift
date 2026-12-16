@@ -48,7 +48,7 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(onlyFailures.count == 1 && onlyFailures[0].limit.error == "Codex did not answer.")
 }
 
-@Test func codexShowsOnlyThePlansWindowsFromEitherSignIn() throws {
+@Test func codexShowsOnlyThePlansWindows() throws {
   // Pro: one weekly window, as Codex's app server reports it (`account/rateLimits/read`).
   let pro = try json("""
     {"accountId": "acct", "rateLimits": {"limitId": "codex", "planType": "pro",
@@ -60,16 +60,6 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(fromCLI.provider == "codex" && fromCLI.plan == "ChatGPT Pro" && fromCLI.accountLabel == "A@example.com")
   #expect(fromCLI.windows == [.init(id: "primary", label: "Weekly", usedPercent: 7, windowMinutes: 10080,
                                     resetsAt: Date(timeIntervalSince1970: 1797655942))])
-
-  // The same account through the ChatGPT subscription (`wham/usage`) is the same account.
-  let wham = try json("""
-    {"account_id": "acct", "email": "a@example.com", "plan_type": "pro",
-     "rate_limit": {"primary_window": {"used_percent": 7, "limit_window_seconds": 604800, "reset_at": 1797655942},
-                    "secondary_window": null}}
-    """)
-  let fromSubscription = ProviderLimits.codex(wham: wham, now: now)
-  #expect(fromSubscription.account == fromCLI.account)
-  #expect(fromSubscription.windows == fromCLI.windows)
 
   // Plus: five hours and a week.
   let plus = try json("""
@@ -233,22 +223,4 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   // Without the person, nothing is known: the reading is its machine's own.
   #expect(ProviderLimits.codexAccount(accountID: "acct", email: nil) == "")
   #expect(ProviderLimits.codexAccount(accountID: nil, email: "A@example.com") == "/a@example.com")
-}
-
-@Test func aRenewedSignInIsKeptOnlyWhileTheOneItRenewsIsStillSignedIn() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
-  defer { try? FileManager.default.removeItem(at: folder) }
-  let library = try await Library.open(folder: folder.appendingPathComponent("library"), machineName: "test")
-  let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
-  let old = try json(#"{"access": "old"}"#), renewed = try json(#"{"access": "new"}"#), other = try json(#"{"access": "other"}"#)
-  try await secrets.setSubscription("openai-codex", old)
-  try await secrets.renewSubscription("openai-codex", from: old, to: renewed)
-  #expect(try await secrets.subscription("openai-codex") == renewed)
-  // Signed in as someone else, or signed out, while it was renewed: that stays.
-  try await secrets.setSubscription("openai-codex", other)
-  try await secrets.renewSubscription("openai-codex", from: renewed, to: old)
-  #expect(try await secrets.subscription("openai-codex") == other)
-  try await secrets.setSubscription("openai-codex", nil)
-  try await secrets.renewSubscription("openai-codex", from: other, to: old)
-  #expect(try await secrets.subscription("openai-codex") == nil)
 }

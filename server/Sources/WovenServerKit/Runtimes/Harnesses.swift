@@ -46,6 +46,8 @@ struct Harness: Decodable, Sendable {
       var command: String
       var acceptsInput: Bool?
       var inputSecret: Bool?
+      /// The sign-in Codex's app server runs (`account/login/start`'s type), in place of `command`.
+      var appServerLogin: String?
     }
 
     var statusCommands: [String]
@@ -97,12 +99,13 @@ struct Harness: Decodable, Sendable {
 /// ACP, OpenCode over its HTTP API, and Pi Durable as a Node child process.
 /// Adapters, Pi Durable's data and runtime logs live under `dataFolder`.
 public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
-  [
-    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH", environment: codexEnvironment) { error in
+  let signIns = HarnessCredentialSource()
+  return [
+    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH", environment: codexEnvironment, signIns: signIns) { error in
       error.code == ACPError.notFound || (error.code == -32603 && error.message.localizedCaseInsensitiveContains("no rollout found"))
     },
     acpHarness(.claudeCode, dataFolder: dataFolder, cliVariable: "CLAUDE_CODE_EXECUTABLE") { $0.code == ACPError.notFound },
-    grokBuild(dataFolder: dataFolder),
+    grokBuild(dataFolder: dataFolder, signIns: signIns),
     OpenCodeRuntime(dataFolder: dataFolder),
     PiDurableRuntime(dataFolder: dataFolder),
   ]
@@ -138,6 +141,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
                 environment: @escaping @Sendable (RuntimeStart) -> [String: String] = { _ in [:] },
                 npm: [String]? = Resources.npm,
                 findCLI: @escaping @Sendable (String) -> String? = { ChildProcess.find($0) },
+                signIns: HarnessCredentialSource? = nil,
                 missing: @escaping @Sendable (ACPError) -> Bool) -> ACPRuntime {
   let prefix = dataFolder.appendingPathComponent("harnesses", isDirectory: true)
   let harness = Harness.named(kind)
@@ -170,7 +174,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
       installing = await AdapterInstalls.shared.isRunning(key)
     }
     let adapterHere = hasAdapter()
-    var status = await cliStatus(kind, harness, cli: cli,
+    var status = await cliStatus(kind, harness, cli: cli, signIns: signIns?.current,
                                  missing: cli == nil ? "\(harness.cliCommand ?? harness.command) is not installed."
                                    : adapterHere || installing ? nil : failure ?? "Its ACP adapter is not installed.")
     status.adapterInstalled = adapterHere
@@ -186,7 +190,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     await AdapterInstalls.shared.forget(key)
     try await installTask(cli).value
-  })
+  }, signIns: signIns)
 }
 
 /// The version `harnesses/install-adapter.mjs` verified for the adapter that
@@ -257,7 +261,7 @@ func grokFlags(_ start: RuntimeStart, permission: String) -> [String] {
   return flags
 }
 
-private func grokBuild(dataFolder: URL) -> ACPRuntime {
+private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACPRuntime {
   let kind = RuntimeKind.grokBuild
   let harness = Harness.named(kind)
   let name = harness?.displayName ?? "Grok Build"
@@ -276,7 +280,7 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
     let cli = ChildProcess.find(harness.command)
-    return await cliStatus(kind, harness, cli: cli, missing: cli == nil ? "grok is not installed." : nil)
+    return await cliStatus(kind, harness, cli: cli, signIns: signIns.current, missing: cli == nil ? "grok is not installed." : nil)
   }, installer: {
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
     try await installCLI(harness)
@@ -284,14 +288,33 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
     // Grok keeps a session from its start; it is deleted from Grok's history.
     guard let harness, let grok = ChildProcess.find(harness.command) else { return }
     await ChildProcess.run(grok, ["sessions", "delete", handle], directory: directory, timeout: .seconds(20))
-  })
+  }, signIns: signIns)
 }
 
 /// What the CLI reports about itself: its version and whether it is signed in.
-private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, missing: String?) async -> RuntimeStatus {
+/// Codex's and Grok Build's sign-ins are the ones Settings → Subscriptions & API
+/// Keys shows (`signIns`), as last read, so the two pages agree.
+private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, signIns: HarnessCredentials?,
+                       missing: String?) async -> RuntimeStatus {
   guard let cli else { return RuntimeStatus(runtime: kind, name: harness.displayName, installed: false, detail: missing) }
   // The version and every status command run at once: the reply waits only for the slowest.
   async let running = ChildProcess.run(cli, ["--version"], timeout: .seconds(20))
+  if let signIns, let provider = HarnessCredentials.Provider(runtime: kind) {
+    let status = await signIns.lastStatus(provider)
+    if status != .notInstalled {
+      let (signedIn, accounts): (Bool?, [RuntimeAccount]) = switch status {
+      case .signedIn(let account): (true, [RuntimeAccount(method: "\(provider.name) subscription", name: account)])
+      case .apiKeyOnly: (true, [RuntimeAccount(method: "API key", name: nil)])
+      case .signedOut, .needsReconnect, .notInstalled: (false, [])
+      case .couldNotCheck: (nil, [])
+      }
+      let version = await running
+      return RuntimeStatus(runtime: kind, name: harness.displayName, installed: true,
+                           version: version.status == 0 ? versionNumber(version.output) : nil,
+                           signedIn: signedIn, accounts: accounts, detail: missing)
+    }
+  }
+  let grokAuth = signIns?.grokAuthFile
   let commands = harness.authentication?.statusCommands ?? []
   let results = await withTaskGroup(of: (Int, Int32, String).self) { group in
     for (index, command) in commands.enumerated() {
@@ -305,7 +328,7 @@ private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, mi
     return results.sorted { $0.0 < $1.0 }
   }
   let signedIn: Bool? = commands.isEmpty ? nil : results.allSatisfy { $0.1 == 0 }
-  let accounts = results.flatMap { reportedAccounts(kind, $0.2) }
+  let accounts = results.flatMap { reportedAccounts(kind, $0.2, grokAuth: grokAuth) }
   let version = await running
   return RuntimeStatus(runtime: kind, name: harness.displayName, installed: true,
                        version: version.status == 0 ? versionNumber(version.output) : nil,

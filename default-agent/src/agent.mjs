@@ -15,10 +15,7 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
   const sessions = new Map();
   let models, localServers = [];
   const rpc = connect({ input, output, handle });
-  const credentials = new ServerCredentials({
-    fetch: () => rpc.request('woven/credentials', {}),
-    report: (provider, credential) => rpc.notify('woven/credentials/update', { provider, credential }),
-  });
+  const credentials = new ServerCredentials({ fetch: provider => rpc.request('woven/credentials', provider ? { provider } : {}) });
   const ready = createModels({ dataDirectory: data, credentials, extraProviders }).then(value => { models = value; });
 
   // Refresh local limits before the next prompt, including in an open chat.

@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import WovenProtocol
 
-/// Requests about the runtimes on this machine and Pi Durable's sign-ins.
+/// Requests about the runtimes on this machine and the sign-ins Pi Durable and the bots use.
 func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets: Secrets) {
   registerRuntimeDiscovery(&router, sessions: sessions)
   let flows = SignInFlows()
@@ -66,14 +66,24 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
   }
   router.on(SignOut.self) { request, _ in
     if let runtime = request.runtime {
-      try await harnessSignOut(runtime, credential: request.credential)
+      try await harnessSignOut(runtime, credential: request.credential, locate: secrets.harness.locate)
+      if let provider = HarnessCredentials.Provider(runtime: runtime) { await secrets.harness.forget(provider) }
       await sessions.credentialsChanged(runtime)
       return Done()
     }
-    // The Claude subscription is Claude Code's own sign-in: signing out signs Claude Code out.
-    if request.provider == PiDurableRuntime.claude { try await harnessSignOut(.claudeCode, credential: nil) }
+    // A subscription is its harness's own sign-in: removing it signs the harness out on this machine.
+    if let provider = HarnessCredentials.Provider(rawValue: request.provider) {
+      try await harnessSignOut(provider.runtime, credential: nil, locate: secrets.harness.locate)
+      await secrets.harness.forget(provider)
+      await sessions.credentialsChanged(provider.runtime)
+      return Done()
+    }
+    guard request.provider == PiDurableRuntime.claude else {
+      throw ProtocolError(.badRequest, "\(request.provider) does not sign in with a subscription.")
+    }
+    try await harnessSignOut(.claudeCode, credential: nil, locate: secrets.harness.locate)
     try await secrets.setSubscription(request.provider, nil)
-    await sessions.credentialsChanged(request.provider == PiDurableRuntime.claude ? .claudeCode : .piDurable)
+    await sessions.credentialsChanged(.claudeCode)
     return Done()
   }
   router.on(AnswerSignIn.self) { request, _ in
@@ -82,12 +92,16 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     }
     return Done()
   }
-  /// The Claude subscription's sign-in: Claude Code's own, the one its harness row runs, so
-  /// signing in again switches the account. The Settings row asks for the code the sign-in
-  /// page shows; the marker is saved when Claude Code finishes.
-  @Sendable func claudeSignIn(_ pi: PiDurableRuntime) throws -> (String, AsyncThrowingStream<SignInEvent, any Error>) {
+  /// A subscription's sign-in: its harness's own (`method`), the one its agent page runs, so
+  /// signing in again switches the account. `codePrompt` asks for the code the sign-in page
+  /// shows, for a harness that needs it pasted back. `finish` runs when the harness is signed
+  /// in and gives the subscription's row as it stands then.
+  @Sendable func subscriptionSignIn(runtime: RuntimeKind, method: String, codePrompt: String?,
+                                    finish: @escaping @Sendable () async throws -> SignIn)
+    throws -> (String, AsyncThrowingStream<SignInEvent, any Error>) {
     let flowID = UUID().uuidString.lowercased()
-    let events = try harnessSignIn(StartSignIn(runtime: .claudeCode, signInMethod: "claude-account"), answers: flows.open(flowID))
+    let events = try harnessSignIn(StartSignIn(runtime: runtime, signInMethod: method), answers: flows.open(flowID),
+                                   locate: secrets.harness.locate)
     let (relayed, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
     let relay = Task {
       defer { flows.close(flowID) }
@@ -97,15 +111,12 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
           switch event {
           case .open:
             continuation.yield(event)
-            if !asked {
+            if let codePrompt, !asked {
               asked = true
-              continuation.yield(.prompt(id: "code", message: "Paste the code from the Claude sign-in page."))
+              continuation.yield(.prompt(id: "code", message: codePrompt))
             }
           case .finished:
-            try await secrets.setSubscription(PiDurableRuntime.claude, .object(["type": .string("native")]))
-            await sessions.credentialsChanged(.claudeCode)
-            let signIn = await pi.signIns()?.first { $0.provider == PiDurableRuntime.claude }
-            continuation.yield(.finished(signIn ?? SignIn(provider: PiDurableRuntime.claude, name: "Claude", kind: .subscription, connected: true)))
+            continuation.yield(.finished(try await finish()))
           default:
             continuation.yield(event)
           }
@@ -119,15 +130,22 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     return (flowID, relayed)
   }
   router.subscription(StartSignIn.self) { request, caller in
+    let local: Bool
+    if case .local = caller.origin { local = true } else { local = false }
     if let runtime = request.runtime {
       let flowID = UUID().uuidString.lowercased()
-      let events = try harnessSignIn(request, answers: flows.open(flowID))
+      var request = request
+      request.signInMethod = try request.signInMethod.map { try signInMethod(runtime, $0, local: local) }
+      let events = try harnessSignIn(request, answers: flows.open(flowID), locate: secrets.harness.locate)
       let (relayed, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
       let relay = Task {
         defer { flows.close(flowID) }
         do {
           for try await event in events {
-            if case .finished = event { await sessions.credentialsChanged(runtime) }
+            if case .finished = event {
+              if let provider = HarnessCredentials.Provider(runtime: runtime) { await secrets.harness.forget(provider) }
+              await sessions.credentialsChanged(runtime)
+            }
             continuation.yield(event)
           }
         } catch {}
@@ -136,44 +154,29 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
       continuation.onTermination = { _ in relay.cancel() }
       return (flowID, relayed)
     }
-    guard let pi = await sessions.runtime(.piDurable) as? PiDurableRuntime else {
-      throw ProtocolError(.badRequest, "This machine has no Pi Durable runtime.")
+    // ChatGPT and Grok: Codex's and Grok Build's own sign-ins.
+    if let provider = HarnessCredentials.Provider(rawValue: request.provider) {
+      let method = try signInMethod(provider.runtime, provider.signInMethod, local: local)
+      return try subscriptionSignIn(runtime: provider.runtime, method: method, codePrompt: nil) {
+        await secrets.harness.forget(provider)
+        await sessions.credentialsChanged(provider.runtime)
+        return PiDurableRuntime.signIn(provider, name: provider.name, status: await secrets.harness.status(provider))
+      }
     }
-    if request.provider == PiDurableRuntime.claude { return try claudeSignIn(pi) }
-    guard PiDurableRuntime.subscriptions.contains(request.provider) else {
+    guard request.provider == PiDurableRuntime.claude else {
       throw ProtocolError(.badRequest, "\(request.provider) does not sign in with a subscription.")
     }
-    let flowID = UUID().uuidString.lowercased()
-    let answers = flows.open(flowID)
-    let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
-    let provider = request.provider
-    // A browser sign-in returns to a listener on this machine, which only a browser here can reach.
-    // A request on this machine's socket comes from here; one over the tailnet gets the device code.
-    let browser = if case .local = caller.origin { true } else { false }
-    let task = Task {
-      defer { flows.close(flowID) }
-      do {
-        let login: JSONValue = .object(["action": .string("login"), "provider": .string(provider), "browser": .bool(browser)])
-        let result = try await pi.control(login, events: { event in
-          if let prompt = event["prompt"], let id = prompt["id"]?.string {
-            continuation.yield(.prompt(id: id, message: prompt["message"]?.string ?? ""))
-          } else if let url = event["url"]?.string {
-            continuation.yield(.open(url: url, code: event["code"]?.string, instructions: event["instructions"]?.string))
-          }
-        }, answers: answers)
-        guard let credential = result["credential"] else { throw RuntimeError.failed("The sign-in returned nothing.") }
-        try await secrets.setSubscription(provider, credential)
-        await sessions.credentialsChanged(.piDurable)
-        let signIn = await pi.signIns()?.first { $0.provider == provider }
-          ?? SignIn(provider: provider, name: provider, kind: .subscription, connected: true)
-        continuation.yield(.finished(signIn))
-      } catch {
-        if !Task.isCancelled { continuation.yield(.failed(message: "\(error)")) }
-      }
-      continuation.finish()
+    // Claude: Claude Code's own sign-in, whose page shows a code to paste back. The marker
+    // is saved when Claude Code finishes.
+    let pi = await sessions.runtime(.piDurable) as? PiDurableRuntime
+    return try subscriptionSignIn(runtime: .claudeCode, method: "claude-account",
+                                  codePrompt: "Paste the code from the Claude sign-in page.") {
+      try await secrets.setSubscription(PiDurableRuntime.claude, .object(["type": .string("native")]))
+      await sessions.credentialsChanged(.claudeCode)
+      return await pi?.signIns()?.first { $0.provider == PiDurableRuntime.claude }
+        ?? SignIn(provider: PiDurableRuntime.claude, name: "Claude", kind: .subscription, connected: true, state: .signedIn,
+                  runtime: .claudeCode)
     }
-    continuation.onTermination = { _ in task.cancel() }
-    return (flowID, events)
   }
 }
 
@@ -196,6 +199,20 @@ private final class SignInFlows: Sendable {
   func close(_ id: String) {
     flows.withLock { $0.removeValue(forKey: id) }?.finish()
   }
+}
+
+/// The sign-in to run for a harness's `method`. Codex's ChatGPT sign-in asked
+/// for on this machine's own socket is its browser sign-in: the sign-in page
+/// returns to Codex's listener here, and needs no device code, which ChatGPT
+/// accounts may have turned off. Over the tailnet the browser is on another
+/// machine, so it stays the device code sign-in.
+func signInMethod(_ runtime: RuntimeKind, _ method: String, local: Bool) throws -> String {
+  guard runtime == .codex else { return method }
+  if method == "chatgpt-browser" && !local {
+    throw ProtocolError(.badRequest, "ChatGPT's browser sign-in returns to the machine it runs on, so it starts only from "
+      + "Woven Matter on that machine. From here, sign in with a one-time code.")
+  }
+  return method == HarnessCredentials.Provider.chatGPT.signInMethod && local ? "chatgpt-browser" : method
 }
 
 /// How long one runtime's status may take in a list.

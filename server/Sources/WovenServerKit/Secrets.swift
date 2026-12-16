@@ -12,7 +12,7 @@ import Security
 #endif
 
 /// Where this machine keeps what never leaves it: its private key and its
-/// subscription sign-ins. Never the library.
+/// own settings and markers. Never the library.
 public protocol SecretStore: Sendable {
   func read(_ name: String) throws -> Data?
   /// Writes a secret, or removes it when `data` is nil.
@@ -130,22 +130,31 @@ enum Sealing {
   }
 }
 
-/// This machine's keys and secrets: its private key, its own subscription
-/// sign-ins, and the synced API keys it can open.
+/// This machine's keys and secrets: its private key, the synced API keys it
+/// can open, and the subscriptions its harnesses are signed in to.
 actor Secrets {
   private let library: Library
   private let store: any SecretStore
   private let privateKey: Curve25519.KeyAgreement.PrivateKey
+  /// The ChatGPT and Grok subscriptions: the Codex and Grok Build sign-ins on this machine.
+  nonisolated let harness: HarnessCredentials
 
-  private init(library: Library, store: any SecretStore, privateKey: Curve25519.KeyAgreement.PrivateKey) {
+  private init(library: Library, store: any SecretStore, privateKey: Curve25519.KeyAgreement.PrivateKey,
+               harness: HarnessCredentials) {
     self.library = library
     self.store = store
     self.privateKey = privateKey
+    self.harness = harness
   }
 
+  /// Sign-ins Pi Durable once kept itself. Its ChatGPT and Grok sign-ins are now
+  /// Codex's and Grok Build's own, so these are removed when the server starts.
+  static let formerSignIns = ["sign-in/openai-codex", "sign-in/xai"]
+
   /// Loads this machine's private key, making one the first time, and
-  /// publishes its public key in the machine's row.
-  static func open(library: Library, store: any SecretStore) async throws -> Secrets {
+  /// publishes its public key in the machine's row. `harness` reads the
+  /// harnesses' sign-ins; by default none is read.
+  static func open(library: Library, store: any SecretStore, harness: HarnessCredentials = .nothing()) async throws -> Secrets {
     let key: Curve25519.KeyAgreement.PrivateKey
     if let raw = try store.read("machine-key") {
       key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
@@ -153,12 +162,15 @@ actor Secrets {
       key = Curve25519.KeyAgreement.PrivateKey()
       try store.write("machine-key", key.rawRepresentation)
     }
+    for name in formerSignIns where (try? store.read(name)) ?? nil != nil {
+      try? store.write(name, nil)
+    }
     let published = key.publicKey.rawRepresentation.base64EncodedString()
     let row = try await library.row("machines", id: library.machineID)
     if row?.values["public_key"] != .text(published) {
       try await library.put("machines", id: library.machineID, ["public_key": .text(published)])
     }
-    return Secrets(library: library, store: store, privateKey: key)
+    return Secrets(library: library, store: store, privateKey: key, harness: harness)
   }
 
   /// The key this Mac's own window shows to get the browser's sign-ins,
@@ -274,6 +286,8 @@ actor Secrets {
 
   // MARK: Subscriptions (this machine only)
 
+  /// The marker kept for a subscription a harness owns (Claude's follows
+  /// Claude Code); never a token.
   func subscription(_ provider: String) throws -> JSONValue? {
     guard let data = try store.read("sign-in/" + provider) else { return nil }
     return try JSONDecoder().decode(JSONValue.self, from: data)
@@ -281,13 +295,6 @@ actor Secrets {
 
   func setSubscription(_ provider: String, _ credential: JSONValue?) throws {
     try store.write("sign-in/" + provider, try credential.map { try JSONEncoder().encode($0) })
-  }
-
-  /// Keeps a credential renewed from `old` only while `old` is still the
-  /// sign-in: one signed out or replaced meanwhile stays so.
-  func renewSubscription(_ provider: String, from old: JSONValue, to renewed: JSONValue) throws {
-    guard try subscription(provider) == old else { return }
-    try setSubscription(provider, renewed)
   }
 
   // MARK: Local model servers (this machine only)
@@ -355,14 +362,31 @@ actor Secrets {
     return .object(fields)
   }
 
-  /// Every credential Pi Durable may use on this machine, in its shape.
-  func piCredentials(subscriptions providers: [String]) async -> JSONValue {
+  /// How long a request for credentials waits for a harness with no token in hand.
+  static let harnessPatience = 5.0
+
+  /// Every credential Pi Durable and the bots may use on this machine, in
+  /// their shape: the API keys, the Claude marker (they run Claude Code with
+  /// its own sign-in), and the ChatGPT and Grok access tokens Codex and Grok
+  /// Build hold now, which they use without ever renewing. A token in hand is
+  /// given at once. Without one, Codex and Grok Build are asked side by side
+  /// for at most `harnessPatience`, but only for `wanted`, the provider the
+  /// request is for, when it names one: a request for another never waits on a harness.
+  func piCredentials(for wanted: String? = nil) async -> JSONValue {
+    let harness = harness, patience = Self.harnessPatience
+    func token(_ provider: HarnessCredentials.Provider) async -> HarnessCredentials.Token? {
+      guard wanted == nil || wanted == provider.rawValue else { return await harness.current(provider, wait: false) }
+      return await firstOf(seconds: patience, or: nil) { await harness.current(provider) }
+    }
+    async let chatGPT = token(.chatGPT)
+    async let grok = token(.grok)
     var credentials: [String: JSONValue] = [:]
     for (provider, key) in (try? await apiKeys()) ?? [:] {
       credentials[provider] = .object(["type": .string("apiKey"), "key": .string(key)])
     }
-    for provider in providers {
-      if let credential = try? subscription(provider) { credentials[provider] = credential }
+    if let claude = (try? subscription(PiDurableRuntime.claude)) ?? nil { credentials[PiDurableRuntime.claude] = claude }
+    for (provider, token) in [(HarnessCredentials.Provider.chatGPT, await chatGPT), (.grok, await grok)] {
+      if let token { credentials[provider.rawValue] = token.piCredential }
     }
     for saved in (try? localModelServers()) ?? [] {
       credentials[saved.server.id] = .object(["type": .string("apiKey"), "key": .string(saved.key)])
