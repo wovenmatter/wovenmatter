@@ -152,6 +152,34 @@ def refused(action, reason):
         return
     raise AssertionError('Invalid update was accepted')
 
+def detaches_a_busy_image():
+    """A tool still exiting when a stopped build detaches keeps its image busy for
+    a moment: the detach waits and retries, then forces it."""
+    sleep, path = paths.time, os.environ['PATH']
+    with tempfile.TemporaryDirectory(prefix='wovenmatter-detach-test-') as temp:
+        bin, calls = Path(temp), Path(temp) / 'calls'
+        (bin / 'hdiutil').write_text(f"""#!/bin/sh
+echo "$*" >> '{calls}'
+[ "$2" = -force ] && exit 0
+[ "$(wc -l < '{calls}')" -gt "$BUSY" ] && exit 0
+exit 16
+""")
+        (bin / 'hdiutil').chmod(0o755)
+        paths.time = type('Clock', (), {'sleep': staticmethod(lambda seconds: None)})
+        os.environ['PATH'] = f'{bin}:{path}'
+        try:
+            for busy, expected in [(2, ['detach /dev/disk9'] * 3),
+                                   (99, ['detach /dev/disk9'] * 4 + ['detach -force /dev/disk9'])]:
+                calls.write_text('')
+                os.environ['BUSY'] = str(busy)
+                paths.detach('/dev/disk9')
+                assert calls.read_text().splitlines() == expected, calls.read_text()
+        finally:
+            paths.time, os.environ['PATH'] = sleep, path
+            os.environ.pop('BUSY', None)
+
+detaches_a_busy_image()
+
 with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     root = Path(temp)
     tools = Path(os.environ.get('WOVENMATTER_TEST_SPARKLE_TOOLS') or run(ROOT / 'scripts/prepare-sparkle-tools.sh'))

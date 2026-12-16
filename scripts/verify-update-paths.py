@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -33,7 +34,17 @@ def mounted_app(dmg):
         yield apps[0]
     finally:
         if devices:
-            run('hdiutil', 'detach', devices[0])
+            detach(devices[0])
+
+
+def detach(device):
+    # A build stopped at its time limit stops its tools at the same moment, and
+    # one still exiting may hold the image's files open for a moment.
+    for wait in (0, 1, 2, 4):
+        time.sleep(wait)
+        if subprocess.run(['hdiutil', 'detach', device], stdout=subprocess.DEVNULL).returncode == 0:
+            return
+    run('hdiutil', 'detach', '-force', device)
 
 
 def tree(app):
