@@ -67,7 +67,7 @@ case "$mode" in
     ln -s /Applications "$work/stage/Applications"
     scripts/create-release-dmg.sh "$work/stage" "$work/trimmed.dmg"
     ls -l "$work/trimmed.dmg"
-    PROOF_NOT_NOTARIZED=1 assemble "$work/trimmed.dmg" 0.6.8 2900
+    PROOF_NOT_NOTARIZED=1 assemble "$work/trimmed.dmg" 0.6.7 2856
     ;;
   failures)
     dmg="$work/v067/WovenMatter_0.6.7_2856_arm64.dmg"
