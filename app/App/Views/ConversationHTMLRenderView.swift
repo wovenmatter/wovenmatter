@@ -523,6 +523,15 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
             source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld
         ))
         #if os(macOS)
+        if !forwardsConversationScroll {
+            // WebKit can report no marked text to AppKit while the page is
+            // composing. Keep that Escape from bubbling into panel dismissal.
+            configuration.userContentController.addUserScript(WKUserScript(source: """
+                document.addEventListener("keydown", event => {
+                    if (event.key === "Escape" && event.isComposing) event.preventDefault();
+                }, true);
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld))
+        }
         let view = ConversationHTMLNativeWebView(frame: .zero, configuration: configuration)
         view.forwardsConversationScroll = forwardsConversationScroll
         #else

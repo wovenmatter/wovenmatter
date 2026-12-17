@@ -111,22 +111,10 @@ final class VisualReplyWindow: NSPanel {
         makeKeyAndOrderFront(nil)
     }
 
-    private var composingText: Bool {
-        (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        // Let the text input method handle Escape during composition.
-        if event.type == .keyDown, event.keyCode == 53, !composingText {
-            close()
-            return
-        }
-        super.sendEvent(event)
-    }
-
+    // Let WebKit and the input method see Escape first. An unhandled
+    // Escape reaches the panel through the responder chain.
     override func cancelOperation(_ sender: Any?) {
-        // A text responder can pass Escape back up to NSPanel, which closes by default.
-        guard !composingText else { return }
+        guard (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
         super.cancelOperation(sender)
     }
 
