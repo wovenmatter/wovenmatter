@@ -12,6 +12,7 @@ private final class ChangingRuntime: Runtime {
     var added = false
     var signedIn = true
     var failed = false
+    var slowStatus = false
     var partial = false
     var empty = false
     var reads = 0
@@ -21,7 +22,8 @@ private final class ChangingRuntime: Runtime {
   }
   let state = Mutex(State())
   func status() async -> RuntimeStatus {
-    state.withLock { RuntimeStatus(runtime: kind, name: "Fixture", installed: true, version: $0.version, signedIn: $0.signedIn) }
+    if state.withLock({ $0.slowStatus }) { try? await Task.sleep(for: .seconds(30)) }
+    return state.withLock { RuntimeStatus(runtime: kind, name: "Fixture", installed: true, version: $0.version, signedIn: $0.signedIn) }
   }
   func install() async throws {
     await state.withLock { $0.installing }?.wait()
@@ -83,6 +85,35 @@ private func waitUntil(_ done: () async throws -> Bool) async throws {
     try await Task.sleep(for: .milliseconds(10))
   }
   Issue.record("Timed out waiting for discovery")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSlowRuntimeCannotConfirmAnUpdateFromAnAbsentOrCachedStatus() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let runtime = ChangingRuntime()
+  runtime.state.withLock { $0.version = "1.0" }
+  let (server, _) = try await start(runtime, folder: folder)
+  var router = Router()
+  registerRuntimeList(&router, sessions: server.sessions, latestRelease: { _ in "1.1" }, statusLimit: 0.5)
+  let caller = Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+  func check(slow: Bool) async throws -> RuntimeStatus {
+    runtime.state.withLock { $0.slowStatus = slow }
+    let params = try JSONValue(encoding: ListRuntimes(checkForUpdates: true))
+    guard case .reply(let value) = try await router.handle(ListRuntimes.method, params, caller) else {
+      throw ProtocolError(.failed, "Expected a runtime list.")
+    }
+    return try #require(try value.decode([RuntimeStatus].self).first { $0.runtime == runtime.kind })
+  }
+  let missing = try await check(slow: true)
+  #expect(missing.statusTimedOut == true && !missing.installed)
+  let fresh = try await check(slow: false)
+  #expect(fresh.statusTimedOut == nil && fresh.updateAvailable)
+  let cached = try await check(slow: true)
+  #expect(cached.statusTimedOut == true && cached.isReady)
+  #expect(cached.version == "1.0" && cached.latestVersion == "1.1")
+  #expect(!cached.updateAvailable)
+  await server.stop()
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -113,6 +113,8 @@ struct HarnessSetupView: View {
                 Spacer(minLength: 8)
                 if busy {
                     ProgressView().controlSize(.small).frame(width: 28)
+                } else if inventory?.state == .unavailable {
+                    SettingsHarnessUpdateButton(model: machines, runtimeKind: kind, machineID: machineID)
                 } else if installed {
                     if inventory?.updateAvailable == true || (inventory?.failureCount ?? 0) > 0 {
                         SettingsHarnessUpdateButton(model: machines, runtimeKind: kind, machineID: machineID)
@@ -142,7 +144,7 @@ struct HarnessSetupView: View {
             let suffix = inventory.updateAvailable ? " · Update available" : ""
             return (inventory.installedVersion.map { "Installed · \($0)" } ?? "Installed") + suffix
         }
-        return inventory.needsAdapter ? inventory.state.displayName : "Not installed"
+        return inventory.state.displayName
     }
 
     private var piDurable: some View {

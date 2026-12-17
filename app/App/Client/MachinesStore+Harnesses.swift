@@ -77,8 +77,8 @@ extension MachinesStore {
     /// Reopening Updates can reuse a recent successful check on this connection.
     /// An explicit check always asks again.
     func checkHarnessesIfStale(on machineID: String) async {
-        if let readAt = releasesReadAt[machineID], Date().timeIntervalSince(readAt) < 30,
-           !harnessInventoryUnavailable.contains(machineID) { return }
+        let age = releasesReadAt[machineID].map { Date().timeIntervalSince($0) }
+        if UpdateCheck.canReuse(age: age, unavailable: harnessInventoryUnavailable.contains(machineID)) { return }
         await checkAllHarnesses(on: machineID)
     }
 
@@ -107,6 +107,7 @@ extension MachinesStore {
     func installHarnesses(_ kinds: [AgentRuntimeKind], on machineID: String) {
         Task {
             for kind in kinds where harness(kind, on: machineID)?.isInstalled != true {
+                guard harness(kind, on: machineID)?.state != .unavailable else { continue }
                 await maintain(kind, .install, on: machineID)
             }
         }
@@ -128,10 +129,10 @@ extension MachinesStore {
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
-            let status = try await server.call(InstallRuntime(runtime: kind.runtime))
+            var status = try await server.call(InstallRuntime(runtime: kind.runtime))
             releasesReadAt[machineID] = nil
-            if operation == .update, let installed = status.version, let latest = latestVersions[machineID]?[kind],
-               RuntimeStatus.isNewer(latest, than: installed) {
+            status.latestVersion = latestVersions[machineID]?[kind]
+            if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
                 harnessFailures[machineID, default: [:]][kind, default: 0] += 1
                 harnessErrors[machineID, default: [:]][kind] =
                     "The updater finished, but \(kind.displayName) is still on \(installed). The newest release is \(latest)."
@@ -162,11 +163,8 @@ extension MachinesStore {
                 let reported = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates))
                 // Installs can finish while this read is in flight. Keep the newer
                 // installed status but still use the release from this check.
-                var statuses = reported
-                for installed in self.machineRuntimes[machineID] ?? [] where !before.contains(installed) {
-                    statuses.removeAll { $0.runtime == installed.runtime }
-                    statuses.append(installed)
-                }
+                let statuses = UpdateCheck.preservingInstalls(in: reported, before: before,
+                                                             now: self.machineRuntimes[machineID] ?? [], by: \.runtime)
                 // Each observed value changes only when it differs: a read that finds
                 // what was there redraws nothing (every chat reads the machine list).
                 if self.machineRuntimes[machineID] != statuses { self.machineRuntimes[machineID] = statuses }
@@ -226,7 +224,7 @@ extension MachinesStore {
             }
             // A CLI without its adapter is installed but cannot run: it is setting up
             // while the server installs the adapter, and needs the adapter otherwise.
-            let state: HarnessInstallation.State = status.statusTimedOut == true ? .unavailable
+            let state: HarnessInstallation.State = status.statusTimedOut == true && !status.installed ? .unavailable
                 : !status.installed ? (status.version == nil ? .notInstalled : .unavailable)
                 : !status.isReady ? (status.installingAdapter ? .settingUp : .adapterRequired)
                 : status.signedIn == false && kind != .defaultAgent ? .signInRequired : .ready

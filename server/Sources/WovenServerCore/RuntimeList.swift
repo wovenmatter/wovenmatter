@@ -7,7 +7,8 @@ import WovenProtocol
 /// catalog's names and the latest releases; that one replaces this.
 package func registerRuntimeList(_ router: inout Router, sessions: SessionManager,
                                  name: @escaping @Sendable (RuntimeKind) -> String = { $0.rawValue },
-                                 latestRelease: (@Sendable (RuntimeKind) async -> String?)? = nil) {
+                                 latestRelease: (@Sendable (RuntimeKind) async -> String?)? = nil,
+                                 statusLimit: Double = 20) {
   let lastStatuses = Mutex<[RuntimeKind: RuntimeStatus]>([:])
 
   router.on(ListRuntimes.self) { request, _ in
@@ -50,9 +51,6 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
     return try await sessions.install(runtime)
   }
 }
-
-/// How long one runtime's status may take in a list.
-private let statusLimit = 20.0
 
 /// The value `body` returns, or `fallback` when it takes longer than `seconds`.
 /// `body` is cancelled then, and not waited for.

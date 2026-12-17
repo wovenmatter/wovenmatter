@@ -50,7 +50,8 @@ final class UpdatesStore {
 
         var harnessCheck: UpdateCheck = .notChecked
         var check: UpdateCheck { .summary([appCheck, harnessCheck]) }
-        var hasUpdate: Bool { appUpdateAvailable || harnessCheck == .available }
+        /// Keep the sidebar indicator during a recheck. Bulk actions still wait for the new result.
+        var hasUpdate = false
         var isUpdating: Bool { updatingApp || (harnesses ?? []).contains(where: \.updating) }
     }
 
@@ -77,8 +78,9 @@ final class UpdatesStore {
         }
         for machine in store.machines {
             var state = MachineState()
+            let appBehind = Self.isBehind(machine.appVersion, latest: target)
             if readingRelease { state.appCheck = .checking }
-            else if Self.isBehind(machine.appVersion, latest: target) { state.appCheck = .available }
+            else if appBehind { state.appCheck = .available }
             else if releaseError != nil || machine.appVersion == nil { state.appCheck = .unavailable }
             else if latestVersion != nil { state.appCheck = .current }
             if machine.isThisMachine {
@@ -92,6 +94,7 @@ final class UpdatesStore {
             }
             let unavailable = store.harnessInventoryUnavailable.contains(machine.id)
             let harnesses = store.harnesses(on: machine.id).filter { $0.isInstalled || $0.state == .unavailable }
+            state.hasUpdate = appBehind || (!unavailable && harnesses.contains(where: \.updateAvailable))
             if unavailable && harnesses.isEmpty {
                 state.harnessError = (machine.isThisMachine ? ClientError.notConnected : .machineNotConnected(machine.name))
                     .localizedDescription

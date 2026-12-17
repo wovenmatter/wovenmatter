@@ -85,12 +85,12 @@ struct SettingsRemoteHarnessSoftware: View {
             let unavailable = model.harnessInventoryUnavailable.contains(machine.id)
             if harness != nil || !unavailable {
                 SettingsRuntimeSummaryRow(
-                    summary: harness?.summary ?? "Checking installed components…",
-                    status: harness.map { $0.isInstalled ? "Installed" : $0.needsAdapter ? $0.state.displayName : "Not installed" }
+                    summary: harness?.state == .unavailable ? runtimeKind.displayName : harness?.summary ?? "Checking installed components…",
+                    status: harness.map { $0.isInstalled ? "Installed" : $0.state.displayName }
                         ?? "Checking",
                     tone: harness?.isInstalled == true ? .good : harness == nil || harness?.state == .settingUp ? .neutral : .warning
                 ) {
-                    if let harness, !harness.isInstalled {
+                    if let harness, !harness.isInstalled, harness.state != .unavailable {
                         // Installing again also installs a missing adapter.
                         Button(installing ? "Installing…" : (harness.failureCount > 0 ? "Retry install" : "Install")) {
                             model.install(runtimeKind, on: machine.id)

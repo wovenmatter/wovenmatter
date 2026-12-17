@@ -8,6 +8,23 @@ enum UpdateCheck: Hashable, Sendable {
         else { self = updateAvailable ? .available : .current }
     }
 
+    static func canReuse(age: Double?, unavailable: Bool) -> Bool {
+        guard let age, !unavailable else { return false }
+        return (0..<30).contains(age)
+    }
+
+    /// Only an install can change a machine's inventory while a read is in progress.
+    static func preservingInstalls<Status: Equatable, Kind: Equatable>(
+        in reported: [Status], before: [Status], now: [Status], by kind: KeyPath<Status, Kind>
+    ) -> [Status] {
+        var result = reported
+        for installed in now where !before.contains(installed) {
+            result.removeAll { $0[keyPath: kind] == installed[keyPath: kind] }
+            result.append(installed)
+        }
+        return result
+    }
+
     /// A successful inventory can find nothing to update. A missing inventory cannot say that.
     static func harnesses(_ checks: [Self]?, checking: Bool, checked: Bool, unavailable: Bool) -> Self {
         if checking { return .checking }

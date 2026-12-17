@@ -25,6 +25,18 @@ struct UpdateCheckTests {
         precondition(UpdateCheck.summary([current, failed]) == .unavailable)
         precondition(UpdateCheck.summary([current, failed, newer]) == .available)
         precondition(UpdateCheck.summary([current, current]) == .current)
+        precondition(!UpdateCheck.canReuse(age: nil, unavailable: false))
+        precondition(UpdateCheck.canReuse(age: 29, unavailable: false))
+        precondition(!UpdateCheck.canReuse(age: 30, unavailable: false))
+        precondition(!UpdateCheck.canReuse(age: 10, unavailable: true))
+
+        struct Status: Equatable { let kind: String, version: String }
+        let old = Status(kind: "codex", version: "1.0")
+        let installed = Status(kind: "codex", version: "1.1")
+        let other = Status(kind: "claude", version: "1.2")
+        let merged = UpdateCheck.preservingInstalls(in: [old, other], before: [old], now: [installed], by: \.kind)
+        precondition(merged == [other, installed])
+        precondition(UpdateCheck.preservingInstalls(in: [installed], before: [old], now: [old], by: \.kind) == [installed])
         print("Update status checks passed")
     }
 }

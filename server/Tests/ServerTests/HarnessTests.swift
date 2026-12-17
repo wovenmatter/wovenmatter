@@ -22,17 +22,6 @@ func harnessUpdatesCompareTheInstalledCLIWithItsPublishedPackage() throws {
   }
 }
 
-@Test
-func aTimedOutRuntimeKeepsItsLastVersionWithoutOfferingAnUpdateFromStaleData() throws {
-  var status = RuntimeStatus(runtime: .codex, name: "Codex", installed: true, version: "1.0", latestVersion: "1.1")
-  #expect(status.updateAvailable)
-  status.statusTimedOut = true
-  let received = try Wire.decoder.decode(RuntimeStatus.self, from: Wire.encoder.encode(status))
-  #expect(received.version == "1.0")
-  #expect(received.statusTimedOut == true)
-  #expect(!received.updateAvailable)
-}
-
 /// A stand-in npm: `view` names version 1.0.0, `install` writes the adapter
 /// package with a command that, like codex-acp, runs the CLI it drives on
 /// ACP's initialize and answers as that version only when the CLI ran.
