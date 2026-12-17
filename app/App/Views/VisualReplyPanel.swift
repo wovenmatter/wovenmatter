@@ -48,7 +48,15 @@ struct VisualReplyPanel<Page: View, Controls: View>: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window, !isHiddenOrHasHiddenAncestor { panel.show(over: window) }
+            if let window, !isHiddenOrHasHiddenAncestor {
+                panel.show(over: window)
+            } else if panel.parent != nil {
+                // A layout change can detach a whole chat host without hiding
+                // or dismantling the row. Allow a move within the same window.
+                DispatchQueue.main.async { [weak self, panel] in
+                    if self?.window !== panel.parent { panel.close() }
+                }
+            }
         }
 
         // A chat can stay mounted, hidden, when the person switches chats.
@@ -73,6 +81,7 @@ final class VisualReplyWindow: NSPanel {
         isReleasedWhenClosed = false
         isRestorable = false
         hidesOnDeactivate = false
+        setAccessibilityModal(true)
         collectionBehavior = [.fullScreenAuxiliary]
         minSize = NSSize(width: 400, height: 280)
         backdrop.wantsLayer = true
@@ -102,13 +111,23 @@ final class VisualReplyWindow: NSPanel {
         makeKeyAndOrderFront(nil)
     }
 
+    private var composingText: Bool {
+        (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        // Escape works even with focus inside the web page.
-        if event.type == .keyDown, event.keyCode == 53 {
+        // Let the text input method handle Escape during composition.
+        if event.type == .keyDown, event.keyCode == 53, !composingText {
             close()
             return
         }
         super.sendEvent(event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        // A text responder can pass Escape back up to NSPanel, which closes by default.
+        guard !composingText else { return }
+        super.cancelOperation(sender)
     }
 
     @objc private func ownerClosing(_ notification: Notification) { close() }
@@ -126,7 +145,10 @@ final class VisualReplyWindow: NSPanel {
     private final class Backdrop: NSView {
         var dismiss: (() -> Void)?
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func menu(for event: NSEvent) -> NSMenu? { nil }
         override func mouseDown(with event: NSEvent) { dismiss?() }
+        override func rightMouseDown(with event: NSEvent) { dismiss?() }
+        override func otherMouseDown(with event: NSEvent) { dismiss?() }
         override func scrollWheel(with event: NSEvent) {}
     }
 }

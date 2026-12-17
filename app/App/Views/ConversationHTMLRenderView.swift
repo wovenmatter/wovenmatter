@@ -275,7 +275,13 @@ struct ConversationHTMLRenderView: View {
                     try? await Task.sleep(for: .seconds(1))
                     if !Task.isCancelled, self.reply != nil { reveal(reported: false) }
                 }
-            }, onLink: { openURL($0) }, onFailure: { error in
+            }, onLink: { url in
+                #if os(macOS)
+                // An in-app browser can replace the chat's entire host.
+                if !fitsHeight { expanded = false }
+                #endif
+                openURL(url)
+            }, onFailure: { error in
                 if fitsHeight { revealTimer?.cancel() }
                 expanded = false
                 failure = error.localizedDescription; self.reply = nil; measured = false
