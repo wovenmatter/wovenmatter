@@ -18,6 +18,9 @@ def media_clip(track):
     # separate video and audio renditions like those used by HLS players.
     video = ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24"]
     audio = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]
+    if track == "he":
+        # The 24 kHz AAC-LC core alone cannot reproduce a 14 kHz tone.
+        audio[-1] = "aevalsrc=0.11*sin(2*PI*440*t)+0.048*sin(2*PI*14000*t):s=48000"
     # FFmpeg's AudioToolbox encoder takes the numeric HE-AAC profile.
     codec = ["-c:a", "aac_at", "-profile:a", "4", "-b:a", "48k", "-ac", "2"] if track == "he" else ["-c:a", "aac"]
     return subprocess.check_output([
@@ -67,7 +70,7 @@ async function check() {
     throw Error('Unexpected High 10 support');
   // Drive playback from the audio device clock. The zero gain after the
   // analyser silences the fixture without throttling the hidden window.
-  const context = new AudioContext();
+  const context = new AudioContext({sampleRate:48000});
   await context.resume();
   for (const tracks of ['clip', ['clip'], ['video','audio'], ['video','he'], 'mpegts.m3u8', 'fmp4.m3u8']) {
     document.title = 'Testing ' + tracks;
@@ -91,13 +94,16 @@ async function check() {
     } else {
       video.src = '/' + tracks;
     }
-    let tones = 0;
+    let tones = 0, highTones = 0;
     const bins = new Float32Array(analyser.frequencyBinCount);
+    const binHz = context.sampleRate / analyser.fftSize;
     const timer = setInterval(() => {
       analyser.getFloatFrequencyData(bins);
       const peak = Math.max(...bins);
-      const hz = bins.indexOf(peak) * context.sampleRate / analyser.fftSize;
+      const hz = bins.indexOf(peak) * binHz;
       if (peak > -45 && Math.abs(hz - 440) < 16) tones++;
+      // Spectral band replication can move the tone within its band.
+      if (Math.max(...bins.subarray(13500 / binHz, 14500 / binHz)) > -55) highTones++;
     }, 50);
     await Promise.all([video.play(), ended]);
     clearInterval(timer);
@@ -105,6 +111,8 @@ async function check() {
     if (!(video.videoWidth === 1280 && video.videoHeight === 720 && video.currentTime > 0.8 &&
           quality.totalVideoFrames - quality.droppedVideoFrames > 1 && tones >= 3))
       throw Error('frames=' + quality.totalVideoFrames + ' tone samples=' + tones);
+    if (Array.isArray(tracks) && tracks.includes('he') && highTones < 3)
+      throw Error('HE-AAC high band missing');
     video.remove();
   }
   await context.close();

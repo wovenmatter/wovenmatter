@@ -196,7 +196,12 @@ the page's own player, including Media Source Extensions. Chromium sends
 H.264 to VideoToolbox. The [Mac media patch](../../app/Browser/mac-media.patch)
 extends Chromium's AudioToolbox decoder to handle ordinary AAC alongside
 xHE-AAC. It uses Chromium's ADTS parser to recognize framed audio from
-streams and passes the raw packet to AudioToolbox. The same sandbox applies.
+streams and passes the raw packet to AudioToolbox. For HE-AAC it chooses
+the richest playable format signalled in the stream configuration, so
+the decoder reconstructs the high frequencies. The same sandbox applies.
+Enabling these formats also lets web pages use available macOS H.264
+and AAC encoders through WebCodecs. Camera and microphone access still
+require the usual permissions.
 VideoToolbox on Apple silicon needs GPU decoding and supports 8-bit AVC
 Baseline through High, from 64 × 64 to 4096 × 4096. There is no bundled
 fallback if the GPU is unavailable. This covers media element playback.
@@ -205,8 +210,9 @@ configuration. The headless shell is separate.
 
 When updating the SDK, run `python3 scripts/browser-media.py build DIRECTORY`
 on the Apple silicon release Mac with Xcode's Metal Toolchain component,
-CMake and ffmpeg with the aac, aac_at and h264_videotoolbox encoders
-for the test. Choose a new directory without spaces
+CMake and ffmpeg with the aac, aac_at and h264_videotoolbox encoders.
+The silent playback test uses the clock of a working audio output.
+Choose a new directory without spaces
 on a volume with room for a full Chromium checkout and build. Allow several
 hours. The script reads both source commits from the verified SDK, takes
 depot_tools from CEF and the build tools from Chromium's DEPS, applies
@@ -243,7 +249,8 @@ running Playwright. For each media build, build a development app, build the
 `WovenBrowserAutomationTests` target in its CEF CMake folder and run
 `python3 scripts/test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP --media`.
 The fixture generates a one-second 720p clip and a 440 Hz tone locally.
-It checks frames and measures the tone without playing sound through the
+For HE-AAC it adds a 14 kHz tone above the base layer's frequency range.
+It checks frames and measures the tones without playing sound through the
 speakers. It covers direct MP4, combined and separate MediaSource tracks
 with AAC-LC and HE-AAC, and HLS with MPEG-TS and fragmented MP4 segments.
 Recording the pin tests the flat framework automatically. Repeat the check

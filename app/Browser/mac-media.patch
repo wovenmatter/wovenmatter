@@ -78,10 +78,18 @@ index e4c443001d..150bcfc3c2 100644
    return kAllowedAudioCodecs.data();
  }
 diff --git a/media/filters/mac/audio_toolbox_audio_decoder.cc b/media/filters/mac/audio_toolbox_audio_decoder.cc
-index 03c8cf1b0e..e9bbb52c29 100644
+index 03c8cf1b0e..b955f2895e 100644
 --- a/media/filters/mac/audio_toolbox_audio_decoder.cc
 +++ b/media/filters/mac/audio_toolbox_audio_decoder.cc
-@@ -25,6 +25,8 @@
+@@ -5,6 +5,7 @@
+ #include "media/filters/mac/audio_toolbox_audio_decoder.h"
+
+ #include <algorithm>
++#include <array>
+ #include <optional>
+
+ #include "base/apple/osstatus_logging.h"
+@@ -25,6 +26,8 @@
  #include "media/base/status.h"
  #include "media/base/timestamp_constants.h"
  #include "media/formats/mp4/es_descriptor.h"
@@ -90,7 +98,7 @@ index 03c8cf1b0e..e9bbb52c29 100644
  #include "media/media_buildflags.h"
 
  namespace media {
-@@ -40,9 +42,7 @@ bool CanUseAudioToolbox(const AudioDecoderConfig& config) {
+@@ -40,9 +43,34 @@ bool CanUseAudioToolbox(const AudioDecoderConfig& config) {
      return true;
    }
  #endif
@@ -98,15 +106,43 @@ index 03c8cf1b0e..e9bbb52c29 100644
 -  // macOS 10.15 or higher.
 -  return config.profile() == AudioCodecProfile::kXHE_AAC;
 +  return config.codec() == AudioCodec::kAAC && !config.extra_data().empty();
++}
++
++// FormatInfo reports only the AAC-LC core of a layered stream. Prefer the
++// richest playable format in the cookie so HE-AAC retains its high band.
++bool SelectAACFormat(const std::vector<uint8_t>& cookie,
++                     AudioStreamBasicDescription& format) {
++  AudioFormatInfo info = {format, cookie.data(),
++                          static_cast<UInt32>(cookie.size())};
++  // AudioToolbox currently needs room for six descriptions, even for LC.
++  std::array<AudioFormatListItem, 8> formats = {};
++  UInt32 size = sizeof(formats);
++  if (AudioFormatGetProperty(kAudioFormatProperty_FormatList, sizeof(info),
++                             &info, &size, formats.data()) != noErr ||
++      !size || size > sizeof(formats) || size % sizeof(AudioFormatListItem)) {
++    return false;
++  }
++  UInt32 index = 0;
++  UInt32 index_size = sizeof(index);
++  if (AudioFormatGetProperty(kAudioFormatProperty_FirstPlayableFormatFromList,
++                             size, formats.data(), &index_size, &index) != noErr ||
++      index >= size / sizeof(AudioFormatListItem)) {
++    return false;
++  }
++  format = formats[index].mASBD;
++  return format.mFormatID == kAudioFormatMPEG4AAC ||
++         format.mFormatID == kAudioFormatMPEG4AAC_HE ||
++         format.mFormatID == kAudioFormatMPEG4AAC_HE_V2;
  }
 
  struct InputData {
-@@ -67,11 +67,11 @@ OSStatus ProvideInputCallback(AudioConverterRef decoder,
+@@ -67,11 +95,12 @@ OSStatus ProvideInputCallback(AudioConverterRef decoder,
 
    *num_packets = buffer_list->mNumberBuffers = 1;
    buffer_list->mBuffers[0].mNumberChannels = 0;
 -  buffer_list->mBuffers[0].mDataByteSize = input_data->buffer->size();
-+  auto payload = base::span(*input_data->buffer).last(input_data->packet.mDataByteSize);
++  auto payload =
++      base::span(*input_data->buffer).last(input_data->packet.mDataByteSize);
 +  buffer_list->mBuffers[0].mDataByteSize = input_data->packet.mDataByteSize;
 
    // No const version of this API unfortunately, so we need const_cast().
@@ -116,7 +152,7 @@ index 03c8cf1b0e..e9bbb52c29 100644
 
    if (packets)
      *packets = &input_data->packet;
-@@ -116,7 +116,7 @@ void AudioToolboxAudioDecoder::Initialize(const AudioDecoderConfig& config,
+@@ -116,7 +145,7 @@ void AudioToolboxAudioDecoder::Initialize(const AudioDecoderConfig& config,
                                            const WaitingCB& waiting_cb) {
    if (!CanUseAudioToolbox(config)) {
      DLOG(WARNING)
@@ -125,7 +161,7 @@ index 03c8cf1b0e..e9bbb52c29 100644
      std::move(init_cb).Run(DecoderStatus::Codes::kUnsupportedCodec);
      return;
    }
-@@ -172,6 +172,19 @@ void AudioToolboxAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+@@ -172,6 +201,19 @@ void AudioToolboxAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
      }
      last_input_timestamp_ = buffer->timestamp();
      input_data.packet.mDataByteSize = buffer->size();
@@ -145,7 +181,7 @@ index 03c8cf1b0e..e9bbb52c29 100644
    }
 
    // Must be filled in each time in case AudioConverterFillComplexBuffer()
-@@ -267,14 +280,16 @@ bool AudioToolboxAudioDecoder::NeedsBitstreamConversion() const {
+@@ -267,14 +309,16 @@ bool AudioToolboxAudioDecoder::NeedsBitstreamConversion() const {
  }
 
  bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
@@ -165,10 +201,14 @@ index 03c8cf1b0e..e9bbb52c29 100644
        magic_cookie = mp4::ESDescriptor::CreateEsds(config.extra_data());
 
        // Have macOS fill in the rest of the input_format for us.
-@@ -287,6 +302,15 @@ bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
+@@ -287,6 +331,19 @@ bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
              << "AudioFormatGetProperty() failed";
          return false;
        }
++      if (config.profile() != AudioCodecProfile::kXHE_AAC &&
++          !SelectAACFormat(magic_cookie, input_format)) {
++        return false;
++      }
 +      // The stream's magic cookie determines the buffer dimensions.
 +      if (!input_format.mChannelsPerFrame ||
 +          input_format.mChannelsPerFrame > limits::kMaxChannels ||
@@ -181,7 +221,7 @@ index 03c8cf1b0e..e9bbb52c29 100644
        break;
      }
  #if BUILDFLAG(ENABLE_PLATFORM_AC3_EAC3_AUDIO)
-@@ -424,7 +448,9 @@ bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
+@@ -424,7 +481,9 @@ bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
            << "AudioConverterSetProperty() failed";
        return false;
      }
