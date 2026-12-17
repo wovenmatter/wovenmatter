@@ -6,6 +6,34 @@
   "source": "https://github.com/lucide-icons/lucide/tree/1.93.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
+    "app/App/SharedAssets.xcassets/Lucide/lucide-activity-s15.imageset/lucide-activity-s15.svg": {
+      "upstream": "activity.svg",
+      "sha256": "ce523545da4bc5cdc3ec46100c40d341e6d97672ffbcdedb79c6d5bdb505b546"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-alarm-clock-s15.imageset/lucide-alarm-clock-s15.svg": {
+      "upstream": "alarm-clock.svg",
+      "sha256": "a468f952c2797999e262da18cbffe3aeba5f07918fca24afeb83994df08aabfa"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-anchor-s15.imageset/lucide-anchor-s15.svg": {
+      "upstream": "anchor.svg",
+      "sha256": "662b6fae0d58b66651ee59d7ddf62355a6280716eab54bb5626330d5405c4c79"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-aperture-s15.imageset/lucide-aperture-s15.svg": {
+      "upstream": "aperture.svg",
+      "sha256": "53bb75b7bad4d50b70e72076f94e5b5de18e43a4064e740e9ab96d4e7497275a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-apple-s15.imageset/lucide-apple-s15.svg": {
+      "upstream": "apple.svg",
+      "sha256": "dbd7313bd156d630658cb53cf12c928e291e43c53d4c075b1552c1c07c46d852"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-archive-s15.imageset/lucide-archive-s15.svg": {
+      "upstream": "archive.svg",
+      "sha256": "0a26a7c3fdebaffc8fe8e93f25ddc2abbfe1b172d4b94492fc64c88b416bf829"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-armchair-s15.imageset/lucide-armchair-s15.svg": {
+      "upstream": "armchair.svg",
+      "sha256": "9d2fbbe059b29ebf50cb97d9f769bed2b40b5a8ebcdbf838034ed02b9b00b097"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
       "upstream": "arrow-down.svg",
       "sha256": "a9bde5591a14128dea903414b3501e3859d26e752aa858f250f297842d3f6854"
@@ -26,21 +54,217 @@
       "upstream": "arrow-up.svg",
       "sha256": "fb16bb59a6995b8321e18f2bdacc6fbe5b228a54985cbf022d891972dd57a765"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-asterisk-s15.imageset/lucide-asterisk-s15.svg": {
+      "upstream": "asterisk.svg",
+      "sha256": "de327d7b35ba67aed36e9d1dcfb22c2fe11895d272c29d1a7327e346aabade80"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-at-sign-s15.imageset/lucide-at-sign-s15.svg": {
+      "upstream": "at-sign.svg",
+      "sha256": "ea1999f845c9f04c87fae722c7e2829f316315a17a5d9d517e213d12ed0c86c9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-atom-s15.imageset/lucide-atom-s15.svg": {
+      "upstream": "atom.svg",
+      "sha256": "d099b0bc85905fd060eefd1ed1776470ac08882602e7e0c66de75a30c50155dc"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-avocado-s15.imageset/lucide-avocado-s15.svg": {
+      "upstream": "avocado.svg",
+      "sha256": "4fcece024424515cbce6219d41de1efe063136f653abbea72256b19887e3c274"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-award-s15.imageset/lucide-award-s15.svg": {
+      "upstream": "award.svg",
+      "sha256": "21c8e0b134da7c1c2e87c470cc257171010acfaaeed7198bb724268d6d8b852a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-axe-s15.imageset/lucide-axe-s15.svg": {
+      "upstream": "axe.svg",
+      "sha256": "9db14456f1609fdee6365238e7c08e545e680df74890b17f723216cb72a2a397"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-baby-s15.imageset/lucide-baby-s15.svg": {
+      "upstream": "baby.svg",
+      "sha256": "fa6456e9dc81f6190c61bae3dd77ed0e966e1adfb858a16ceec05e52f200254c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-backpack-s15.imageset/lucide-backpack-s15.svg": {
+      "upstream": "backpack.svg",
+      "sha256": "3fe1f18a0ed988fd991a9029c653efb1863a284d4d390cfde12b348bea74ea26"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-badge-check-s15.imageset/lucide-badge-check-s15.svg": {
+      "upstream": "badge-check.svg",
+      "sha256": "c20fc700171ff0df185530b07879542f9202628196e99b355a09d5a802525fc8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-balloon-s15.imageset/lucide-balloon-s15.svg": {
+      "upstream": "balloon.svg",
+      "sha256": "a32b71d4436f047e953c00e6d5132063842bb7e3f74c2a1bc2c442ea509be98a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-banana-s15.imageset/lucide-banana-s15.svg": {
+      "upstream": "banana.svg",
+      "sha256": "c730441b6ad3633a90177ca4eb8168cd28ab34b2dedcd413103c26ece39058e4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bandage-s15.imageset/lucide-bandage-s15.svg": {
+      "upstream": "bandage.svg",
+      "sha256": "b4cec0be7f15bee79d91ad0e6495673c56c4a53c39d47cc5d4e43f9cbbe5457f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-banknote-s15.imageset/lucide-banknote-s15.svg": {
+      "upstream": "banknote.svg",
+      "sha256": "f04067b29ba07af3b3c20200b8582ee3b069383fa29d83fa9f9090629df28a2d"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-bar-chart-3-s15.imageset/lucide-bar-chart-3-s15.svg": {
       "upstream": "bar-chart-3.svg",
       "sha256": "3eaa8da417209a737964bcd4af68ebdd2ff6c55257e8c1f073f2b6647da83c35"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-baseball-s15.imageset/lucide-baseball-s15.svg": {
+      "upstream": "baseball.svg",
+      "sha256": "6b43c5e8c529a5305c91203792a2c6d93bd9739d493e70912de78089a2ce0fe9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-basketball-s15.imageset/lucide-basketball-s15.svg": {
+      "upstream": "basketball.svg",
+      "sha256": "75b8dd16222d36ff34e1683f909406beb7283da12a5f2c7e1e8b4e0aaa694229"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bath-s15.imageset/lucide-bath-s15.svg": {
+      "upstream": "bath.svg",
+      "sha256": "d26b914d9ec10a57e0bf7e75581332cec5768c4de758ca65c4cdecb7327a714d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-battery-charging-s15.imageset/lucide-battery-charging-s15.svg": {
+      "upstream": "battery-charging.svg",
+      "sha256": "790c8f4b0363c6e94198ef324ab8af5d5b966c0a7eceba441d18e38d79487413"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-beaker-s15.imageset/lucide-beaker-s15.svg": {
+      "upstream": "beaker.svg",
+      "sha256": "68bf9eea49b67c103cdc338bcad7460b31673fda53c25066982c50a9743fcba4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bed-s15.imageset/lucide-bed-s15.svg": {
+      "upstream": "bed.svg",
+      "sha256": "250a2a815993c77899c8d33179ea83584bcbd67f579d6e7c95da71f6b7e5bf92"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-beef-s15.imageset/lucide-beef-s15.svg": {
+      "upstream": "beef.svg",
+      "sha256": "7fe2b8e11f535d20fe22f631a8fa876b7ad384b80c22448e76a2e8ee970a529f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-beer-s15.imageset/lucide-beer-s15.svg": {
+      "upstream": "beer.svg",
+      "sha256": "b4ac936e0bf79dd40e24fd987e7f6158ba97863cdc7ca4d435e7badfd819fdcc"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bell-s15.imageset/lucide-bell-s15.svg": {
+      "upstream": "bell.svg",
+      "sha256": "b51b1153b84863bd015688bc2ada3820917320f26530adcff2e4c7c27287005f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-biceps-flexed-s15.imageset/lucide-biceps-flexed-s15.svg": {
+      "upstream": "biceps-flexed.svg",
+      "sha256": "bbf1ce2585097cd6040fd0bad241c438a21a0eb381aea7618ec170c28cb22159"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-binary-s15.imageset/lucide-binary-s15.svg": {
+      "upstream": "binary.svg",
+      "sha256": "5f4010f45375befe14e100c6eae07d3fe831c25098de622413f947b32c662cb5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-binoculars-s15.imageset/lucide-binoculars-s15.svg": {
+      "upstream": "binoculars.svg",
+      "sha256": "02f061691a47332791c2673ea8360529459e7ae3b7f0558aa9c695ef126dd47a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bird-s15.imageset/lucide-bird-s15.svg": {
+      "upstream": "bird.svg",
+      "sha256": "37a4d1b8c49b5841db10698c2ffe90e4f8339cfc423992ca1c8fd79a6e9372df"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bitcoin-s15.imageset/lucide-bitcoin-s15.svg": {
+      "upstream": "bitcoin.svg",
+      "sha256": "057565ba93ee22211d486b9c722c62bf9c456d91c9480396039c41e25e222412"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-blocks-s15.imageset/lucide-blocks-s15.svg": {
+      "upstream": "blocks.svg",
+      "sha256": "a9c125bfc1a84c2907a117c8a9bb910b9cdd50495a7ef3a2eff159adc7b02155"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bone-s15.imageset/lucide-bone-s15.svg": {
+      "upstream": "bone.svg",
+      "sha256": "9d6944c49fc78f8f527e35b97b4535da401588c047c3c2a410a980f8e4156b17"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-book-open-s15.imageset/lucide-book-open-s15.svg": {
+      "upstream": "book-open.svg",
+      "sha256": "8d2609f469ddeda9a404e4498a3a685933dc4fa5be9d621145accef81491ee0a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-book-s15.imageset/lucide-book-s15.svg": {
+      "upstream": "book.svg",
+      "sha256": "d1684351ccd45759fa2c425464f641b6cc427db42fbc8d2ac9892f18603d447f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bookmark-s15.imageset/lucide-bookmark-s15.svg": {
+      "upstream": "bookmark.svg",
+      "sha256": "5bf1e6fef4c59a9e85b7a5761ff91ccb0327c1b0f7bff670f4629ed11041b930"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bot-message-square-s15.imageset/lucide-bot-message-square-s15.svg": {
+      "upstream": "bot-message-square.svg",
+      "sha256": "2ce1853a7cb7d35d8e61f568416b4c7ae431f8b05abea15ca59c496fcdb7156c"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-bot-s15.imageset/lucide-bot-s15.svg": {
       "upstream": "bot.svg",
       "sha256": "1eb2f7a7b10de274dea81f86b10536a3e261e3324ca24ece8383dfe6aa959347"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bowling-s15.imageset/lucide-bowling-s15.svg": {
+      "upstream": "bowling.svg",
+      "sha256": "8581463b753a8a97cbf1b33c438cafacc94faba2c0ca399ae80800e41cc3e780"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-boxes-s15.imageset/lucide-boxes-s15.svg": {
+      "upstream": "boxes.svg",
+      "sha256": "2e7d740ad0b72f4b03dabeb73ab1f4c867221391aab141b30e690c9ea01d7863"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-braces-s15.imageset/lucide-braces-s15.svg": {
+      "upstream": "braces.svg",
+      "sha256": "6e49cdce1beace5aa0c417406b658cfd370c9da3158f08df37ba190d0f9642ec"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-brain-circuit-s15.imageset/lucide-brain-circuit-s15.svg": {
+      "upstream": "brain-circuit.svg",
+      "sha256": "80c2e93dfa9d5ff1f957bd610d3685cda58a6222509877ed122c931e1d8006a5"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-brain-s15.imageset/lucide-brain-s15.svg": {
       "upstream": "brain.svg",
       "sha256": "f55df6eaef5721c73f4b7120fdd47f8090d84a9e90b6d8421d1bbe76b3010bd4"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bridge-s15.imageset/lucide-bridge-s15.svg": {
+      "upstream": "bridge.svg",
+      "sha256": "5f551b16253713f940d8ddd80b3557d73b9927fd09129d349c67d2fbeb16c45c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-briefcase-business-s15.imageset/lucide-briefcase-business-s15.svg": {
+      "upstream": "briefcase-business.svg",
+      "sha256": "8ba0436d1d740eab99153b0ece20c5d5f86ae36d033fdc95b72dd01199220f5a"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-briefcase-s15.imageset/lucide-briefcase-s15.svg": {
       "upstream": "briefcase.svg",
       "sha256": "3082310071dabca66db6c3fafe57af23c58d7206c792facdb203a5b6eea656e1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-broccoli-s15.imageset/lucide-broccoli-s15.svg": {
+      "upstream": "broccoli.svg",
+      "sha256": "09e7fbd5e7b937c912acb8f64ff80f1ceeec9d789796a0ed30c174bf2141a384"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-brush-s15.imageset/lucide-brush-s15.svg": {
+      "upstream": "brush.svg",
+      "sha256": "4319766400af74e5f378fa64d63146758a4812023432d97b0544a6d8e7bf1a95"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bug-off-s15.imageset/lucide-bug-off-s15.svg": {
+      "upstream": "bug-off.svg",
+      "sha256": "18b576f2a3e8333656c56bfbda88c2b568b67b808bf26986ac6021ecdbe65b8c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bug-s15.imageset/lucide-bug-s15.svg": {
+      "upstream": "bug.svg",
+      "sha256": "ab9a8edaf4613c3e9876057c72a27db7e01ef0fd2eae6e1159acb64bc1134834"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-building-complex-s15.imageset/lucide-building-complex-s15.svg": {
+      "upstream": "building-complex.svg",
+      "sha256": "591a53df87105038adfdcf16e860923b8326237b7dc8ae20b9e291dd61cac0e2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-building-s15.imageset/lucide-building-s15.svg": {
+      "upstream": "building.svg",
+      "sha256": "59efe15b79f01485043a844e79a01b29f633bee6e6a2e6c2fc0f11edf80aed8c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-bus-s15.imageset/lucide-bus-s15.svg": {
+      "upstream": "bus.svg",
+      "sha256": "e601de7f20067324a88300ede80548ac0ac665ea9337945e8bf2b02cd2c1a737"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cake-s15.imageset/lucide-cake-s15.svg": {
+      "upstream": "cake.svg",
+      "sha256": "de9e4f8da3c2bea176277a83a38cc85d862d215e2808386bff420f16ea139f23"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-calculator-s15.imageset/lucide-calculator-s15.svg": {
+      "upstream": "calculator.svg",
+      "sha256": "e8d73fa4031fb427b86086d60e970c315bc8cd47ad309bdc6f8753fdf1faceff"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-check-s15.imageset/lucide-calendar-check-s15.svg": {
+      "upstream": "calendar-check.svg",
+      "sha256": "81f2678c07ffcf41a49596667c157a97342ee9b1a8d7ab839b345b330711a81f"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-clock-s15.imageset/lucide-calendar-clock-s15.svg": {
       "upstream": "calendar-clock.svg",
@@ -50,13 +274,109 @@
       "upstream": "calendar-clock.svg",
       "sha256": "732416766f09d99ac39fc502ba0a1d5f85c46fd0f845fd81bb4d1deac66f3723"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-s15.imageset/lucide-calendar-s15.svg": {
+      "upstream": "calendar.svg",
+      "sha256": "1d309e9dd601a837dc4d0b5e4b7e0aa4af7a36ddd422132110137fd2ce1907f2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-camcorder-s15.imageset/lucide-camcorder-s15.svg": {
+      "upstream": "camcorder.svg",
+      "sha256": "476655c36904f353cb2a9d8572002c0dbb5e04115d7b083fff4009c0ef87f0ea"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-camera-s15.imageset/lucide-camera-s15.svg": {
+      "upstream": "camera.svg",
+      "sha256": "4c3d1e3e6fdc044cbce6d2d6dbce407f39923dd8f839c7a479a2bee4351ecc59"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-candy-s15.imageset/lucide-candy-s15.svg": {
+      "upstream": "candy.svg",
+      "sha256": "e56bb99254b43dd6c0f29ab2ed2c5fc89d0e2727154f8b60d95b7defe7dbb38a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-car-s15.imageset/lucide-car-s15.svg": {
+      "upstream": "car.svg",
+      "sha256": "2ddd45f6f809a1e0f6cbf6dc0713557a39073467460d66ca868b193d8014c20f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-caravan-s15.imageset/lucide-caravan-s15.svg": {
+      "upstream": "caravan.svg",
+      "sha256": "7aa5081709a477b8a96393d8783b95f4ef659f0f42b61dffa23cffa06035bd70"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-carrot-s15.imageset/lucide-carrot-s15.svg": {
+      "upstream": "carrot.svg",
+      "sha256": "b7645a6ca188fa8fb9fb3a50ebbf2ecc5047281cc6122f3634b0b242e57f46f1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cassette-tape-s15.imageset/lucide-cassette-tape-s15.svg": {
+      "upstream": "cassette-tape.svg",
+      "sha256": "8b1f92cffe74932a62aded0465a13116263297c1a76a7c0888067187860e33c4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-castle-s15.imageset/lucide-castle-s15.svg": {
+      "upstream": "castle.svg",
+      "sha256": "8da595e68cf69981923deea7a2ca5557d329036daacaf8d061cb4e162c68510a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cat-s15.imageset/lucide-cat-s15.svg": {
+      "upstream": "cat.svg",
+      "sha256": "b551a830960b2718001af1a0c0e1f3bf7e35cb96965aa9f41ac6f872a502cc18"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-certificate-s15.imageset/lucide-certificate-s15.svg": {
+      "upstream": "certificate.svg",
+      "sha256": "6c0cc210db8b6d5333d9ee52445ca4c4d95361cd117bd6c2f3e43836612ae444"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-area-s15.imageset/lucide-chart-area-s15.svg": {
+      "upstream": "chart-area.svg",
+      "sha256": "ee4b4186587b202299216046bce883485efb6c9dfcdf8eee0d1836fb8c0d7b97"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-candlestick-s15.imageset/lucide-chart-candlestick-s15.svg": {
+      "upstream": "chart-candlestick.svg",
+      "sha256": "c8d8e238f5bd8fbdc4fc2efddc855c292e1127859a7f62fba6253a89acaa833b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-column-s15.imageset/lucide-chart-column-s15.svg": {
+      "upstream": "chart-column.svg",
+      "sha256": "3eaa8da417209a737964bcd4af68ebdd2ff6c55257e8c1f073f2b6647da83c35"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-line-s15.imageset/lucide-chart-line-s15.svg": {
+      "upstream": "chart-line.svg",
+      "sha256": "102e2c4e749a46e9ebf18fee79adda606c644c8de8ead4ce43ca96b6093f1fe0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-network-s15.imageset/lucide-chart-network-s15.svg": {
+      "upstream": "chart-network.svg",
+      "sha256": "8b1feaadea67414b35fda79084c655f81f216232cf9fc7e0fa2d93235b0f91df"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-pie-s15.imageset/lucide-chart-pie-s15.svg": {
+      "upstream": "chart-pie.svg",
+      "sha256": "6783933fc77947c77196569c757f2fd50390fb1896f0a265feda825ef82d7e74"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chart-scatter-s15.imageset/lucide-chart-scatter-s15.svg": {
+      "upstream": "chart-scatter.svg",
+      "sha256": "4479f62dc0082747083acbdc3e39da4ba6a3076f8cb511a489ccff47300dd144"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-check-s15.imageset/lucide-check-s15.svg": {
       "upstream": "check.svg",
       "sha256": "d8fdbf21bb3c711c13d450f0055f297f0e1b2c45c190bb6b05eb10dafec118c6"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chef-hat-s15.imageset/lucide-chef-hat-s15.svg": {
+      "upstream": "chef-hat.svg",
+      "sha256": "a1ca825036d0cfb239310b2c7a914784dc2655ca8a63ef3d16462685275cdc41"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cherry-s15.imageset/lucide-cherry-s15.svg": {
+      "upstream": "cherry.svg",
+      "sha256": "db2b386d4cda939667e3848f74eadf91d46fce2a2e49a255d7e44bc9f57c0821"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chess-king-s15.imageset/lucide-chess-king-s15.svg": {
+      "upstream": "chess-king.svg",
+      "sha256": "e7e2d8669543974d11ba573a8ae430640c11bdcd5d9c8e0c446ccea77f4b965e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chess-knight-s15.imageset/lucide-chess-knight-s15.svg": {
+      "upstream": "chess-knight.svg",
+      "sha256": "5ca2bbafae7dcd3b57d27c44a1920062cfc59dd0bf822e271a614f3359bf23fd"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-chevron-down-s175.imageset/lucide-chevron-down-s175.svg": {
       "upstream": "chevron-down.svg",
       "sha256": "87ae603cc482e28c6e3ae5bc939922c2f386b85b8e45f670762d33a24a4a3dd1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-chevrons-left-s175.imageset/lucide-chevrons-left-s175.svg": {
+      "upstream": "chevrons-left.svg",
+      "sha256": "dacc2674b677908ca8c898e828b77889ff10a0b32caca32c51eccf732b280600"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-church-s15.imageset/lucide-church-s15.svg": {
+      "upstream": "church.svg",
+      "sha256": "40cc38137270523c09bf720e669b4255327063ad4049f030d3d0116c20e2a0aa"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-circle-alert-s20.imageset/lucide-circle-alert-s20.svg": {
       "upstream": "circle-alert.svg",
@@ -70,9 +390,81 @@
       "upstream": "circle-check.svg",
       "sha256": "713acc192626edf7907f613daaf3b7a7ece8e235ba3e755e6d7fffe77ea32047"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-circle-s15.imageset/lucide-circle-s15.svg": {
+      "upstream": "circle.svg",
+      "sha256": "30e3d3d0afb087e7361aace7afc42aeaa1f04b2dc28abe81e2e68b553bc795e3"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-circle-user-s15.imageset/lucide-circle-user-s15.svg": {
       "upstream": "circle-user.svg",
       "sha256": "29b1196e58b5d7b992d52a29518ceb4be837e5a989d129fd8d3461198fade45e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-citrus-s15.imageset/lucide-citrus-s15.svg": {
+      "upstream": "citrus.svg",
+      "sha256": "41510b5a1f86f8fda404faf3b6a8721b746490dcdba71076f1545c24bcdb3d0b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clapperboard-s15.imageset/lucide-clapperboard-s15.svg": {
+      "upstream": "clapperboard.svg",
+      "sha256": "ea3f0271a221ab7e1accbe5127605a22ac044d0d7cfe30c71e1a8b662abbaa19"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clef-treble-s15.imageset/lucide-clef-treble-s15.svg": {
+      "upstream": "clef-treble.svg",
+      "sha256": "9e840894869d30776f5138e006b1775789731604c97a12093345f424c3090523"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clipboard-check-s15.imageset/lucide-clipboard-check-s15.svg": {
+      "upstream": "clipboard-check.svg",
+      "sha256": "a67b5f336cd391d5eb16b815815bb00bcad7b467daa87a15523fa8c20927097a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clipboard-list-s15.imageset/lucide-clipboard-list-s15.svg": {
+      "upstream": "clipboard-list.svg",
+      "sha256": "62397eba26776709371e42bee66669a79a383c5c6281717a767f7fe0495431b5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clipboard-s15.imageset/lucide-clipboard-s15.svg": {
+      "upstream": "clipboard.svg",
+      "sha256": "47abb8c96c4a13855e54fc1e8b3e819853d7e773a5d5ac656ef91d8490cf4ae0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clock-s15.imageset/lucide-clock-s15.svg": {
+      "upstream": "clock.svg",
+      "sha256": "46b902137a3885e9e1e9ce47536e8e5a612a9d2dd409262c1a5f304735722f7c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cloud-lightning-s15.imageset/lucide-cloud-lightning-s15.svg": {
+      "upstream": "cloud-lightning.svg",
+      "sha256": "771caf15a62be5dcd9414e091e6b8584afae32cdc1b6e5feb57df53b11731799"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cloud-rain-s15.imageset/lucide-cloud-rain-s15.svg": {
+      "upstream": "cloud-rain.svg",
+      "sha256": "e4f56c5140c5f993e55bf9a8f11b1fd2f31ebe38f16df91f742c1d000fe0ca3d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cloud-s15.imageset/lucide-cloud-s15.svg": {
+      "upstream": "cloud.svg",
+      "sha256": "bb02a972d8671c5daf440f0d01b180e6e2c90a5bf7c287c970ff9a779d04cc31"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cloud-sun-s15.imageset/lucide-cloud-sun-s15.svg": {
+      "upstream": "cloud-sun.svg",
+      "sha256": "008df2fb383d3fee079c9563066e7416d8aebf9f3784f679c6fac44a3ffb265b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-clover-s15.imageset/lucide-clover-s15.svg": {
+      "upstream": "clover.svg",
+      "sha256": "8c8137b2fce2736b3772b214e2bcde38bfaf4f82d8a91a57f20b26c0fd05349f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-code-s15.imageset/lucide-code-s15.svg": {
+      "upstream": "code.svg",
+      "sha256": "3e7b43ab1f84ab873c668fb524d8280d441e697d913a7d7a069035d10d2e04e7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-code-xml-s15.imageset/lucide-code-xml-s15.svg": {
+      "upstream": "code-xml.svg",
+      "sha256": "5a271a6a3a604f727e35008c447116d0b71b54c30fb60adb677d06b6055af3e5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-coffee-s15.imageset/lucide-coffee-s15.svg": {
+      "upstream": "coffee.svg",
+      "sha256": "2862046b5e3b2985ece5b9142835be7ec7e32d4886ddd857fa21bee8e4f3e9ad"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cog-s15.imageset/lucide-cog-s15.svg": {
+      "upstream": "cog.svg",
+      "sha256": "1c1d654cbb891b45d8f3b32e5f584356cfa2bfa38809af02a4d5cc9bd554dff2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-coins-s15.imageset/lucide-coins-s15.svg": {
+      "upstream": "coins.svg",
+      "sha256": "1425aa3af148653da8380a16a01f79fc00b50473be8f96cb835d509f4c0968ba"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-columns-2-s175.imageset/lucide-columns-2-s175.svg": {
       "upstream": "columns-2.svg",
@@ -82,25 +474,189 @@
       "upstream": "compass.svg",
       "sha256": "9f4af3d0e618aba6c64a34470ff41653f16fc8bf4ad5579146efc7ad99f16c8e"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-component-s15.imageset/lucide-component-s15.svg": {
+      "upstream": "component.svg",
+      "sha256": "d4992f4283199346a8239ee8c24d66df4255efed0776637a6340ea96b9e03661"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-computer-s15.imageset/lucide-computer-s15.svg": {
+      "upstream": "computer.svg",
+      "sha256": "279d627954358ac6804689d0bc5b9340d4e725a8780622f6c457a64ef0274275"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-construction-s15.imageset/lucide-construction-s15.svg": {
+      "upstream": "construction.svg",
+      "sha256": "39abfea869c37a50210912297d49485cd7618757f167df6e0db2e6aa246e08d6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-contact-round-s15.imageset/lucide-contact-round-s15.svg": {
+      "upstream": "contact-round.svg",
+      "sha256": "aa284ee9824be27edb0e0302a74620249470d5cb378aedcc87f50a8a53063546"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-container-s15.imageset/lucide-container-s15.svg": {
       "upstream": "container.svg",
       "sha256": "8abbf5eedc30d7b2ea850f384a222604ce1d6eeab09b3024d675d5e2a9cb9708"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cookie-s15.imageset/lucide-cookie-s15.svg": {
+      "upstream": "cookie.svg",
+      "sha256": "230372680250b985ffc6b84de832f2b6fb747ea646b5163cb8d4f61041982f11"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cooking-pot-s15.imageset/lucide-cooking-pot-s15.svg": {
+      "upstream": "cooking-pot.svg",
+      "sha256": "d876bcea319e8ecf01935ed986098fb1549dda36ec219d85fbe691222ccac015"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-copy-s15.imageset/lucide-copy-s15.svg": {
       "upstream": "copy.svg",
       "sha256": "a775e1c8281b70a91be06d27bba90007cc02ef03c2a05d5b112ec77413c58058"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cpu-ai-s15.imageset/lucide-cpu-ai-s15.svg": {
+      "upstream": "cpu-ai.svg",
+      "sha256": "46964234bd871d3f9433519543e3bca2d005300b29ab30e0ec386a4adc5ee253"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-cpu-s15.imageset/lucide-cpu-s15.svg": {
       "upstream": "cpu.svg",
       "sha256": "54381a0f85d448b3611d6af7e82e9ecd5db2725fc17dd6e5e3efe2e79c0a5603"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-credit-card-s15.imageset/lucide-credit-card-s15.svg": {
+      "upstream": "credit-card.svg",
+      "sha256": "3289298ae15f82c85991295e13058af302fe2b2a94260d03be673c3f3943101a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-croissant-s15.imageset/lucide-croissant-s15.svg": {
+      "upstream": "croissant.svg",
+      "sha256": "e988522cdbce3cdc0449a47f11c7967438ca204a7bfec11bfe0680f259517278"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cross-s15.imageset/lucide-cross-s15.svg": {
+      "upstream": "cross.svg",
+      "sha256": "b2417d7440c6681e48c56f33d9363144e24bb787230caff985ad181040f8e8c4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-crown-s15.imageset/lucide-crown-s15.svg": {
+      "upstream": "crown.svg",
+      "sha256": "4156a0f1309cdd7d4341aac6b041dcdd92854cec80d21a1f4341a630da758850"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cup-soda-s15.imageset/lucide-cup-soda-s15.svg": {
+      "upstream": "cup-soda.svg",
+      "sha256": "f880ce83e82437b2fefa398dfbd3e9b64a202c13e9f4111cbb05cd5cfc5b80a0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-cupcake-s15.imageset/lucide-cupcake-s15.svg": {
+      "upstream": "cupcake.svg",
+      "sha256": "984e7ed87f1ddfdcf08eba36d36f8cabe160635dcd80cd3b44a6f521f4250ac2"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-database-s15.imageset/lucide-database-s15.svg": {
       "upstream": "database.svg",
       "sha256": "c294cd61a5882b4103c71e5d5c7e4d17413a94b76c048716f1ce36bc686dc46f"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-diamond-s15.imageset/lucide-diamond-s15.svg": {
+      "upstream": "diamond.svg",
+      "sha256": "d102ed4213915e39b2b26812268a129483a173d0f4d097f78fa484f3293e4a12"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dice-5-s15.imageset/lucide-dice-5-s15.svg": {
+      "upstream": "dice-5.svg",
+      "sha256": "86def426ad7c1f30074c1af83d5be9ee95bdfba7d016453eff8a630a88dbee60"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dices-s15.imageset/lucide-dices-s15.svg": {
+      "upstream": "dices.svg",
+      "sha256": "e9363024ab5610f9fe0c7ce90fe90ba60f442d2856fc1ad48751820fa0d03a26"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-disc-3-s15.imageset/lucide-disc-3-s15.svg": {
+      "upstream": "disc-3.svg",
+      "sha256": "ed8fe9fb3bb15b9eb085083a3e6ad33e4e06a820ad11fa26b2991d73c029039f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dna-s15.imageset/lucide-dna-s15.svg": {
+      "upstream": "dna.svg",
+      "sha256": "543bdae9e871e6350af130bc3c5ef704e69affa2add54f9b003ce10156f8e42a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dog-s15.imageset/lucide-dog-s15.svg": {
+      "upstream": "dog.svg",
+      "sha256": "a9d477ce7a17b587b915a06fec05e5dd3b997c49e5d77dc8389b33e91874ee59"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dollar-sign-s15.imageset/lucide-dollar-sign-s15.svg": {
+      "upstream": "dollar-sign.svg",
+      "sha256": "727d69fa60e1aaa81261ab67c7f8ab89cfe320d8e921aa35516a29424979a355"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-donut-s15.imageset/lucide-donut-s15.svg": {
+      "upstream": "donut.svg",
+      "sha256": "af2e2e71eac6391d765cc15a65ccff9cfcddaec36763e35e87e52d52a79c69b2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-door-open-s15.imageset/lucide-door-open-s15.svg": {
+      "upstream": "door-open.svg",
+      "sha256": "13ff1aa7f64d5cfb87e50462c57ef30f73effbb525b1e0ef913ed397441f6706"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-drafting-compass-s15.imageset/lucide-drafting-compass-s15.svg": {
+      "upstream": "drafting-compass.svg",
+      "sha256": "f3bc4d2499bab3d7a185707cd69964645515b358704093d69c689586a0746c53"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-drama-s15.imageset/lucide-drama-s15.svg": {
+      "upstream": "drama.svg",
+      "sha256": "da9b21df84fd910f01028989c34aaa0857127544940b8ac32d480ccc27bdc807"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-drill-s15.imageset/lucide-drill-s15.svg": {
+      "upstream": "drill.svg",
+      "sha256": "9aeb4ae5383dc7d56192576ac171a2cb7c2e2b3d026a162b42ace83d979db998"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-droplet-s15.imageset/lucide-droplet-s15.svg": {
+      "upstream": "droplet.svg",
+      "sha256": "dd53e2e418453b6d703955b6a20e62f10119950701eb93cd2c60c2380198a5a7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-drum-s15.imageset/lucide-drum-s15.svg": {
+      "upstream": "drum.svg",
+      "sha256": "e473e9ff5a145821193ec8f37a1870b2114888fe7b86790d6ca36addb2ffb9a7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-duck-s15.imageset/lucide-duck-s15.svg": {
+      "upstream": "duck.svg",
+      "sha256": "be3a7c7cdf76363c14520a54a529f0532ee264e6b2c3be8f961f574d61576ae3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-dumbbell-s15.imageset/lucide-dumbbell-s15.svg": {
+      "upstream": "dumbbell.svg",
+      "sha256": "ef78992a5f07c9051cdf964a0dcbb16c2374d8d2aa504ef7d91cad0bad94813f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ear-s15.imageset/lucide-ear-s15.svg": {
+      "upstream": "ear.svg",
+      "sha256": "8477cedd4f43cc943dac8b89572db02d07166c163d9657c9ea4dcf1e27ce1064"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-earth-s15.imageset/lucide-earth-s15.svg": {
+      "upstream": "earth.svg",
+      "sha256": "358c384970e442686c226ff39d0d1a2e0bf2e00dac08c6cb639085835990b160"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-egg-s15.imageset/lucide-egg-s15.svg": {
+      "upstream": "egg.svg",
+      "sha256": "a01801af745f775f600474e8c76800ccab05199b95325c54fa0a97796f3b6836"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-eighth-notes-s15.imageset/lucide-eighth-notes-s15.svg": {
+      "upstream": "eighth-notes.svg",
+      "sha256": "1e04f4f7e885ea64287791df9d7e02bac304a0d47894cb40af65e78d0978cc57"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-euro-s15.imageset/lucide-euro-s15.svg": {
+      "upstream": "euro.svg",
+      "sha256": "aec78e47d758011ba359ea9168e3cb9f1741f7a012e28483ea498f4fbf38c995"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-external-link-s175.imageset/lucide-external-link-s175.svg": {
       "upstream": "external-link.svg",
       "sha256": "a092450f416d1c5652ce44e465ff2f2d1b1846206270991ae9b3ea26c96ceeb8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-eye-s15.imageset/lucide-eye-s15.svg": {
+      "upstream": "eye.svg",
+      "sha256": "b55e430bf7bbc325b9137a4fcacf7965c11fe3288364b2ec3df8f72a251ed2cd"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-face-grinning-s15.imageset/lucide-face-grinning-s15.svg": {
+      "upstream": "face-grinning.svg",
+      "sha256": "128153045abb578351d60285d4dc8f09d9eb8e36196799fdca202ff56274e5b8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-face-neutral-s15.imageset/lucide-face-neutral-s15.svg": {
+      "upstream": "face-neutral.svg",
+      "sha256": "23b6871d1e92ecf9edda657ffbe1dd1f11740391194412cf9ff0e1b7542c1d61"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-face-slightly-smiling-s15.imageset/lucide-face-slightly-smiling-s15.svg": {
+      "upstream": "face-slightly-smiling.svg",
+      "sha256": "cff3b7d7f90ee2ccb1fff39586c86b4bad5f5e348995039f1d3ca1636090a002"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-factory-s15.imageset/lucide-factory-s15.svg": {
+      "upstream": "factory.svg",
+      "sha256": "67d90e83928f341d234ecb3470250d7448775df333194fc9304afd26bc09319b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-feather-s15.imageset/lucide-feather-s15.svg": {
+      "upstream": "feather.svg",
+      "sha256": "71eaa0bffd4ecfab9c71699d048dce8c8efc1633e7df9c71ec82c5a9e12de721"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ferris-wheel-s15.imageset/lucide-ferris-wheel-s15.svg": {
+      "upstream": "ferris-wheel.svg",
+      "sha256": "e5e590b54e2ffdea5892a18bb858f346a2656426112d116fbcb2a56d96227d3d"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-file-pen-line-s15.imageset/lucide-file-pen-line-s15.svg": {
       "upstream": "file-pen-line.svg",
@@ -110,9 +666,45 @@
       "upstream": "file-text.svg",
       "sha256": "b7b7b8b74cd3335257b56ca38ac6675a3657d81d07b2df1b24dc322d01b9fa6a"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-files-s15.imageset/lucide-files-s15.svg": {
+      "upstream": "files.svg",
+      "sha256": "cdd37e77ff9201e5048e6d16799067e73c72216fd71b043b2354b0066ed432c6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-film-s15.imageset/lucide-film-s15.svg": {
+      "upstream": "film.svg",
+      "sha256": "e56817b8eb1b4219003e97686b18a44230592027bdc77281890626e209bba71b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-fingerprint-pattern-s15.imageset/lucide-fingerprint-pattern-s15.svg": {
+      "upstream": "fingerprint-pattern.svg",
+      "sha256": "2d042fa4dfa5cbd7dd0df7e3094e46ebdf26daa95f1e8366e00227bc73d970a3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-fish-s15.imageset/lucide-fish-s15.svg": {
+      "upstream": "fish.svg",
+      "sha256": "2c5bb63fe1744296ceb943c6ce78e0d8edb9ed9f9871fdee269c172a8c83b1ea"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-flag-s15.imageset/lucide-flag-s15.svg": {
+      "upstream": "flag.svg",
+      "sha256": "ac91ba42543c2130bd16387e1730b8e95d5cefbbe144de881e6b55c95d9de61b"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-flame-s15.imageset/lucide-flame-s15.svg": {
       "upstream": "flame.svg",
       "sha256": "bf3621a3c44707850e5acf381ba9ff2a1f74eca03f6b4945e59ca2238290e6e9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-flashlight-s15.imageset/lucide-flashlight-s15.svg": {
+      "upstream": "flashlight.svg",
+      "sha256": "23ca65b3fd9461fdbd46c06f87dc1df459196a7551b8746f4190f9bb046611c9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-flask-conical-s15.imageset/lucide-flask-conical-s15.svg": {
+      "upstream": "flask-conical.svg",
+      "sha256": "9e5b79baf9dec3b9412c85a9ed582521628b3335e82ab63b32b10c50d80928a9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-flower-2-s15.imageset/lucide-flower-2-s15.svg": {
+      "upstream": "flower-2.svg",
+      "sha256": "b56f6a87770093ce5b918aebb2372b3ae969225e1eecb40108e1b3e4b9e40fa2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-flower-s15.imageset/lucide-flower-s15.svg": {
+      "upstream": "flower.svg",
+      "sha256": "dffab27894e137954edf36b1e02147ce467d4c67f79abd8191674eff5b8ba602"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-folder-open-s15.imageset/lucide-folder-open-s15.svg": {
       "upstream": "folder-open.svg",
@@ -122,29 +714,253 @@
       "upstream": "folder.svg",
       "sha256": "49f72dfa929bf45ad4a11ba9955ad792f028d7af30cbb7a792df1edd4be76c1c"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-football-s15.imageset/lucide-football-s15.svg": {
+      "upstream": "football.svg",
+      "sha256": "88807191a469f08513b0637186241f1de5d74c60d02e0717a05be16cba86afb9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-footprints-s15.imageset/lucide-footprints-s15.svg": {
+      "upstream": "footprints.svg",
+      "sha256": "3b9bdae8707d7b581495a187fc3789bac16d73e0c3c500529f195494bd4e4d8d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-fuel-s15.imageset/lucide-fuel-s15.svg": {
+      "upstream": "fuel.svg",
+      "sha256": "baad903b9c2fc2facb6c63cd8d6bf2b263eccf38bd61469b136a1b9a3206017b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-galaxy-s15.imageset/lucide-galaxy-s15.svg": {
+      "upstream": "galaxy.svg",
+      "sha256": "864ce15b62ed2e5cfd3aa08a9a42183139c1517fd8c17f282d2de6e974896eea"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-gamepad-2-s15.imageset/lucide-gamepad-2-s15.svg": {
+      "upstream": "gamepad-2.svg",
+      "sha256": "e4d39ebb23bc12117670d27e6b13bb8100fefc2bf30f0557506a84d4cbe72ae2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-gauge-s15.imageset/lucide-gauge-s15.svg": {
+      "upstream": "gauge.svg",
+      "sha256": "6eb6bbfe71b91751391380162bdab78c958a918f24173cf837c404721ca24514"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-gavel-s15.imageset/lucide-gavel-s15.svg": {
+      "upstream": "gavel.svg",
+      "sha256": "3a381ab2a3c01fa47288ecd661c9ca956f5672bdd7899c733f25ac67f24e3c61"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-gem-s15.imageset/lucide-gem-s15.svg": {
+      "upstream": "gem.svg",
+      "sha256": "48d87379ca26f4e09b9342e7eb0f425401cdd8a54fa84f2ed90bf6d83c99a095"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ghost-s15.imageset/lucide-ghost-s15.svg": {
+      "upstream": "ghost.svg",
+      "sha256": "19e25dd98e32dce17986cbd311793fcb20eaa10041541d246336b79871454b15"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-gift-s15.imageset/lucide-gift-s15.svg": {
+      "upstream": "gift.svg",
+      "sha256": "78c2b8c0870b6b9400a51b055a4baa78a020bba6c23f6e6b5416990e87244fff"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-git-branch-s15.imageset/lucide-git-branch-s15.svg": {
       "upstream": "git-branch.svg",
       "sha256": "de37bd9bfb3344681dcd837503fabba4b14c15c976a5387fcb9617c7e586ae9c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-git-merge-s15.imageset/lucide-git-merge-s15.svg": {
+      "upstream": "git-merge.svg",
+      "sha256": "eac1c5426c8f24ee4ab098ee7eaf37a4acf609bf36373a25f6442050af4dd472"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-git-pull-request-s15.imageset/lucide-git-pull-request-s15.svg": {
       "upstream": "git-pull-request.svg",
       "sha256": "19027c268e880204657c74b0e402a5e3a5dfe9221dcda01e8301f363b1452bbc"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-glasses-s15.imageset/lucide-glasses-s15.svg": {
+      "upstream": "glasses.svg",
+      "sha256": "27cf8cf8ae4b87aafe77392a8c62add1c95126cee70cdd6494233aa9b090022c"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-globe-s15.imageset/lucide-globe-s15.svg": {
       "upstream": "globe.svg",
       "sha256": "b02e5446452a820d1ddf554c7f5fe063398deee9dd7aa87edabd82ff73408fdc"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-goal-s15.imageset/lucide-goal-s15.svg": {
+      "upstream": "goal.svg",
+      "sha256": "0b2173aa9b9a631f6aa52a98405d90a7e0e792a3b3f49f23e8fc27ba36cb4d01"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-golf-ball-s15.imageset/lucide-golf-ball-s15.svg": {
+      "upstream": "golf-ball.svg",
+      "sha256": "c08918b467fea02c7776d0c6dc1b9fbda11a407c7f2d3a43b79a1f9ca8f93ea3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-graduation-cap-s15.imageset/lucide-graduation-cap-s15.svg": {
+      "upstream": "graduation-cap.svg",
+      "sha256": "aee5a8279bf7c8cbddf1cf22970bcd915b163284cd82334c9fdd4ab2039e6cb6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-grape-s15.imageset/lucide-grape-s15.svg": {
+      "upstream": "grape.svg",
+      "sha256": "730c861d3ceb732c24ae8539fb08008e48a461c5b80f835b0f7ccc7ca89bac96"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-guitar-s15.imageset/lucide-guitar-s15.svg": {
+      "upstream": "guitar.svg",
+      "sha256": "229dc2b77db196600544a2e325d32ef2802faca17a4b484ef8de5e5fb8e9283e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hammer-s15.imageset/lucide-hammer-s15.svg": {
+      "upstream": "hammer.svg",
+      "sha256": "8a5a0b636ac79b3bed0c5b0bca0322f66c4317586f944677205a74c07ba47ed1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hand-coins-s15.imageset/lucide-hand-coins-s15.svg": {
+      "upstream": "hand-coins.svg",
+      "sha256": "93b2910abce7aedfaf1104d968cbc563520d4dfdc1b212bf1169bd14c107faf6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hand-s15.imageset/lucide-hand-s15.svg": {
+      "upstream": "hand.svg",
+      "sha256": "a6738567dcc0254070c194f7ed6a17145876c8000e68bb390a34338c57b3fb04"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-handbag-s15.imageset/lucide-handbag-s15.svg": {
+      "upstream": "handbag.svg",
+      "sha256": "5a62aa2f9b7d40b11acbc2ddc7e319819d1746663eb03472ac5b39b23bccc55d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hands-folded-s15.imageset/lucide-hands-folded-s15.svg": {
+      "upstream": "hands-folded.svg",
+      "sha256": "c4dceb174a1df087aabb9af2b5ddc4792f92c0fe52e3268b2c543564f63814bb"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-handshake-s15.imageset/lucide-handshake-s15.svg": {
+      "upstream": "handshake.svg",
+      "sha256": "2d85e820764cbff7b8ecb5bab4505dd55084c13343dabd4da682b798537ae103"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hard-drive-s15.imageset/lucide-hard-drive-s15.svg": {
+      "upstream": "hard-drive.svg",
+      "sha256": "4f07fdaea477205ef77f665a84f43d0e9a25851e442d1c00e83058050dcc3eab"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hard-hat-s15.imageset/lucide-hard-hat-s15.svg": {
+      "upstream": "hard-hat.svg",
+      "sha256": "f01e825039db8ba295b53289b5ca88c1c4b6ae41a24755b5369a9817481c64ba"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hash-s15.imageset/lucide-hash-s15.svg": {
+      "upstream": "hash.svg",
+      "sha256": "499f95d3a40f9155db64928de3bee349a6cb1151fa06b7a7c1628d8bdfe3ec2d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-headphones-s15.imageset/lucide-headphones-s15.svg": {
+      "upstream": "headphones.svg",
+      "sha256": "fd568e699c01d93d3130f03107c3288cd39ac1fa5260e7b3789859543c4f0842"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-headset-s15.imageset/lucide-headset-s15.svg": {
+      "upstream": "headset.svg",
+      "sha256": "418c56fdbbfed0cb0662502f72572eb901ac17e486c1c1db01232ced0e158138"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-heart-handshake-s15.imageset/lucide-heart-handshake-s15.svg": {
+      "upstream": "heart-handshake.svg",
+      "sha256": "7f0c8c6a350a0da91b735ee7623c226ae49d7aaff4f19d4efc2c9b47b76246e5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-heart-pulse-s15.imageset/lucide-heart-pulse-s15.svg": {
+      "upstream": "heart-pulse.svg",
+      "sha256": "50068af48f7e47b357572a1b33b8c0212850ae9f65bda71b055ea7af3a47a3ad"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-heart-s15.imageset/lucide-heart-s15.svg": {
+      "upstream": "heart.svg",
+      "sha256": "0aa12522aeb1d59499cdfbbed4fe45b67be45c5e8b3271b826652b9d26bd0078"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-helicopter-s15.imageset/lucide-helicopter-s15.svg": {
+      "upstream": "helicopter.svg",
+      "sha256": "3efc8702ad3d99a55946e537ebb297b43181a1c4580fab8dc5ff32bfa2dae922"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hexagon-s15.imageset/lucide-hexagon-s15.svg": {
+      "upstream": "hexagon.svg",
+      "sha256": "3286fe864333fc91e77ceb0bd2325cafb3c5eaeaddb2c9c237069e9bd39fb8f4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-highlighter-s15.imageset/lucide-highlighter-s15.svg": {
+      "upstream": "highlighter.svg",
+      "sha256": "89849aa9d2312df3fcafae9ef6738a1ab59a29e4b0de3c9ccf7164ef9049d43c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hospital-s15.imageset/lucide-hospital-s15.svg": {
+      "upstream": "hospital.svg",
+      "sha256": "bf349cc4f70696d32358e6300d58560df40d90543c5365f25d0cdcbfa095de02"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hot-air-balloon-s15.imageset/lucide-hot-air-balloon-s15.svg": {
+      "upstream": "hot-air-balloon.svg",
+      "sha256": "8175d236ce1472e08df80d190d1eb3abae6111e2c30e69c70ea71df7b0dc5a12"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hotel-s15.imageset/lucide-hotel-s15.svg": {
+      "upstream": "hotel.svg",
+      "sha256": "af27bc5b3b1a4e14ca51a27adf92531f56cd7646f39e89c3d199a138f62c8aad"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-hourglass-s15.imageset/lucide-hourglass-s15.svg": {
+      "upstream": "hourglass.svg",
+      "sha256": "8136d42b86836096587bf71b88b3ef6f9dd7ccab05d318a70df766d827e56db1"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-house-s15.imageset/lucide-house-s15.svg": {
       "upstream": "house.svg",
       "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ice-cream-cone-s15.imageset/lucide-ice-cream-cone-s15.svg": {
+      "upstream": "ice-cream-cone.svg",
+      "sha256": "90e2e50260cf2af222f30417da0e87f865fa1d3d541a1ced717ee788ee6e9a46"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-id-card-s15.imageset/lucide-id-card-s15.svg": {
+      "upstream": "id-card.svg",
+      "sha256": "fe32bcdf3fa98585a03e908c0635f63893a58538c854a1f6bdba7c253ecf1634"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-image-s15.imageset/lucide-image-s15.svg": {
+      "upstream": "image.svg",
+      "sha256": "a5af5cbdea9733090c6e9fec7152df55f4279fb4ce62de46c9361401329e5d1e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-images-s15.imageset/lucide-images-s15.svg": {
+      "upstream": "images.svg",
+      "sha256": "2a7b1a35b2d4eafd375fb3585f960602c00cc1e646f546ff775a7cced1e178cc"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-inbox-s15.imageset/lucide-inbox-s15.svg": {
       "upstream": "inbox.svg",
       "sha256": "c82ced6e7de6bf8cef88b909833a6b33ee4cadd4fb7e01f3750368dc6cbc7f55"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-infinity-s15.imageset/lucide-infinity-s15.svg": {
+      "upstream": "infinity.svg",
+      "sha256": "95b0814e070602ef3ac3ac370a1b67b31fa0e46ba9eb9d1f197b6b4c1d3fd6c4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-jacket-s15.imageset/lucide-jacket-s15.svg": {
+      "upstream": "jacket.svg",
+      "sha256": "bf42fcab1f9280d609b4b8189d8627cf1a876132d41d6fb2351703a94d63ab27"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-japanese-yen-s15.imageset/lucide-japanese-yen-s15.svg": {
+      "upstream": "japanese-yen.svg",
+      "sha256": "ecc7bce5312858715020c28406baca3850c46218a91733e8f5774e23d8347467"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-joystick-s15.imageset/lucide-joystick-s15.svg": {
+      "upstream": "joystick.svg",
+      "sha256": "3c540af86ff802db58e82ad366fdd94d428ebdc091bf4b5fd0fc79002175ec58"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-kanban-s15.imageset/lucide-kanban-s15.svg": {
+      "upstream": "kanban.svg",
+      "sha256": "9a901090c7dab18a12ae9d007e35c9679ed4260a22a8bc3cbf56bb246b51297d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-kayak-s15.imageset/lucide-kayak-s15.svg": {
+      "upstream": "kayak.svg",
+      "sha256": "17fc8b03f4c0cef2f700daa5f4fccc0ba34a3bdf99d8943898b0bdd56dbce167"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-key-round-s15.imageset/lucide-key-round-s15.svg": {
       "upstream": "key-round.svg",
       "sha256": "1ac4d44a64d48ac68ae98b5dd7cf5a05ffd4a04e64a81a0d426f29e9fe27265f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-key-s15.imageset/lucide-key-s15.svg": {
+      "upstream": "key.svg",
+      "sha256": "37fe29404657333f455f70258f85253ec6174a40b946484ca2db34ec8872fb49"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-keyboard-s15.imageset/lucide-keyboard-s15.svg": {
+      "upstream": "keyboard.svg",
+      "sha256": "c246b782c1be65dbdff21447e636e5be1b7802105d1d9b0130b661ddc5278a0f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-lamp-s15.imageset/lucide-lamp-s15.svg": {
+      "upstream": "lamp.svg",
+      "sha256": "06fef7cf6c723cb516a9a2787bb0701ef2efda39ca93a4ad03c024719abbfb61"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-landmark-s15.imageset/lucide-landmark-s15.svg": {
+      "upstream": "landmark.svg",
+      "sha256": "e6973c7110d612bd4a3e84420bbd305659c2cd66478f23abf07af1348723b0c0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-languages-s15.imageset/lucide-languages-s15.svg": {
+      "upstream": "languages.svg",
+      "sha256": "e881fb076d405f0df987dd43ddfbffb15dcec040a77eeed1a3985c49846434c6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-laptop-s15.imageset/lucide-laptop-s15.svg": {
+      "upstream": "laptop.svg",
+      "sha256": "cbd3150aaf09c561b524b6d75d79dc1043480dc328304aac731e3a6837f16ef5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-layers-s15.imageset/lucide-layers-s15.svg": {
+      "upstream": "layers.svg",
+      "sha256": "77494c3097bef6b80e219dce454eb09529fe72219608d0a3500f5b0b52bb2da3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-leaf-s15.imageset/lucide-leaf-s15.svg": {
+      "upstream": "leaf.svg",
+      "sha256": "02658ff7a9c270aeaad8b3d1cec92436ebbafff3eed4063759539b421e3f980c"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-library-big-s15.imageset/lucide-library-big-s15.svg": {
       "upstream": "library-big.svg",
@@ -154,13 +970,85 @@
       "upstream": "library-big.svg",
       "sha256": "2805c0ee308f2dfca54f6c4fd672dd2cc3efbccc58e907e850a3cda466b5681e"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-library-s15.imageset/lucide-library-s15.svg": {
+      "upstream": "library.svg",
+      "sha256": "b03213529236f5fd60af2db683eef900b8add78912d0f2846b720913489ea969"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-lightbulb-s15.imageset/lucide-lightbulb-s15.svg": {
+      "upstream": "lightbulb.svg",
+      "sha256": "04926fe4a30bfaf3726351b0e88921b21bf5587fcecf79f723fd3d4ba40bb8e3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-lighthouse-s15.imageset/lucide-lighthouse-s15.svg": {
+      "upstream": "lighthouse.svg",
+      "sha256": "4579ae79e65b7999d49204ea05c192f7cfbb4279d1c0a0768373d2fa50fd93df"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-list-filter-s20.imageset/lucide-list-filter-s20.svg": {
       "upstream": "list-filter.svg",
       "sha256": "8ecda8e800f98c1879ec8977d7d5126750970ca766bb5dd5aff54c1a0e7b987c"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-list-todo-s15.imageset/lucide-list-todo-s15.svg": {
+      "upstream": "list-todo.svg",
+      "sha256": "afcaf70d5e6a78bc13cc12873cd4ab95581f7b384f61f9e416ec9f70c6b03c10"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-lock-s15.imageset/lucide-lock-s15.svg": {
+      "upstream": "lock.svg",
+      "sha256": "73e0c08f1ca8604590ff4de3ce446ef8d63f45429d10770515d07120a73448d5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-lollipop-s15.imageset/lucide-lollipop-s15.svg": {
+      "upstream": "lollipop.svg",
+      "sha256": "96c9e9ada56afdc429482a2a584ec3a3415fc2c4d1e279d9d0d4be3c346500bf"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-luggage-s15.imageset/lucide-luggage-s15.svg": {
+      "upstream": "luggage.svg",
+      "sha256": "cb13fad0363b544581e3c706dfe7905ac5270e8a0e08297c0160d955c062255f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-magnet-s15.imageset/lucide-magnet-s15.svg": {
+      "upstream": "magnet.svg",
+      "sha256": "f8377d3002cb1af54031e526e6c20c288d5a73e0f78af089e49efb9c900f45b6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mail-s15.imageset/lucide-mail-s15.svg": {
+      "upstream": "mail.svg",
+      "sha256": "71057c99c6fcf5c45b47a45277ce7ed1e4582ac31301385e8ea35e6cad911cea"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mailbox-s15.imageset/lucide-mailbox-s15.svg": {
+      "upstream": "mailbox.svg",
+      "sha256": "8e5b8d5589fa81cdb037ec9e953672daad900a410c7dde149fe7438e7d696a9b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mails-s15.imageset/lucide-mails-s15.svg": {
+      "upstream": "mails.svg",
+      "sha256": "df66b9fe68cf58e849041808681fb3d51614f220a3627ff7d4f568a3ff7e8386"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-map-pin-s15.imageset/lucide-map-pin-s15.svg": {
+      "upstream": "map-pin.svg",
+      "sha256": "67117f33021671ead45d77a32235a92c2953c7d6becf1b30673a509b0bb47a0c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-map-s15.imageset/lucide-map-s15.svg": {
+      "upstream": "map.svg",
+      "sha256": "f99524d492b198cf15e27b355a0ef1c1b1559ee1d99e687effad7737d038b03c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-martini-s15.imageset/lucide-martini-s15.svg": {
+      "upstream": "martini.svg",
+      "sha256": "9c45ca89b09117b5abe4c18a748b5d2f2aa0fb56587f2dd07f7277829773304f"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-maximize-2-s175.imageset/lucide-maximize-2-s175.svg": {
       "upstream": "maximize-2.svg",
       "sha256": "4093507dbe356e78d9c677025fc16671efee59d080ec0a52735909eb92341f3f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-medal-s15.imageset/lucide-medal-s15.svg": {
+      "upstream": "medal.svg",
+      "sha256": "028cfd9c721aeebd4ca3361ad4c78963f3e7c778d5a8037e82df1c0e89584664"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-megaphone-s15.imageset/lucide-megaphone-s15.svg": {
+      "upstream": "megaphone.svg",
+      "sha256": "5a1795863f9d1d36d29ca30520102b973529bfea41db7acbfd581a23ed10fcbd"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-memory-stick-s15.imageset/lucide-memory-stick-s15.svg": {
+      "upstream": "memory-stick.svg",
+      "sha256": "5728efe91e4b6f7eb3fcf13f8b832179f9f86b5d97a7e929f7f048e376b3a1a7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-message-circle-s15.imageset/lucide-message-circle-s15.svg": {
+      "upstream": "message-circle.svg",
+      "sha256": "d207dae5864097604ae4f2e08558f41deb668997d0ab045f29625bb0fd20714e"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-message-square-reply-s15.imageset/lucide-message-square-reply-s15.svg": {
       "upstream": "message-square-reply.svg",
@@ -170,13 +1058,109 @@
       "upstream": "message-square.svg",
       "sha256": "59ab399eaa1ae40de32a814676a14d19e118f1267bd51a3afc09e679d5d0a942"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-messages-square-s15.imageset/lucide-messages-square-s15.svg": {
+      "upstream": "messages-square.svg",
+      "sha256": "d770b1e7eafce3e69d4cbf33a10fe147679c5c737d787b3320aa891995785d19"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-mic-s15.imageset/lucide-mic-s15.svg": {
       "upstream": "mic.svg",
       "sha256": "063539f7a88ca846ce808d5291fa09a912260b53d722fd2ed9722218ebe70ffd"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mic-vocal-s15.imageset/lucide-mic-vocal-s15.svg": {
+      "upstream": "mic-vocal.svg",
+      "sha256": "27c3750bea8c917754d1064497cfda75ac58992371129ba4e175d2c6e133f198"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-microchip-s15.imageset/lucide-microchip-s15.svg": {
+      "upstream": "microchip.svg",
+      "sha256": "d13d7ef3d1a2e22a9161564e7e951d42973c1427239b1d51432dfe2f69cf2b18"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-microscope-s15.imageset/lucide-microscope-s15.svg": {
+      "upstream": "microscope.svg",
+      "sha256": "a9304bc54fd0498846d04e5150fb41c65652a37b33e80a75c34692cab7b06c02"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-microwave-s15.imageset/lucide-microwave-s15.svg": {
+      "upstream": "microwave.svg",
+      "sha256": "7581e03d82ddcf74e4c1f1a028a4e994007502c20ccfcf2fe61ca2332cd94d46"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-milestone-s15.imageset/lucide-milestone-s15.svg": {
+      "upstream": "milestone.svg",
+      "sha256": "956153674984ac3e75bdc1586e86181c6f0b6019b2e015b465bd74bb744d198c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-milk-s15.imageset/lucide-milk-s15.svg": {
+      "upstream": "milk.svg",
+      "sha256": "a25bc2068f7315ecf7d5509492ed08941cf808b1f73fe1f4bf26a533e3382bd1"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-monitor-s15.imageset/lucide-monitor-s15.svg": {
       "upstream": "monitor.svg",
       "sha256": "86a68ac55f6c777f781893722ed7a52b2952f4419433e9c9aaac37854432deb1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-moon-s15.imageset/lucide-moon-s15.svg": {
+      "upstream": "moon.svg",
+      "sha256": "b39b3268aa1ac30639363a7d0091d6132228be4f51566edfb7f644a1a6675ab7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-motorbike-s15.imageset/lucide-motorbike-s15.svg": {
+      "upstream": "motorbike.svg",
+      "sha256": "096343fc86f6f86f41643139c690b764b230a8cd7455ac2650bc08d97c5df616"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mountain-s15.imageset/lucide-mountain-s15.svg": {
+      "upstream": "mountain.svg",
+      "sha256": "722aacb35b106834a96036a81c2aff557187639ff016bf81e07bacba123c4f26"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mountain-snow-s15.imageset/lucide-mountain-snow-s15.svg": {
+      "upstream": "mountain-snow.svg",
+      "sha256": "8feea70107f4687c1155bc1d4dbbf278b49fd01d80437ce1718335c09b494104"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-mouse-s15.imageset/lucide-mouse-s15.svg": {
+      "upstream": "mouse.svg",
+      "sha256": "87d01f41fb2fb0975dfc5006875c7b17f663a3d7a94d59b35eb49e270a47c08f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-navigation-s15.imageset/lucide-navigation-s15.svg": {
+      "upstream": "navigation.svg",
+      "sha256": "50a68497db58f61f393c3cf357f45638b6318568c0a48d34f74c20a30cfcd352"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-network-s15.imageset/lucide-network-s15.svg": {
+      "upstream": "network.svg",
+      "sha256": "1bfce1a0b0f03f5199a6922b9ac86e76b848421b16400925df80a01e097be9f2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-newspaper-s15.imageset/lucide-newspaper-s15.svg": {
+      "upstream": "newspaper.svg",
+      "sha256": "f9920e3e1e39dbc66359e770549a79b7da7f6db4c5f66cae8ff5c2e5c4bc20f9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-notebook-pen-s15.imageset/lucide-notebook-pen-s15.svg": {
+      "upstream": "notebook-pen.svg",
+      "sha256": "e013ff61429bcae47e9e41a291b3f19680abb38b695c90c1045d26ce33700ddc"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-notebook-s15.imageset/lucide-notebook-s15.svg": {
+      "upstream": "notebook.svg",
+      "sha256": "9224bfc9e001d95d466383821895a08a87a3f4d1169889592236494ab07d7764"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-notepad-text-s15.imageset/lucide-notepad-text-s15.svg": {
+      "upstream": "notepad-text.svg",
+      "sha256": "d40cf80714eb80d351805ad478dddb73b786ecaf8e2dda0dd7cb7359bc19b6aa"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-orbit-s15.imageset/lucide-orbit-s15.svg": {
+      "upstream": "orbit.svg",
+      "sha256": "41a23b9679fccadacad281c1cdf257ff43381118453094e41d4f45ac2f49acc9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-package-s15.imageset/lucide-package-s15.svg": {
+      "upstream": "package.svg",
+      "sha256": "55accd5efe56066ac7b0304fa4c76ae54fd9437c7efa587fd799a45aa6feca8d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-paint-roller-s15.imageset/lucide-paint-roller-s15.svg": {
+      "upstream": "paint-roller.svg",
+      "sha256": "2750982f960f391f23efec2cd5be4b68b62a13be16cee13a55a3ac77603fd731"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-paintbrush-s15.imageset/lucide-paintbrush-s15.svg": {
+      "upstream": "paintbrush.svg",
+      "sha256": "4c647db444497af0fed78fee468d722d2575d973ab62d8db9eb46b0bc78c24e4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-palette-s15.imageset/lucide-palette-s15.svg": {
+      "upstream": "palette.svg",
+      "sha256": "64743dd91369886d2e2aab9ea69a2b27f44db17ae6488425d10a0e9419c764be"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-panda-s15.imageset/lucide-panda-s15.svg": {
+      "upstream": "panda.svg",
+      "sha256": "b05e395655cdc8ecc8e27dcfd77c9e60541104fb4edbe7c37c16d80ce7daa398"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-panel-left-close-s175.imageset/lucide-panel-left-close-s175.svg": {
       "upstream": "panel-left-close.svg",
@@ -198,9 +1182,89 @@
       "upstream": "panels-top-left.svg",
       "sha256": "505badf01e25c28ba5202df882ab183c419b27809a48d556cd5a03798c9f40ca"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-party-popper-s15.imageset/lucide-party-popper-s15.svg": {
+      "upstream": "party-popper.svg",
+      "sha256": "a451e78886ac27dd635e00a1b21204c67089b14f30995422ea8ba6bda266c61d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-paw-print-s15.imageset/lucide-paw-print-s15.svg": {
+      "upstream": "paw-print.svg",
+      "sha256": "d7fb97b93f7a0bb64c95ff18d9770ad9cf830ac9ef7449dfdd2ed6e7279c461f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pen-s15.imageset/lucide-pen-s15.svg": {
+      "upstream": "pen.svg",
+      "sha256": "aec9da84d3a11116b4fdef46379837bbc4b878999abd5d483a25ae4c1e5c99b8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pen-tool-s15.imageset/lucide-pen-tool-s15.svg": {
+      "upstream": "pen-tool.svg",
+      "sha256": "dbbb312f9d828af95ce0d145d015cb7fe89c783439617ec1b9aa29cf49142b31"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pencil-s15.imageset/lucide-pencil-s15.svg": {
+      "upstream": "pencil.svg",
+      "sha256": "65556245be7372e91a89f1ded2b4b5697602feedea49284326a4fe208d8dd615"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-perfume-bottle-s15.imageset/lucide-perfume-bottle-s15.svg": {
+      "upstream": "perfume-bottle.svg",
+      "sha256": "d3db5f7fd60b459f4445aa0eee20a34cd9190cd13892aeae0c8d9979f6493cd4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-person-arms-spread-s15.imageset/lucide-person-arms-spread-s15.svg": {
+      "upstream": "person-arms-spread.svg",
+      "sha256": "fe1936876538a2226656b8736622852753e17bd025f76c7679b3ffb456afb8c3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-person-cycling-s15.imageset/lucide-person-cycling-s15.svg": {
+      "upstream": "person-cycling.svg",
+      "sha256": "e04631bd51224d15f41466ad3f621288c470bb3b828ac0eabb2ba0c5240b661b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-person-running-s15.imageset/lucide-person-running-s15.svg": {
+      "upstream": "person-running.svg",
+      "sha256": "16e4c5ac4fc195c1e564e3455e5d25c4642a458d823ee6f6bda866e4c996c9f6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-person-s15.imageset/lucide-person-s15.svg": {
+      "upstream": "person.svg",
+      "sha256": "51dd0aebedd264f99e3b7c725084782bceddb358addb0278d4da91cf85dd25e9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-person-walking-s15.imageset/lucide-person-walking-s15.svg": {
+      "upstream": "person-walking.svg",
+      "sha256": "3f4700b10da8825dfd63365155b53bf821d456cc3f42543e12b0c9432853d3b8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-persons-holding-hands-s15.imageset/lucide-persons-holding-hands-s15.svg": {
+      "upstream": "persons-holding-hands.svg",
+      "sha256": "6391d25a41573068b1d1ae5b8f50df15b736efc55fe9410b8182dbf8e6f4d2ce"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-phone-s15.imageset/lucide-phone-s15.svg": {
+      "upstream": "phone.svg",
+      "sha256": "71dfc5369a9e502aade6077bc43b2b3d48bb341e01be17d74a8afd9d38f2798e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-piano-s15.imageset/lucide-piano-s15.svg": {
+      "upstream": "piano.svg",
+      "sha256": "0eba9da12cb13e2269be6b0d1e86ee2d032111042f6cd676c07e0fee4917f1cd"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-piggy-bank-s15.imageset/lucide-piggy-bank-s15.svg": {
+      "upstream": "piggy-bank.svg",
+      "sha256": "056b9c06985328ea21f66735fd8200fc9f9cc19fffb45731cbf4636f56deb84b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pill-s15.imageset/lucide-pill-s15.svg": {
+      "upstream": "pill.svg",
+      "sha256": "f3ffcd61c16fe13598ee42d583ae4b7676472fe2e54665a5126496f0c4717109"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-pin-s15.imageset/lucide-pin-s15.svg": {
       "upstream": "pin.svg",
       "sha256": "50abd6ee17630ae146c84aba520ddd448d078db99a125cd863d346f3c7af22e5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pipette-s15.imageset/lucide-pipette-s15.svg": {
+      "upstream": "pipette.svg",
+      "sha256": "0f947bcd38023c7ad19c32802eb1dff86dedc9ed551d003989f8f445e4cf6a6e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pizza-s15.imageset/lucide-pizza-s15.svg": {
+      "upstream": "pizza.svg",
+      "sha256": "b059e699de8fc0d33ca414e20ece856b34d877ee189aeff3edca011450290a27"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-plane-s15.imageset/lucide-plane-s15.svg": {
+      "upstream": "plane.svg",
+      "sha256": "5d4fda0cab2bde7da81d66d2d150989a26355aa23db321843782ed6be18131c9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-plant-pot-s15.imageset/lucide-plant-pot-s15.svg": {
+      "upstream": "plant-pot.svg",
+      "sha256": "a764d06a8c0c99c85aae7ac2e6b71b8eacaf74b326a2a9143df2ed4b888f9562"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-plug-s15.imageset/lucide-plug-s15.svg": {
       "upstream": "plug.svg",
@@ -210,53 +1274,489 @@
       "upstream": "plus.svg",
       "sha256": "c3942a5802656f0e4b3709bb1389b0442b11d7a0833b3bf5124b9a792a03447e"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-podium-s15.imageset/lucide-podium-s15.svg": {
+      "upstream": "podium.svg",
+      "sha256": "aa0bef28bb0021380cd2d9e506b6a123d71f3560764f9cb6e79593c71d468e10"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-popcorn-s15.imageset/lucide-popcorn-s15.svg": {
+      "upstream": "popcorn.svg",
+      "sha256": "bb89f9336cd720a629c9e59fd4f48308a5dd42e0328aa4a8fc7dc7e9587ece11"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-popsicle-s15.imageset/lucide-popsicle-s15.svg": {
+      "upstream": "popsicle.svg",
+      "sha256": "c56a3ba9c7786282861b1db9526ec560cbed11f8876a3f81578d1c3aea986a4a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-pound-sterling-s15.imageset/lucide-pound-sterling-s15.svg": {
+      "upstream": "pound-sterling.svg",
+      "sha256": "34a04e2f378efcb84a1365d9467378c87ee2a1aed0cfd02f4b172c686548a6ab"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-presentation-s15.imageset/lucide-presentation-s15.svg": {
+      "upstream": "presentation.svg",
+      "sha256": "aaffd4c67e366e068bd432730c6cc2461341d4c624871abb2b9203d8941b4a6f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-printer-s15.imageset/lucide-printer-s15.svg": {
+      "upstream": "printer.svg",
+      "sha256": "a1cf7fae530e172b44a84ba1e736f26f5f516b42d2c276679e6d13f9ed3621d2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-puzzle-s15.imageset/lucide-puzzle-s15.svg": {
+      "upstream": "puzzle.svg",
+      "sha256": "3a47888df95c7315e910da0453ee6f87509d9aac9d9c30190529e1bad60ddf0a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-qr-code-s15.imageset/lucide-qr-code-s15.svg": {
+      "upstream": "qr-code.svg",
+      "sha256": "d72c88a190a96edf8741fa25b63c092351955e1670ebbadb46539d5bbc6aefe2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-quote-s15.imageset/lucide-quote-s15.svg": {
+      "upstream": "quote.svg",
+      "sha256": "b9b7a35a027228a3b0cc00a3d7a916460ccc1bae264edd957f6462503095e416"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-rabbit-s15.imageset/lucide-rabbit-s15.svg": {
+      "upstream": "rabbit.svg",
+      "sha256": "babac7d257317f362238ccbeafc4484f654bff852a2eafe7873f6269c0015b02"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-radar-s15.imageset/lucide-radar-s15.svg": {
+      "upstream": "radar.svg",
+      "sha256": "deba39636522a28b22160db71ab9e9009fcf3f6129a50ae3eb70150c58b7407e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-radiation-s15.imageset/lucide-radiation-s15.svg": {
+      "upstream": "radiation.svg",
+      "sha256": "16455509cd7bddd2954787f267414551f4872f0f245e18a2a04b88c79796e62a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-radio-s15.imageset/lucide-radio-s15.svg": {
+      "upstream": "radio.svg",
+      "sha256": "f0ee9a80a901953ea6bcf0f912d6e324c5b95463e545cc5212c6b9432bbb6f85"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-rainbow-s15.imageset/lucide-rainbow-s15.svg": {
+      "upstream": "rainbow.svg",
+      "sha256": "1ec4d89e25c9498cb1fdab187555c81cf76311af71e602f3df3c69a4d318e932"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-rat-s15.imageset/lucide-rat-s15.svg": {
+      "upstream": "rat.svg",
+      "sha256": "1c729fdd8d38f1785f94fb73e005f8b8147e5b882542d3a1f7d5fd70489f22b7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-receipt-s15.imageset/lucide-receipt-s15.svg": {
+      "upstream": "receipt.svg",
+      "sha256": "11b848dd8e92eb9cd90f8b5e9710fa66f784f125ce079fb1ba24a2cf4fd82e4e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-recycle-s15.imageset/lucide-recycle-s15.svg": {
+      "upstream": "recycle.svg",
+      "sha256": "a206430ea09c86aac388b3931c170fbe5737faa9c4c552ce6928104e8d558cf0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-refrigerator-s15.imageset/lucide-refrigerator-s15.svg": {
+      "upstream": "refrigerator.svg",
+      "sha256": "72fc9f970524e98487077567f5fcbc2ca44799b1a3a0918911830e416cbdbfd6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ribbon-s15.imageset/lucide-ribbon-s15.svg": {
+      "upstream": "ribbon.svg",
+      "sha256": "981de5cb3127b610de5f44b4ebe8bb1a1f68815dacce9a7300a2a30457598913"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-rocket-s15.imageset/lucide-rocket-s15.svg": {
       "upstream": "rocket.svg",
       "sha256": "30eb0245932ac58333cb11d12857b542ddb2c84c119cc999b0c49cf71f7c4f02"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-roller-coaster-s15.imageset/lucide-roller-coaster-s15.svg": {
+      "upstream": "roller-coaster.svg",
+      "sha256": "6267e0412fa43cd0c26508a7e9af408dd1b60978ad856d9405324871fad7c7cf"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-rose-s15.imageset/lucide-rose-s15.svg": {
+      "upstream": "rose.svg",
+      "sha256": "33aa075e4cf133ee660999c70006441d7e4c5a8c44f9a50aa13dc846fa29a3a0"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-rotate-ccw-s175.imageset/lucide-rotate-ccw-s175.svg": {
       "upstream": "rotate-ccw.svg",
       "sha256": "1cb65de22e6984d3c242d149617fbd3026d151184c35f080b8fbf5d5b2165cbf"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-route-s15.imageset/lucide-route-s15.svg": {
+      "upstream": "route.svg",
+      "sha256": "6233a884fefa79d7931ab7544c1f3cba9e0a8884afd04acf2dd2aad6272eba56"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-router-s15.imageset/lucide-router-s15.svg": {
+      "upstream": "router.svg",
+      "sha256": "a9ef96118cdd7af348bd09e8386ffc13fd90ba96c6fbc94c8a7a7023028f170b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-rss-s15.imageset/lucide-rss-s15.svg": {
+      "upstream": "rss.svg",
+      "sha256": "ea05e94a17a5cf52c242483bad2256faaaef4ece8d847955bc399270651b6ed5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ruler-s15.imageset/lucide-ruler-s15.svg": {
+      "upstream": "ruler.svg",
+      "sha256": "379178625d199776eac7fa636ce6c0a08728aa640c2a5cde399f55842b390e43"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sailboat-s15.imageset/lucide-sailboat-s15.svg": {
+      "upstream": "sailboat.svg",
+      "sha256": "3688edf624fc8a99953e775eaadf80298f650f05fa42fecb974b34f4acdfb418"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-salad-s15.imageset/lucide-salad-s15.svg": {
+      "upstream": "salad.svg",
+      "sha256": "9c4281b434546f8c15c5b2d8e6bd4a327c134045e530fea7d5e44f0ff2711c44"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sandwich-s15.imageset/lucide-sandwich-s15.svg": {
+      "upstream": "sandwich.svg",
+      "sha256": "a0bc398ed92ffca503eac5a11322c5ede211d6b579673e5f4f19b2b6b771dc1d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-satellite-dish-s15.imageset/lucide-satellite-dish-s15.svg": {
+      "upstream": "satellite-dish.svg",
+      "sha256": "40f2dfe1456c71c567d7304784653d146e051037c2fc009817beab328c5e5ec6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-satellite-s15.imageset/lucide-satellite-s15.svg": {
+      "upstream": "satellite.svg",
+      "sha256": "e08efc0633b71801f0a6f8af7a87fb4979fa9f81aecc5d6902dc9cf581123149"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-scale-s15.imageset/lucide-scale-s15.svg": {
+      "upstream": "scale.svg",
+      "sha256": "5caf07f22a8ff6ef207e9bc992468421959af3c067c60f10e9d750ddfaa63ad9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-school-s15.imageset/lucide-school-s15.svg": {
+      "upstream": "school.svg",
+      "sha256": "c2a8979cc4dd9d329c0313c6e111ba38f988ac23f8f205e4cdfba5f0b045ab32"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-scissors-s15.imageset/lucide-scissors-s15.svg": {
+      "upstream": "scissors.svg",
+      "sha256": "91cafdda60d5c7c1c3e2c2a567c3b6259cf9089638169b4de9be05cf706b845e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-scooter-s15.imageset/lucide-scooter-s15.svg": {
+      "upstream": "scooter.svg",
+      "sha256": "41e1bda49d4331abba90464e08f1c2575e11b50f8f46b6118614590d4b353891"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-screwdriver-s15.imageset/lucide-screwdriver-s15.svg": {
+      "upstream": "screwdriver.svg",
+      "sha256": "cc9304a3595d0ee473678ac58810edaf1f78987a40e4d833e42901b59a5009df"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-scroll-s15.imageset/lucide-scroll-s15.svg": {
+      "upstream": "scroll.svg",
+      "sha256": "b4336940f8b6578b56c7be1f46e771610e39ce3d0e14aa8c4a691db60b8f4351"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-search-s15.imageset/lucide-search-s15.svg": {
+      "upstream": "search.svg",
+      "sha256": "7b22b21eaafa2bf3486a769d6b61cca777fbc56e85a4b8020922e98c530b62e8"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-search-s20.imageset/lucide-search-s20.svg": {
       "upstream": "search.svg",
       "sha256": "f930c9a29246b0e4bb3f75fac35374e35cb12d2ab16f0a1bb2bfed2b70b6219a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-send-s15.imageset/lucide-send-s15.svg": {
+      "upstream": "send.svg",
+      "sha256": "fb33a0e1a4aadf34cca271003c30c737376f6335fb3047673e2f531cd3e5dcaa"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-server-s15.imageset/lucide-server-s15.svg": {
+      "upstream": "server.svg",
+      "sha256": "7aea271e2d335e0e23dbf79c837ee19059cd606eeebea1d1bda00a6eaf59e856"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-settings-s15.imageset/lucide-settings-s15.svg": {
       "upstream": "settings.svg",
       "sha256": "f6ae043c5e85b89ecc163cc584713cc96fcbaef9d8bf7ccd622aa95efd4acac5"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shapes-s15.imageset/lucide-shapes-s15.svg": {
+      "upstream": "shapes.svg",
+      "sha256": "b3b07f8748ecdf88c28f2e123584e9eb64849da6dbe29eabd2e4b570c485cfb9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shell-s15.imageset/lucide-shell-s15.svg": {
+      "upstream": "shell.svg",
+      "sha256": "5f41cfb4110e4486d014c2a2ddf1f8673ad80560798af64483fd4062bbfe1e5c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shield-check-s15.imageset/lucide-shield-check-s15.svg": {
+      "upstream": "shield-check.svg",
+      "sha256": "b99fab3823c521c0e9ae894d71cf966347594ba46092ceb67287164d9ac0f5a4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shield-s15.imageset/lucide-shield-s15.svg": {
+      "upstream": "shield.svg",
+      "sha256": "61e69d606dd2761056c53fb1abbd1382005aa663094b48b4a781a77a38f7377f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ship-s15.imageset/lucide-ship-s15.svg": {
+      "upstream": "ship.svg",
+      "sha256": "a4e26b479b4a086a7889caca385554f8a23cef2e466e1e31c360eb186eca6bb3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shirt-s15.imageset/lucide-shirt-s15.svg": {
+      "upstream": "shirt.svg",
+      "sha256": "12af5025278d9d3f69116025174d95ad09c7884239a1449962256b2fce6618a1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shopping-bag-s15.imageset/lucide-shopping-bag-s15.svg": {
+      "upstream": "shopping-bag.svg",
+      "sha256": "528ec01bf67afb325ca8c6a4cbfd62f6426622a8fcfea81ee2be636e9bafad96"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shopping-cart-s15.imageset/lucide-shopping-cart-s15.svg": {
+      "upstream": "shopping-cart.svg",
+      "sha256": "4a2a910e13070410c58ec2191d1069fd1565a1f926de70d7e7081f2383f289ca"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shovel-s15.imageset/lucide-shovel-s15.svg": {
+      "upstream": "shovel.svg",
+      "sha256": "92079d7f7652128a676042b934d3f65872290a1de1224cff56954530b15c9058"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shower-head-s15.imageset/lucide-shower-head-s15.svg": {
+      "upstream": "shower-head.svg",
+      "sha256": "0280b9bc600c04e92510a282d3085fb60f5316fc28ebd63c69546bb0a6fdbf17"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-shrimp-s15.imageset/lucide-shrimp-s15.svg": {
+      "upstream": "shrimp.svg",
+      "sha256": "20ead02d21fd2138e38853171ffe91fa58e378f0601201bcefa3cdcf8742bf11"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sigma-s15.imageset/lucide-sigma-s15.svg": {
+      "upstream": "sigma.svg",
+      "sha256": "2f1f36686432df1c2ced0b31696e19eaf4a439ba40a80aad1455c3dab7f73be0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-signature-s15.imageset/lucide-signature-s15.svg": {
+      "upstream": "signature.svg",
+      "sha256": "e6b6a2025dfa38bdfba8d4952e95b7fc19e1c22a594a3c4d1b0b6b9560e6721e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-signpost-s15.imageset/lucide-signpost-s15.svg": {
+      "upstream": "signpost.svg",
+      "sha256": "5d661e1068ef1241eeef07edf4d77ccd49a01f6c47c78f43e81d8a46d4e9e555"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-skull-s15.imageset/lucide-skull-s15.svg": {
+      "upstream": "skull.svg",
+      "sha256": "c8b6016aa0161ca8d0fcc186ae8af1c0dd374e4e3db48a87605df0f9daad82b1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sliders-horizontal-s15.imageset/lucide-sliders-horizontal-s15.svg": {
+      "upstream": "sliders-horizontal.svg",
+      "sha256": "f68ab8bc011f1334f10580457e0dbbd75313f521ab69170afc996c4bfb0f14b4"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-smartphone-s15.imageset/lucide-smartphone-s15.svg": {
       "upstream": "smartphone.svg",
       "sha256": "b8d73729b44508f86ebbba8d9bdedc920b6fdc4565c597b2417eb55c7e56eee1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-snail-s15.imageset/lucide-snail-s15.svg": {
+      "upstream": "snail.svg",
+      "sha256": "a49aa336b052b1b61570cf2416d1f5eabe25384dfff58ec4e699145fa36fe3f2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-snowflake-s15.imageset/lucide-snowflake-s15.svg": {
+      "upstream": "snowflake.svg",
+      "sha256": "6f4c32b40462a69474cdeb59b1d558e2360a3cb022b478f512f2a420f3d06675"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sofa-s15.imageset/lucide-sofa-s15.svg": {
+      "upstream": "sofa.svg",
+      "sha256": "de4b73aeda061cf1ce4dda5375c6cf517107491bc263a207b771a61d30e0ed85"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-soup-s15.imageset/lucide-soup-s15.svg": {
+      "upstream": "soup.svg",
+      "sha256": "1f7c0db5de402bf24b0b366a76b9130423faf7ed87f6518d9dbdc06b6700abc0"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sparkle-s15.imageset/lucide-sparkle-s15.svg": {
+      "upstream": "sparkle.svg",
+      "sha256": "07b066e0d399cc5ea1640e2a36a4db54606c246feb24504082be7160682c0497"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-sparkles-s15.imageset/lucide-sparkles-s15.svg": {
       "upstream": "sparkles.svg",
       "sha256": "967aa52d7ea1fb35269482d3313e43f5cec442ab194b52b7ba671a1db816f788"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-speaker-s15.imageset/lucide-speaker-s15.svg": {
+      "upstream": "speaker.svg",
+      "sha256": "45478afcf7328a61a44c08bb1e2df598a9dead051d3b9207f1d21ca80451cc61"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-speech-s15.imageset/lucide-speech-s15.svg": {
+      "upstream": "speech.svg",
+      "sha256": "89dbf4f79a57c636d9859f9d45e6789af93f9e8c218ed229cf80044770eccc3d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-spotlight-s15.imageset/lucide-spotlight-s15.svg": {
+      "upstream": "spotlight.svg",
+      "sha256": "01aca1bfeaf0b6e82100a872176dc8e00f366f7227989d783d5c03ca079e0b6b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sprout-s15.imageset/lucide-sprout-s15.svg": {
+      "upstream": "sprout.svg",
+      "sha256": "9e889b80fb2218d21c595cb96f4e3388224314a7b9b89aaa23843890ae4b4394"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-square-pen-s15.imageset/lucide-square-pen-s15.svg": {
       "upstream": "square-pen.svg",
       "sha256": "2a04f0ef01c86b08e73d75ca16c857cfba522d663639b9be201e8d59c0b8c684"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-square-s15.imageset/lucide-square-s15.svg": {
+      "upstream": "square.svg",
+      "sha256": "d683aa312f25900a90789b3b6085df9b73c013a310ad244ed55248a25aa98b01"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-squirrel-s15.imageset/lucide-squirrel-s15.svg": {
+      "upstream": "squirrel.svg",
+      "sha256": "b36b7781664e70d57d184744aabb975b18d537fe331de7799bdae8c0147bc155"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-stamp-s15.imageset/lucide-stamp-s15.svg": {
+      "upstream": "stamp.svg",
+      "sha256": "65308f6cd6b2726c4bb774b7868c4c01d52429d05391afe047cb364fc47bcb2c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-star-s15.imageset/lucide-star-s15.svg": {
+      "upstream": "star.svg",
+      "sha256": "36fd878d71a0bf1bc3e0d4334189f9755d3139c88de56aa49e0e3a57c0150ab5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-stethoscope-s15.imageset/lucide-stethoscope-s15.svg": {
+      "upstream": "stethoscope.svg",
+      "sha256": "3db14234394301eeaff9c4bf7c0aef44c280a1f0e0e00c98c70795f5e24e249c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-stone-s15.imageset/lucide-stone-s15.svg": {
+      "upstream": "stone.svg",
+      "sha256": "bcdc3f077a3ec96f727e47eba168748e088af99f897781bb2f5ecbb5433304d5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-store-s15.imageset/lucide-store-s15.svg": {
+      "upstream": "store.svg",
+      "sha256": "a98c989066c5f7f9ed788c9d49e7e729f236585ea3f72cad17d4816cf87c49e8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sun-s15.imageset/lucide-sun-s15.svg": {
+      "upstream": "sun.svg",
+      "sha256": "9faaa832e9c1078044be807a186c89cac6ad9d51490200980dfee74a159de677"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sunrise-s15.imageset/lucide-sunrise-s15.svg": {
+      "upstream": "sunrise.svg",
+      "sha256": "2eecb1edeeb4e4893fe244c9a5155762c848a0fbdff6c2c803a44a14ff763307"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sunset-s15.imageset/lucide-sunset-s15.svg": {
+      "upstream": "sunset.svg",
+      "sha256": "272df73b0039f74e4123fbc3d380db653e32050779e4390a8f0cccdccade1fc8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-sword-s15.imageset/lucide-sword-s15.svg": {
+      "upstream": "sword.svg",
+      "sha256": "3d9b7011bfe914fba5207514b6046117de228989fd432ee1be7a5373b70b979a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-swords-s15.imageset/lucide-swords-s15.svg": {
+      "upstream": "swords.svg",
+      "sha256": "8ce8c7c3ca63978b72d55295fafd435c8042e819d156f919731b019d0e400cd8"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-syringe-s15.imageset/lucide-syringe-s15.svg": {
+      "upstream": "syringe.svg",
+      "sha256": "ff6baf989792120bbaa8211c6d5d2b6081643804671b4b83398a1718674fffa7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-table-s15.imageset/lucide-table-s15.svg": {
+      "upstream": "table.svg",
+      "sha256": "e2e607e9309cf8c6276927373ba6c2bc3d48c53cfe3bbfca0d9b2f24de115246"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-tablet-s15.imageset/lucide-tablet-s15.svg": {
       "upstream": "tablet.svg",
       "sha256": "e493bcad4334526624e654c23fde4e1bd3d130d7c73bdf628abedf177f46853f"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tag-s15.imageset/lucide-tag-s15.svg": {
+      "upstream": "tag.svg",
+      "sha256": "f58fd1259d5ff3c604529783c29046685594b43bd7dbc2705500493b16b923c4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tags-s15.imageset/lucide-tags-s15.svg": {
+      "upstream": "tags.svg",
+      "sha256": "8f919b2740da5727925beb952fa26b5d17948b5a046f442916a130768c6f9660"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-target-s15.imageset/lucide-target-s15.svg": {
+      "upstream": "target.svg",
+      "sha256": "104e792fe9a9cd6be45f464b20d56700a16608cf004db7485bc92bcebfbe249a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-telescope-s15.imageset/lucide-telescope-s15.svg": {
+      "upstream": "telescope.svg",
+      "sha256": "6d37defe761a840d2855af9516dbd11c104364a026e2fba21e22861e28ff6ad6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tennis-ball-s15.imageset/lucide-tennis-ball-s15.svg": {
+      "upstream": "tennis-ball.svg",
+      "sha256": "3ca1e0de12a60d11fe9031e0eefe74f3d6aa8ce46cf3f381a64c750585f8b731"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tent-s15.imageset/lucide-tent-s15.svg": {
+      "upstream": "tent.svg",
+      "sha256": "78ec5d9a1ee2930861e56a29f53cb0140ed872e5ac4eda70cd75113386b9829d"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-terminal-s15.imageset/lucide-terminal-s15.svg": {
       "upstream": "terminal.svg",
       "sha256": "07d410927107d6d52df6019f9d423eb2b1c15a8708267e6e845fce5e437910ff"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-test-tube-s15.imageset/lucide-test-tube-s15.svg": {
+      "upstream": "test-tube.svg",
+      "sha256": "23323afb46b94937ccc8ab2f69c87c76bfeb731de2027922f486e52fa9199453"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-text-pen-s15.imageset/lucide-text-pen-s15.svg": {
       "upstream": "text-pen.svg",
       "sha256": "0280a2d0543bc8c99014a40884fd3a05de415df095e764fb2f3c3a6ecfb1a5c6"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-theater-s15.imageset/lucide-theater-s15.svg": {
+      "upstream": "theater.svg",
+      "sha256": "2f376f6a93201a8ad400f5e7c1822c72360ec6447537d7775eb32c70a0240dae"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-thermometer-s15.imageset/lucide-thermometer-s15.svg": {
+      "upstream": "thermometer.svg",
+      "sha256": "ccd94700c7fe7898bd14e70cdeb6c483585ad6f8192e8079623277935d7d761d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-ticket-s15.imageset/lucide-ticket-s15.svg": {
+      "upstream": "ticket.svg",
+      "sha256": "6d3149808b935c2ae9ae504ff0d08a883c171693db9f5c1357a821c09da25727"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tickets-s15.imageset/lucide-tickets-s15.svg": {
+      "upstream": "tickets.svg",
+      "sha256": "55a531dde192875c6e40878bb8bac32e57b2f1d78155eee7594f7a347aa5551e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-timer-s15.imageset/lucide-timer-s15.svg": {
+      "upstream": "timer.svg",
+      "sha256": "a65ce13d527e185bfeaa21d422f5e51889f6fc42fd02e9c6904ca03987eef6a1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tool-case-s15.imageset/lucide-tool-case-s15.svg": {
+      "upstream": "tool-case.svg",
+      "sha256": "8177416322f089adb1359cf05ad4ac374d25ddccca5fe14e55ac27bcf31b2d57"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-toolbox-s15.imageset/lucide-toolbox-s15.svg": {
+      "upstream": "toolbox.svg",
+      "sha256": "94ac961a8be06cca95b2c9599a703ca39cf9588b244ec743c2029996117b3665"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tornado-s15.imageset/lucide-tornado-s15.svg": {
+      "upstream": "tornado.svg",
+      "sha256": "d00063451f744d4e898e00c084b66dc5b90565e19f5b2609e5797c79d887f355"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tower-control-s15.imageset/lucide-tower-control-s15.svg": {
+      "upstream": "tower-control.svg",
+      "sha256": "c7a0e7db1350514ee828b491f5f30f0f0bb57bd927605eebc7bf2f2b23e9c0c5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-toy-brick-s15.imageset/lucide-toy-brick-s15.svg": {
+      "upstream": "toy-brick.svg",
+      "sha256": "f905974de75352aa20dd827c93ba8d683b837047219590d7c26317a0baf14b57"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-train-front-s15.imageset/lucide-train-front-s15.svg": {
+      "upstream": "train-front.svg",
+      "sha256": "04de20d82714e9287e6a0e0fdf3591428267a25bbde098ae1a9f7536b6db4c10"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tram-front-s15.imageset/lucide-tram-front-s15.svg": {
+      "upstream": "tram-front.svg",
+      "sha256": "0cbbb7e553fed7a0cdb5c4cd891de294f9d4e26f653e7dd578a86963f34d44b7"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-trash-2-s15.imageset/lucide-trash-2-s15.svg": {
       "upstream": "trash-2.svg",
       "sha256": "87bb20ca479b657bd73e4a2497270611a48fa3dd2c15af57ccc2c438de78ae72"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tree-deciduous-s15.imageset/lucide-tree-deciduous-s15.svg": {
+      "upstream": "tree-deciduous.svg",
+      "sha256": "d3143834b8f96289ae1e1083c859b2ae7d750e81818df39251cc7681aa8d50c9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tree-palm-s15.imageset/lucide-tree-palm-s15.svg": {
+      "upstream": "tree-palm.svg",
+      "sha256": "4c968bde4bffccf22be408917b23aaf4856d6f83c3a54326e923d3aee7b27170"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tree-pine-s15.imageset/lucide-tree-pine-s15.svg": {
+      "upstream": "tree-pine.svg",
+      "sha256": "33647c2320c10ad5044f296ae3eddde333080e2b45d1af6621ea37e67b1051e7"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-trees-s15.imageset/lucide-trees-s15.svg": {
+      "upstream": "trees.svg",
+      "sha256": "26df8dfe1118a07a07c75f55d13da3a1fd0338520b53048f07571859121b96e5"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-trending-down-s15.imageset/lucide-trending-down-s15.svg": {
+      "upstream": "trending-down.svg",
+      "sha256": "3f20933ed689362b88f4e034cfe6fe5582eaac60e177dd230269b7ffcbd84bbe"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-trending-up-s15.imageset/lucide-trending-up-s15.svg": {
+      "upstream": "trending-up.svg",
+      "sha256": "c10c0cc50b631c583b235dbba3e7176f6c3025292f1bcf9187aefecc4d998899"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-triangle-alert-s175.imageset/lucide-triangle-alert-s175.svg": {
       "upstream": "triangle-alert.svg",
       "sha256": "68f8255bf21a219e69510d57a7afd12c4751d89d1282e7e1cccbb0d131d72fb6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-triangle-s15.imageset/lucide-triangle-s15.svg": {
+      "upstream": "triangle.svg",
+      "sha256": "eabeb6e75e24faf70c1a6b29583cc382bd7030713ef8472299898efb316c7f2a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-trophy-s15.imageset/lucide-trophy-s15.svg": {
+      "upstream": "trophy.svg",
+      "sha256": "7e69f22ed01f03deb96fae21f04de065793ead731db48b01861778bb6cb94d43"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-truck-s15.imageset/lucide-truck-s15.svg": {
+      "upstream": "truck.svg",
+      "sha256": "7325588e14562857e1f01e560ad725e0df9292fec3b74db3bf9687393b088098"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-turtle-s15.imageset/lucide-turtle-s15.svg": {
+      "upstream": "turtle.svg",
+      "sha256": "db53d7075de40a61b5bd7f74db618cb51f95bf82e53c022c2b1f7e31c53ea76d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-tv-s15.imageset/lucide-tv-s15.svg": {
+      "upstream": "tv.svg",
+      "sha256": "664c814abb68bf04fdbd9d41bd5803a42458326d8db102c616875741922b0024"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-umbrella-s15.imageset/lucide-umbrella-s15.svg": {
+      "upstream": "umbrella.svg",
+      "sha256": "b7d61dca9336c9068e0646f5fae382e8b9ed1fbb1e3345af42f6e4bff45d03db"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-upload-s15.imageset/lucide-upload-s15.svg": {
       "upstream": "upload.svg",
@@ -266,9 +1766,121 @@
       "upstream": "user-round.svg",
       "sha256": "b49aaecb58512552514a407189c07fdd6c11b3fd4f9a5da2092c83b8c9330508"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-user-s15.imageset/lucide-user-s15.svg": {
+      "upstream": "user.svg",
+      "sha256": "4fdd10ca84eb26a2dd3a1e810399314ae7a669456c09b20030cb4e364208934c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-users-round-s15.imageset/lucide-users-round-s15.svg": {
+      "upstream": "users-round.svg",
+      "sha256": "390f9fe5b8aeb59055c2772961fea60838ea5cf8e5ffa8e71b903d617856f99b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-users-s15.imageset/lucide-users-s15.svg": {
+      "upstream": "users.svg",
+      "sha256": "c6dba77cfbc6082b4f75ca9f04e1cc121a2c0dadb64cf1f7ec3e820fc700596a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-utensils-s15.imageset/lucide-utensils-s15.svg": {
+      "upstream": "utensils.svg",
+      "sha256": "b3f30a82b315830c03a1c98e724e8abc7306d7ab5235bc8947f6574e73c221fd"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-vault-s15.imageset/lucide-vault-s15.svg": {
+      "upstream": "vault.svg",
+      "sha256": "ddfa5b7c6ec0af03993e55883eab3188b4f7687d4bb9c2741385824a7df480dc"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-venetian-mask-s15.imageset/lucide-venetian-mask-s15.svg": {
+      "upstream": "venetian-mask.svg",
+      "sha256": "860a27340479ed9f9f965155e7495c0aee8201dcb7f1de7848dc78b7c148129a"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-video-s15.imageset/lucide-video-s15.svg": {
+      "upstream": "video.svg",
+      "sha256": "c3f28d043a2cadade3ecaf0c66e3de95b0f0cb833e085c6341f04f6c9271974c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-virus-s15.imageset/lucide-virus-s15.svg": {
+      "upstream": "virus.svg",
+      "sha256": "b0a6c59b7fc8ffb3e2ff2a4bb4257dab6abc7d18b7b3edc9ff1624f498f1d957"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-voicemail-s15.imageset/lucide-voicemail-s15.svg": {
+      "upstream": "voicemail.svg",
+      "sha256": "90b9cb1e909c1f9f59fb71811aaf2f3bda6d7a36c0e8bd62e2a9a7057c4054f3"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-volcano-s15.imageset/lucide-volcano-s15.svg": {
+      "upstream": "volcano.svg",
+      "sha256": "315d8c8bb68658d2c50d0c85bbf5e415d2f5d54d5bcc3e7417e86710f903c44b"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-volleyball-s15.imageset/lucide-volleyball-s15.svg": {
+      "upstream": "volleyball.svg",
+      "sha256": "9018ddf51749e02b7b21e5cc85a8a23346cb91fbd8f698772d6382507ef89583"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-vote-s15.imageset/lucide-vote-s15.svg": {
+      "upstream": "vote.svg",
+      "sha256": "41d3befb2669c18fd6f8850289e30b348399f666cd6d6f36eeb3980adaa2b9b1"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wallet-s15.imageset/lucide-wallet-s15.svg": {
+      "upstream": "wallet.svg",
+      "sha256": "94871d6bf86cea3fcac0a9ad2c6a1cfd6db360fd5836e2bd66d175e8e609f42c"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wand-s15.imageset/lucide-wand-s15.svg": {
+      "upstream": "wand.svg",
+      "sha256": "0f10d29ed93dd783563c21129a9fcf941a151df271a7c8dc68b719cce4ec7144"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wand-sparkles-s15.imageset/lucide-wand-sparkles-s15.svg": {
+      "upstream": "wand-sparkles.svg",
+      "sha256": "101f08d3e5e4e26ab11a052fba7e2a452cb59da3b3488200b30ed553efece86d"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-warehouse-s15.imageset/lucide-warehouse-s15.svg": {
+      "upstream": "warehouse.svg",
+      "sha256": "c09b2f619e625459ad7c48e8efc4499ed66c98b7c08b78584dbe16bf0c8f96f6"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-washing-machine-s15.imageset/lucide-washing-machine-s15.svg": {
+      "upstream": "washing-machine.svg",
+      "sha256": "2d6e600e6e76a7389176b76322b52ac35e5a690b4d2a6e4fe9eb5dd867fd784f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-watch-s15.imageset/lucide-watch-s15.svg": {
+      "upstream": "watch.svg",
+      "sha256": "f988824c8d9cbea2516336969efe75c2b51b7266023cd1bb4a8b3aa2e2bb11a9"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-waypoints-s15.imageset/lucide-waypoints-s15.svg": {
+      "upstream": "waypoints.svg",
+      "sha256": "5c58e2c26d3f5863db7672058e63dc35615b2481f70626ff4009b32950eac701"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-webhook-s15.imageset/lucide-webhook-s15.svg": {
+      "upstream": "webhook.svg",
+      "sha256": "d7405449f2b368f0c49444c98a1e7f7f411f34a656362797ae111f3ac1144cf4"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wheat-s15.imageset/lucide-wheat-s15.svg": {
+      "upstream": "wheat.svg",
+      "sha256": "f1103b35b162a13cf1990fdbceb6dfdd982eb7c9d65fd21f5d9706f702df05cf"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wifi-s15.imageset/lucide-wifi-s15.svg": {
+      "upstream": "wifi.svg",
+      "sha256": "7b469fc23ddcc87a4459d35ea4be24d28fbc5a2745c66de35cc11bbcd54e321f"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wind-s15.imageset/lucide-wind-s15.svg": {
+      "upstream": "wind.svg",
+      "sha256": "35c39bd8015e80df8bdbee696da2566bd0f49af00bc7c8001b4f7254f8c874fb"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wine-s15.imageset/lucide-wine-s15.svg": {
+      "upstream": "wine.svg",
+      "sha256": "e551989808a14406783bbaa32fb4d6ef60891d527ab2db741ffa6d8e9cd82dac"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-workflow-s15.imageset/lucide-workflow-s15.svg": {
+      "upstream": "workflow.svg",
+      "sha256": "af10b49141f54ef49275aedfce0bb6deaf6a868930bea21dc2813010e1188a3e"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-worm-s15.imageset/lucide-worm-s15.svg": {
+      "upstream": "worm.svg",
+      "sha256": "f27060f36bd96eed04df92eea3176d61c46f07844106572db89094f3568e44bb"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-wrench-s15.imageset/lucide-wrench-s15.svg": {
+      "upstream": "wrench.svg",
+      "sha256": "5f17228a0e2c6b890796bbfedb23abc7acc09aef1e0b291a5b8f3b334d95ecd5"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-x-s175.imageset/lucide-x-s175.svg": {
       "upstream": "x.svg",
       "sha256": "b00d2e315d7cf622f944e4c2eb8399c2c8e28f49c23c278e2d1742bbcdfda480"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-zap-s15.imageset/lucide-zap-s15.svg": {
+      "upstream": "zap.svg",
+      "sha256": "7ec02f69afa5a446b8221185031085d0287d0574945ac3f0e7bfefc9aeb5f3b9"
     }
   },
   "license": {
