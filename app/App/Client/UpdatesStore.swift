@@ -48,12 +48,9 @@ final class UpdatesStore {
         var harnesses: [Harness]?
         var harnessError: String?
 
-        var harnessCheck: UpdateCheck {
-            if let harnesses { return .summary(harnesses.map(\.check)) }
-            return harnessError == nil ? .checking : .unavailable
-        }
+        var harnessCheck: UpdateCheck = .notChecked
         var check: UpdateCheck { .summary([appCheck, harnessCheck]) }
-        var hasUpdate: Bool { check == .available }
+        var hasUpdate: Bool { appUpdateAvailable || harnessCheck == .available }
         var isUpdating: Bool { updatingApp || (harnesses ?? []).contains(where: \.updating) }
     }
 
@@ -80,8 +77,8 @@ final class UpdatesStore {
         }
         for machine in store.machines {
             var state = MachineState()
-            if Self.isBehind(machine.appVersion, latest: target) { state.appCheck = .available }
-            else if readingRelease { state.appCheck = .checking }
+            if readingRelease { state.appCheck = .checking }
+            else if Self.isBehind(machine.appVersion, latest: target) { state.appCheck = .available }
             else if releaseError != nil || machine.appVersion == nil { state.appCheck = .unavailable }
             else if latestVersion != nil { state.appCheck = .current }
             if machine.isThisMachine {
@@ -94,11 +91,12 @@ final class UpdatesStore {
                 state.updatingApp = store.isUpdatingApp(machine.id)
             }
             let unavailable = store.harnessInventoryUnavailable.contains(machine.id)
-            if unavailable && store.harnesses(on: machine.id).isEmpty {
+            let harnesses = store.harnesses(on: machine.id).filter { $0.isInstalled || $0.state == .unavailable }
+            if unavailable && harnesses.isEmpty {
                 state.harnessError = (machine.isThisMachine ? ClientError.notConnected : .machineNotConnected(machine.name))
                     .localizedDescription
             } else if store.runtimesRead.contains(machine.id) {
-                state.harnesses = store.harnesses(on: machine.id).filter(\.isInstalled).map { harness in
+                state.harnesses = harnesses.map { harness in
                     let kind = harness.runtimeKind
                     let installed = harness.installedVersion
                     let latest = harness.components.first?.updateVersion
@@ -110,6 +108,9 @@ final class UpdatesStore {
                                    error: store.harnessError(kind, on: machine.id))
                 }
             }
+            state.harnessCheck = .harnesses(state.harnesses?.map(\.check),
+                                             checking: store.isCheckingHarnesses(on: machine.id),
+                                             checked: store.latestVersions[machine.id] != nil, unavailable: unavailable)
             result[machine.id] = state
         }
         return result
@@ -139,7 +140,10 @@ final class UpdatesStore {
         return machineStore?.onlineMachines.contains { states[$0.id]?.hasUpdate == true } ?? false
     }
     /// Machines with something to update.
-    var availableCount: Int { machines.values.filter(\.hasUpdate).count }
+    var availableCount: Int {
+        let states = machines
+        return machineStore?.onlineMachines.filter { states[$0.id]?.hasUpdate == true }.count ?? 0
+    }
     var summary: String {
         if running { return "Updating…" }
         return availableCount == 1 ? "1 machine" : "\(availableCount) machines"
@@ -169,7 +173,7 @@ final class UpdatesStore {
         case .harnesses, .harness: false
         }
         let servers: [Machine] = switch request {
-        case .everything, .apps: store.otherMachines
+        case .everything, .apps: store.otherMachines.filter(\.isOnline)
         case .machine(let id), .app(let id): store.otherMachines.filter { $0.id == id }
         case .harnesses, .harness: []
         }
@@ -199,7 +203,6 @@ final class UpdatesStore {
                 latestVersion = try await Self.newestRelease()
                 releaseError = nil
             } catch {
-                latestVersion = nil
                 releaseError = error.localizedDescription
             }
         }

@@ -17,9 +17,10 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
         group.addTask {
           // One slow CLI must not hold up the list: it is reported as it last
           // answered, or as not answering when it never has.
-          let late = lastStatuses.withLock { $0[runtime.kind] }
+          var late = lastStatuses.withLock { $0[runtime.kind] }
             ?? RuntimeStatus(runtime: runtime.kind, name: name(runtime.kind),
                              installed: false, detail: "It did not answer in time.")
+          late.statusTimedOut = true
           // The registry is asked beside the CLI, under its own limit: a slow or failed
           // registry leaves the status without update information, never without the CLI.
           async let latest = request.checkForUpdates

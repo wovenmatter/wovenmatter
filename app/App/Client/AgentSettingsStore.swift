@@ -454,6 +454,8 @@ final class AgentSettingsStore {
             do {
                 if action == .update { _ = try await server.call(InstallRuntime(runtime: .piDurable)) }
                 let status = try await server.call(ListRuntimes(checkForUpdates: true)).first { $0.runtime == .piDurable }
+                if status?.statusTimedOut == true { throw URLError(.timedOut) }
+                if status?.installed == true && status?.version == nil { throw URLError(.cannotParseResponse) }
                 sdkStates[machineID]?.status = status.map { status in
                     PiDurableSDKStatus(sdks: [.init(id: "pi", name: "Pi Durable SDK", installedVersion: status.version,
                                                     latestVersion: status.latestVersion, updateAvailable: status.updateAvailable,

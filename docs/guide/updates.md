@@ -7,7 +7,8 @@ While an update is available, an update button also appears at the bottom of
 the sidebar, after the browser button, and opens the page.
 
 Opening Updates checks the app release and each online machine’s harnesses.
-**Check for updates** repeats the check. **Up to date** means the installed
+Reopening the page within 30 seconds can reuse a successful harness check.
+**Check for updates** always asks again. **Up to date** means the installed
 version was compared with a published release. If a version is unavailable,
 the row says **Couldn’t check**. You can still update the other harnesses.
 
@@ -18,7 +19,8 @@ the row says **Couldn’t check**. You can still update the other harnesses.
   release is out, **Update this Mac** updates Woven Matter on this Mac and
   restarts it, and its server with it.
 - **Update everything**, **Update just Woven Matter** and **Update just the
-  harnesses**, for all your machines at once.
+  harnesses**, for all your online machines at once. Each button waits for
+  the checks it covers to finish.
 - **Your machines**: each machine, this Mac first. Open one to update everything
   on it, just Woven Matter (the Woven server on a Linux machine), or a single
   harness. A machine that is offline shows the last version it reported.

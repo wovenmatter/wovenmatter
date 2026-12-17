@@ -77,7 +77,7 @@ struct SettingsUpdatesView: View {
                 }
             }
             if updates.releaseError != nil {
-                SettingsNote("The newest release couldn't be checked, so machines are compared with this Mac.")
+                SettingsNote("The newest release couldn't be checked. Woven Matter is using the last known versions.")
             }
             ForEach(updates.failures, id: \.self) { SettingsError($0) }
         }
@@ -86,24 +86,20 @@ struct SettingsUpdatesView: View {
     /// One kind of thing on every machine at once.
     private var allMachines: some View {
         let states = updates.machines
-        let machines = model.machines.machines
+        let machines = model.machines.onlineMachines
         let apps = UpdateCheck.summary(machines.map { states[$0.id]?.appCheck ?? .notChecked })
-        let harnesses = UpdateCheck.summary(machines.map { machine in
-            guard machine.isOnline else { return .notChecked }
-            return states[machine.id]?.harnessCheck ?? .notChecked
-        })
+        let harnesses = UpdateCheck.summary(machines.map { states[$0.id]?.harnessCheck ?? .notChecked })
         return SettingsSection {
-            updateRow("Update everything", detail: "Update everything across all your machines.",
+            updateRow("Update everything", detail: "Update everything across your online machines.",
                       request: .everything, check: .summary([apps, harnesses]))
-            updateRow("Update just Woven Matter", detail: "Update just the Woven Matter apps across your machines.",
+            updateRow("Update just Woven Matter", detail: "Update just the Woven Matter apps across your online machines.",
                       request: .apps, check: apps)
-            updateRow("Update just the harnesses", detail: "Update just the harnesses across your machines.",
+            updateRow("Update just the harnesses", detail: "Update just the harnesses across your online machines.",
                       request: .harnesses, check: harnesses)
         }
     }
 
-    /// A row whose Update button does what its title says. It waits only while everything it
-    /// covers is already updating.
+    /// Only enable a bulk Update once its checks have finished.
     private func updateRow(_ title: String, detail: String, request: UpdatesStore.Request, check: UpdateCheck,
                            accessibility: String? = nil) -> some View {
         let canStart = updates.canStart(request)
@@ -132,7 +128,7 @@ struct SettingsUpdatesView: View {
             ForEach(machineList) { machine in
                 machineRow(machine)
                     .task(id: machine.isOnline) {
-                        if machine.isOnline { await model.machines.checkAllHarnesses(on: machine.id) }
+                        if machine.isOnline { await model.machines.checkHarnessesIfStale(on: machine.id) }
                     }
             }
         }
@@ -191,7 +187,7 @@ struct SettingsUpdatesView: View {
             else { status(state.appCheck) }
             Button(state.updatingApp ? "Updating…" : "Update") { start(request) }
                 .buttonStyle(SettingsQuietButtonStyle())
-                .disabled(!outdated || state.appWaitsForThisMac || !updates.canStart(request))
+                .disabled(!machine.isOnline || !outdated || state.appWaitsForThisMac || !updates.canStart(request))
                 .accessibilityLabel("Update just Woven Matter on \(machine.isThisMachine ? "this Mac" : machine.name)")
         }
     }
