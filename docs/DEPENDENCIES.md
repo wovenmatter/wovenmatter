@@ -31,7 +31,7 @@ for every package update. Three separate mechanisms do that:
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
 | `default-agent/browser-build.json` | Chrome Headless Shell matched to the locked Playwright runtime for Mac and Linux on Intel and ARM. The build verifies both Linux archives and the Mac one for the architecture it builds, and bundles only that Mac one, with its license. A Linux install downloads its architecture’s archive, checks it against this record and unpacks it with the bundled Playwright. | Refresh all four SHA-256 values from Playwright’s corresponding Chrome for Testing archives with each browser change. The Node test and build check the selected release. Validate the signed Mac helper and a Linux install for each architecture. |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
-| `app/Browser/cef-version.json` | Exact CEF build and archive SHA-1 values per architecture | Maintenance PR |
+| `app/Browser/cef-version.json` | Exact CEF SDK and archive SHA-1 values per architecture, SHA-256 of the Apple silicon media framework and notices bound to that SDK | Maintenance PR |
 | `app/Updater/sparkle-version.json` and the Xcode Sparkle revision | Release, exact commit, and tools archive SHA-256 for the updater | Maintenance PR, both together |
 
 ## Build selections and compatibility boundaries
@@ -91,6 +91,12 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   secure version. No global npm or active Node tree changes.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
+  The upstream SDK omits H.264 and AAC. For each SDK change, build the media
+  framework from its exact source commits on the release Mac and commit the
+  resulting checksum in the same maintenance PR. Follow the
+  [browser build and playback checks](design/embedded-browser.md#build-and-maintenance).
+  Release builds require the verified result. Debug builds can use the
+  stock SDK without these codecs when the media build is absent.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
 - **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin

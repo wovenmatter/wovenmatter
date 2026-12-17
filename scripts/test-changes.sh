@@ -35,6 +35,7 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
         raise SystemExit(f"{path} must match the server's package pins.")
 PINS
   python3 -B scripts/test-release-check.py
+  python3 -B scripts/test-browser-media.py
   python3 -B scripts/test-scheduled-release.py
   python3 -B scripts/test-previous-release.py
   echo 'Static checks passed.'

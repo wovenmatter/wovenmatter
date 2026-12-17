@@ -13,6 +13,53 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 
+def media_clip():
+    # One fragmented MP4 works as both a file and a MediaSource stream.
+    return subprocess.check_output([
+        "ffmpeg", "-v", "error", "-nostdin",
+        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24",
+        "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
+        "-c:v", "libx264", "-profile:v", "high", "-level:v", "3.1", "-g", "12",
+        "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "-f", "mp4", "pipe:1",
+    ])
+
+
+PLAYBACK = b'''<!doctype html><body><script>
+async function check() {
+  const type = 'video/mp4; codecs="avc1.64001f, mp4a.40.2"';
+  if (!document.createElement('video').canPlayType(type) || !MediaSource.isTypeSupported(type))
+    throw Error('H.264/AAC unsupported');
+  for (const streaming of [false, true]) {
+    const video = document.body.appendChild(document.createElement('video'));
+    video.muted = true;
+    const ended = new Promise((resolve, reject) => {
+      video.onended = resolve;
+      video.onerror = () => reject(Error(video.error.message));
+    });
+    if (streaming) {
+      const source = new MediaSource();
+      video.src = URL.createObjectURL(source);
+      await new Promise(resolve => source.onsourceopen = resolve);
+      const buffer = source.addSourceBuffer(type);
+      const data = await (await fetch('/clip')).arrayBuffer();
+      buffer.addEventListener('updateend', () => source.endOfStream(), {once:true});
+      buffer.appendBuffer(data);
+    } else {
+      video.src = '/clip';
+    }
+    await Promise.all([video.play(), ended]);
+    const quality = video.getVideoPlaybackQuality();
+    if (!(video.currentTime > 0.8 && quality.totalVideoFrames - quality.droppedVideoFrames > 1 &&
+          video.webkitAudioDecodedByteCount > 0))
+      throw Error((streaming ? 'Stream' : 'File') + ' did not decode both tracks');
+  }
+}
+check().then(() => document.title = 'Playback passed',
+             error => document.title = 'Playback failed ' + error);
+</script>'''
+
+
 def pdf_document():
     """One visible page with no external resources."""
     stream = b"0 0.6 0.3 rg 0 0 300 400 re f"
@@ -47,6 +94,10 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/playback":
+            return self.respond(PLAYBACK)
+        if self.path == "/clip" and self.server.clip:
+            return self.respond(self.server.clip, "video/mp4")
         if self.path == "/menu":
             return self.respond(b'''<!doctype html><title>Menu fixture</title>
               <style>body{margin:0}a,input,span{display:block;width:200px;height:100px}</style>
@@ -77,8 +128,9 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 def main():
     # With just the build and app, run the browser session checks without Playwright.
-    if len(sys.argv) not in (3, 5):
-        sys.exit("usage: test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP [NODE SCRIPT]")
+    media = sys.argv[3:] == ["--media"]
+    if not media and len(sys.argv) not in (3, 5):
+        sys.exit("usage: test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP [--media | NODE SCRIPT]")
     build, source = map(pathlib.Path, sys.argv[1:3])
     name = "Woven Automation Fixture"
     with tempfile.TemporaryDirectory(prefix="wm-automation-fixture-", dir="/private/tmp") as temporary:
@@ -93,6 +145,7 @@ def main():
             subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        server.clip = media_clip() if media else None
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             subprocess.run([str(app / "Contents/MacOS" / name), str(root), f"http://127.0.0.1:{server.server_port}/", *sys.argv[3:]], check=True, timeout=180)

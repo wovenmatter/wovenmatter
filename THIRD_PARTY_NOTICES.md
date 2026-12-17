@@ -152,8 +152,11 @@ SOFTWARE.
 
 The built-in browser bundles the
 [Chromium Embedded Framework](https://github.com/chromiumembedded/cef) (CEF)
-release recorded in `app/Browser/cef-version.json`, with its checksummed upstream binary
-distribution. CEF is licensed under the BSD 3-Clause License, copyright
+release recorded in `app/Browser/cef-version.json`. The Mac app uses the
+checksummed upstream SDK and a framework built from the same CEF and Chromium
+sources with H.264 and AAC enabled (`proprietary_codecs=true`,
+`ffmpeg_branding=Chrome`). See the [build instructions](docs/design/embedded-browser.md#build-and-maintenance).
+CEF is licensed under the BSD 3-Clause License, copyright
 Marshall A. Greenblatt with portions copyright Google Inc. Chromium and its
 components are licensed under the BSD 3-Clause License and the licenses listed
 in Chromium's credits. CEF's `LICENSE.txt` and Chromium's `CREDITS.html` ship

@@ -180,8 +180,8 @@ contents, and no cookies.
 
 ## Build and maintenance
 
-`app/Browser/cef-version.json` records the exact CEF build and each Mac
-architecture's archive SHA-1; builds use only that record.
+`app/Browser/cef-version.json` records the exact CEF build, each Mac
+architecture's archive SHA-1 and the Apple silicon media build's SHA-256.
 `scripts/prepare-browser.sh` downloads and checks the archive, builds the
 wrapper and bridge, and bundles and signs Chromium, the helpers and license
 notices. It needs CMake 3.21 or later (`WOVENMATTER_CMAKE` selects one) and
@@ -190,8 +190,29 @@ caches downloads in `~/Library/Caches/WovenMatter/CEF` or
 
 Dependency maintenance moves to the newest stable CEF, because Chromium ships
 security fixes only on its current major (see
-[the dependency policy](../DEPENDENCIES.md)). Chromium lacks some proprietary
-Chrome services, codecs and DRM.
+[the dependency policy](../DEPENDENCIES.md)). H.264 video and AAC audio
+need a build of Chromium with those codecs enabled. They work in native
+tabs through the page's own player, including Media Source Extensions.
+The headless shell is separate. This change adds no DRM support.
+
+When updating the SDK, run `python3 scripts/browser-media.py build DIRECTORY`
+on the Apple silicon release Mac with Xcode's Metal Toolchain component.
+Choose a new directory without spaces
+on a volume with room for a full Chromium checkout and build. Allow several
+hours. The script reads both source commits from the verified SDK, takes
+depot_tools from CEF and the build tools from Chromium's DEPS, then builds
+CEF with `proprietary_codecs=true ffmpeg_branding=Chrome`. It stages the
+framework with its own license and credits in the CEF cache and records
+the checksum. Review codec redistribution rights before distributing a build.
+
+Keep the `media-<checksum>` directory available on the release Mac. To move
+it, copy the directory into the other Mac's CEF cache. Xcode verifies it
+against the committed checksum on every build. A missing directory stops
+a Release build. A Debug build without it uses the upstream framework
+without H.264 and AAC. A mismatch stops both. To stage the same output again
+from the completed build, run `python3 scripts/browser-media.py record DIRECTORY`.
+Review and test any changed checksum with the SDK update. Never commit the
+build output.
 
 ## Tests
 
@@ -203,7 +224,11 @@ CEF with a disposable profile, a mock Keychain and a hidden window.
 run the last two against a built app. With just the CMake build folder and
 app path, the automation fixture checks cookie import and removal, the
 absence of password capture, context menus and PDF rendering without
-running Playwright.
+running Playwright. For each media build, build a development app, build the
+`WovenBrowserAutomationTests` target in its CEF CMake folder and run
+`python3 scripts/test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP --media`.
+This uses a local ffmpeg with libx264 to generate a one-second clip and
+checks that Chromium plays both tracks from a file and a MediaSource stream.
 Never point browser tests at the person's
 own Keychain, profile or provider accounts.
 

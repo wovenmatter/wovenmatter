@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
   WMBrowserRuntime *runtime;
   __attribute__((objc_precise_lifetime)) NSWindow *window;
   @autoreleasepool {
-    Check(argc == 3 || argc == 5);
+    Check(argc == 3 || argc == 5 || (argc == 4 && strcmp(argv[3], "--media") == 0));
     NSString *root = @(argv[1]), *url = @(argv[2]);
     Check([root hasPrefix:@"/private/tmp/"]); Check([url hasPrefix:@"http://127.0.0.1:"]);
     Check(SecKeychainSetUserInteractionAllowed(false) == errSecSuccess);
@@ -247,6 +247,12 @@ int main(int argc, char **argv) {
       "document.title = typeof window.wovenPasswordsQuery", page->browser_->GetMainFrame()->GetURL(), 0);
     Until(^BOOL { return [page.title isEqualToString:@"undefined"]; });
     puts("Browser cookie import, targeted removal and disabled password capture passed.");
+    if (argc == 4) {
+      [page loadURL:[url stringByAppendingString:@"playback"]];
+      Until(^BOOL { return [page.title hasPrefix:@"Playback "]; });
+      fprintf(stderr, "%s\n", page.title.UTF8String);
+      Check([page.title isEqualToString:@"Playback passed"]);
+    }
     if (argc == 5) TestAutomation(page, @(argv[3]), @(argv[4]), url);
     Check(!AllowedNavigation([PDFViewerRoot stringByAppendingString:@"index.html"], page->browser_->GetMainFrame()));
     TestPDF(page, [url stringByAppendingString:@"document"]);
