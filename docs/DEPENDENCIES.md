@@ -91,12 +91,19 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   secure version. No global npm or active Node tree changes.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
-  The upstream SDK omits H.264 and AAC. For each SDK change, build the media
-  framework from its exact source commits on the release Mac and commit the
+  The upstream SDK omits H.264 and AAC. Chromium recognizes and parses the
+  streams. Only macOS decodes them, using VideoToolbox and AudioToolbox.
+  Keep FFmpeg's Chromium configuration and leave OpenH264 disabled. Do not
+  introduce bundled H.264 or AAC implementations without a separate review
+  of redistribution rights. For each SDK change, review the Mac media patch,
+  build from the exact source commits on the release Mac and commit the
   resulting checksum in the same maintenance PR. Follow the
   [browser build and playback checks](design/embedded-browser.md#build-and-maintenance).
-  Release builds require the verified result. Debug builds can use the
-  stock SDK without these codecs when the media build is absent.
+  Release builds require the verified result. Debug builds can use stock CEF
+  without these codecs when the media build is absent. An urgent Chromium
+  security update can explicitly set `mediaSHA256` to `"omitted"` in the
+  reviewed pin. This ships stock CEF and suspends playback until a follow-up
+  maintenance PR restores the media build.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
 - **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin

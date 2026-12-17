@@ -13,50 +13,115 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 
-def media_clip():
-    # One fragmented MP4 works as both a file and a MediaSource stream.
+def media_clip(track):
+    # Fragmented MP4 for both direct playback and MediaSource, including
+    # separate video and audio renditions like those used by HLS players.
+    video = ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24"]
+    audio = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]
+    # FFmpeg's AudioToolbox encoder takes the numeric HE-AAC profile.
+    codec = ["-c:a", "aac_at", "-profile:a", "4", "-b:a", "48k", "-ac", "2"] if track == "he" else ["-c:a", "aac"]
     return subprocess.check_output([
         "ffmpeg", "-v", "error", "-nostdin",
-        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24",
-        "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
-        "-c:v", "libx264", "-profile:v", "high", "-level:v", "3.1", "-g", "12",
-        "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        *(video if track in ("clip", "video") else []), *(audio if track != "video" else []),
+        "-t", "1", "-c:v", "h264_videotoolbox", "-profile:v", "high", "-level:v", "3.1",
+        "-b:v", "1M", "-g", "12", *codec, "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4", "pipe:1",
     ])
 
 
-PLAYBACK = b'''<!doctype html><body><script>
+def media_files():
+    tracks = {"/" + t: media_clip(t) for t in ("clip", "video", "audio", "he")}
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in ("mpegts", "fmp4"):
+            subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-c", "copy",
+                            "-f", "hls", "-hls_playlist_type", "vod", "-hls_segment_type", kind,
+                            kind + ".m3u8"], input=tracks["/clip"], cwd=tmp, check=True)
+        tracks.update({"/" + path.name: path.read_bytes() for path in pathlib.Path(tmp).iterdir()})
+    return tracks
+
+
+PLAYBACK = b'''<!doctype html><title>Media ready</title><body><script>
+const types = {
+  clip: 'video/mp4; codecs="avc1.64001f, mp4a.40.2"',
+  video: 'video/mp4; codecs="avc1.64001f"',
+  audio: 'audio/mp4; codecs="mp4a.40.2"',
+  he: 'audio/mp4; codecs="mp4a.40.5"',
+};
+async function append(source, track) {
+  const buffer = source.addSourceBuffer(types[track]);
+  const data = await (await fetch('/' + track)).arrayBuffer();
+  await new Promise((resolve, reject) => {
+    buffer.onupdateend = resolve;
+    buffer.onerror = () => reject(Error('Append failed for ' + track));
+    buffer.appendBuffer(data);
+  });
+}
 async function check() {
-  const type = 'video/mp4; codecs="avc1.64001f, mp4a.40.2"';
-  if (!document.createElement('video').canPlayType(type) || !MediaSource.isTypeSupported(type))
-    throw Error('H.264/AAC unsupported');
-  for (const streaming of [false, true]) {
+  for (const type of [...Object.values(types),
+                      ...['42e01e', '4d401f', '640028'].map(p => 'video/mp4; codecs="avc1.' + p + '"')]) {
+    if (!document.createElement('video').canPlayType(type) || !MediaSource.isTypeSupported(type))
+      throw Error('Unsupported ' + type);
+  }
+  const high10 = 'video/mp4; codecs="avc1.6e0028"';
+  if (document.createElement('video').canPlayType(high10) || MediaSource.isTypeSupported(high10))
+    throw Error('Unexpected High 10 support');
+  // Drive playback from the audio device clock. The zero gain after the
+  // analyser silences the fixture without throttling the hidden window.
+  const context = new AudioContext();
+  await context.resume();
+  for (const tracks of ['clip', ['clip'], ['video','audio'], ['video','he'], 'mpegts.m3u8', 'fmp4.m3u8']) {
+    document.title = 'Testing ' + tracks;
     const video = document.body.appendChild(document.createElement('video'));
-    video.muted = true;
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 4096;
+    analyser.smoothingTimeConstant = 0;
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    context.createMediaElementSource(video).connect(analyser).connect(silent).connect(context.destination);
     const ended = new Promise((resolve, reject) => {
       video.onended = resolve;
       video.onerror = () => reject(Error(video.error.message));
     });
-    if (streaming) {
+    if (Array.isArray(tracks)) {
       const source = new MediaSource();
       video.src = URL.createObjectURL(source);
       await new Promise(resolve => source.onsourceopen = resolve);
-      const buffer = source.addSourceBuffer(type);
-      const data = await (await fetch('/clip')).arrayBuffer();
-      buffer.addEventListener('updateend', () => source.endOfStream(), {once:true});
-      buffer.appendBuffer(data);
+      await Promise.all(tracks.map(track => append(source, track)));
+      source.endOfStream();
     } else {
-      video.src = '/clip';
+      video.src = '/' + tracks;
     }
+    let tones = 0;
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    const timer = setInterval(() => {
+      analyser.getFloatFrequencyData(bins);
+      const peak = Math.max(...bins);
+      const hz = bins.indexOf(peak) * context.sampleRate / analyser.fftSize;
+      if (peak > -45 && Math.abs(hz - 440) < 16) tones++;
+    }, 50);
     await Promise.all([video.play(), ended]);
+    clearInterval(timer);
     const quality = video.getVideoPlaybackQuality();
-    if (!(video.currentTime > 0.8 && quality.totalVideoFrames - quality.droppedVideoFrames > 1 &&
-          video.webkitAudioDecodedByteCount > 0))
-      throw Error((streaming ? 'Stream' : 'File') + ' did not decode both tracks');
+    if (!(video.videoWidth === 1280 && video.videoHeight === 720 && video.currentTime > 0.8 &&
+          quality.totalVideoFrames - quality.droppedVideoFrames > 1 && tones >= 3))
+      throw Error('frames=' + quality.totalVideoFrames + ' tone samples=' + tones);
+    video.remove();
   }
+  await context.close();
 }
-check().then(() => document.title = 'Playback passed',
-             error => document.title = 'Playback failed ' + error);
+function playFixture() {
+  const timer = setTimeout(() => {
+    const video = document.querySelector('video');
+    const state = video ? [video.currentTime, video.duration, video.readyState, video.networkState,
+                           video.buffered.length && video.buffered.end(video.buffered.length - 1),
+                           video.getVideoPlaybackQuality().totalVideoFrames] : [];
+    document.title = 'Playback timed out ' + document.title + ' ' + state;
+  }, 24000);
+  check().then(() => document.title = 'Playback passed',
+               error => document.title = 'Playback failed ' + document.title + ' ' + error)
+         .finally(() => clearTimeout(timer));
+}
+document.title = 'Media loaded';
 </script>'''
 
 
@@ -96,8 +161,13 @@ class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/playback":
             return self.respond(PLAYBACK)
-        if self.path == "/clip" and self.server.clip:
-            return self.respond(self.server.clip, "video/mp4")
+        if self.path in self.server.clips:
+            mime = {"/audio": "audio/mp4", "/he": "audio/mp4"}.get(self.path, "video/mp4")
+            if self.path.endswith(".m3u8"):
+                mime = "application/vnd.apple.mpegurl"
+            if self.path.endswith(".ts"):
+                mime = "video/mp2t"
+            return self.respond(self.server.clips[self.path], mime)
         if self.path == "/menu":
             return self.respond(b'''<!doctype html><title>Menu fixture</title>
               <style>body{margin:0}a,input,span{display:block;width:200px;height:100px}</style>
@@ -145,7 +215,7 @@ def main():
             subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
-        server.clip = media_clip() if media else None
+        server.clips = media_files() if media else {}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             subprocess.run([str(app / "Contents/MacOS" / name), str(root), f"http://127.0.0.1:{server.server_port}/", *sys.argv[3:]], check=True, timeout=180)

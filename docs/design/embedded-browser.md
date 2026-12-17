@@ -191,25 +191,40 @@ caches downloads in `~/Library/Caches/WovenMatter/CEF` or
 Dependency maintenance moves to the newest stable CEF, because Chromium ships
 security fixes only on its current major (see
 [the dependency policy](../DEPENDENCIES.md)). H.264 video and AAC audio
-need a build of Chromium with those codecs enabled. They work in native
-tabs through the page's own player, including Media Source Extensions.
-The headless shell is separate. This change adds no DRM support.
+need a build of Chromium that recognizes those streams. Native tabs use
+the page's own player, including Media Source Extensions. Chromium sends
+H.264 to VideoToolbox. The [Mac media patch](../../app/Browser/mac-media.patch)
+extends Chromium's AudioToolbox decoder to handle ordinary AAC alongside
+xHE-AAC. It uses Chromium's ADTS parser to recognize framed audio from
+streams and passes the raw packet to AudioToolbox. The same sandbox applies.
+VideoToolbox on Apple silicon needs GPU decoding and supports 8-bit AVC
+Baseline through High, from 64 × 64 to 4096 × 4096. There is no bundled
+fallback if the GPU is unavailable. This covers media element playback.
+Web Audio's `decodeAudioData` still lacks AAC and WebCodecs needs an AAC
+configuration. The headless shell is separate.
 
 When updating the SDK, run `python3 scripts/browser-media.py build DIRECTORY`
-on the Apple silicon release Mac with Xcode's Metal Toolchain component.
-Choose a new directory without spaces
+on the Apple silicon release Mac with Xcode's Metal Toolchain component,
+CMake and ffmpeg with the aac, aac_at and h264_videotoolbox encoders
+for the test. Choose a new directory without spaces
 on a volume with room for a full Chromium checkout and build. Allow several
 hours. The script reads both source commits from the verified SDK, takes
-depot_tools from CEF and the build tools from Chromium's DEPS, then builds
-CEF with `proprietary_codecs=true ffmpeg_branding=Chrome`. It stages the
-framework with its own license and credits in the CEF cache and records
-the checksum. Review codec redistribution rights before distributing a build.
+depot_tools from CEF and the build tools from Chromium's DEPS, applies
+the Mac patch and builds CEF. Check the patch against the new upstream
+code each time. Like CEF's default automation this build does not download
+optional optimization profiles. The script checks the build settings and dependency graph
+and runs the playback test before writing the pin. The checksum covers the
+framework, license, credits and a local record of the source revisions,
+patch, Xcode, SDK and build flags. Only the framework and notices ship.
 
-Keep the `media-<checksum>` directory available on the release Mac. To move
-it, copy the directory into the other Mac's CEF cache. Xcode verifies it
-against the committed checksum on every build. A missing directory stops
-a Release build. A Debug build without it uses the upstream framework
-without H.264 and AAC. A mismatch stops both. To stage the same output again
+The script keeps `media-<checksum>` in the CEF cache and a verified copy in
+`~/Library/Developer/Woven Matter/BrowserMedia` or `WOVENMATTER_CEF_MEDIA_DIR`.
+To move it to another Mac, use `ditto` to copy the whole directory into
+that Mac's CEF cache. Xcode verifies the first copy it finds against the
+committed checksum. A mismatch stops both configurations. If neither copy
+exists, Release fails and Debug uses stock CEF without H.264 and AAC.
+Only an [explicit omission in maintenance](../DEPENDENCIES.md#build-selections-and-compatibility-boundaries)
+selects stock CEF for Release. To stage the same output again
 from the completed build, run `python3 scripts/browser-media.py record DIRECTORY`.
 Review and test any changed checksum with the SDK update. Never commit the
 build output.
@@ -227,8 +242,12 @@ absence of password capture, context menus and PDF rendering without
 running Playwright. For each media build, build a development app, build the
 `WovenBrowserAutomationTests` target in its CEF CMake folder and run
 `python3 scripts/test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP --media`.
-This uses a local ffmpeg with libx264 to generate a one-second clip and
-checks that Chromium plays both tracks from a file and a MediaSource stream.
+The fixture generates a one-second 720p clip and a 440 Hz tone locally.
+It checks frames and measures the tone without playing sound through the
+speakers. It covers direct MP4, combined and separate MediaSource tracks
+with AAC-LC and HE-AAC, and HLS with MPEG-TS and fragmented MP4 segments.
+Recording the pin tests the flat framework automatically. Repeat the check
+against the signed, packaged app before proposing the pin.
 Never point browser tests at the person's
 own Keychain, profile or provider accounts.
 

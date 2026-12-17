@@ -249,6 +249,12 @@ int main(int argc, char **argv) {
     puts("Browser cookie import, targeted removal and disabled password capture passed.");
     if (argc == 4) {
       [page loadURL:[url stringByAppendingString:@"playback"]];
+      Until(^BOOL { return [page.title isEqualToString:@"Media loaded"]; });
+      // Start the silent Web Audio probe with a gesture in this fixture only.
+      auto params = CefDictionaryValue::Create();
+      params->SetString("expression", "playFixture()");
+      params->SetBool("userGesture", true);
+      Check(page->browser_->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params));
       Until(^BOOL { return [page.title hasPrefix:@"Playback "]; });
       fprintf(stderr, "%s\n", page.title.UTF8String);
       Check([page.title isEqualToString:@"Playback passed"]);

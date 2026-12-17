@@ -5,7 +5,7 @@
     "arm64": {
       "platform": "macosarm64",
       "sha1": "065a3f6ef3b792f634a000043e66904435a40b9f",
-      "mediaSHA256": "03596b24d6ac0db15fa4a46528cec5110791c2b05ba70a64179f62f219885f53"
+      "mediaSHA256": "2ac76e03f3086449e0ec782a5bfbed772275f3563f81dd22021ee8d9659ac12c"
     },
     "x86_64": {
       "platform": "macosx64",
