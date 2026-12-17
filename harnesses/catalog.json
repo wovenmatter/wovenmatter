@@ -220,6 +220,7 @@
     },
     {
       "id": "opencode",
+      "latestPackage": "@opencode/cli",
       "displayName": "OpenCode",
       "transport": "opencode",
       "command": "opencode",

@@ -31,8 +31,7 @@ final class UpdatesStore {
         let name: String
         /// "1.2.0 → 1.3.0", or the installed version.
         let versions: String?
-        let updateAvailable: Bool
-        let checking: Bool
+        let check: UpdateCheck
         let updating: Bool
         let error: String?
     }
@@ -40,7 +39,8 @@ final class UpdatesStore {
     /// What one machine has to update.
     struct MachineState: Equatable, Sendable {
         /// A newer Woven Matter release than the one it runs is published, or another machine runs one.
-        var appUpdateAvailable = false
+        var appCheck: UpdateCheck = .notChecked
+        var appUpdateAvailable: Bool { appCheck == .available }
         /// A Linux machine takes the server release this Mac carries, so this Mac updates first.
         var appWaitsForThisMac = false
         var updatingApp = false
@@ -48,14 +48,19 @@ final class UpdatesStore {
         var harnesses: [Harness]?
         var harnessError: String?
 
-        var hasUpdate: Bool { appUpdateAvailable || (harnesses ?? []).contains(where: \.updateAvailable) }
+        var harnessCheck: UpdateCheck = .notChecked
+        var check: UpdateCheck { .summary([appCheck, harnessCheck]) }
+        /// Keep the sidebar indicator during a recheck. Bulk actions still wait for the new result.
+        var hasUpdate = false
         var isUpdating: Bool { updatingApp || (harnesses ?? []).contains(where: \.updating) }
     }
 
     /// The newest published release, once checked.
     private(set) var latestVersion: String?
-    private(set) var checking = false
-    private(set) var checkedAt: Date?
+    private var readingRelease = false
+    var checking: Bool {
+        readingRelease || machineStore?.checkingHarnesses.values.contains(where: { !$0.isEmpty }) == true
+    }
     private(set) var releaseError: String?
     @ObservationIgnored private weak var machineStore: MachinesStore?
 
@@ -73,7 +78,11 @@ final class UpdatesStore {
         }
         for machine in store.machines {
             var state = MachineState()
-            state.appUpdateAvailable = Self.isBehind(machine.appVersion, latest: target)
+            let appBehind = Self.isBehind(machine.appVersion, latest: target)
+            if readingRelease { state.appCheck = .checking }
+            else if appBehind { state.appCheck = .available }
+            else if releaseError != nil || machine.appVersion == nil { state.appCheck = .unavailable }
+            else if latestVersion != nil { state.appCheck = .current }
             if machine.isThisMachine {
                 state.updatingApp = DesktopUpdater.shared.isInstalling || DesktopUpdater.shared.hasStagedUpdate
                     || DesktopUpdater.shared.isAssembling
@@ -83,22 +92,28 @@ final class UpdatesStore {
             } else {
                 state.updatingApp = store.isUpdatingApp(machine.id)
             }
-            if store.harnessInventoryUnavailable.contains(machine.id) && store.harnesses(on: machine.id).isEmpty {
+            let unavailable = store.harnessInventoryUnavailable.contains(machine.id)
+            let harnesses = store.harnesses(on: machine.id).filter { $0.isInstalled || $0.state == .unavailable }
+            state.hasUpdate = appBehind || (!unavailable && harnesses.contains(where: \.updateAvailable))
+            if unavailable && harnesses.isEmpty {
                 state.harnessError = (machine.isThisMachine ? ClientError.notConnected : .machineNotConnected(machine.name))
                     .localizedDescription
             } else if store.runtimesRead.contains(machine.id) {
-                state.harnesses = store.harnesses(on: machine.id).filter(\.isInstalled).map { harness in
+                state.harnesses = harnesses.map { harness in
                     let kind = harness.runtimeKind
                     let installed = harness.installedVersion
                     let latest = harness.components.first?.updateVersion
                     return Harness(id: kind.rawValue, name: kind.displayName,
                                    versions: latest.map { "\(installed ?? "?") → \($0)" } ?? installed,
-                                   updateAvailable: harness.updateAvailable,
-                                   checking: store.isCheckingHarness(kind, on: machine.id),
+                                   check: store.isCheckingHarness(kind, on: machine.id) ? .checking
+                                       : unavailable ? .unavailable : harness.versionCheck,
                                    updating: store.operation(kind, on: machine.id) != nil,
                                    error: store.harnessError(kind, on: machine.id))
                 }
             }
+            state.harnessCheck = .harnesses(state.harnesses?.map(\.check),
+                                             checking: store.isCheckingHarnesses(on: machine.id),
+                                             checked: store.latestVersions[machine.id] != nil, unavailable: unavailable)
             result[machine.id] = state
         }
         return result
@@ -122,15 +137,16 @@ final class UpdatesStore {
     var running: Bool { machines.values.contains(where: \.isUpdating) }
     /// A Woven Matter app, Woven server or harness is updating.
     var updatingSoftware: Bool { isUpdating(.apps) || isUpdating(.harnesses) }
-    /// Some machine has something to update.
-    var anyUpdate: Bool { machines.values.contains(where: \.hasUpdate) }
     /// An update the Updates page offers: Woven Matter or a harness on a machine that is online.
     var updateOffered: Bool {
         let states = machines
         return machineStore?.onlineMachines.contains { states[$0.id]?.hasUpdate == true } ?? false
     }
     /// Machines with something to update.
-    var availableCount: Int { machines.values.filter(\.hasUpdate).count }
+    var availableCount: Int {
+        let states = machines
+        return machineStore?.onlineMachines.filter { states[$0.id]?.hasUpdate == true }.count ?? 0
+    }
     var summary: String {
         if running { return "Updating…" }
         return availableCount == 1 ? "1 machine" : "\(availableCount) machines"
@@ -160,7 +176,7 @@ final class UpdatesStore {
         case .harnesses, .harness: false
         }
         let servers: [Machine] = switch request {
-        case .everything, .apps: store.otherMachines
+        case .everything, .apps: store.otherMachines.filter(\.isOnline)
         case .machine(let id), .app(let id): store.otherMachines.filter { $0.id == id }
         case .harnesses, .harness: []
         }
@@ -174,38 +190,38 @@ final class UpdatesStore {
         !isUpdating(request)
     }
 
-    /// Reads the newest release once, and this Mac's harnesses when they have not been read.
+    /// Outside Updates, read the app release and any missing inventory.
     func loadIfNeeded() {
-        if latestVersion == nil, !checking, !readingRelease {
-            readingRelease = true
-            Task {
-                latestVersion = try? await Self.newestRelease()
-                readingRelease = false
-            }
-        }
+        if latestVersion == nil { checkRelease() }
         guard let store = machineStore else { return }
         for machine in store.onlineMachines where !store.runtimesRead.contains(machine.id) { store.refreshHarnesses(on: machine.id) }
     }
-    @ObservationIgnored private var readingRelease = false
 
-    /// Checks the update feed for the newest release and each online machine's harnesses for newer ones.
-    func checkAll() async {
+    func checkRelease() {
+        guard !readingRelease else { return }
+        readingRelease = true
+        Task {
+            defer { readingRelease = false }
+            do {
+                latestVersion = try await Self.newestRelease()
+                releaseError = nil
+            } catch {
+                releaseError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Each machine checks independently, so a slow host cannot delay the others.
+    func checkAll() {
         guard let store = machineStore, store.thisMachine != nil else {
             failures = [ClientError.notConnected.localizedDescription]
             return
         }
-        checking = true
         failures = []
-        async let release = Self.newestRelease()
-        for machine in store.onlineMachines { await store.checkAllHarnesses(on: machine.id) }
-        do {
-            latestVersion = try await release
-            releaseError = nil
-        } catch {
-            releaseError = error.localizedDescription
+        checkRelease()
+        for machine in store.onlineMachines {
+            Task { await store.checkAllHarnesses(on: machine.id) }
         }
-        checkedAt = Date()
-        checking = false
     }
 
     /// The newest `sparkle:shortVersionString` in the feed this app updates from.
@@ -236,7 +252,9 @@ final class UpdatesStore {
         }
         failures = []
         func outdated(_ machineID: String) -> [AgentRuntimeKind] {
-            store.harnesses(on: machineID).filter(\.updateAvailable).map(\.runtimeKind)
+            (state(of: machineID).harnesses ?? []).compactMap {
+                $0.check == .available ? AgentRuntimeKind(rawValue: $0.id) : nil
+            }
         }
         var harnesses: [(machineID: String, kind: AgentRuntimeKind)] = []
         switch request {

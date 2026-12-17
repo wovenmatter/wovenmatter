@@ -90,17 +90,19 @@ struct RemoteHarnessSetupView: View {
             Text("Choose the harnesses to use on this device.").font(.system(size: 13))
             VStack(spacing: 0) {
                 ForEach(AgentRuntimeKind.allCases.sorted { $0.presentationRank < $1.presentationRank }, id: \.self) { kind in
+                    let harness = model.harness(kind, on: machine.id)
                     HStack(spacing: 12) {
                         HarnessLogoIcon(logo: HarnessLogo(runtimeKind: kind), size: 24)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(kind.displayName).font(.system(size: 13, weight: .medium))
-                            Text(kind == .defaultAgent ? "Included" : model.harness(kind, on: machine.id)?.isInstalled == true ? "Installed" : "Install on this device")
+                            Text(kind == .defaultAgent ? "Included" : harness?.state == .unavailable ? "Unavailable"
+                                 : harness?.isInstalled == true ? "Installed" : "Install on this device")
                                 .font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground)
                         }
                         Spacer()
                         Toggle(kind.displayName, isOn: Binding(get: { selection.selected.contains(kind) },
                             set: { selection.select(kind, enabled: $0) }))
-                            .labelsHidden().toggleStyle(CompactSwitchToggleStyle()).disabled(kind == .defaultAgent)
+                            .labelsHidden().toggleStyle(CompactSwitchToggleStyle()).disabled(kind == .defaultAgent || harness?.state == .unavailable)
                     }.padding(16)
                     if kind != AgentRuntimeKind.allCases.max(by: { $0.presentationRank < $1.presentationRank }) {
                         Rectangle().fill(theme.palette.border).frame(height: 1).padding(.horizontal, 16)
