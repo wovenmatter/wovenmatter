@@ -309,16 +309,24 @@ final class UsageStore {
                                 usageKnown: true, windowMinutes: window.windowMinutes, resetsAt: window.resetsAt,
                                 resetDescription: nil)
         }
-        let budget: ProviderReportedBudget? = if let spent = limit.spent, let cap = limit.limit, cap > 0 {
-            ProviderReportedBudget(usedMicros: Int64(spent * 1_000_000), limitMicros: Int64(cap * 1_000_000),
-                                   remainingMicros: Int64(max(0, cap - spent) * 1_000_000),
-                                   usedPercent: min(100, spent / cap * 100), currency: "USD", period: nil)
-        } else { nil }
+        let budget: ProviderReportedBudget? = limit.cap.map { cap in
+            ProviderReportedBudget(usedMicros: micros(cap.limit - cap.remaining), limitMicros: micros(cap.limit),
+                                   remainingMicros: micros(cap.remaining),
+                                   usedPercent: min(100, max(0, (cap.limit - cap.remaining) / cap.limit * 100)),
+                                   currency: "USD", period: (cap.period.map { $0 + " " } ?? "") + "key limit")
+        }
+        let spending = limit.spending.map { spend in
+            ProviderUsageDetail(id: spend.label, label: spend.label,
+                                value: spend.dollars > 0 && spend.dollars < 0.01
+                                    ? "Under $0.01" : UsageFormat.money(micros(spend.dollars), currency: "USD"))
+        }
         let machines = merged.machineIDs.map { names[$0] ?? "Removed machine" }
         let scope = limit.account.isEmpty ? "\(merged.machineIDs.first ?? ""):\(limit.accountLabel)" : limit.account
         return UsageLimitAccount(provider: provider, accountScopeID: scope, accountLabel: limit.accountLabel, plan: limit.plan,
                                  machines: machines, status: limit.error == nil ? .available : .failed, quotaWindows: windows,
-                                 providerBudget: budget, source: machines.joined(separator: ", "), detail: limit.error ?? "",
+                                 providerBudget: budget, details: spending, source: machines.joined(separator: ", "), detail: limit.error ?? "",
                                  refreshError: limit.error, dashboardURL: provider.usageDashboardURL)
     }
+
+    private static func micros(_ dollars: Double) -> Int64 { Int64((dollars * 1_000_000).rounded()) }
 }

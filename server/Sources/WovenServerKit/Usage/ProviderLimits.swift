@@ -329,25 +329,36 @@ struct ProviderLimits: Sendable {
 
   // MARK: OpenRouter
 
-  /// The synced OpenRouter key, unless OpenRouter refuses it.
+  /// The synced OpenRouter key, unless OpenRouter refuses it: what the key
+  /// itself reports, its cap and what it spent. The account's balance needs a
+  /// management key, so it is not read.
   private func openRouter() async -> UsageLimit? {
     guard let key = (try? await secrets.apiKeys())?["openrouter"], !key.isEmpty else { return nil }
     let account = Self.keyAccount("openrouter", key)
     do {
-      let data = try await Self.fetchJSON(URL(string: "https://openrouter.ai/api/v1/key")!, bearer: key)["data"]
-      let limit = data?["limit"]?.double
-      var windows: [UsageLimit.Window] = []
-      if let limit, limit > 0, let remaining = data?["limit_remaining"]?.double {
-        windows.append(UsageLimit.Window(id: "key_cap", label: "API key cap", usedPercent: Self.clamp((limit - remaining) / limit * 100),
-                                         windowMinutes: nil, resetsAt: nil))
-      }
-      return UsageLimit(provider: "openrouter", account: account, accountLabel: data?["label"]?.string ?? "OpenRouter", windows: windows,
-                        spent: data?["usage"]?.double, limit: limit)
+      let reply = try await Self.fetchJSON(URL(string: "https://openrouter.ai/api/v1/key")!, bearer: key)
+      return Self.openRouter(key: reply["data"] ?? .null, account: account)
     } catch let error as ProviderRefusal where error.signedOut {
       return nil
     } catch {
-      return UsageLimit(provider: "openrouter", account: account, accountLabel: "OpenRouter", error: "\(error)")
+      return UsageLimit(provider: "openrouter", account: account, accountLabel: "API key", error: "\(error)")
     }
+  }
+
+  static func openRouter(key data: JSONValue, account: String) -> UsageLimit {
+    var cap: UsageLimit.Cap?
+    // Without what is left of it the cap says nothing about now (a cap that starts again each
+    // period is not its lifetime spend), so it is not shown.
+    if let limit = data["limit"]?.double, limit > 0, let remaining = data["limit_remaining"]?.double {
+      let period = data["limit_reset"]?.string.flatMap { ["daily", "weekly", "monthly"].contains($0) ? $0 : nil }
+      cap = UsageLimit.Cap(limit: limit, remaining: max(0, min(limit, remaining)), period: period)
+    }
+    let spending = [("usage_daily", "Spent today"), ("usage_weekly", "Spent this week"),
+                    ("usage_monthly", "Spent this month"), ("usage", "Spent in all")]
+      .compactMap { field, label in data[field]?.double.map { UsageLimit.Spend(label: label, dollars: $0) } }
+    let name = data["label"]?.string ?? ""
+    return UsageLimit(provider: "openrouter", account: account, accountLabel: name.isEmpty ? "API key" : name,
+                      plan: data["is_free_tier"]?.bool == true ? "Free tier" : nil, cap: cap, spending: spending)
   }
 
   // MARK: Helpers

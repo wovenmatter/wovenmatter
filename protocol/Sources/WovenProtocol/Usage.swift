@@ -129,22 +129,46 @@ public struct UsageLimit: Codable, Sendable, Hashable {
   /// The plan, as the provider names it ("ChatGPT Pro", "Claude Max").
   public var plan: String?
   public var windows: [Window]
-  /// Spent and limit in US dollars, for an account with a credit limit.
-  public var spent: Double?
-  public var limit: Double?
+  /// A spending cap in US dollars, for an account (an API key) that has one.
+  public struct Cap: Codable, Sendable, Hashable {
+    public var limit: Double
+    public var remaining: Double
+    /// "daily", "weekly" or "monthly" when the cap starts again each period.
+    public var period: String?
+
+    public init(limit: Double, remaining: Double, period: String?) {
+      self.limit = limit
+      self.remaining = remaining
+      self.period = period
+    }
+  }
+
+  /// US dollars spent in a period the provider names ("Spent today").
+  public struct Spend: Codable, Sendable, Hashable {
+    public var label: String
+    public var dollars: Double
+
+    public init(label: String, dollars: Double) {
+      self.label = label
+      self.dollars = dollars
+    }
+  }
+
+  public var cap: Cap?
+  public var spending: [Spend]
   public var checkedAt: Date
   /// Why the limits could not be read, when they could not.
   public var error: String?
 
   public init(provider: String, account: String, accountLabel: String, plan: String? = nil, windows: [Window] = [],
-              spent: Double? = nil, limit: Double? = nil, checkedAt: Date = Date(), error: String? = nil) {
+              cap: Cap? = nil, spending: [Spend] = [], checkedAt: Date = Date(), error: String? = nil) {
     self.provider = provider
     self.account = account
     self.accountLabel = accountLabel
     self.plan = plan
     self.windows = windows
-    self.spent = spent
-    self.limit = limit
+    self.cap = cap
+    self.spending = spending
     self.checkedAt = checkedAt
     self.error = error
   }
