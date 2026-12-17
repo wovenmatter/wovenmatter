@@ -22,7 +22,13 @@ private final class ChangingRuntime: Runtime {
   }
   let state = Mutex(State())
   func status() async -> RuntimeStatus {
-    if state.withLock({ $0.slowStatus }) { try? await Task.sleep(for: .seconds(30)) }
+    if state.withLock({ $0.slowStatus }) {
+      do { try await Task.sleep(for: .seconds(30)) }
+      catch {
+        // Cancelled version and sign-in commands can return no version and a failed sign-in.
+        return RuntimeStatus(runtime: kind, name: "Fixture", installed: true, signedIn: false)
+      }
+    }
     return state.withLock { RuntimeStatus(runtime: kind, name: "Fixture", installed: true, version: $0.version, signedIn: $0.signedIn) }
   }
   func install() async throws {
@@ -113,6 +119,9 @@ func aSlowRuntimeCannotConfirmAnUpdateFromAnAbsentOrCachedStatus() async throws 
   #expect(cached.statusTimedOut == true && cached.isReady)
   #expect(cached.version == "1.0" && cached.latestVersion == "1.1")
   #expect(!cached.updateAvailable)
+  let again = try await check(slow: true)
+  #expect(again.statusTimedOut == true && again.version == "1.0" && again.signedIn == true)
+  runtime.state.withLock { $0.slowStatus = false }
   await server.stop()
 }
 

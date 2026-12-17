@@ -28,6 +28,9 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
             ? firstOf(seconds: statusLimit, or: String?.none) { await latestRelease?(runtime.kind) ?? nil } : nil
           var status = await firstOf(seconds: statusLimit, or: late) {
             let status = await runtime.status()
+            // A cancelled CLI can return a failed sign-in and no version.
+            // Neither is evidence of a change to the installed harness.
+            guard !Task.isCancelled else { return status }
             lastStatuses.withLock { $0[runtime.kind] = status }
             await sessions.observed(status)
             return status
