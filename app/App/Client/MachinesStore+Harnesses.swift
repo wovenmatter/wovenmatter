@@ -76,7 +76,11 @@ extension MachinesStore {
 
     /// Looks up the newest release of every harness there; `showing` are the ones marked as checking.
     func checkAllHarnesses(on machineID: String, showing kinds: [AgentRuntimeKind]? = nil) async {
-        guard connection(for: machineID) != nil else { return markUnavailable(machineID) }
+        // Every check asks for all releases, even when started from one agent's page.
+        if isCheckingHarnesses(on: machineID) {
+            await runtimeReads[machineID]?.value
+            return
+        }
         let marked = Set(kinds ?? AgentRuntimeKind.allCases)
         checkingHarnesses[machineID, default: []].formUnion(marked)
         await readRuntimes(on: machineID, checkForUpdates: true)
@@ -118,8 +122,7 @@ extension MachinesStore {
         do {
             let status = try await server.call(InstallRuntime(runtime: kind.runtime))
             harnessFailures[machineID]?[kind] = nil
-            // The installed release is the newest one now.
-            if let version = status.version { latestVersions[machineID, default: [:]][kind] = .some(version) }
+            // Compare what the updater actually installed with the last published release.
             machineRuntimes[machineID, default: []].removeAll { $0.runtime == status.runtime }
             machineRuntimes[machineID, default: []].append(status)
             applyRuntimes(on: machineID)
@@ -138,8 +141,8 @@ extension MachinesStore {
         let read = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
-            guard let server = self.connection(for: machineID) else { return self.markUnavailable(machineID) }
             do {
+                guard let server = self.connection(for: machineID) else { throw ClientError.notConnected }
                 let statuses = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates))
                 // Each observed value changes only when it differs: a read that finds
                 // what was there redraws nothing (every chat reads the machine list).
@@ -148,14 +151,20 @@ extension MachinesStore {
                 self.runtimesReadAt[machineID] = Date()
                 if self.harnessInventoryUnavailable.contains(machineID) { self.harnessInventoryUnavailable.remove(machineID) }
                 if checkForUpdates {
+                    var releases: [AgentRuntimeKind: String] = [:]
                     for status in statuses {
                         guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-                        self.latestVersions[machineID, default: [:]][kind] = .some(status.latestVersion)
+                        releases[kind] = status.latestVersion
                     }
+                    self.latestVersions[machineID] = releases
                 }
                 self.applyRuntimes(on: machineID)
             } catch {
                 self.markUnavailable(machineID)
+                if checkForUpdates {
+                    self.latestVersions[machineID] = [:]
+                    self.applyRuntimes(on: machineID)
+                }
             }
         }
         runtimeReads[machineID] = read
@@ -169,15 +178,17 @@ extension MachinesStore {
         var signIns: [AgentRuntimeKind: AgentSignInStatus] = [:]
         for status in machineRuntimes[machineID] ?? [] {
             guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-            let checked = latestVersions[machineID]?[kind]
+            let releases = latestVersions[machineID]
             var withLatest = status
-            withLatest.latestVersion = checked ?? nil
+            withLatest.latestVersion = releases?[kind]
+            let check = UpdateCheck(checked: releases != nil, installed: status.version,
+                                    latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable)
             let failures = harnessFailures[machineID]?[kind] ?? 0
             var components = [HarnessComponent(
                 id: kind.rawValue,
                 displayName: kind == .defaultAgent ? "Pi Durable SDK" : "\(status.name) CLI",
                 installedVersion: status.version,
-                updateVersion: withLatest.updateAvailable ? withLatest.latestVersion : nil,
+                updateVersion: check == .available ? withLatest.latestVersion : nil,
                 isInstalled: status.installed,
                 isSystemInstall: false)]
             if let adapter = status.adapterInstalled {
@@ -192,7 +203,7 @@ extension MachinesStore {
             installations[kind] = HarnessInstallation(
                 runtimeKind: kind, state: state, components: components, isInstalled: status.isReady,
                 isSystemInstall: false, path: nil,
-                versionCheckAvailable: checked.map { $0 != nil } ?? true,
+                versionCheck: check,
                 failureCount: failures,
                 diagnostic: failures > 0 ? harnessErrors[machineID]?[kind] : nil)
             guard kind != .defaultAgent else { continue }

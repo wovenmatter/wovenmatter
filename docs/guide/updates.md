@@ -6,6 +6,11 @@ runs and the harnesses installed on each, and updates them. The first row of
 While an update is available, an update button also appears at the bottom of
 the sidebar, after the browser button, and opens the page.
 
+Opening Updates checks the app release and each online machine’s harnesses.
+**Check for updates** repeats the check. **Up to date** means the installed
+version was compared with a published release. If a version is unavailable,
+the row says **Couldn’t check**. You can still update the other harnesses.
+
 ## What the page shows
 
 - **This Mac**: its Woven Matter version and **Check for updates**, which looks

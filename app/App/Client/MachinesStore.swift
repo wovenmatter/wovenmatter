@@ -243,8 +243,8 @@ final class MachinesStore {
     /// Machines whose server was just installed, waiting for harness setup.
     var pendingHarnessSetupMachineIDs: Set<String> = []
 
-    /// The newest release of each harness on each machine, once checked (nil: the check found none).
-    var latestVersions: [String: [AgentRuntimeKind: String?]] = [:]
+    /// A machine has an entry only after a release check. Missing releases then mean lookup failed.
+    var latestVersions: [String: [AgentRuntimeKind: String]] = [:]
     /// Install or update attempts that failed in a row, per machine and harness.
     var harnessFailures: [String: [AgentRuntimeKind: Int]] = [:]
     /// Machines whose runtimes have been read.

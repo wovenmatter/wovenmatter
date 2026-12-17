@@ -111,7 +111,7 @@ struct SettingsRemoteHarnessSoftware: View {
                             SettingsNote("Using \(path) (installed on the machine)")
                         }
                     }
-                    if !harness.versionCheckAvailable {
+                    if harness.versionCheck == .unavailable {
                         SettingsNote("Couldn’t check for updates.")
                     }
                     if harness.failureCount >= 2, let diagnostic = harness.diagnostic {
@@ -139,7 +139,7 @@ struct SettingsHarnessUpdateButton: View {
         let updating = model.operation(runtimeKind, on: machineID) == .update
         let failedUpdate = harness.map { $0.failureCount > 0 && $0.isInstalled } == true
         let hasUpdate = harness?.isInstalled == true && (harness?.updateAvailable == true || failedUpdate)
-        let retryCheck = harness?.versionCheckAvailable == false
+        let retryCheck = harness?.versionCheck == .unavailable
         let label = checking ? "Checking…" : updating ? "Updating…"
             : hasUpdate ? (failedUpdate ? "Retry update" : "Update")
             : retryCheck ? "Retry check" : "Check for updates"

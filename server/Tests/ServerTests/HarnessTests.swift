@@ -3,6 +3,25 @@ import Testing
 import WovenProtocol
 @testable import WovenServerKit
 
+@Test
+func harnessUpdatesCompareTheInstalledCLIWithItsPublishedPackage() throws {
+  let packages: [RuntimeKind: String] = [
+    .codex: "@openai/codex", .claudeCode: "@anthropic-ai/claude-code", .openCode: "@opencode/cli",
+    .grokBuild: "@xai-official/grok", .piDurable: "@earendil-works/pi-durable"
+  ]
+  for (kind, package) in packages {
+    #expect(Harness.named(kind)?.latestPackage == package)
+  }
+  for (kind, output) in [(RuntimeKind.codex, "codex-cli 0.9.4"), (.claudeCode, "0.9.4 (Claude Code)")] {
+    var status = RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true, version: versionNumber(output))
+    #expect(status.version == "0.9.4")
+    status.latestVersion = "0.10.0"
+    #expect(status.updateAvailable)
+    status.version = "0.10.0"
+    #expect(!status.updateAvailable)
+  }
+}
+
 /// A stand-in npm: `view` names version 1.0.0, `install` writes the adapter
 /// package with a command that, like codex-acp, runs the CLI it drives on
 /// ACP's initialize and answers as that version only when the CLI ran.
