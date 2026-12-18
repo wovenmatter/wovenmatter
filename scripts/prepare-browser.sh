@@ -59,6 +59,9 @@ fi
 printf 'browser-timing products-ready %ss\n' "$((SECONDS - browser_products_started))"
 if [ "${WOVENMATTER_BROWSER_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi
 browser_bundle_started=$SECONDS
+# The upstream SDK supplies the wrapper. The framework and its matching
+# credits come from the verified build of the same sources with H.264/AAC.
+runtime="$(python3 "$repo_root/scripts/browser-media.py" select "$sdk" "$architecture" "${CONFIGURATION:-Debug}")"
 cp "$build/libWovenBrowser.a" "$products/libWovenBrowser.a"
 cp "$build/libcef_dll_wrapper/libcef_dll_wrapper.a" "$products/libcef_dll_wrapper.a"
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
@@ -69,12 +72,12 @@ framework="$frameworks/Chromium Embedded Framework.framework"
 # standard macOS versioned bundle; keep all links within the signed bundle.
 if [ -d "$framework" ] && [ ! -d "$framework/Versions" ]; then rm -rf "$framework"; fi
 mkdir -p "$framework/Versions/A"
-rsync -a --delete "$sdk/Release/Chromium Embedded Framework.framework/" "$framework/Versions/A/"
+rsync -a --checksum --delete "$runtime/Release/Chromium Embedded Framework.framework/" "$framework/Versions/A/"
 ln -sfn A "$framework/Versions/Current"
 for member in 'Chromium Embedded Framework' Libraries Resources; do
   ln -sfn "Versions/Current/$member" "$framework/$member"
 done
-cp "$sdk/LICENSE.txt" "$sdk/CREDITS.html" "$app/Contents/Resources/BrowserLicenses/"
+cp "$runtime/LICENSE.txt" "$runtime/CREDITS.html" "$app/Contents/Resources/BrowserLicenses/"
 identity=-
 if [ "${CODE_SIGNING_ALLOWED:-NO}" != NO ]; then identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"; fi
 sign=(--force --sign "$identity" --options runtime)

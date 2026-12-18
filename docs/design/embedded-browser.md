@@ -180,8 +180,8 @@ contents, and no cookies.
 
 ## Build and maintenance
 
-`app/Browser/cef-version.json` records the exact CEF build and each Mac
-architecture's archive SHA-1; builds use only that record.
+`app/Browser/cef-version.json` records the exact CEF build, each Mac
+architecture's archive SHA-1 and the Apple silicon media build's SHA-256.
 `scripts/prepare-browser.sh` downloads and checks the archive, builds the
 wrapper and bridge, and bundles and signs Chromium, the helpers and license
 notices. It needs CMake 3.21 or later (`WOVENMATTER_CMAKE` selects one) and
@@ -190,8 +190,50 @@ caches downloads in `~/Library/Caches/WovenMatter/CEF` or
 
 Dependency maintenance moves to the newest stable CEF, because Chromium ships
 security fixes only on its current major (see
-[the dependency policy](../DEPENDENCIES.md)). Chromium lacks some proprietary
-Chrome services, codecs and DRM.
+[the dependency policy](../DEPENDENCIES.md)). H.264 video and AAC audio
+need a build of Chromium that recognizes those streams. Native tabs use
+the page's own player, including Media Source Extensions. Chromium sends
+H.264 to VideoToolbox. The [Mac media patch](../../app/Browser/mac-media.patch)
+extends Chromium's AudioToolbox decoder to handle ordinary AAC alongside
+xHE-AAC. It uses Chromium's ADTS parser to recognize framed audio from
+streams and passes the raw packet to AudioToolbox. For HE-AAC it chooses
+the richest playable format signalled in the stream configuration, so
+the decoder reconstructs the high frequencies. The same sandbox applies.
+Enabling these formats also lets web pages use available macOS H.264
+and AAC encoders through WebCodecs. Camera and microphone access still
+require the usual permissions.
+VideoToolbox on Apple silicon needs GPU decoding and supports 8-bit AVC
+Baseline through High, from 64 × 64 to 4096 × 4096. There is no bundled
+fallback if the GPU is unavailable. This covers media element playback.
+Web Audio's `decodeAudioData` still lacks AAC and WebCodecs needs an AAC
+configuration. The headless shell is separate.
+
+When updating the SDK, run `python3 scripts/browser-media.py build DIRECTORY`
+on the Apple silicon release Mac with Xcode's Metal Toolchain component,
+CMake and ffmpeg with the aac, aac_at and h264_videotoolbox encoders.
+The silent playback test uses the clock of a working audio output.
+Choose a new directory without spaces
+on a volume with room for a full Chromium checkout and build. Allow several
+hours. The script reads both source commits from the verified SDK, takes
+depot_tools from CEF and the build tools from Chromium's DEPS, applies
+the Mac patch and builds CEF. Check the patch against the new upstream
+code each time. Like CEF's default automation this build does not download
+optional optimization profiles. The script checks the build settings and dependency graph
+and runs the playback test before writing the pin. The checksum covers the
+framework, license, credits and a local record of the source revisions,
+patch, Xcode, SDK and build flags. Only the framework and notices ship.
+
+The script keeps `media-<checksum>` in the CEF cache and a verified copy in
+`~/Library/Developer/Woven Matter/BrowserMedia` or `WOVENMATTER_CEF_MEDIA_DIR`.
+To move it to another Mac, use `ditto` to copy the whole directory into
+that Mac's CEF cache. Xcode verifies the first copy it finds against the
+committed checksum. A mismatch stops both configurations. If neither copy
+exists, Release fails and Debug uses stock CEF without H.264 and AAC.
+Only an [explicit omission in maintenance](../DEPENDENCIES.md#build-selections-and-compatibility-boundaries)
+selects stock CEF for Release. To stage the same output again
+from the completed build, run `python3 scripts/browser-media.py record DIRECTORY`.
+Review and test any changed checksum with the SDK update. Never commit the
+build output.
 
 ## Tests
 
@@ -203,7 +245,16 @@ CEF with a disposable profile, a mock Keychain and a hidden window.
 run the last two against a built app. With just the CMake build folder and
 app path, the automation fixture checks cookie import and removal, the
 absence of password capture, context menus and PDF rendering without
-running Playwright.
+running Playwright. For each media build, build a development app, build the
+`WovenBrowserAutomationTests` target in its CEF CMake folder and run
+`python3 scripts/test-browser-automation.py CEF_CMAKE_BUILD BUILT_APP --media`.
+The fixture generates a one-second 720p clip and a 440 Hz tone locally.
+For HE-AAC it adds a 14 kHz tone above the base layer's frequency range.
+It checks frames and measures the tones without playing sound through the
+speakers. It covers direct MP4, combined and separate MediaSource tracks
+with AAC-LC and HE-AAC, and HLS with MPEG-TS and fragmented MP4 segments.
+Recording the pin tests the flat framework automatically. Repeat the check
+against the signed, packaged app before proposing the pin.
 Never point browser tests at the person's
 own Keychain, profile or provider accounts.
 
