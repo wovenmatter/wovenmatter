@@ -96,7 +96,9 @@ const snapshot = {
   conversationId: 4,
   mainConversationId: 1,
   threadOrigin: userEntry,
-  entries: [userEntry, failedEntry],
+  entries: [userEntry, failedEntry, {
+    id: 14, conversationId: 4, role: "assistant", text: "Checking again.", createdAt: MS + 2_000, commentary: true,
+  }],
   running: true,
   streaming: "Looking at the log",
 } satisfies ConversationSnapshot;

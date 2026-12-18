@@ -16,6 +16,8 @@ export type DisplayEntry = {
   readonly text: string;
   /** The saved message timestamp, in epoch milliseconds. */
   readonly createdAt: number;
+  /** Words in a tool round, not the answer that ends a turn. Never the call itself. */
+  readonly commentary?: true;
   readonly error?: string;
   /** What the user can do about `error` (issues.ts); clients show the matching actions. */
   readonly issue?: ErrorIssue;
@@ -64,7 +66,11 @@ export function messageText(message: Message): string {
   return "";
 }
 
-/** Chat-visible user and assistant messages; tool results and bookkeeping entries are skipped. */
+/** Pi timestamps a request at its start. The reply arrives at its end, in both copies of the chat. */
+export function replyTime(message: AssistantMessage): number {
+  return message.timestamp + Math.round(message.durationMs ?? 0);
+}
+
 /** Hidden inputs (the first channel's greeting trigger) reach the model, never the chat. */
 export function hiddenInput(entry: EntryRecord): boolean {
   const data = entry.data;
@@ -109,13 +115,18 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
         ? ((message as AssistantMessage).errorMessage ?? "model error")
         : undefined;
     const attachments: readonly FileAttachment[] = message.role === "user" ? inputAttachments(entry) : files;
-    if (!text && !error && !attachments.length) continue;
+    if (!text && !error && !attachments.length && stopReason !== "aborted") continue;
+    // Pi Durable starts another round only with both the reason and an actual call. A
+    // provider can say toolUse without a call, and an interrupted call can have partial text.
+    const commentary = message.role === "assistant" && message.stopReason === "toolUse" &&
+      message.content.some((block) => block.type === "toolCall");
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
       role: message.role,
-      createdAt: message.timestamp,
+      createdAt: message.role === "assistant" ? replyTime(message) : message.timestamp,
+      ...(commentary ? { commentary: true as const } : {}),
       // A caption stands in for words the reply does not have.
       text: text || (message.role === "assistant" ? captions : ""),
       ...(error ? { error } : {}),

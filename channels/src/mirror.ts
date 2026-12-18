@@ -5,7 +5,7 @@ import type { Channel, ChannelManager } from "./channels.ts";
 import type { HostLink } from "./host/link.ts";
 import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
-import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply } from "./transcript.ts";
+import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply, replyTime } from "./transcript.ts";
 
 /** Items in one push. */
 export const MIRROR_BATCH = 200;
@@ -59,7 +59,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
         continue;
       }
       if (message.role !== "assistant") continue;
-      const createdAt = typeof message.timestamp === "number" ? message.timestamp : Date.now();
+      const createdAt = typeof message.timestamp === "number" ? replyTime(message) : Date.now();
       let text = "";
       const flush = () => {
         if (text) built.push({ key: "", conversationId: entry.conversationId, createdAt, kind: "assistant", text });

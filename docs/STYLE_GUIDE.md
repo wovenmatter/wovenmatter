@@ -591,7 +591,9 @@ when an intentional design change is accepted.
   folded, the newest note the agent wrote stays where the reply goes, with the
   running dots under it, until its next note or its answer takes that place;
   the earlier notes go into the fold. Opened, the note shows in its place in
-  the work. A failed turn's
+  the work. Channel chats use that same elapsed header, latest note and dots,
+  but only the channel's progress messages unfold, never thinking or tool calls.
+  The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
   saved time, the same in every view. A turn in which the
@@ -606,8 +608,8 @@ when an intentional design change is accepted.
   and scrolling back to the end or Latest reply resumes it; layout never does.
   A chat opens at its end, with the end of its last reply clear of the composer. Between a tool and the next visible output,
   use a static Thinking label, also while a delegated task still runs above
-  the last finished row. Thinking is marked with a static brain, in chats
-  and channel chats. While a turn runs, one row of three small dots sits under the
+  the last finished row. Thinking is marked with a static brain. Channel chats
+  omit this row. While a turn runs, one row of three small dots sits under the
   last thing it shows, starting where that thing's text starts, its strong dot
   stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")

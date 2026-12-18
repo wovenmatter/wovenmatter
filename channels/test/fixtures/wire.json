@@ -109,6 +109,14 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
       }
     ],
     "running": true,
@@ -739,6 +747,14 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
       }
     ],
     "running": true,

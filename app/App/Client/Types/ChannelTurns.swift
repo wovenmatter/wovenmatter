@@ -1,0 +1,250 @@
+import Foundation
+import WovenProtocol
+
+/// One row of the chat: a user message or a channel's work and its answer. Group before
+/// paging so a page boundary never separates a note from the reply it belongs to.
+struct ChannelTurn: Identifiable {
+    enum ID: Hashable {
+        case user(Int)
+        case working(Int)
+        case reply(Int)
+    }
+
+    let id: ID
+    let startedAt: Date?
+    let commentary: [ChannelDisplayEntry]
+    let messages: [ChannelDisplayEntry]
+    var streaming: String?
+
+    var isRunning: Bool {
+        if case .working = id { return true }
+        return false
+    }
+
+    /// Keep the latest note through thinking, a tool round and an empty assistant_start.
+    /// An open disclosure already shows that note, so it isn't repeated below the work.
+    func liveText(expanded: Bool) -> String? {
+        guard isRunning else { return nil }
+        if let streaming, !streaming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return streaming }
+        return expanded ? nil : commentary.last?.text
+    }
+
+    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?) -> [Self] {
+        var rows: [Self] = []
+        var input: ChannelDisplayEntry?
+        var notes: [ChannelDisplayEntry] = []
+        var output: [ChannelDisplayEntry] = []
+        for entry in entries {
+            if entry.isUser {
+                // Further inputs can steer the same turn after a tool round.
+                if input == nil { input = entry }
+                rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
+            } else if entry.isCommentary {
+                notes.append(entry)
+            } else {
+                output.append(entry)
+                // A file (including its caption) or visual is published mid-turn, not a final answer.
+                if entry.isPublication && !entry.isStopped && entry.error == nil { continue }
+                rows.append(Self(id: .reply(entry.id), startedAt: input?.createdAt, commentary: notes, messages: output))
+                input = nil
+                notes = []
+                output = []
+            }
+        }
+        // A final entry arrives just before run.end. Don't put a second Working
+        // row under an answer that has already replaced the live text.
+        let hasWork = input != nil || !notes.isEmpty || !output.isEmpty || entries.isEmpty
+        if (running && hasWork) || streaming != nil {
+            rows.append(Self(id: .working(input?.id ?? 0), startedAt: input?.createdAt ?? startedAt,
+                             commentary: notes, messages: output, streaming: streaming))
+        } else if let last = output.last ?? notes.last {
+            // A turn can stop between calls without leaving a final text entry.
+            rows.append(Self(id: .reply(last.id), startedAt: input?.createdAt, commentary: notes, messages: output))
+        }
+        return rows
+    }
+}
+
+/// What the user can do about a failed reply.
+enum ChannelReplyIssue: Equatable, Sendable {
+    /// The model's provider isn't signed in, or its key was refused.
+    case signIn
+    /// The model hit a usage limit or ran out of credits.
+    case limit
+}
+
+// MARK: - Conversations
+
+struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
+    let id: Int
+    /// The conversation that owns the entry; differs from the viewed one for inherited entries.
+    let conversationId: Int
+    let isUser: Bool
+    let text: String
+    let createdAt: Date
+    var error: String?
+    let issue: ChannelReplyIssue?
+    var isStopped: Bool
+    var isCommentary = false
+    /// Visual replies the channel published with `render_html`, shown after the text.
+    var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Images the person attached to their message, or the files the channel handed back with `send_file`.
+    var attachments: [Attachment] = []
+
+    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
+    var needsSignIn: Bool { issue == .signIn }
+    var hitLimit: Bool { issue == .limit }
+}
+
+/// What one open channel conversation shows.
+struct ChannelConversationState: Equatable, Sendable {
+    struct Pending: Equatable, Identifiable, Sendable {
+        let id: Int
+        let text: String
+    }
+
+    var entries: [ChannelDisplayEntry] = []
+    /// Text of the reply being generated; the final entry replaces it.
+    var streaming: String?
+    var running = false
+    /// Fallback for a hidden greeting or a turn that began outside the snapshot.
+    var startedAt: Date?
+    /// Sent messages not yet recorded as entries, queued behind a running reply.
+    var pending: [Pending] = []
+}
+
+extension ChannelReplyIssue {
+    init?(wire: String?) {
+        switch wire {
+        case "signIn": self = .signIn
+        case "limit": self = .limit
+        default: return nil
+        }
+    }
+}
+
+extension ChannelDisplayEntry {
+    init(_ entry: ChannelsWire.DisplayEntry) {
+        self.init(id: entry.id, conversationId: entry.conversationId, isUser: entry.role == "user", text: entry.text,
+                  createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
+                  error: entry.error, issue: ChannelReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
+                  isCommentary: entry.commentary == true,
+                  visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
+                      ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
+                                                      digest: reply.digest)
+                  },
+                  attachments: entry.attachments ?? [])
+    }
+
+    /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
+    static func saved(_ items: [SessionItem], conversationID: Int, continuing toolEntry: inout String?) -> [ChannelDisplayEntry] {
+        // The mirror splits one durable entry into …:12, …:12.1, …:12.2, etc. Only
+        // words from the same entry as a call are notes. Remember the boundary key
+        // between pages, never the tool's arguments, output or thinking.
+        func key(_ item: SessionItem) -> String {
+            let suffix = item.id.split(separator: ":").last ?? ""
+            return String(suffix.prefix { $0 != "." })
+        }
+        var rounds = Set<String>()
+        if let toolEntry { rounds.insert(toolEntry) }
+        for item in items {
+            switch item.content {
+            case .toolCall(let call) where call.kind != .thinking: rounds.insert(key(item))
+            case .visualReply: rounds.insert(key(item))
+            default: break
+            }
+        }
+        toolEntry = items.first.map(key).flatMap { rounds.contains($0) ? $0 : nil }
+        var entries: [ChannelDisplayEntry] = []
+        func entry(_ item: SessionItem, isUser: Bool, text: String, error: String? = nil, stopped: Bool = false) -> ChannelDisplayEntry {
+            ChannelDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text,
+                              createdAt: item.createdAt, error: error, issue: nil, isStopped: stopped)
+        }
+        var previous: SessionItem?
+        for item in items.sorted(by: { $0.sequence < $1.sequence }) {
+            defer { previous = item }
+            switch item.content {
+            case .userMessage(let text, let attachments):
+                var shown = entry(item, isUser: true, text: text)
+                shown.attachments = attachments
+                entries.append(shown)
+            case .assistantMessage(let text, let attachments):
+                var shown = entry(item, isUser: false, text: text)
+                shown.isCommentary = attachments.isEmpty && rounds.contains(key(item))
+                shown.attachments = attachments
+                entries.append(shown)
+            case .toolCall: break
+            case .visualReply(let reply):
+                var shown = entry(item, isUser: false, text: "")
+                shown.visualReplies = [ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
+                                                                       digest: reply.digest)]
+                entries.append(shown)
+            // A report of a session the channel started is a message the channel was sent, not a failure.
+            case .notice(let notice) where notice.kind == .subagentReport: break
+            case .notice(let notice):
+                let stopped = notice.kind == .interrupted
+                let error = stopped ? nil : notice.text
+                // A partial answer and its notice are one reply, not two turns.
+                if let previous, case .assistantMessage = previous.content, key(previous) == key(item) {
+                    entries[entries.count - 1].isStopped = stopped
+                    entries[entries.count - 1].error = error
+                    entries[entries.count - 1].isCommentary = false
+                } else {
+                    entries.append(entry(item, isUser: false, text: "", error: error, stopped: stopped))
+                }
+            }
+        }
+        return entries
+    }
+}
+
+extension ChannelConversationState {
+    /// Adds or replaces entries by id, keeping first-seen order.
+    static func merge(_ current: [ChannelDisplayEntry], _ incoming: [ChannelDisplayEntry]) -> [ChannelDisplayEntry] {
+        var next = current
+        var positions = Dictionary(next.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { _, last in last })
+        for entry in incoming {
+            if let index = positions[entry.id] {
+                next[index] = entry
+            } else {
+                positions[entry.id] = next.count
+                next.append(entry)
+            }
+        }
+        return next
+    }
+
+    /// The state an open starts from. Nothing carries over from before but messages still on
+    /// their way: a run may have ended and the history window moved meanwhile.
+    init(snapshot: ChannelsWire.ConversationSnapshot, pending: [Pending]) {
+        self.init()
+        entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
+        running = snapshot.running
+        startedAt = running ? Date() : nil
+        streaming = snapshot.streaming
+        let recorded = Set(entries.filter(\.isUser).map(\.text))
+        self.pending = pending.filter { !recorded.contains($0.text) }
+    }
+
+    mutating func apply(_ event: ChannelsWire.StreamEvent) {
+        switch event {
+        case .run(let started):
+            if started != running { startedAt = started ? Date() : nil }
+            running = started
+            if !started { streaming = nil }
+        case .assistantStart(let text):
+            streaming = text
+        case .delta(let text):
+            streaming = (streaming ?? "") + text
+        case .entry(let wire):
+            let entry = ChannelDisplayEntry(wire)
+            if entry.isUser, let index = pending.firstIndex(where: { $0.text == entry.text }) {
+                pending.remove(at: index)
+            }
+            entries = Self.merge(entries, [entry])
+            if !entry.isUser { streaming = nil }
+        case .error:
+            break
+        }
+    }
+}
