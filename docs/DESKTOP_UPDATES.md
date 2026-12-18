@@ -169,8 +169,12 @@ which compiles `scripts/update-assembly.swift` with the app's own
 chains continued from the newest published `assembly.json`. A file that pack
 already holds is copied from it, checked against its signed piece hash, so only
 new and changed files are compressed, largest first. Every larger changed file
-gets its patch; one that cannot be made fails the step, and 900 seconds is only
-a guard against a hung build. The signed archive is then rebuilt as a client
+gets its patch. The builder indexes every eighth byte of the old file and
+scans the new file byte by byte to find matching runs. It applies each patch
+and compares the result to the new file before compressing the patch. A
+failure stops the release. The 30-minute limit covers the entire assembly
+and verification process, including releases that replace both browsers.
+The signed archive is then rebuilt as a client
 would, from nothing (every file from the new pack alone) and from the published
 release's app; each must match its signed length and SHA-256, and the rebuild
 from nothing must equal the signed file byte for byte. At the same

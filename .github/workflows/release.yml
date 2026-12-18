@@ -19,7 +19,8 @@ jobs:
     name: Signed Apple Silicon release
     # Xcode 27.3, the toolchain the app is developed with (macos-26 stops at Xcode 26.6).
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Keep room for both notarizations and upload around the 30-minute assembly limit.
+    timeout-minutes: 75
     environment: release
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
