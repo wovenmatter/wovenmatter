@@ -86,8 +86,8 @@ struct MessageRow: View, Equatable {
         AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status)
     }
 
-    /// The reply can start with a progress note. Once the turn ends, show
-    /// the same saved end time that "Done after" uses.
+    /// A reply can start with a progress note. Show the same saved end
+    /// time used to measure how long the turn ran, even if it stopped or failed.
     private var replyTime: Date { run?.completedAt ?? message.createdAt }
 
     /// While its turn runs with its work folded, the agent's newest note stays
