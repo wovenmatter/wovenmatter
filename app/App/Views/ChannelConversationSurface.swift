@@ -417,7 +417,7 @@ private struct ChannelConversationPane: View {
             ScrollView {
                 VStack(spacing: 0) {
                     if let startingMessage {
-                        ChannelThreadOrigin(entry: startingMessage, channelName: channel.name)
+                        ChannelThreadOrigin(entry: startingMessage)
                             .padding(.bottom, 20)
                     }
                     transcriptContent(proxy)
@@ -550,7 +550,6 @@ private struct ChannelConversationPane: View {
                 ForEach(entries[hidden...]) { entry in
                     ChannelMessageRow(
                         entry: entry,
-                        channelName: channel.name,
                         replies: replies(to: entry),
                         canStartThread: controller.isReady,
                         onStartThread: { startThread(from: entry) },
@@ -564,7 +563,7 @@ private struct ChannelConversationPane: View {
                     ChannelPendingMessage(text: item.text)
                 }
                 if state.streaming != nil || state.running {
-                    ChannelStreamingMessage(channelName: channel.name, text: state.streaming)
+                    ChannelStreamingMessage(text: state.streaming)
                 }
             }
         }
@@ -734,7 +733,6 @@ private struct ChannelConversationPane: View {
 
 private struct ChannelMessageRow: View {
     let entry: ChannelDisplayEntry
-    let channelName: String
     let replies: [ChannelThread]
     let canStartThread: Bool
     let onStartThread: () -> Void
@@ -746,12 +744,6 @@ private struct ChannelMessageRow: View {
     var body: some View {
         ConversationMessageRowLayout(trailing: entry.isUser) {
             VStack(alignment: entry.isUser ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
-                // A visual reply on its own continues the reply above it.
-                if !entry.isUser && !visualReplyOnly {
-                    Text(channelName)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(WovenPalette.foreground)
-                }
                 if entry.isUser, !entry.attachments.isEmpty {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
                         ConversationAttachmentImages(images: entry.attachments)
@@ -829,7 +821,6 @@ private struct ChannelThreadReplies: View {
 
 private struct ChannelThreadOrigin: View {
     let entry: ChannelDisplayEntry
-    let channelName: String
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -842,7 +833,6 @@ private struct ChannelThreadOrigin: View {
                     .font(.system(size: 13))
                     .textSelection(.enabled)
             } else {
-                Text(channelName).font(.system(size: 12, weight: .medium))
                 ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
             }
         }
@@ -865,14 +855,10 @@ struct ChannelPendingMessage: View {
 }
 
 private struct ChannelStreamingMessage: View {
-    let channelName: String
     let text: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.labelGap) {
-            Text(channelName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(WovenPalette.foreground)
             if let text, !text.isEmpty {
                 ConversationResponse(content: text, isStreaming: true, showsCopyButton: false)
                 ConversationRunningDots()
