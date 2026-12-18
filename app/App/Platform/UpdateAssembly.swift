@@ -294,7 +294,8 @@ enum UpdateAssembly {
 
     /// bsdiff, with the three streams stored plainly; the pack compresses each patch.
     enum Patch {
-        /// The patch turning `old` into `new`. Needs up to 8 bytes per byte of `old`.
+        /// The patch turning `old` into `new`. The index uses four bytes
+        /// per sampled window plus up to 64 MiB for the hash heads.
         static func make(old: Data, new: Data) -> Data {
             old.withUnsafeBytes { (oldBuffer: UnsafeRawBufferPointer) in
                 new.withUnsafeBytes { (newBuffer: UnsafeRawBufferPointer) in
@@ -435,11 +436,13 @@ enum UpdateAssembly {
             return index
         }
 
-        /// Finds long matches in the old file through a hash of every 16-byte
-        /// window of it: up to 16 places that share a window, after the place the
-        /// last match implies. Needs 4 bytes per byte of the old file, and up
-        /// to as many again, at most 64 MB, for the hash heads.
+        /// Index every eighth 16-byte window in the old file. The new file is
+        /// still scanned byte by byte, so a moved run of 23 bytes contains an
+        /// indexed window at any alignment. The backward pass can recover the
+        /// skipped prefix. Sampling also shortens chains once the heads hit
+        /// their 64 MiB cap on large binaries.
         private struct Matches {
+            static let step = 8
             static let window = 16
             static let candidates = 16
             let old: UnsafePointer<UInt8>
@@ -453,9 +456,9 @@ enum UpdateAssembly {
             init(_ old: UnsafePointer<UInt8>, _ oldSize: Int) {
                 self.old = old
                 self.oldSize = oldSize
-                // Positions are Int32s: windows past 2 GiB are left out of the
-                // index, though the place the last match implies is still tried.
-                let windows = min(max(oldSize - Self.window + 1, 0), Int(Int32.max) - 1)
+                // Keep the first 2 GiB searchable and try aligned matches everywhere.
+                let span = min(max(oldSize - Self.window + 1, 0), Int(Int32.max) - 1)
+                let windows = (span + Self.step - 1) / Self.step
                 let bits = min(24, max(10, Int.bitWidth - windows.leadingZeroBitCount - 1))
                 shift = UInt64(64 - bits)
                 heads = UnsafeMutablePointer<Int32>.allocate(capacity: 1 << bits)
@@ -464,7 +467,7 @@ enum UpdateAssembly {
                 // Latest first, so each chain runs from the earliest window on.
                 var position = windows - 1
                 while position >= 0 {
-                    let hash = hash(old + position)
+                    let hash = hash(old + position * Self.step)
                     chain[position] = heads[hash]
                     heads[hash] = Int32(position + 1)
                     position -= 1
@@ -491,8 +494,9 @@ enum UpdateAssembly {
                     place = aligned
                 }
                 guard count >= Self.window, best < count else { return (best, place) }
-                var candidate = Int(heads[hash(new)]) - 1, tried = 0
-                while candidate >= 0 && tried < Self.candidates {
+                var slot = Int(heads[hash(new)]) - 1, tried = 0
+                while slot >= 0 && tried < Self.candidates {
+                    let candidate = slot * Self.step
                     // Only a candidate matching one byte past the best can beat it.
                     if candidate + best < oldSize && old[candidate + best] == new[best] && candidate != aligned {
                         let length = matchLength(old + candidate, oldSize - candidate, new, count)
@@ -502,7 +506,7 @@ enum UpdateAssembly {
                             if best == count { break }
                         }
                     }
-                    candidate = Int(chain[candidate]) - 1
+                    slot = Int(chain[slot]) - 1
                     tried += 1
                 }
                 return (best, place)

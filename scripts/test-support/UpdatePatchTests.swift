@@ -106,6 +106,12 @@ enum UpdatePatchTests {
         let block = 64 << 10, from = 1 << 20, to = 3 << 20
         let moved = old.prefix(from) + old[from + block..<to] + old[from..<from + block] + old.suffix(from: to)
         check("moved block", old, moved, carrying: 1024)
+        // Exercise every old-file alignment with both an unaligned start in
+        // the new file and a match reaching the final window of the old file.
+        for offset in 0..<8 {
+            let tail = old.suffix(from: from + offset)
+            check("shifted tail \(offset)", old, bytes.data(37) + tail, carrying: 256)
+        }
         let insertion = bytes.data(5000)
         let edited = old.prefix(1 << 20) + insertion + old[(1 << 20)..<(2 << 20)] + old.suffix(from: (2 << 20) + 7000)
         check("insertion and deletion", old, edited, carrying: 5000 + 1024)

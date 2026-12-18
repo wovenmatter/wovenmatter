@@ -233,13 +233,23 @@ func build(_ arguments: Arguments) async throws {
             lock.withLock { failure = UA.Failure("Could not read both copies of \(job.path) to patch it.") }
             return
         }
+        let started = Date()
+        log("Patching \(job.path) (\(old.count) → \(new.count) bytes).")
         let patch = UA.Patch.make(old: old, new: new)
-        guard let applied = try? UA.Patch.apply(old: old, patch: patch), applied == new,
-              let packed = try? UA.compress(patch) else {
+        log("Made \(job.path) patch (\(patch.count) bytes) in \(since(started)).")
+        guard let applied = try? UA.Patch.apply(old: old, patch: patch), applied == new else {
             lock.withLock { failure = UA.Failure("The patch for \(job.path) does not rebuild it.") }
             return
         }
-        lock.withLock { patches[job.path] = packed }
+        let compressing = Date()
+        log("Verified \(job.path) patch. Compressing it now.")
+        do {
+            let packed = try UA.compress(patch)
+            lock.withLock { patches[job.path] = packed }
+            log("Compressed \(job.path) patch to \(packed.count) bytes in \(since(compressing)).")
+        } catch {
+            lock.withLock { failure = UA.Failure("Could not compress the patch for \(job.path). \(error)") }
+        }
     }
     if let failure { throw failure }
     log("Made \(patches.count) of \(jobs.count) patches in \(Int(Date().timeIntervalSince(patchStarted)))s.")
