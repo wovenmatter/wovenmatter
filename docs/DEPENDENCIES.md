@@ -189,7 +189,7 @@ resolution. Static checks and Node suites use the Ubuntu runner directly.
 Both test jobs use the recorded Node release.
 
 Desktop jobs (release signing, desktop validation)
-use the `xcode-27` image with `DEVELOPER_DIR` set to Xcode 27.2, the
+use the `xcode-27` image with `DEVELOPER_DIR` set to Xcode 27.3, the
 toolchain the app is developed with. Review newer stable Xcode releases and
 runner labels during maintenance.
 
