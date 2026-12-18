@@ -745,8 +745,10 @@ when an intentional design change is accepted.
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
   chat or channel chat, Copy and the saved timestamp appear on hover or when an
-  action has keyboard focus. Channel chats also show Start Thread between them
-  when the message can start a thread. Both chats use the same icon button
+  action has keyboard focus. The time under an agent's reply is the saved
+  end of the turn, the same time used for "Done after". Channel chats also
+  show Start Thread between them when the message can start a thread.
+  Both chats use the same icon button
   and reserve the action row's height even when it is hidden. In agent chats,
   the reply's file chips stay visible beside the actions in the wrapping row,
   an entry gap below the reply. A link in the text to one of those files opens

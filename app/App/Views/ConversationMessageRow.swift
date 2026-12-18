@@ -86,6 +86,10 @@ struct MessageRow: View, Equatable {
         AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status)
     }
 
+    /// The reply can start with a progress note. Once the turn ends, show
+    /// the same saved end time that "Done after" uses.
+    private var replyTime: Date { run?.completedAt ?? message.createdAt }
+
     /// While its turn runs with its work folded, the agent's newest note stays
     /// where the reply goes until the next one takes its place. With the work
     /// open, the note shows in its place in the work instead.
@@ -214,7 +218,7 @@ struct MessageRow: View, Equatable {
                     // An answer that is only a visual reply can be copied too:
                     // the page's readable text, from the same action row.
                     #if os(macOS)
-                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                    ConversationMessageActions(text: nil, createdAt: replyTime)
                         .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                         .padding(.top, ConversationMetrics.entryGap)
                     #else
@@ -248,11 +252,11 @@ struct MessageRow: View, Equatable {
                 try await actions.resolveFile(libraryItemID, source)
             },
             handedFiles: handedFiles,
-            createdAt: message.createdAt
+            createdAt: replyTime
         )
         #else
         return ConversationResponse(content: reply, isStreaming: isStreaming, isCut: isCut, showsRunningDots: showsRunningDots,
-                                    createdAt: message.createdAt)
+                                    createdAt: replyTime)
         #endif
     }
 }
