@@ -15,7 +15,7 @@ import Foundation
 /// (profiles, models, extraction…) with the person's `userName` and
 /// `accountNotes`. Written by the runtimes; each applies a change at once.
 public let channelsSettingsSetting = "channels.settings"
-/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the app.
+/// The sidebar's channel groups, order and icons: a `ChannelsLayout`. Written by the app.
 public let channelsLayoutSetting = "channels.layout"
 /// The setting that says which channels may use the Woven tools, and which
 /// groups of them: a `ChannelsWovenTools`.
@@ -101,8 +101,9 @@ public struct ChannelsWovenTools: Codable, Sendable, Hashable {
   }
 }
 
-/// The sidebar's channel groups and order, the setting `channels.layout`. A
-/// channel it does not place is ungrouped, after those it orders, oldest first.
+/// The sidebar's channel groups, order and icons, the setting `channels.layout`.
+/// A channel it does not place is ungrouped, after those it orders, oldest
+/// first; one it gives no icon shows `bot`.
 public struct ChannelsLayout: Codable, Sendable, Hashable {
   public struct Group: Codable, Sendable, Hashable, Identifiable {
     public var id: String
@@ -118,14 +119,17 @@ public struct ChannelsLayout: Codable, Sendable, Hashable {
   public var order: [String]
   /// A channel's group, by identifier.
   public var groupOf: [String: String]
+  /// A channel's icon, by identifier: a Lucide icon's name, such as `rocket`.
+  public var iconOf: [String: String]
 
-  public init(groups: [Group] = [], order: [String] = [], groupOf: [String: String] = [:]) {
+  public init(groups: [Group] = [], order: [String] = [], groupOf: [String: String] = [:], iconOf: [String: String] = [:]) {
     self.groups = groups
     self.order = order
     self.groupOf = groupOf
+    self.iconOf = iconOf
   }
 
-  private enum CodingKeys: String, CodingKey { case groups, order, groupOf }
+  private enum CodingKeys: String, CodingKey { case groups, order, groupOf, iconOf }
 
   /// A part that is missing or not as written is empty.
   public init(from decoder: any Decoder) throws {
@@ -133,6 +137,7 @@ public struct ChannelsLayout: Codable, Sendable, Hashable {
     groups = (try? container.decodeIfPresent([Group].self, forKey: .groups)) ?? []
     order = (try? container.decodeIfPresent([String].self, forKey: .order)) ?? []
     groupOf = (try? container.decodeIfPresent([String: String].self, forKey: .groupOf)) ?? [:]
+    iconOf = (try? container.decodeIfPresent([String: String].self, forKey: .iconOf)) ?? [:]
   }
 }
 

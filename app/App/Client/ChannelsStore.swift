@@ -766,6 +766,14 @@ final class ChannelsStore {
         changeLayout { $0.groupOf[channelID] = groupID }
     }
 
+    /// The Lucide name of a channel's icon; nil when it has none and shows `bot`.
+    func icon(of channelID: String) -> String? { layoutSetting.iconOf[channelID] }
+
+    /// Shows the icon at once, then saves it; nil leaves the channel with none.
+    func setIcon(channelID: String, name: String?) {
+        changeLayout { $0.iconOf[channelID] = name }
+    }
+
     func setPinned(channelID: String, conversationID: Int, pinned: Bool) async {
         await attempt {
             _ = try await call("thread.setPinned", ["channelId": .string(channelID), "conversationId": .integer(Int64(conversationID)),

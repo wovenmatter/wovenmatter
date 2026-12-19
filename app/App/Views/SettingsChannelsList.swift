@@ -49,7 +49,7 @@ struct ChannelSettingsList: View {
 
     private func channelsSection(_ live: [ChannelSummary], profiles: [ChannelProfile]) -> some View {
         let layout = ChannelSidebarLayout(channels: live, groups: channels.groups)
-        return SettingsSection(title: "Channels", detail: "Each channel's name and profile.") {
+        return SettingsSection(title: "Channels", detail: "Each channel's name, icon and profile.") {
             ForEach(layout.rows) { row in channelRow(row.channel, profiles: profiles) }
         }
     }
@@ -57,6 +57,9 @@ struct ChannelSettingsList: View {
     private func channelRow(_ channel: ChannelSummary, profiles: [ChannelProfile]) -> some View {
         SettingsSummaryRow(channel.name, value: profileName(channel, profiles: profiles)) {
             ChannelSettingsName(channel: channel) { name in act { try await channels.renameChannel(id: channel.id, name: name) } }
+            ChannelSettingsIcon(channel: channel, icon: channels.icon(of: channel.id)) { name in
+                channels.setIcon(channelID: channel.id, name: ChannelIcon.stored(name))
+            }
             SettingsRow(title: "Profile") { profilePicker(channel, profiles: profiles) }
         }
     }
@@ -154,5 +157,35 @@ private struct ChannelSettingsName: View {
         guard !name.isEmpty else { return }
         if name != channel.name { onRename(name) }
         draft = nil
+    }
+}
+
+/// The channel's icon, which opens the icon picker.
+private struct ChannelSettingsIcon: View {
+    let channel: ChannelSummary
+    /// Its Lucide name; nil when it has none and shows `bot`.
+    let icon: String?
+    let onChoose: (String) -> Void
+    @State private var choosing = false
+
+    var body: some View {
+        let label = ChannelIcon.choice(icon).label
+        SettingsRow(title: "Icon") {
+            Button { choosing = true } label: {
+                HStack(spacing: 6) {
+                    LucideIcon(glyph: ChannelIcon.glyph(icon), size: 14)
+                    Text("Choose…")
+                }
+            }
+            .accessibilityLabel("Icon for \(channel.name)")
+            .accessibilityValue(label)
+            .help(label)
+            .popover(isPresented: $choosing, arrowEdge: .trailing) {
+                ChannelIconPicker(channelName: channel.name, selected: icon) { name in
+                    choosing = false
+                    onChoose(name)
+                }
+            }
+        }
     }
 }
