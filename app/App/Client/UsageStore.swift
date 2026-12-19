@@ -28,10 +28,15 @@ final class UsageStore {
     @ObservationIgnored private var refreshes = 0
     /// The refresh the refreshing flags belong to.
     @ObservationIgnored private var flagsOwner = 0
-    /// Limit reads started, likewise.
+    /// A later request or a change of machines supersedes an earlier read.
     @ObservationIgnored private var limitRequests = 0
+    #if os(macOS)
     /// A refresh took on reading limits and has not finished it.
     @ObservationIgnored private var limitsOwed = false
+    #else
+    @ObservationIgnored private var limitSources: [String: String] = [:]
+    @ObservationIgnored private var limitsReadAt = Date.distantPast
+    #endif
     /// The range the page last asked for; nil until it first did.
     @ObservationIgnored private var lastRange: UsageTimeRange?
     @ObservationIgnored private var automatic: Task<Void, Never>?
@@ -43,16 +48,6 @@ final class UsageStore {
         self.server = server
         machineStore = machines
         deviceStore = devices
-    }
-
-    /// Usage opened: read the selected range.
-    func destinationAppeared(range: UsageTimeRange) async {
-        await refresh(range: range, refreshLimits: limits == nil)
-    }
-
-    /// The Analytics page was chosen.
-    func analyticsSelected(range: UsageTimeRange) async {
-        await refresh(range: range)
     }
 
     /// Re-reads usage for the range, and provider limits when asked. Only the
@@ -127,21 +122,26 @@ final class UsageStore {
     private static let automaticInterval: TimeInterval = 5
 
     #if os(iOS)
-    /// Only while Limits is visible. A change of machines or leaving the page
-    /// invalidates the previous request, including a pull to refresh.
-    func refreshDeviceLimits(on machines: [Machine]) async {
-        limitRequests += 1
-        let request = limitRequests
-        guard machines.contains(where: \.isOnline) else {
+    /// Start reads only while Limits is visible. Switching away and back can
+    /// reuse a pending read or a recent answer from the same online machines.
+    func refreshDeviceLimits(on machines: [Machine], visible: Bool, force: Bool = false) async {
+        let online = machines.filter(\.isOnline)
+        let sources = Dictionary(uniqueKeysWithValues: online.map { ($0.id, $0.name) })
+        if sources != limitSources {
+            limitSources = sources
+            limitRequests += 1
             isRefreshingLimits = false
             limits = nil
-            return
         }
+        guard visible, !online.isEmpty, !isRefreshingLimits else { return }
+        guard force || limits == nil || Date().timeIntervalSince(limitsReadAt) >= 60 else { return }
+        let request = limitRequests
         isRefreshingLimits = true
         // Only the Mac's own server can throw. An unreachable remote is named.
-        let result = try? await readLimits(on: machines)
+        let result = try? await readLimits(on: online)
         guard request == limitRequests else { return }
         limits = result
+        limitsReadAt = Date()
         isRefreshingLimits = false
     }
     #endif

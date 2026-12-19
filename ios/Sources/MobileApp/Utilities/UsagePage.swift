@@ -4,6 +4,7 @@ import SwiftUI
 /// connected machines for live readings from their signed-in accounts.
 struct UsagePage: View {
     @Bindable var model: MobileModel
+    @Environment(\.scenePhase) private var scenePhase
     /// The Usage tab's root, rather than a page pushed onto a stack.
     var root = false
     // Shared with the Mac's Usage page, under the same keys.
@@ -33,17 +34,14 @@ struct UsagePage: View {
         page == .limits ? usage.isRefreshingLimits : usage.isRefreshing
     }
 
-    /// The tab stays alive in the background. Only ask for live limits while
-    /// they are showing, and ask again when a machine comes or goes.
-    private var limitMachines: [Machine] {
-        guard model.tab == .usage, page == .limits else { return [] }
-        return model.app.machines.connectedMachines
+    /// All tabs stay alive, even behind a page on their navigation stack.
+    private var limitsVisible: Bool {
+        scenePhase == .active && model.tab == .usage && page == .limits && model.paths[.usage]?.isEmpty != false
     }
 
-    private struct LimitSource: Hashable {
-        let id: String
-        let name: String
-        let online: Bool
+    private struct LimitsKey: Equatable {
+        let visible: Bool
+        let machines: [Machine]
     }
 
     var body: some View {
@@ -89,13 +87,13 @@ struct UsagePage: View {
         // As a tab it is there from launch, so it reads once the device's core is connected.
         .task(id: model.deviceID != nil) {
             guard model.deviceID != nil else { return }
-            await usage.destinationAppeared(range: range)
+            await usage.refresh(range: range)
         }
-        .task(id: page == .analytics && chartMetric == .apiEstimate && anyMachineOnline) {
-            if page == .analytics, chartMetric == .apiEstimate, anyMachineOnline { await usage.loadPrices() }
+        .task(id: chartMetric == .apiEstimate && anyMachineOnline) {
+            if chartMetric == .apiEstimate, anyMachineOnline { await usage.loadPrices() }
         }
-        .task(id: limitMachines.map { LimitSource(id: $0.id, name: $0.name, online: $0.isOnline) }) {
-            await usage.refreshDeviceLimits(on: limitMachines)
+        .task(id: LimitsKey(visible: limitsVisible, machines: model.app.machines.connectedMachines)) {
+            await usage.refreshDeviceLimits(on: model.app.machines.connectedMachines, visible: limitsVisible)
         }
     }
 
@@ -113,7 +111,7 @@ struct UsagePage: View {
 
     private func refresh() async {
         if page == .limits {
-            await usage.refreshDeviceLimits(on: limitMachines)
+            await usage.refreshDeviceLimits(on: model.app.machines.connectedMachines, visible: limitsVisible, force: true)
             return
         }
         async let read: Void = usage.refresh(range: range)

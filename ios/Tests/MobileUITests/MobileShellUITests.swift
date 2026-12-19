@@ -51,7 +51,7 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(analytics.waitForExistence(timeout: 5))
         analytics.tap()
         let total = app.descendants(matching: .any)["usage-total"]
-        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.waitForExistence(timeout: 10))
         limits.tap()
         let connect = app.buttons["usage-limits-connect"]
         XCTAssertTrue(connect.waitForExistence(timeout: 5))

@@ -6,6 +6,7 @@ struct MobileUsageLimits: View {
 
     var body: some View {
         let machines = model.app.machines.connectedMachines
+        let offline = machines.filter { !$0.isOnline }.map(\.name)
         if machines.isEmpty {
             VStack(spacing: 16) {
                 notice("See your usage limits", detail: "Connect a Mac or Linux machine to see the limits for its signed-in accounts.")
@@ -14,7 +15,7 @@ struct MobileUsageLimits: View {
                     .accessibilityIdentifier("usage-limits-connect")
             }
             .padding(.top, 48)
-        } else if !machines.contains(where: \.isOnline) {
+        } else if offline.count == machines.count {
             notice("Your machines are offline", detail: "Limits will appear when a Mac or Linux machine comes online.")
                 .padding(.top, 48)
         } else if let limits = model.app.usage.limits {
@@ -27,12 +28,18 @@ struct MobileUsageLimits: View {
                         }
                     }
                 }
-            } else if limits.unreached.count < machines.count {
+            } else if limits.unreached.count < machines.count - offline.count {
                 notice("No limits reported", detail: "Check the accounts signed in on your online machines.")
                     .padding(.top, 48)
             }
             if !limits.unreached.isEmpty {
                 UsageErrorNotice(text: "Couldn’t read limits from \(limits.unreached.joined(separator: ", ")).")
+            }
+            if !offline.isEmpty {
+                Text("\(offline.joined(separator: ", ")) \(offline.count == 1 ? "is" : "are") offline.")
+                    .font(.footnote)
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             Text("Checking usage limits…")
@@ -119,7 +126,10 @@ private struct MobileUsageAccount: View {
                 Text(detail).font(.caption.monospacedDigit()).foregroundStyle(WovenPalette.mutedForeground)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue([value, detail, pace.map { "\(UsageFormat.percent($0)) of the window left" }]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 
     private func figure(_ title: String, value: String) -> some View {

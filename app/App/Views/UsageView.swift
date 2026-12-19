@@ -63,7 +63,7 @@ struct UsageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.palette.workspace)
         .task {
-            await model.usage.destinationAppeared(range: range)
+            await model.usage.refresh(range: range)
         }
         // Prices download only after the person chooses API estimates.
         .task(id: chartMetric) {
@@ -129,7 +129,7 @@ struct UsageView: View {
             set: { value in
                 page = value
                 if value == .analytics {
-                    Task { await model.usage.analyticsSelected(range: range) }
+                    Task { await model.usage.refresh(range: range) }
                 }
             }
         )
