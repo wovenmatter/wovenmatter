@@ -18,10 +18,10 @@ struct SettingsList: View {
                                     detail: "Model providers and web search.",
                                     page: .providers)
                         .accessibilityIdentifier("settings-providers")
-                    SettingsLinkRow(title: "Quick Chat", glyph: .messageSquare,
+                    SettingsLinkRow(title: "Pi Durable", glyph: .messageSquare,
                                     detail: "Models and defaults.",
-                                    value: quickChatStatus.text, tone: quickChatStatus.tone, page: .quickChat)
-                        .accessibilityIdentifier("settings-quick-chat")
+                                    value: piDurableStatus.text, tone: piDurableStatus.tone, page: .piDurable)
+                        .accessibilityIdentifier("settings-pi-durable")
                 }
                 SettingsLinkRow(title: "Devices", glyph: .container,
                                 detail: "Where your chats run.",
@@ -55,7 +55,7 @@ struct SettingsList: View {
         return (connected.count == 1 ? "1 device" : "\(connected.count) devices", connected.contains(where: \.isOnline) ? .good : nil)
     }
 
-    private var quickChatStatus: (text: String, tone: SettingsTone) {
+    private var piDurableStatus: (text: String, tone: SettingsTone) {
         let ready = model.deviceID.map { !app.connections.connections(on: $0).availableModelProviderIDs.isEmpty } ?? false
         return ready ? ("Ready", .good) : ("Not set up", .warning)
     }
@@ -73,7 +73,7 @@ struct SettingsPageView: View {
             case .general: GeneralPage(model: model, deviceID: deviceID)
             case .devices: DevicesPage(model: model, connector: model.connector)
             case .connect: ConnectPage(model: model, connector: model.connector)
-            case .quickChat: QuickChatPage(model: model, deviceID: deviceID)
+            case .piDurable: PiDurablePage(model: model, deviceID: deviceID)
             case .providers: ProvidersPage(model: model, deviceID: deviceID)
             case .provider(let id):
                 if let row = ProviderRow.row(id) { ProviderPage(model: model, deviceID: deviceID, row: row) }
@@ -88,7 +88,7 @@ struct SettingsPageView: View {
 }
 
 private extension View {
-    /// Quick Chat's settings are this device's own.
+    /// Pi Durable's settings are this device's own.
     func settingsScope(_ model: MobileModel, active: Bool = true) -> some View {
         // The tab root stays mounted even when another tab is visible.
         task(id: active ? model.deviceID : nil) {

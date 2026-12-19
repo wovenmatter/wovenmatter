@@ -195,6 +195,7 @@ private struct Node {
     var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil,
                                       appVersion: "test", machineName: name, tailnet: tailnet, runtimes: runtimes,
                                       discoveryInterval: .seconds(3600))
+    options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     let server = try await WovenServer.start(options)
     let client = Client(transport: try await connectWebSocket(.unix(path: socket)))

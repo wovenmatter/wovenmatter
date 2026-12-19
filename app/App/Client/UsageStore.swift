@@ -174,8 +174,7 @@ final class UsageStore {
             let names = Dictionary((machineStore?.machines ?? []).map { ($0.id, $0.name) }
                                    + (deviceStore?.devices ?? []).map { ($0.device.id, $0.device.name) },
                                    uniquingKeysWith: { first, _ in first })
-            let deviceIDs = Set((deviceStore?.devices ?? []).map(\.device.id))
-            let samples = report.groups.enumerated().map { Self.sample($1, index: $0, onDevice: deviceIDs.contains($1.machineID)) }
+            let samples = report.groups.enumerated().map { Self.sample($1, index: $0) }
             let sources = Dictionary(grouping: samples, by: \.machineID).map { machineID, values in
                 UsageSourceCoverage(id: machineID, sourceName: names[machineID] ?? "Removed machine", provider: .unknown, harness: nil,
                                     status: .available, location: "Woven library",
@@ -233,13 +232,12 @@ final class UsageStore {
         } + devices
     }
 
-    /// One group of usage. Pi Durable on an iPhone or iPad is its Quick Chat.
-    private static func sample(_ group: UsageGroup, index: Int, onDevice: Bool) -> UsageSample {
+    /// One group of usage.
+    private static func sample(_ group: UsageGroup, index: Int) -> UsageSample {
         let provider = provider(runtime: group.runtime, model: group.model)
         let bare = group.model.split(separator: "/").last.map(String.init) ?? group.model
         let family = bare.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
         let harness = group.runtime == .piCLI ? "Pi CLI"
-            : onDevice && group.runtime == .piDurable ? "Quick Chat"
             : AgentRuntimeKind(runtime: group.runtime)?.displayName ?? group.runtime.rawValue
         // Usage outside Woven Matter has the harness's own session.
         let session = group.sessionID ?? group.nativeSessionID.map { "\(group.runtime.rawValue):\($0)" } ?? ""

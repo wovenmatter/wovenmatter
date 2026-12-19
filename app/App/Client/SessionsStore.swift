@@ -135,6 +135,16 @@ final class SessionsStore {
         stores[sessionID]
     }
 
+    /// A move made elsewhere changes which server a visible chat follows.
+    /// An Apple device supplies finished items by sync while it owns the chat.
+    func synced(_ changed: Set<String>?) async {
+        for id in Array(followers.keys) where changed?.contains(id) != false {
+            guard let store = stores[id], let machine = workspace?.conversation(id: id)?.machineID else { continue }
+            store.syncedOwner(machine)
+            if workspace?.isRemoteDevice(machine) == true { await store.refresh() }
+        }
+    }
+
     // MARK: Used by shell
 
     /// Pi Durable answered with another model than the one chosen; the window shows it once.

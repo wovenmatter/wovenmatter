@@ -2,7 +2,7 @@ import Foundation
 import MobileInference
 import WovenProtocol
 
-/// OpenAI Responses-compatible model servers on the tailnet that Quick Chat
+/// OpenAI Responses-compatible model servers on the tailnet that Pi Durable
 /// on this device uses. They are listed in a file in the data folder; each
 /// key is a device-only Keychain item named by the server's id.
 actor ModelServers {

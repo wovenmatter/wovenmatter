@@ -6,10 +6,10 @@ import WovenProtocol
 /// directory on one machine, in one project. A folder is created by the server of the
 /// machine that will own it, so a new blank directory is made on that machine's own disk.
 /// Where a new chat in a project starts depends on which machines are online now.
-func registerProjects(_ router: inout Router, library: Library, peers: any Peers, root: URL) {
+func registerProjects(_ router: inout Router, library: Library, peers: any Peers, devices: DeviceLinks, root: URL) {
   let folderQueue = FolderQueue()
   @Sendable func online() async -> Set<String> {
-    Set(await peers.reached().filter(\.value.online).keys).union([library.machineID])
+    Set(await peers.reached().filter(\.value.online).keys).union([library.machineID]).union(await devices.connected)
   }
   @Sendable func project(_ id: String) async throws -> Project {
     guard let project = try await library.project(id, online: await online()) else {
@@ -48,6 +48,9 @@ func registerProjects(_ router: inout Router, library: Library, peers: any Peers
     guard !name.isEmpty else { throw ProtocolError(.badRequest, "A project needs a name.") }
     return try await folderQueue.run {
       if let given = request.path {
+        guard try await library.machine(library.machineID)?.platform.isDevice != true else {
+          throw ProtocolError(.refused, "An iPhone or iPad makes its own project folders.")
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: given, isDirectory: &isDirectory), isDirectory.boolValue else {
           throw ProtocolError(.notFound, "There is no directory \(given).")
@@ -74,7 +77,8 @@ func registerProjects(_ router: inout Router, library: Library, peers: any Peers
     return try await folderQueue.run {
       // Already gone: a retry of a removal that got this far before.
       guard let folder = try await library.folder(request.folderID) else { return Done() }
-      let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root)
+      let localDevice = try await library.machine(library.machineID)?.platform.isDevice == true
+      let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root, inApp: localDevice)
       // The folder goes first, and only if it is still where the person removed it from,
       // so a directory that has since moved to another project is kept. Nothing links
       // the directory again before it goes: folders here are made one at a time.
@@ -102,7 +106,7 @@ private actor FolderQueue {
 
 /// The directory the server made for a folder of this machine, which it may delete.
 /// A directory the person linked is never deleted.
-private func managedDirectory(of folder: Folder, machineID: String, root: URL) throws -> URL {
+private func managedDirectory(of folder: Folder, machineID: String, root: URL, inApp: Bool) throws -> URL {
   guard folder.machineID == machineID else {
     throw ProtocolError(.notOwner, "Only the machine that owns \(folder.path) can delete it.",
                         machineID: folder.machineID)
@@ -110,7 +114,10 @@ private func managedDirectory(of folder: Folder, machineID: String, root: URL) t
   guard folder.managed else {
     throw ProtocolError(.refused, "\(folder.path) is a directory of yours; Woven does not delete it.")
   }
-  let directory = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL
+  let saved = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL
+  // iOS can relocate the app container. Only direct children of today's
+  // managed folder root can be removed, even after a relocation.
+  let directory = inApp ? root.appendingPathComponent(saved.lastPathComponent, isDirectory: true).standardizedFileURL : saved
   guard directory.deletingLastPathComponent().path == root.standardizedFileURL.path else {
     throw ProtocolError(.refused, "\(folder.path) is not in \(root.path), where Woven makes folders.")
   }

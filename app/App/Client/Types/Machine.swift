@@ -1,17 +1,23 @@
 import Foundation
 import WovenProtocol
 
-/// A Mac or Linux machine on the person's tailnet that runs the Woven server.
+/// A device as it appears in the UI. Only Mac and Linux machines run servers.
 /// This Mac is one of them. A machine that is switched off stays listed, offline.
 struct Machine: Identifiable, Hashable, Sendable {
     enum Platform: String, Hashable, Sendable {
         case mac
         case linux
+        case iPhone
+        case iPad
+
+        var isDevice: Bool { self == .iPhone || self == .iPad }
 
         var displayName: String {
             switch self {
             case .mac: "Mac"
             case .linux: "Linux"
+            case .iPhone: "iPhone"
+            case .iPad: "iPad"
             }
         }
 
@@ -19,6 +25,8 @@ struct Machine: Identifiable, Hashable, Sendable {
             switch self {
             case .mac: "laptopcomputer"
             case .linux: "server.rack"
+            case .iPhone: "iphone"
+            case .iPad: "ipad"
             }
         }
     }

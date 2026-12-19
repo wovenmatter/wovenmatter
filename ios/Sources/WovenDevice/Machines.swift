@@ -49,7 +49,10 @@ actor Machines: Peers {
 
   /// Dials every machine in the address book, and forgets one the library
   /// says was removed.
-  func start() {
+  private weak var core: ServerCore?
+
+  func start(core: ServerCore) {
+    self.core = core
     for id in book.entries.keys { link(id) }
     let changes = library.changes()
     watcher = Task { [weak self] in
@@ -179,6 +182,10 @@ actor Machines: Peers {
     clients[machineID]
   }
 
+  func prepareMove(_ sessionID: String, to machineID: String, client: Client) async throws -> [String] {
+    try await handOff.finish(sessionID, to: client, machineID: machineID)
+  }
+
   /// Fetches a file from whichever linked server has it, a piece at a time,
   /// checks its digest and stores it.
   func fetchContent(_ digest: String) async -> Bool {
@@ -284,6 +291,9 @@ actor Machines: Peers {
     try await initialPull(from: client, id: id)
     try Task.checkCancellation()
     try await library.push(to: client)
+    try Task.checkCancellation()
+    // A failure to accept commands must not interrupt two-way sync.
+    try? await core?.answerDeviceRequests(over: client, from: remote)
     linked()
     let files = library.changes()
     try await withThrowingTaskGroup(of: Void.self) { group in

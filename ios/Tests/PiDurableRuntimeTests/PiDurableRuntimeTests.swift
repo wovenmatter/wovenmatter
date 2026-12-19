@@ -278,7 +278,12 @@ final class PiDurableRuntimeTests: XCTestCase {
     let recorder = Recorder(first)
     try await first.send("answer slowly")
     try await recorder.until { _ in !recorder.items.isEmpty }
-    try await Task.sleep(for: .milliseconds(100))
+    // Closing before inference starts leaves the slow reply for the next turn.
+    let deadline = ContinuousClock.now + .seconds(20)
+    while await standIn.requests.isEmpty {
+      guard ContinuousClock.now < deadline else { return XCTFail("The first turn never reached inference.") }
+      try await Task.sleep(for: .milliseconds(10))
+    }
     await first.close()
     try await recorder.turnFinished()
     XCTAssertEqual(recorder.items, [.userMessage(text: "answer slowly"),

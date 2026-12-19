@@ -3,7 +3,7 @@ import UIKit
 import WovenProtocol
 
 /// Where things are, as Home and the project pages name them: this phone, each
-/// Mac or Linux device, and another Apple device's Quick Chats.
+/// Mac or Linux device, and another Apple device's chats.
 @MainActor
 struct HomePlaces {
     let model: MobileModel
@@ -42,17 +42,11 @@ struct HomePlaces {
 
     /// The devices a project can have a folder on now: this one, then each machine that is online.
     var reachableDeviceIDs: [String] {
-        (deviceID.map { [$0] } ?? []) + app.machines.connectedMachines.filter(\.isOnline).map(\.id)
+        (deviceID.map { [$0] } ?? []) + app.machines.connectedMachines.filter { $0.isOnline && $0.syncs }.map(\.id)
     }
 
-    /// Where a chat runs, for lists that mix devices: its agent and its
-    /// device, or Quick Chat with the Apple device that owns it.
     func place(of conversation: WorkspaceConversationRecord) -> String {
-        if isDevice(conversation.machineID) { return "Quick Chat" }
-        if let machine = app.machines.machine(id: conversation.machineID) {
-            return "\(conversation.runtimeName) · \(machine.name)"
-        }
-        return "Quick Chat · \(title(of: conversation.machineID))"
+        "\(conversation.runtimeName) · \(title(of: conversation.machineID))"
     }
 
     /// Chats, the pinned first in the order they were given, then the newest.

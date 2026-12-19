@@ -172,6 +172,8 @@ public struct ProtocolError: Error, Codable, Sendable, Hashable {
     /// A chat moving to another project has a turn running; send it again
     /// with `keepGoing` to say whether its agent goes on there.
     public static let keepGoingNeeded = Code(rawValue: "keepGoingNeeded")
+    /// An idle chat leaves its checkout on this computer. Confirm with historyOnly set to true.
+    public static let historyOnlyNeeded = Code(rawValue: "historyOnlyNeeded")
     /// Anything else that went wrong on the server.
     public static let failed = Code(rawValue: "failed")
   }
