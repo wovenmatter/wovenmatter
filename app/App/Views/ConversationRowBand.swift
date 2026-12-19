@@ -170,6 +170,13 @@ final class ConversationRowBand {
         draw((shown.lowerBound - margin)...(shown.upperBound + margin))
     }
 
+    /// Its top before rows are inserted. Waiting for another measurement
+    /// can wait forever when the same row stays in place across a fetch.
+    func top(of id: String) -> CGFloat? {
+        if topsAreStale { layOut() }
+        return topsByID[id]
+    }
+
     /// A drawn row's height, without the gap above it.
     func measured(_ rowID: String, height: CGFloat) {
         let first = heights[rowID] == nil

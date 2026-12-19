@@ -52,7 +52,7 @@ final class SessionStore {
     private(set) var runsByAssistantMessageID: [String: WorkspaceRunRecord] = [:]
     private(set) var taskProgress: ConversationTaskProgress?
     private(set) var hasOlderMessages = false
-    private(set) var isLoadingOlderMessages = false
+    @ObservationIgnored private var olderRead: Task<Bool, Never>?
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     /// A chat shown again from what was kept counts as reached while its live view resumes.
@@ -355,11 +355,22 @@ final class SessionStore {
     /// items were replaced meanwhile.
     @discardableResult
     func loadOlderMessages() async -> Bool {
+        // Two panels showing this session and a Library jump can all
+        // reach the same boundary. Give each the result of that read.
+        if let olderRead { return await olderRead.value }
+        guard hasOlderMessages else { return false }
+        let task = Task { @MainActor in
+            defer { olderRead = nil }
+            return await readOlderMessages()
+        }
+        olderRead = task
+        return await task.value
+    }
+
+    private func readOlderMessages() async -> Bool {
         let fromOwner = isOwnerReachable
         let oldest = held.start
-        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1, !isLoadingOlderMessages else { return false }
-        isLoadingOlderMessages = true
-        defer { isLoadingOlderMessages = false }
+        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1 else { return false }
         do {
             let older = try await source.call(SessionTranscript(sessionID: sessionID, beforeSequence: oldest))
             // A snapshot that replaced the items meanwhile starts elsewhere: this

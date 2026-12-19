@@ -99,6 +99,7 @@ final class DebugBenchmark {
             case "switch": result = await switching(ids(arguments.first), passes: Int(arguments.dropFirst().first ?? "") ?? 2,
                                                     press: Double(arguments.dropFirst(2).first ?? ""))
             case "rapid": result = await rapid(ids(arguments.first), interval: Double(arguments.dropFirst().first ?? "") ?? 0.12)
+            case "history": result = await history(ids(arguments.first))
             case "scroll": result = await scrolling(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 0)
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
             case "steady": result = await steadiness(arguments.first ?? "", messages: Int(arguments.dropFirst().first ?? "") ?? 300,
@@ -324,6 +325,47 @@ final class DebugBenchmark {
     }
 
     // MARK: Scrolling
+
+    /// Reopens a long chat, then repeatedly goes to the top as a reader
+    /// does. Unlike the scroll timing benchmark this never loads a page
+    /// directly or forces the transcript to draw its held rows.
+    private func history(_ chats: [String]) async -> [String: Any] {
+        guard let workspace, let chat = chats.first, let other = chats.last, chat != other else {
+            return ["error": "history needs two chats"]
+        }
+        workspace.showPanels([chat])
+        for id in [chat, other, chat] {
+            workspace.select(id)
+            _ = await waitUntilDrawn(id, timeout: 5)
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        guard let session = workspace.model.sessions.conversationState(for: chat),
+              let view = scrollViews[chat]?.view, view.window != nil else { return ["error": "no transcript"] }
+        let meter = MainThreadMeter()
+        meter.start()
+        defer { meter.stop() }
+        var steps: [[String: Int]] = []
+        let deadline = CACurrentMediaTime() + 60
+        while CACurrentMediaTime() < deadline {
+            let count = drawn[chat]?.rows ?? 0
+            let offset = Int(view.contentView.bounds.minY)
+            steps.append(["rows": count, "messages": session.messages.count, "offset": offset,
+                          "views": Self.count(view.documentView)])
+            let allRows = session.messages.reduce(0) {
+                $0 + ConversationMessageLayout.rows(messageID: $1.id, role: $1.role).count
+            }
+            if !session.hasOlderMessages, count == allRows, count > 0, offset <= 1 {
+                return ["complete": true, "steps": steps, "longestStallMs": meter.longest * 1000]
+            }
+            NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-y:0")
+            try? await Task.sleep(for: .milliseconds(200))
+            if count == drawn[chat]?.rows {
+                try? await Task.sleep(for: .seconds(1))
+                if count == drawn[chat]?.rows, offset <= 1 { break }
+            }
+        }
+        return ["complete": false, "steps": steps, "longestStallMs": meter.longest * 1000]
+    }
 
     /// Lays out a panel per chat, brings each to at least `messages`
     /// messages by paging back, then scrolls the first panel's transcript up

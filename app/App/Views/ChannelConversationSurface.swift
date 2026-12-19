@@ -290,7 +290,7 @@ struct ChannelHeaderInsets: Equatable {
 
 private struct ChannelConversationPane: View {
     /// The window of recent messages rendered at once, like a regular chat's message page.
-    private static let messagePage = 60
+    private static let messagePage = 12
     private static let endID = "channel-chat-end"
 
     @Bindable var channels: ChannelsStore
@@ -315,7 +315,12 @@ private struct ChannelConversationPane: View {
     /// The newest content is out of view or behind the composer stack.
     @State private var endObscured = false
     @State private var isUserScrolling = false
-    @State private var shownMessages = ChannelConversationPane.messagePage
+    @State private var firstShownID: Int?
+    @State private var nearHistoryStart = false
+    @State private var rowBand = ConversationRowBand()
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var anchor = ChannelHistoryAnchor()
+    @State private var heldID: Int?
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var dismissedStatus: String?
@@ -329,7 +334,7 @@ private struct ChannelConversationPane: View {
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
     private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
     private var state: ChannelConversationState { controller.state }
-    private var isEmpty: Bool { entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
+    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { key.conversationID != nil && isEmpty }
     private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
@@ -420,7 +425,8 @@ private struct ChannelConversationPane: View {
                         ChannelThreadOrigin(entry: startingMessage)
                             .padding(.bottom, 20)
                     }
-                    transcriptContent(proxy)
+                    VStack(spacing: 0) { transcriptContent }
+                        .coordinateSpace(.named("channel-history"))
                     Color.clear
                         .frame(height: bottomClearance)
                         .id(Self.endID)
@@ -436,6 +442,13 @@ private struct ChannelConversationPane: View {
             .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
             .defaultScrollAnchor(isNewThread ? .top : .bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .sizeChanges)
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Bool.self, of: ConversationHistoryLoader.nearTop) { _, near in
+                nearHistoryStart = near
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                anchor.offset = offset
+            }
             .onScrollPhaseChange { _, phase in
                 isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
             }
@@ -457,7 +470,14 @@ private struct ChannelConversationPane: View {
                     following = new.isAtLiveEdge
                 }
             }
+            .onChange(of: entries.last?.id, initial: true) { _, _ in
+                // Pin a row, not a count. New replies must not push the row
+                // the reader is looking at off the top of the window.
+                if !controller.loading { firstShownID = shownEntries.first?.id }
+            }
             .onChange(of: controller.loading) { _, loading in
+                heldID = nil
+                firstShownID = loading ? nil : entries.suffix(Self.messagePage).first?.id
                 guard !loading, following, !isNewThread else { return }
                 jumpToEnd(proxy)
             }
@@ -482,16 +502,15 @@ private struct ChannelConversationPane: View {
     private func showPendingMessage(_ proxy: ScrollViewProxy) async {
         guard let target = channels.pendingMessage, target.channelID == key.channelID, !controller.loading,
               target.conversationID == controller.viewedID, let id = controller.shownID(of: target) else { return }
-        var pages = 0
-        while !entries.contains(where: { $0.id == id }), controller.hasEarlierSaved, pages < 50, !Task.isCancelled {
-            await controller.loadEarlierSaved()
-            pages += 1
+        while !entries.contains(where: { $0.id == id }), controller.hasEarlier, !Task.isCancelled {
+            guard await controller.loadEarlier() else { break }
         }
         guard !Task.isCancelled else { return }
         channels.pendingMessage = nil
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         following = false
-        shownMessages = max(shownMessages, entries.count - index)
+        if index < shownEntries.startIndex { firstShownID = id }
+        rowBand.keep(String(id))
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(100))
         proxy.scrollTo(id, anchor: .top)
@@ -507,7 +526,35 @@ private struct ChannelConversationPane: View {
         }
     }
 
-    @ViewBuilder private func transcriptContent(_ proxy: ScrollViewProxy) -> some View {
+    private var shownEntries: ArraySlice<ChannelDisplayEntry> {
+        let entries = entries
+        if let firstShownID, let index = entries.firstIndex(where: { $0.id == firstShownID }) {
+            return entries[index...]
+        }
+        return entries.suffix(Self.messagePage)
+    }
+
+    private func prependEarlier() async -> Bool {
+        let first = shownEntries.first?.id
+        if shownEntries.startIndex == 0 {
+            guard await controller.loadEarlier() else { return false }
+        }
+        guard !Task.isCancelled else { return false }
+        let entries = entries
+        guard let first, let index = entries.firstIndex(where: { $0.id == first }) else {
+            firstShownID = entries.suffix(Self.messagePage).first?.id
+            return true
+        }
+        if !following || isUserScrolling {
+            following = false
+            heldID = first
+            anchor.top = ConversationHistoryLoader.height
+        }
+        firstShownID = entries[max(0, index - Self.messagePage)].id
+        return true
+    }
+
+    @ViewBuilder private var transcriptContent: some View {
         if controller.loading && entries.isEmpty && state.pending.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -532,22 +579,18 @@ private struct ChannelConversationPane: View {
                 detail: isThread ? "It picks up from the message you chose." : "This is its main conversation. Start a thread from any message."
             )
         } else {
-            let hidden = max(0, entries.count - shownMessages)
-            if hidden > 0 || controller.hasEarlierSaved, let firstShown = entries[hidden...].first {
-                Button("Show earlier messages") {
-                    following = false
-                    shownMessages += Self.messagePage
-                    Task { @MainActor in
-                        if hidden == 0 { await controller.loadEarlierSaved() }
-                        await Task.yield()
-                        proxy.scrollTo(firstShown.id, anchor: .top)
-                    }
-                }
-                .buttonStyle(SettingsQuietButtonStyle())
-                .padding(.bottom, 24)
+            let shown = shownEntries
+            if shown.startIndex > 0 || controller.hasEarlier {
+                ConversationHistoryLoader(nearTop: nearHistoryStart && !controller.loading && !targetsMessage,
+                                          load: prependEarlier)
             }
             VStack(spacing: 12) {
-                ForEach(entries[hidden...]) { entry in
+                ChannelHistoryRows(entries: shown, band: rowBand, heldID: heldID, moved: { id, top in
+                    guard id == heldID, !following else { return }
+                    let delta = top - anchor.top
+                    anchor.top = top
+                    if abs(delta) >= 0.5 { position.scrollTo(y: max(0, anchor.offset + delta)) }
+                }) { entry in
                     ChannelMessageRow(
                         entry: entry,
                         replies: replies(to: entry),
@@ -557,7 +600,6 @@ private struct ChannelConversationPane: View {
                     )
                     .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
                                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .id(entry.id)
                 }
                 ForEach(state.pending) { item in
                     ChannelPendingMessage(text: item.text)
@@ -567,6 +609,10 @@ private struct ChannelConversationPane: View {
                 }
             }
         }
+    }
+
+    private var targetsMessage: Bool {
+        channels.pendingMessage?.channelID == key.channelID && channels.pendingMessage?.conversationID == controller.viewedID
     }
 
     private func startThread(from entry: ChannelDisplayEntry) {
@@ -728,6 +774,68 @@ private struct ChannelConversationPane: View {
 
     private func stop() {
         Task { await controller.stop() }
+    }
+}
+
+/// Geometry is sampled during scrolling without invalidating the pane.
+private final class ChannelHistoryAnchor {
+    var offset: CGFloat = 0
+    var top: CGFloat = 0
+}
+
+/// The same measured stand-ins as a regular chat. Only this view observes
+/// changes to the band as the reader scrolls through a long channel.
+private struct ChannelHistoryRows<Content: View>: View {
+    let entries: ArraySlice<ChannelDisplayEntry>
+    let band: ConversationRowBand
+    let heldID: Int?
+    let moved: (Int, CGFloat) -> Void
+    let content: (ChannelDisplayEntry) -> Content
+    @Environment(\.conversationTranscriptInteraction) private var interaction
+
+    private struct Row: Identifiable {
+        let entry: ChannelDisplayEntry
+        let id: String
+
+        init(_ entry: ChannelDisplayEntry) {
+            self.entry = entry
+            id = String(entry.id)
+        }
+    }
+
+    var body: some View {
+        let _ = band.chatInteraction = interaction
+        let _ = band.passes
+        let pieces = band.pieces(entries.map(Row.init), of: String(entries.first?.conversationId ?? 0), gap: { _ in 12 }) {
+            $0.entry.id == heldID || !$0.entry.attachments.isEmpty || !$0.entry.visualReplies.isEmpty
+        }
+        VStack(spacing: 0) {
+            ForEach(pieces) { piece in
+                switch piece {
+                case .standIn(_, let height):
+                    Color.clear.frame(height: height)
+                case .row(let row):
+                    content(row.entry)
+                        .environment(\.conversationTranscriptInteraction, band.interaction(in: row.id))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            band.measured(row.id, height: height)
+                        }
+                        .background {
+                            if row.entry.id == heldID {
+                                Color.clear.onGeometryChange(for: CGFloat.self) {
+                                    $0.frame(in: .named("channel-history")).minY
+                                } action: { moved(row.entry.id, $0) }
+                            }
+                        }
+                        .padding(.top, row.entry.id == entries.first?.id ? 0 : 12)
+                        .id(row.entry.id)
+                }
+            }
+        }
+        .onGeometryChange(for: ClosedRange<CGFloat>.self) { geometry in
+            let rect = geometry.bounds(of: .scrollView) ?? .zero
+            return ((rect.minY / 64).rounded(.down) * 64)...((rect.maxY / 64).rounded(.up) * 64)
+        } action: { band.shows($0) }
     }
 }
 
