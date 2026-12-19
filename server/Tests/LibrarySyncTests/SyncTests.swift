@@ -1,11 +1,12 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
 
 /// A fresh library in its own temporary folder, or the one in `folder`.
 private func makeLibrary(_ name: String, folder: URL? = nil) async throws -> Library {
-  let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
+  let folder = folder ?? testDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
   return try await Library.open(folder: folder, machineName: name)
 }
 
@@ -144,7 +145,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 }
 
 @Test func foldersFromBeforeProjectsBecomeProjectsOnTheirOwnDevice() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
   let initial = try await makeLibrary("mac", folder: folder)
   let machineID = initial.machineID
   await initial.close()
@@ -208,7 +209,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   var libraries: [Library] = []
   let stamp = "000000000001.000000.earlier"
   for name in ["a", "b"] {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
     let initial = try await makeLibrary(name, folder: folder)
     await initial.close()
     do {
@@ -376,7 +377,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 }
 
 @Test func machineRemovedWhileAwayLearnsItAndStartsAgainEmpty() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
   let a = try await makeLibrary("a"), b = try await makeLibrary("b", folder: folder)
   _ = try await b.createSession(runtime: .codex, title: "On B")
   try await sync(a, from: b)
@@ -480,7 +481,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 }
 
 @Test func retiredScheduleFieldsAndKindsDoNotInterfereWithTaskReadsOrSync() async throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-schedules-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-schedules-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let folder = root.appendingPathComponent("a")
   let initial = try await makeLibrary("a", folder: folder)

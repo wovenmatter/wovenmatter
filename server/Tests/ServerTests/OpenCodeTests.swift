@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -521,7 +522,7 @@ private final class RecordedOpenCodeSession: RuntimeSession {
 }
 
 private func startServer(_ openCode: RecordedOpenCode) async throws -> (server: WovenServer, ui: Client) {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
@@ -603,7 +604,7 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
   // It runs in OpenCode's build mode, which lets it start a stand-in session (`PermissionRanks`).
   try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
   let builder = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Builder"))
-  let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
+  let page = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   let html = "<!doctype html><title>Plan</title><p>From a file</p>"
   try Data(html.utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
@@ -700,7 +701,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
   _ = try await server.library.updateSession(session.id, goal: .some("Plan the week"))
   let builder = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Builder"))
-  let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
+  let page = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<!doctype html><title>Plan</title><p>From a file</p>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
 

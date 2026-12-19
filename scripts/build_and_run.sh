@@ -16,7 +16,7 @@ optimized=false
 tailnet_port=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    run|debug|logs|verify|build) mode="$1"; shift ;;
+    run|debug|logs|verify|build|check) mode="$1"; shift ;;
     --debug|--logs|--verify|--build) mode="${1#--}"; shift ;;
     --optimized) optimized=true; shift ;;
     --instance)
@@ -27,7 +27,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 64; }
       tailnet_port="$2"; shift 2 ;;
     --help|-h)
-      printf '%s\n' 'usage: scripts/build_and_run.sh [run|debug|logs|verify|build] --instance name [--port PORT] [--optimized] [--plan]'
+      printf '%s\n' 'usage: scripts/build_and_run.sh check' '       scripts/build_and_run.sh [run|debug|logs|verify|build] --instance name [--port PORT] [--optimized] [--plan]'
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 64 ;;
   esac
@@ -35,6 +35,10 @@ done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app_root="${repo_root}/app"
+if [ "$mode" = check ]; then
+  if [ -n "$tailnet_port" ]; then echo 'check does not launch a server.' >&2; exit 64; fi
+  instance=check
+fi
 profile="$(python3 "$repo_root/scripts/dev-build.py" --instance "$instance")"
 if "$plan_only"; then printf '%s\n' "$profile"; exit 0; fi
 field() { printf '%s' "$profile" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -56,8 +60,35 @@ build_overrides=(CODE_SIGNING_ALLOWED=NO "WOVENMATTER_DEV_PRODUCT_NAME=$product_
 if "$optimized"; then
   build_overrides+=(SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=singlefile GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO)
 fi
+build_app() {
+  xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile \
+    -project "${app_root}/WovenMatter.xcodeproj" \
+    -scheme WovenMatter \
+    -configuration Debug \
+    -destination "platform=macOS,arch=${host_arch}" \
+    -derivedDataPath "$derived_data" \
+    -clonedSourcePackagesDirPath "$package_cache" \
+    "${build_overrides[@]}" \
+    build
+  test -x "$executable"
+}
+
+# A compile check has no persistent instance. Never touch launchd, signing
+# identities, existing products, or the app's data folder in this mode.
+if [ "$mode" = check ]; then
+  cache_root="$(mktemp -d)"
+  trap 'rm -rf -- "$cache_root"' EXIT
+  derived_data="$cache_root/DerivedData"
+  package_cache="$cache_root/SourcePackages"
+  build_overrides+=(COMPILER_INDEX_STORE_ENABLE=NO)
+fi
 app="${derived_data}/Build/Products/Debug/${product_name}.app"
 executable="${app}/Contents/MacOS/${product_name}"
+if [ "$mode" = check ]; then
+  build_app
+  echo 'Mac app build check passed.'
+  return
+fi
 printf 'Development instance: %s\nBundle identifier: %s\nData folder: %s\n' "$instance" "$bundle_id" "$support_directory"
 mkdir -p "$derived_data" "$package_cache"
 # --port puts this instance's server on the tailnet on that port; without it, it stays off.
@@ -110,16 +141,7 @@ stop_dev_app() {
 stop_dev_app
 # The instance's server is the same program: stop it too. The next launch starts it again.
 launchctl bootout "gui/$(id -u)/${bundle_id}.server" 2>/dev/null || true
-xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile \
-  -project "${app_root}/WovenMatter.xcodeproj" \
-  -scheme WovenMatter \
-  -configuration Debug \
-  -destination "platform=macOS,arch=${host_arch}" \
-  -derivedDataPath "$derived_data" \
-  -clonedSourcePackagesDirPath "$package_cache" \
-  "${build_overrides[@]}" \
-  build
-test -x "$executable"
+build_app
 if [ "$signing_identity" != - ]; then
   codesign --verify --deep --strict "$app"
   printf '%s\n' "$signing_identity" > "$identity_file"

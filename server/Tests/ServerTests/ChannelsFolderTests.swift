@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
@@ -19,7 +20,7 @@ private let repository = URL(fileURLWithPath: #filePath).deletingLastPathCompone
 private let fixtures = repository.appendingPathComponent("server/Tests/LibrarySyncTests/Fixtures")
 
 private func temporaryFolder() throws -> URL {
-  let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-folder-\(UUID().uuidString)", isDirectory: true)
+  let url = testDirectory.appendingPathComponent("woven-channels-folder-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
   return url
 }

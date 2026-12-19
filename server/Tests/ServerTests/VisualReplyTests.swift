@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -6,7 +7,7 @@ import WovenProtocol
 
 @Test
 func localImagesInAVisualReplyAreEmbeddedOnceAndAMissingOneIsNamed() throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-visual-reply-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-visual-reply-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: folder) }
   let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 24)
@@ -43,7 +44,7 @@ func localImagesInAVisualReplyAreEmbeddedOnceAndAMissingOneIsNamed() throws {
 /// elsewhere. A script's call keeps the path.
 @Test
 func aVisualReplyCanComeFromAFileOnThisMachine() throws {
-  let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
+  let page = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<h1>Sales</h1>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
   func authored(_ fields: [String: JSONValue], fromChannel: Bool = false) -> String {
@@ -106,7 +107,7 @@ func aChannelIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() 
   let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1")
   #expect(await tools.call("list_channels", arguments: .object([:]), caller: channel) == .error("Channels cannot use list_channels."))
 
-  let image = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
+  let image = testDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")
   try (Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 24)).write(to: image)
   defer { try? FileManager.default.removeItem(at: image) }
   let html = "<p>Hi</p><img src=\"\(image.path)\">"
@@ -138,7 +139,7 @@ private struct VisualReplyServer {
   let socket: String
 
   static func start(tailnet: StandInTailnet) async throws -> VisualReplyServer {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test", machineName: "test",

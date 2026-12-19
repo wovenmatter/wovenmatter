@@ -26,6 +26,10 @@ for path in sys.argv[1:]:
     ast.parse(open(path).read(), filename=path)
 '
   check_app_imports
+  if grep -rnE --include='*.swift' 'temporaryDirectory|NSTemporaryDirectory' server/Tests/{ServerTests,LibrarySyncTests}; then
+    echo 'Use testDirectory from TestSupport so the runner owns these fixtures.' >&2
+    return 1
+  fi
   python3 - <<'PINS'
 import json, pathlib
 def pins(path):
@@ -34,6 +38,7 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
     if pins(path) != pins("server/Package.resolved"):
         raise SystemExit(f"{path} must match the server's package pins.")
 PINS
+  python3 -B scripts/test-development-storage.py
   python3 -B scripts/test-release-check.py
   python3 -B scripts/test-browser-media.py
   python3 -B scripts/test-release.py
@@ -82,6 +87,7 @@ check_app_imports() {
 # server/. They use a stand-in runtime and a stand-in tailnet. The committed
 # Package.resolved is used as it is.
 run_swift_tests() (
+  export WOVEN_TEST_PARENT="$run_root"
   local args=(--package-path server --force-resolved-versions)
   [ -z "${WOVEN_SWIFT_SCRATCH_PATH:-}" ] || args+=(--scratch-path "$WOVEN_SWIFT_SCRATCH_PATH")
   # Only the runtime under test should supply a model to the fake ACP agent.
@@ -134,16 +140,44 @@ run_ios_package_tests() {
 # Installs a Node child's committed package graph when node_modules is missing
 # or older than the lockfile, then runs its tests with the repository's Node.
 run_node_tests() {
-  (cd "$1" && {
+  local install=(npm ci --no-audit --no-fund)
+  # The agent uses the installed CLI. Channels also need optional native binaries
+  # for TypeScript and Vitest, so keep their full locked graph.
+  if [ "$1" = default-agent ]; then install+=(--omit=optional); fi
+  (cd "$node_root/$1" && {
     [ -f node_modules/.package-lock.json ] && [ ! package-lock.json -nt node_modules/.package-lock.json ] \
-      || "$repo_root/scripts/with-pinned-node.sh" npm ci --no-audit --no-fund
+      || "$repo_root/scripts/with-pinned-node.sh" "${install[@]}"
   } && "$repo_root/scripts/with-pinned-node.sh" npm test)
 }
 
 run_children() {
+  local node_root="$repo_root"
+  if "$disposable"; then
+    # Keep both packages adjacent for cross-package imports. Never replace
+    # or clean a developer's node_modules, even during concurrent runs.
+    node_root="$run_root"
+    python3 - "$node_root" <<'PYTHON'
+from pathlib import Path
+import shutil, sys
+for package in ("default-agent", "channels"):
+    shutil.copytree(package, Path(sys.argv[1]) / package, symlinks=True,
+                    ignore=shutil.ignore_patterns("node_modules", ".build", ".git"))
+PYTHON
+  fi
   run_node_tests default-agent
   run_node_tests channels
 }
+
+# Linked worktrees are often created for one validation and left on disk.
+# Give each invocation its own generated files, including on test failure.
+run_root="$(mktemp -d)"
+trap 'rm -rf -- "$run_root"' EXIT
+run_root="$(cd "$run_root" && pwd -P)"
+disposable=false
+if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+  disposable=true
+  export WOVEN_SWIFT_SCRATCH_PATH="${WOVEN_SWIFT_SCRATCH_PATH:-$run_root/swift}"
+fi
 
 case "${1:---all}" in
   --static) run_static_checks ;;

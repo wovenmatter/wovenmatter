@@ -1,11 +1,12 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenProtocol
 @testable import WovenServerKit
 
 @Test(.timeLimit(.minutes(1)))
 func noteWrittenByTwoWritersOnOneServerKeepsTheNewerAndTheOtherInHistory() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test",
                                     machineName: "test", tailnet: StandInTailnet(), runtimes: [StandInRuntime()])

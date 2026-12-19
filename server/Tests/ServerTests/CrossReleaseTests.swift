@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -12,7 +13,7 @@ private struct Peer {
 /// Two linked servers on releases 0.4.9 and 0.4.8; `shape` is the Laptop's library shape.
 private func linkedPair(laptopShape shape: String) async throws -> (studio: Peer, laptop: Peer) {
   func start(_ name: String, _ version: String, _ shape: String, _ tailnet: StandInTailnet) async throws -> Peer {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: version, machineName: name,
@@ -48,7 +49,7 @@ private func status(of other: Peer, on peer: Peer) async throws -> MachineStatus
 }
 
 private func makeFolder(on peer: Peer) async throws -> Folder {
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
+  let directory = testDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   return try await peer.ui.call(CreateFolder(name: "Repo", path: directory.path))
 }

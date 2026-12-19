@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -190,7 +191,7 @@ private struct Node {
 
   static func start(_ runtimes: [any Runtime], name: String = "Studio", folder: URL? = nil, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false) async throws -> Node {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
     let socket = "/tmp/wvs-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil,
                                       appVersion: "test", machineName: name, tailnet: tailnet, runtimes: runtimes,
@@ -726,7 +727,7 @@ func aSubagentMovedMidTurnReportsTheTurnItGoesOnWith() async throws {
 
 @Test
 func aMoveThatCouldNotGoOnEndsTheTurnItStopped() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
   let library = try await Library.open(folder: folder, machineName: "Mac")
   let lead = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Lead")
   let child = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Child", parentID: lead.id,
@@ -785,7 +786,7 @@ func aMoveThatWentNoFurtherIsEndedByStopOrARestart() async throws {
 
 @Test
 func aSubagentsStandingCountsItsTurnsAndTheOneUnderWay() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
   let library = try await Library.open(folder: folder, machineName: "Mac")
   let lead = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Lead")
   let child = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Child", parentID: lead.id,
@@ -1553,7 +1554,7 @@ func wakeControlsResultsOnly() async throws {
 
 @Test
 func trashRestoresOnlyItsOwnTreeAndDeletionStopsAtIndependentLinks() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   let library = try await Library.open(folder: folder, machineName: "Mac")
   func make(_ name: String, _ parent: Session? = nil, independent: Bool = false) async throws -> Session {
     try await library.createSession(runtime: .codex, title: name, parentID: parent?.id, independent: independent, wakesParent: true)
@@ -1583,7 +1584,7 @@ func trashRestoresOnlyItsOwnTreeAndDeletionStopsAtIndependentLinks() async throw
 
 @Test
 func offlineStartsAndTreeDeletionConvergeInEitherOrder() async throws {
-  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let base = testDirectory.appendingPathComponent(UUID().uuidString)
   let a = try await Library.open(folder: base.appendingPathComponent("a"), machineName: "A")
   let b = try await Library.open(folder: base.appendingPathComponent("b"), machineName: "B")
   let parent = try await a.createSession(runtime: .codex, title: "Parent")

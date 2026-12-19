@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -47,7 +48,7 @@ private struct TitleMachine {
 
   /// A machine that chats with the stand-in; `titles` names its chats when given.
   static func start(titles: TitleRuntime? = nil) async throws -> TitleMachine {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-titles-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-titles-\(UUID().uuidString)")
     let socket = "/tmp/wvn-\(UUID().uuidString.prefix(8)).sock"
     var runtimes: [any Runtime] = [StandInRuntime()]
     if let titles { runtimes.append(titles) }

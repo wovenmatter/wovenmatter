@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -13,7 +14,7 @@ private struct TestServer {
   let socket: String
 
   static func start(name: String, tailnet: StandInTailnet) async throws -> TestServer {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvd-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: appVersion,
@@ -87,7 +88,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
 
   // The device runs the server's core in the app, listening on nothing; its
   // UI talks to it over an in-memory connection and holds a Quick Chat there.
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-device-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-device-\(UUID().uuidString)")
   let phone = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
   let peers = StandInPeers()
   let core = try await ServerCore.start(library: phone, appVersion: appVersion, runtimes: [StandInRuntime()],

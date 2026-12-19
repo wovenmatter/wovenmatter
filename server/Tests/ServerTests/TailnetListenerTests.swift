@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenProtocol
@@ -9,7 +10,7 @@ private let loopback = TailnetMachine(name: "mini", host: "127.0.0.1", port: 0)
 /// A server that follows Tailscale for its tailnet address, as `--listen auto` does.
 private func startFollowing(name: String, tailnet: StandInTailnet, port: Int = 0,
                             look: Duration = .seconds(3600)) async throws -> (WovenServer, String) {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: name,
@@ -21,7 +22,7 @@ private func startFollowing(name: String, tailnet: StandInTailnet, port: Int = 0
 }
 
 private func startFixed(name: String, tailnet: StandInTailnet) async throws -> (WovenServer, String) {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test", machineName: name,

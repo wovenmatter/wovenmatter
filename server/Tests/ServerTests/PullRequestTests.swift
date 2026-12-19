@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -28,7 +29,7 @@ private struct Machine {
   let folder: URL
 
   static func start(_ github: FakeGitHub, _ runtime: StandInRuntime, folder: URL? = nil) async throws -> Machine {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-prs-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-prs-\(UUID().uuidString)")
     let socket = "/tmp/wvp-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
                                       tailnet: StandInTailnet(), runtimes: [runtime], discoveryInterval: .seconds(3600))

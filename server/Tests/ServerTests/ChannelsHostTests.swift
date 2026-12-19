@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 @testable import WovenLibrary
@@ -298,7 +299,7 @@ private struct TestServer {
                     folder: URL? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
     let socket = "/tmp/wvc-\(UUID().uuidString.prefix(8)).sock"
     // Channels kept here: the runtime starts with the server.
     if !channels.isEmpty {
@@ -462,7 +463,7 @@ func aPurgeWhoseUsageCannotBeReadIsRefused() async throws {
 @Test(.timeLimit(.minutes(1)))
 func earlierChannelsStayOffUntilTheyConvert() async throws {
   let runtime = StandInChannelsRuntime()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+  let folder = testDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
   // Something still has the store open, as Pi Durable keeps it.
   var holder: Connection? = try earlierStoreInUse(in: folder)
   let host = try await TestServer.start(name: "Studio", runtime: runtime, folder: folder)
@@ -502,7 +503,7 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
 @Test(.timeLimit(.minutes(1)))
 func aServerStoppedAsItConvertsAgainStartsNothing() async throws {
   let runtime = StandInChannelsRuntime()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+  let folder = testDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
   var holder: Connection? = try earlierStoreInUse(in: folder)
   let retried = AsyncStream<Void>.makeStream()
   let ended = Mutex(false)

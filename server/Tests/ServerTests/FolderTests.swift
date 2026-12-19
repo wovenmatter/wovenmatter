@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -8,7 +9,7 @@ import WovenProtocol
 
 @Test(.timeLimit(.minutes(1)))
 func deletingAFolderDeletesTheDirectoryTheServerMadeAndNeverALinkedOne() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let root = folder.appendingPathComponent("Folders", isDirectory: true)
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test",
@@ -40,7 +41,7 @@ func deletingAFolderDeletesTheDirectoryTheServerMadeAndNeverALinkedOne() async t
 
 @Test(.timeLimit(.minutes(1)), .enabled(if: getuid() != 0))
 func listingADirectoryWovenMayNotOpenSaysSoInWords() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test",
                                     machineName: "test", tailnet: StandInTailnet(), runtimes: [StandInRuntime()],

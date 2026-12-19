@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -18,7 +19,7 @@ func sshUsesTheInstalledRouteAndRefusesAnotherMachine() async throws {
   #expect(!arguments.contains { $0.hasPrefix("HostName") })
 
   // Runs the remote command here, with HOME standing in for the other machine.
-  let home = FileManager.default.temporaryDirectory.appendingPathComponent("woven-ssh-\(UUID().uuidString)")
+  let home = testDirectory.appendingPathComponent("woven-ssh-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: home) }
   let data = home.appendingPathComponent(".local/share/woven-server-check/data")
   try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
@@ -42,7 +43,7 @@ func sshUsesTheInstalledRouteAndRefusesAnotherMachine() async throws {
 /// its first start, so the row never reaches another machine without it.
 @Test(.timeLimit(.minutes(1)))
 func anInstalledServerKeepsItsSSHRouteOnItsOwnRow() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: nil, listen: nil, appVersion: "test", machineName: "Box",
     tailnet: StandInTailnet(), runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
@@ -58,7 +59,7 @@ func anInstalledServerKeepsItsSSHRouteOnItsOwnRow() async throws {
 /// or, when none was recorded, by its tailnet name, rather than refused.
 @Test
 func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-route-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-route-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder, machineName: "Mac")
   let peers = PeerSync(library: library, tailnet: StandInTailnet(),
@@ -85,7 +86,7 @@ func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
 /// the packages' own lib and .bin folders stay.
 @Test
 func installSendsTheServerWithThisMacsResources() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-payload-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-payload-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bundle = folder.appendingPathComponent("linux-server"), resources = folder.appendingPathComponent("Resources")
   let files = ["woven-server", "default-agent/bin/node", "default-agent/bin/browser/chrome-headless-shell", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
@@ -120,7 +121,7 @@ func installSendsTheServerWithThisMacsResources() async throws {
 /// or a wrong SHA-256, and links the release's browser to the version's folder.
 @Test
 func theInstallDownloadsChromiumOnlyWhenItsVersionIsMissing() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-chromium-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-chromium-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let root = folder.appendingPathComponent("root"), stubs = folder.appendingPathComponent("stubs")
   let node = root.appendingPathComponent("node/v1"), log = folder.appendingPathComponent("downloads.log")

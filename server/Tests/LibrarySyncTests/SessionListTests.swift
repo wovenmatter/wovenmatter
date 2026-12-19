@@ -1,11 +1,12 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
 
 @Test func sessionListShowsTheLastMessageAndIsUnreadOnlyAfterSomethingNotThePersonsOwn() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
   let session = try await library.createSession(runtime: .codex, title: "Chat")
   let start = Date()
   func listed() async throws -> Session { try #require(try await library.sessions().first { $0.id == session.id }) }
@@ -37,7 +38,7 @@ import WovenProtocol
 
 @Test func chatsMoveUpOnlyWhenThePersonSendsOrATurnEnds() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-order-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-order-\(UUID().uuidString)"), machineName: "a")
   let first = try await library.createSession(runtime: .codex, title: "First")
   let second = try await library.createSession(runtime: .claudeCode, title: "Second")
   let start = Date().addingTimeInterval(10)
@@ -86,7 +87,7 @@ import WovenProtocol
 
 @Test func aSettledSessionComesBackWithTheNextShownItem() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-settle-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-settle-\(UUID().uuidString)"), machineName: "a")
   let empty = try await library.createSession(runtime: .codex, title: "Empty")
   #expect(try await library.updateSession(empty.id, settled: true).settled)
   let session = try await library.createSession(runtime: .codex, title: "Chat")
@@ -111,7 +112,7 @@ import WovenProtocol
 
 @Test func aPinInTheInboxIsApartFromAPinInAProjectAndGoesWhenSettled() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-inbox-pins-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-inbox-pins-\(UUID().uuidString)"), machineName: "a")
   let chat = try await library.createSession(runtime: .codex, title: "Chat")
   let other = try await library.createSession(runtime: .codex, title: "Other")
 
@@ -139,7 +140,7 @@ import WovenProtocol
 
 @Test func aPinGoesAfterThePinnedAndMovesOnlyWhenMoved() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")
   let first = try await library.createSession(runtime: .codex, title: "First")
   let second = try await library.createSession(runtime: .codex, title: "Second")
   let pinnedFirst = try await library.updateSession(first.id, pinned: true).pinOrder
@@ -162,7 +163,7 @@ import WovenProtocol
 
 @Test func startingWorkInAnotherFolderBringsASettledChatBackEvenWithoutANewerTimestamp() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-resume-\(UUID().uuidString)"), machineName: "a")
+    folder: testDirectory.appendingPathComponent("woven-resume-\(UUID().uuidString)"), machineName: "a")
   let folder = try await library.createFolder(name: "Project", path: "/project")
   let chat = try await library.createSession(runtime: .codex, title: "Chat")
   let time = Date()

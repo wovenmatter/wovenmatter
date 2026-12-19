@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -17,7 +18,7 @@ import Glibc
 /// is switched off. The key is a throwaway made here; nothing contacts GitHub.
 @Test
 func gitHubKeySignsOnlyThroughTheAgentAndStopsWhenThisMachineIsOff() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-github-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-github-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let socket = "/tmp/wvg-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
@@ -85,7 +86,7 @@ func gitHubKeySignsOnlyThroughTheAgentAndStopsWhenThisMachineIsOff() async throw
 /// private socket can hand it out, and it sees replacements and removals.
 @Test
 func gitHubTokenIsSealedAndFetchedOnDemand() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-token-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-token-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
@@ -159,7 +160,7 @@ func childEnvironmentPointsGitAtTheServersFiles() {
 /// same configuration git does; it runs from the data folder's bin.
 @Test
 func sessionsGetTheSSHLauncherBesideGH() throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-github-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-github-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let resources = root.appendingPathComponent("Resources")
   let helper = resources.appendingPathComponent("channels/helper/bin")

@@ -1,11 +1,12 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
 
 @Test func backgroundCatalogRefreshPreservesEditsAndRepairsOlderCatalogs() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = testDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: folder) }
   let library = try await Library.open(folder: folder, machineName: "Host")
   let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))

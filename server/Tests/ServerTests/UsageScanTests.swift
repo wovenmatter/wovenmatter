@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -14,7 +15,7 @@ private let rollout = "rollout-2026-01-05T10-00-00-0000aaaa-0000-7000-8000-00000
 private let claudeSession = "11111111-2222-4333-8444-555555555555"
 
 private func temporary(_ name: String) throws -> URL {
-  let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(name)-\(UUID().uuidString)", isDirectory: true)
+  let url = testDirectory.appendingPathComponent("woven-\(name)-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
   return url
 }
