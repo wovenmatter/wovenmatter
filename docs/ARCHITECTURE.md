@@ -1469,6 +1469,12 @@ keeps it for all its channels.
   password. A copy that fails, or an engine that does not answer, keeps the
   rest for the next start. A machine that never had channels removes it at once.
 - Earlier releases had a Forum. The servers delete its chats from the library.
+- Opening a live channel chat subscribes once and returns its newest page.
+  The first raw entry on that page gives the boundary for the next read
+  (`conversation.history`), including when no entry on the page is visible.
+  Each read goes strictly before that entry, so new replies cannot shift the
+  boundary. A thread stops at its own beginning and shows its origin separately.
+  While the machine is away the UI pages the saved session by sequence instead.
 - Channel chats are saved to the library like every other transcript, so they can
   be read when their machine is away. A visual reply a channel shows in its own chat is
   saved there as a `visualReply` item in place of its call. Its HTML is stored

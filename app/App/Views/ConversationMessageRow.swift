@@ -19,7 +19,7 @@ final class ConversationRowActions {
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
     var continueSession: () -> Void = {}
     /// The row held in place while older rows are laid out above it moved to this top.
-    var heldRowMoved: (CGFloat) -> Void = { _ in }
+    var heldRowMoved: (String, CGFloat) -> Void = { _, _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
     #if os(macOS)
     var cite: @MainActor (ConversationCitation) -> Void = { _ in }
@@ -32,7 +32,7 @@ final class ConversationRowActions {
         isRetired = true
         openAttachment = { _ in }
         continueSession = {}
-        heldRowMoved = { _ in }
+        heldRowMoved = { _, _ in }
         transcriptInteraction = {}
         #if os(macOS)
         cite = { _ in }

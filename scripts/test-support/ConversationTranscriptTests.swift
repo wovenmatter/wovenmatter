@@ -18,22 +18,28 @@ struct WorkspaceRunActivityRecord {
     func callAsFunction() { perform() }
 }
 
+@MainActor @Observable final class ChatPanelPresence {
+    var isShown = true
+}
+extension EnvironmentValues {
+    @Entry var chatPanelPresence: ChatPanelPresence? = nil
+}
+
 @MainActor @Observable final class SessionStore {
     var runsByAssistantMessageID: [String: WorkspaceRunRecord] = [:]
     var independentSessionIDs: Set<String> = []
     var messages: [WorkspaceMessageRecord] = []
     var isOwnerReachable = false
-    var isLoadingOlderMessages = false
+    var hasOlderMessages: Bool { !older.isEmpty }
     var loads = 0
     var older: [WorkspaceMessageRecord] = []
 
-    func loadOlderMessages() async {
-        guard !isLoadingOlderMessages else { return }
-        isLoadingOlderMessages = true
-        defer { isLoadingOlderMessages = false }
+    func loadOlderMessages() async -> Bool {
         loads += 1
         await Task.yield()
-        if isOwnerReachable, !older.isEmpty { messages.insert(older.removeFirst(), at: 0) }
+        guard isOwnerReachable, !older.isEmpty else { return false }
+        messages.insert(older.removeFirst(), at: 0)
+        return true
     }
 }
 
@@ -46,8 +52,11 @@ struct ConversationTextButton: View {
 private struct History: View {
     let session: SessionStore
     var body: some View {
-        if ConversationMessageRow.rows(of: session).isEmpty {
-            ConversationHistoryLoader(session: session)
+        if session.hasOlderMessages {
+            ConversationHistoryLoader(nearTop: ConversationMessageRow.rows(of: session).isEmpty) {
+                await ConversationHistoryLoader.readPage(of: session)
+            }
+            .id(session.isOwnerReachable)
         }
     }
 }

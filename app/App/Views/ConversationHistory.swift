@@ -19,29 +19,59 @@ struct ConversationMessageRow: Identifiable {
     }
 }
 
-/// A whole page of completion reports leaves no row to host the usual
-/// history loader. Keep paging while making progress. If a page is missing
-/// locally, try again on reconnect or when the reader asks.
+/// Paging is driven by the scroll position. Changing the first row, or
+/// fetching a page with no visible rows, need not cross a visibility edge.
 struct ConversationHistoryLoader: View {
-    let session: SessionStore
+    enum Step { case advanced, stopped, failed }
 
-    private struct Page: Equatable {
-        let firstID: String?
-        let fromOwner: Bool
+    let nearTop: Bool
+    let load: () async -> Step
+    @Environment(\.chatPanelPresence) private var presence
+    @State private var attempt = 0
+    @State private var retry = false
+
+    static let height: CGFloat = 32
+
+    static func nearTop(_ geometry: ScrollGeometry) -> Bool {
+        geometry.containerSize.height > 0 && geometry.contentOffset.y + geometry.contentInsets.top <= 120
     }
-    @State private var attempted: Page?
+
+    /// Even a page of hidden reports advances the cursor. An offline gap
+    /// leaves earlier messages available for a manual retry or a reconnect.
+    static func readPage(of session: SessionStore) async -> Step {
+        if await session.loadOlderMessages() { return .advanced }
+        return session.hasOlderMessages ? .failed : .stopped
+    }
 
     var body: some View {
-        let page = Page(firstID: session.messages.first?.id, fromOwner: session.isOwnerReachable)
-        if attempted == page && !session.isLoadingOlderMessages {
-            ConversationTextButton("Retry loading earlier messages") { attempted = nil }
-        } else {
-            ProgressView()
-                .controlSize(.small)
-                .task(id: page) {
-                    await session.loadOlderMessages()
-                    if !Task.isCancelled { attempted = page }
+        let active = nearTop && presence?.isShown != false
+        Color.clear
+            .frame(height: Self.height)
+            .overlay {
+                if active && retry {
+                    ConversationTextButton("Retry loading earlier messages") { attempt += 1 }
+                } else if active {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Loading earlier messages")
                 }
-        }
+            }
+            .accessibilityIdentifier("conversation-history-loader")
+            .task(id: active ? attempt : nil) {
+                guard active else { return }
+                retry = false
+                while !Task.isCancelled {
+                    switch await load() {
+                    case .failed:
+                        if !Task.isCancelled { retry = true }
+                        return
+                    case .stopped: return
+                    case .advanced: break
+                    }
+                    // Let layout restore the reader's position. Leaving the
+                    // top cancels this task, even in the middle of a fetch.
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
     }
 }

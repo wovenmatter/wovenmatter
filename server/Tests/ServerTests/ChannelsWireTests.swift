@@ -63,6 +63,7 @@ private func shape(_ name: String) -> (any Codable.Type)? {
     "reply.channels.purge": ChannelsWire.PurgeResult.self,
     "reply.threads.list": ChannelsWire.ThreadsList.self,
     "reply.thread.fork": ChannelsWire.ThreadResult.self,
+    "reply.conversation.history": ChannelsWire.ConversationHistory.self,
     "reply.conversation.open": ChannelsWire.ConversationSnapshot.self,
     "reply.memory.list": ChannelsWire.MemoryList.self,
     "reply.memory.add": ChannelsWire.MemoryList.self,

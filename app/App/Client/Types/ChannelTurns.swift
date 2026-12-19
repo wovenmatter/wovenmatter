@@ -29,6 +29,15 @@ struct ChannelTurn: Identifiable {
         return expanded ? nil : commentary.last?.text
     }
 
+    /// Each pane pins the first turn it has shown. A reply extends
+    /// the window without pushing older turns off the top.
+    static func shown(_ turns: [Self], from first: ID?, newest: Int) -> ArraySlice<Self> {
+        if let first, let index = turns.firstIndex(where: { $0.id == first }) {
+            return turns[index...]
+        }
+        return turns.suffix(newest)
+    }
+
     static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?) -> [Self] {
         var rows: [Self] = []
         var input: ChannelDisplayEntry?

@@ -50,6 +50,18 @@ struct ChannelTurnTests {
         chat = try state([input, first, second, answer], running: false)
         checkAnswer()
 
+        // Page into the middle of a turn, then prepend the rest. The
+        // reply keeps its identity as the earlier notes rejoin it.
+        chat = try state([second, answer], running: false)
+        let pin = ChannelTurn.shown(rows(), from: nil, newest: 1).first!.id
+        chat = try state([input, first, second, answer], running: false)
+        let rejoined = ChannelTurn.shown(rows(), from: pin, newest: 1)
+        precondition(rejoined.startIndex == 1 && rejoined.first?.commentary.count == 2)
+        try receive(#"{"id":7,"conversationId":4,"role":"user","text":"Next","createdAt":9000}"#)
+        let live = ChannelTurn.shown(rows(), from: pin, newest: 1)
+        precondition(live.map(\.id) == [.reply(6), .user(7)])
+        precondition(ChannelTurn.shown(rows(), from: .reply(99), newest: 1).first?.id == .user(7))
+
         chat = try state([input, first], running: true)
         try receive(#"{"id":3,"conversationId":4,"role":"user","text":"One more thing","createdAt":2400,"steering":true}"#)
         try receive(second)
