@@ -100,17 +100,24 @@ struct Providers: Sendable {
 
   // MARK: Models
 
+  /// Settings can show the available providers even when another is offline.
+  func models(refresh: Bool) async -> [InferenceModel] {
+    await readModels(refresh: refresh).available
+  }
+
   /// Every model of the connected providers and the model servers, from the
   /// cached catalogs, loading one that is not cached (or every one, with `refresh`).
-  /// A provider whose catalog cannot be read now is left out.
-  func models(refresh: Bool = false) async -> [InferenceModel] {
+  private func readModels(refresh: Bool, providers: Set<String>? = nil) async -> (available: [InferenceModel], incomplete: Bool) {
     var models: [InferenceModel] = []
-    for provider in await connected() {
+    var incomplete = false
+    for provider in await connected() where providers?.contains(provider) != false {
       let cached = refresh ? [] : await catalog.cached(provider: provider)
       if !cached.isEmpty {
         models += cached
       } else if let loaded = try? await catalog.load(provider: provider, force: refresh) {
         models += loaded
+      } else {
+        incomplete = true
       }
     }
     for server in await servers.list() {
@@ -119,23 +126,25 @@ struct Providers: Sendable {
         InferenceModel(id: $0, name: $0, provider: server.id, api: "openai-responses", baseUrl: server.url)
       }
     }
-    return models
+    return (models, incomplete)
   }
 
-  /// The models the Pi Durable settings offer, as a machine's Pi Durable
-  /// chooses them: the enabled providers' (a model server's always), those
-  /// listed with the default first, or every one when none is listed.
-  func offered(settings: [String: JSONValue]) async -> [InferenceModel] {
-    let available = await models()
-    let providers = settings["providers"]?.array.map { Set($0.compactMap(\.string)) }
-    let enabled = providers.map { providers in
-      available.filter { providers.contains($0.provider) || $0.provider.hasPrefix(ModelServers.prefix) }
-    } ?? available
-    let listed = ([settings["defaultModel"]?.string] + (settings["models"]?.array ?? []).map(\.string)).compactMap { $0 }
-    guard !listed.isEmpty else { return enabled }
+  /// Keep the composer's order, including the default where the person put
+  /// it. As in Settings, prepend the default only when it isn't listed.
+  func offered(settings: [String: JSONValue]) async -> (models: [InferenceModel], incomplete: Bool) {
+    var listed = settings["models"]?.array?.compactMap(\.string) ?? []
+    if let model = settings["defaultModel"]?.string, !listed.contains(model) { listed.insert(model, at: 0) }
+    var providers = settings["providers"]?.array.map { Set($0.compactMap(\.string)) }
+    if !listed.isEmpty {
+      // An unrelated provider's outage must not prevent the list from refreshing.
+      let selected = Set(listed.map { String($0.prefix { $0 != "/" }) })
+      providers = providers?.intersection(selected) ?? selected
+    }
+    let (available, incomplete) = await readModels(refresh: false, providers: providers)
+    guard !listed.isEmpty else { return (available, incomplete) }
     var seen = Set<String>()
-    let offered = listed.filter { seen.insert($0).inserted }.compactMap { reference in enabled.first { $0.reference == reference } }
-    return offered.isEmpty ? enabled : offered
+    let offered = listed.filter { seen.insert($0).inserted }.compactMap { reference in available.first { $0.reference == reference } }
+    return (offered, incomplete)
   }
 
   // MARK: Inference

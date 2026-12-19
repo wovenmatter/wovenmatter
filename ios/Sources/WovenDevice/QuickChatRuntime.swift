@@ -10,9 +10,9 @@ import WovenServerCore
 /// Each session is one SDK conversation, its native handle the session's id,
 /// kept as a machine's Pi Durable keeps it, in
 /// `<data folder>/pi-durable/pi-durable.sqlite`, whose usage the core counts;
-/// inference uses the device's own sign-ins. It offers what a machine's Pi
-/// Durable offers, from the same synced settings read for this device's id.
-final class QuickChatRuntime: Runtime {
+/// inference uses the device's own sign-ins. The composer follows the order in
+/// this device's Pi Durable settings.
+final class QuickChatRuntime: RuntimeOptionSource {
   var kind: RuntimeKind { .piDurable }
 
   let directory: URL
@@ -40,12 +40,30 @@ final class QuickChatRuntime: Runtime {
     get async { await library.piDurableSettings() ?? [:] }
   }
 
+  /// The default need not be first in the composer's list.
+  private func defaultModel(in offered: [InferenceModel], settings: [String: JSONValue]) -> InferenceModel? {
+    offered.first { $0.reference == settings["defaultModel"]?.string } ?? offered.first
+  }
+
+  /// The provider catalogs already describe every model. Opening an SDK
+  /// conversation here would reserve its id permanently in the device's store.
+  func readOptions() async -> SessionConfiguration? {
+    let settings = await settings
+    let (offered, incomplete) = await providers.offered(settings: settings)
+    // A missing catalog is a failed read. Keep the last good list until retry.
+    guard !incomplete else { return nil }
+    guard let model = defaultModel(in: offered, settings: settings) else { return SessionConfiguration() }
+    var options = Self.configuration(model: model, thinking: Self.thinking(nil, for: model), offered: offered)
+    options.modelThinkingLevels = Dictionary(offered.map { ($0.reference, Self.levels(for: $0)) },
+                                             uniquingKeysWith: { first, _ in first })
+    return options
+  }
+
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     let settings = await settings
-    let offered = await providers.offered(settings: settings)
-    guard !offered.isEmpty else { throw RuntimeError.unavailable(signInFirst) }
-    let model = offered.first { $0.reference == start.choices.model }
-      ?? offered.first { $0.reference == settings["defaultModel"]?.string } ?? offered[0]
+    let offered = await providers.offered(settings: settings).models
+    guard let model = offered.first(where: { $0.reference == start.choices.model }) ?? defaultModel(in: offered, settings: settings)
+    else { throw RuntimeError.unavailable("No Quick Chat model is available. Check your providers and models in Settings.") }
     let platform = (try? await library.machine(library.machineID))?.platform ?? .iPhone
     let session = QuickChatSession(
       conversationID: start.nativeHandle ?? start.sessionID, runtime: self, tools: start.sessionTools,
@@ -57,7 +75,7 @@ final class QuickChatRuntime: Runtime {
 
   /// The models offered now, for a change of model.
   func offered() async -> [InferenceModel] {
-    await providers.offered(settings: await settings)
+    await providers.offered(settings: await settings).models
   }
 
   /// The level asked for when the model has it, else medium, else its first.
@@ -65,6 +83,12 @@ final class QuickChatRuntime: Runtime {
     let levels = model.supportedThinkingLevels
     if let asked, levels.contains(asked) { return asked }
     return levels.contains("medium") ? "medium" : levels.first ?? "off"
+  }
+
+  private static func levels(for model: InferenceModel) -> [SessionOption] {
+    let levels = model.supportedThinkingLevels
+    guard levels.count > 1 else { return [] }
+    return levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) }
   }
 
   /// The composer's options, in the shape a machine's Pi Durable reports:
@@ -75,10 +99,10 @@ final class QuickChatRuntime: Runtime {
     if !offered.contains(where: { $0.reference == model.reference }) {
       models.insert(SessionOption(id: model.reference, name: model.name), at: 0)
     }
-    let levels = model.supportedThinkingLevels
+    let levels = levels(for: model)
     return SessionConfiguration(
-      model: model.reference, thinking: levels.count > 1 ? thinking : nil, permission: fullAccess, models: models,
-      thinkingLevels: levels.count > 1 ? levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) } : [],
+      model: model.reference, thinking: levels.isEmpty ? nil : thinking, permission: fullAccess, models: models,
+      thinkingLevels: levels,
       permissionModes: [SessionOption(id: fullAccess, name: "Full access")])
   }
 

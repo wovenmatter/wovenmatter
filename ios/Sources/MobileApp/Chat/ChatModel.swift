@@ -97,6 +97,14 @@ final class ChatModel {
         guard var draft = newChat else { return quickChat(in: nil) }
         // A Quick Chat opened before this device's core answered.
         if draft.machineID.isEmpty { draft.machineID = thisDeviceID }
+        // A model removed in Settings while this draft was open can't be
+        // requested with its first message. Use the device's defaults again.
+        if draft.machineID == thisDeviceID, let model = draft.chosen.model,
+           let options = app.settings.localOptions(.piDurable, on: draft.machineID),
+           !options.models.contains(where: { $0.id == model }) {
+            draft.chosen.model = nil
+            draft.chosen.thinking = nil
+        }
         if app.workspace.workspaceOverview != nil, draft.folderID != nil, app.workspace.folder(id: draft.folderID) == nil {
             draft.folderID = nil
         }
@@ -176,19 +184,38 @@ final class ChatModel {
         updateNewChat { $0.tools = tools }
     }
 
-    /// The new chat's settings as its composer shows them from its first
-    /// frame: what its owner will start it with, as every Mac draws a new
-    /// chat, with the person's picks over them.
-    var newChatSettings: SessionSettings? {
+    /// An open chat keeps its own choices. Quick Chat's menu follows the
+    /// device even if the chat started before the person edited the list.
+    var composerSettings: SessionSettings? {
+        if let session {
+            guard isQuickChat, var current = session.settings else { return session.settings }
+            let offered = app.settings.localOptions(.piDurable, on: thisDeviceID).map(SessionSettings.init)
+            current.modelOptions = offered?.modelOptions ?? []
+            if let offered { current.modelOptionMetadata.merge(offered.modelOptionMetadata) { _, new in new } }
+            return current
+        }
         let draft = draft
-        return app.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen)
+        var settings = app.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen)
+        guard isQuickChat else { return settings }
+        guard let options = app.settings.localOptions(.piDurable, on: draft.machineID) else {
+            // Keep the initial choice, but don't offer a synced catalog while the device answers.
+            settings?.modelOptions = []
+            return settings
+        }
+        // No default, or one this device doesn't offer. Show what it will open.
+        if !options.models.contains(where: { $0.id == settings?.model }) {
+            var fallback = SessionSettings(options)
+            if let thinking = settings?.thinking, fallback.thinkingLevels.contains(thinking) {
+                fallback.thinking = thinking
+            }
+            return fallback
+        }
+        return settings
     }
 
-    /// Reads the models the new chat's machine offers for its harness.
-    func loadNewChatOptions() async {
-        guard sessionID == nil, !isQuickChat else { return }
-        let draft = draft
-        await app.settings.followOptions(runtime: draft.runtime, machineID: draft.machineID, machines: app.machines) {}
+    func followComposerOptions() async {
+        guard sessionID == nil || isQuickChat, let machineID, !machineID.isEmpty else { return }
+        await app.settings.followOptions(runtime: runtime, machineID: machineID, machines: app.machines) {}
     }
 
     /// A project's folder on a machine for a new chat: the project's preferred

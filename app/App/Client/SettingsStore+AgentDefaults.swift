@@ -43,7 +43,7 @@ extension SettingsStore {
         var machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
         if let model = chosen.model { machineDefaults.model = model }
         var last = RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)])
-        let here = machineOptions[Self.machineKey(runtime, machineID)]
+        let here = localOptions(runtime, on: machineID)
         if let model = last.model, let models = here?.models,
            runtime.modelsDependOnMachine || !models.isEmpty, !models.contains(where: { $0.id == model }) {
             last.model = nil
@@ -88,12 +88,17 @@ extension SettingsStore {
                                permissionModes: options?.permissionModes ?? [], commands: options?.commands ?? [])
     }
 
+    /// Only what this machine offers, with no fallback to another machine's list.
+    func localOptions(_ runtime: RuntimeKind, on machineID: String) -> SessionConfiguration? {
+        machineOptions[Self.machineKey(runtime, machineID)]
+    }
+
     /// What a new chat with `runtime` on `machineID` can choose from: that
     /// machine's own lists once it has said them, including each model’s
     /// thinking levels. Older servers may only know the current model’s levels.
     private func newChatOptions(_ runtime: RuntimeKind, on machineID: String) -> RuntimeOptions? {
         let synced = runtimeOptions[runtime]
-        guard let here = machineOptions[Self.machineKey(runtime, machineID)] else { return synced }
+        guard let here = localOptions(runtime, on: machineID) else { return synced }
         var options = synced ?? RuntimeOptions()
         options.models = here.models
         options.permissionModes = here.permissionModes
