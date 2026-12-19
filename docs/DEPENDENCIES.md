@@ -231,14 +231,13 @@ Both modes print a report and use these exit codes.
   a release.
 
 Packaging uses the committed lockfiles, frozen Swift graphs and runtime
-records. Manual releases retain the repository's explicit approvals, including
-approval of the verified private draft and its description before publication.
-A scheduled release requires separate authorization and verification of its
-draft and artifacts. The maintenance schedule grants no such authorization.
+records. A release request or configured release schedule starts the same
+process. It publishes after private verification of the draft and artifacts.
+Dependency maintenance alone never triggers publication.
 
 ## Delivery
 
 Merging source changes updates nothing that is already installed. Node, CEF,
 Sparkle, Cua Driver, the bundled SDK snapshot and the Linux server reach
-installed machines only in a signed app release. Release, publication, and
-deployment keep their explicit-approval requirements.
+installed machines only in a signed app release. Deployment to a machine
+still requires an explicit request.

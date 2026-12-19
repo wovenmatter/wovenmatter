@@ -6,7 +6,7 @@ if [ -z "${WOVEN_RELEASE_FD:-}" ]; then
 fi
 
 usage() {
-  printf '%s\n' 'usage: publish-release.sh [--verify-only | --approved-notes FILE | --scheduled-notes FILE] vX.Y.Z EXPECTED_COMMIT_SHA' >&2
+  printf '%s\n' 'usage: publish-release.sh [--verify-only | --notes FILE] vX.Y.Z EXPECTED_COMMIT_SHA' >&2
   exit 64
 }
 
@@ -14,12 +14,8 @@ verify_only=true
 notes_file=""
 case "${1:-}" in
   --verify-only) shift ;;
-  --approved-notes|--scheduled-notes)
-    if [ "$1" = --scheduled-notes ]; then
-      : "${WOVEN_SCHEDULED_STATE:?Only the standing-authority runner can supply scheduled notes}"
-    elif [ -n "${WOVEN_SCHEDULED_STATE:-}" ]; then
-      usage
-    fi
+  --notes)
+    : "${WOVEN_RELEASE_STATE:?Run scripts/release.py execute}"
     [ "$#" -ge 2 ] || usage
     notes_file="$2"
     verify_only=false
@@ -36,7 +32,6 @@ repository="wovenmatter/wovenmatter"
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || usage
 
 # Snapshot the description before changing directory or contacting GitHub.
-# Only --approved-notes attests to Trey's approval.
 notes_snapshot="$(mktemp)"
 trap 'rm -f "$notes_snapshot"' EXIT
 if ! "$verify_only"; then
@@ -116,16 +111,16 @@ grep -Fq 'source=Notarized Developer ID' <<<"$gatekeeper_result"
 # In both modes, the verified bytes must still be the draft's current assets:
 # refuse if the draft, its ID, or any asset ID/size/digest/upload time changed
 # while downloading or verifying. This directly precedes publication.
-if [ -n "${WOVEN_SCHEDULED_STATE:-}" ]; then
+if [ -n "${WOVEN_RELEASE_STATE:-}" ]; then
   guard=(guard --tag "$tag" --sha "$expected_sha")
   if ! "$verify_only"; then guard+=(--notes "$notes_snapshot"); fi
-  python3 scripts/scheduled-release.py "${guard[@]}"
+  python3 scripts/release.py "${guard[@]}"
 fi
 python3 scripts/release-artifacts.py unchanged "$record"
 printf 'Verified private release %s at %s.\n' "$tag" "$expected_sha"
 printf 'Release workflow: %s\n' "$release_run_url"
 if "$verify_only"; then
-  printf '%s\n' 'Release remains private. Manual publication requires explicit approval of the exact notes.'
+  printf '%s\n' 'Private verification passed.'
   exit 0
 fi
 
