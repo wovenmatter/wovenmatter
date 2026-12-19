@@ -1089,7 +1089,7 @@ final class SessionStore {
         /// message is a turn the runtime started by itself.
         var ended = false
         func currentRun(at date: Date, id: String, live: Bool) -> Int {
-            if ended {
+            if ended || runs.isEmpty {
                 // It is its own run, named and timed by its own first item:
                 // from when this view first saw it, while that item was in
                 // progress, so finishing it does not move the start.
@@ -1099,9 +1099,6 @@ final class SessionStore {
                 closeRun()
                 runs.append(WorkspaceRunRecord(id: runID, conversationID: sessionID, status: .completed,
                                                startedAt: start, completedAt: start))
-            } else if runs.isEmpty {
-                runs.append(WorkspaceRunRecord(id: "run-start-\(sessionID)", conversationID: sessionID, status: .completed,
-                                               startedAt: date, completedAt: date))
             }
             ended = false
             return runs.count - 1

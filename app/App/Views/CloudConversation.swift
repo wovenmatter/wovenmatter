@@ -85,7 +85,7 @@ struct CloudConversation: View {
     /// not drawn until the reader scrolls up to them. Until it is set, the
     /// newest few rows are drawn (`firstRows`), so opening a chat draws what
     /// fills the window and not every row it holds. Setting it draws again.
-    private var firstDrawn: (chatID: String, rowID: String)? {
+    private var firstDrawn: TranscriptPin? {
         get {
             _ = firstDrawnChanges
             return firstDrawnRow.value
@@ -423,16 +423,16 @@ struct CloudConversation: View {
                 // Once the newest rows are drawn, the first of them stays the
                 // first drawn as rows arrive below it.
                 .task(id: [transcriptIdentity.conversationID, rows.first?.id]) {
-                    guard let chatID = conversation?.id, let first = rows.first?.id,
+                    guard let chatID = conversation?.id, let first = rows.first,
                           firstDrawn?.chatID != chatID || !held.contains(where: { $0.id == firstDrawn?.rowID }) else { return }
                     // The row already first: pinned without drawing again.
-                    firstDrawnRow.value = (chatID, first)
+                    firstDrawnRow.value = TranscriptPin(chatID, first)
                 }
                 #if DEBUG
                 .onReceive(NotificationCenter.default.publisher(for: DebugBenchmark.drawAllRows)) { _ in
                     // Only the chats that show: a hidden one drawing every row would be measured too.
                     guard panelPresence?.isShown != false else { return }
-                    if let chatID = conversation?.id, let first = held.first?.id { firstDrawn = (chatID, first) }
+                    if let chatID = conversation?.id, let first = held.first { firstDrawn = TranscriptPin(chatID, first) }
                 }
                 #endif
                 .conversationEdges(stackHeight: bottomStackHeight,
@@ -1134,7 +1134,7 @@ struct CloudConversation: View {
     private func drawnRows(of rows: [ConversationMessageRow]) -> ArraySlice<ConversationMessageRow> {
         if rowBand.drawsEveryRow { return rows[...] }
         if let firstDrawn, firstDrawn.chatID == conversation?.id,
-           let index = rows.firstIndex(where: { $0.id == firstDrawn.rowID }) {
+           let index = firstDrawn.index(in: rows) {
             return rows[index...]
         }
         return rows.suffix(Self.firstRows)
@@ -1152,7 +1152,7 @@ struct CloudConversation: View {
         guard let target = held.firstIndex(where: { $0.message.id == messageID }),
               let first = drawnRows(of: held).first, let index = held.firstIndex(where: { $0.id == first.id }),
               target < index else { return }
-        firstDrawn = (chatID, held[target].id)
+        firstDrawn = TranscriptPin(chatID, held[target])
     }
 
     nonisolated static let contentSpace = "conversation-content"
@@ -1315,6 +1315,7 @@ struct CloudConversation: View {
     private func scrollToLibraryMessage(using proxy: ScrollViewProxy) async {
         guard let item = model.navigation.libraryMessageTarget, item.conversationID == conversation?.id,
               let session else { return }
+        releaseHeldRow()
         let generation = measured.scrollGeneration
         transcriptOwnsScroll = true
         scrollState.setNearBottom(false)
@@ -1370,7 +1371,14 @@ struct CloudConversation: View {
             guard !Task.isCancelled, generation == historyGeneration, panelPresence?.isShown != false else { return .stopped }
             guard loaded else { return session.hasOlderMessages ? .failed : .stopped }
             held = heldRows
-            drawn = drawnRows(of: held)
+            if rowBand.drawsEveryRow, let first = drawn.first,
+               let index = TranscriptPin(chatID, first).index(in: held) {
+                // VoiceOver exposes the whole page at once. Restore the
+                // reader relative to the first row from before the fetch.
+                drawn = held[index...]
+            } else {
+                drawn = drawnRows(of: held)
+            }
             // A page of work may add no new rows. The cursor still advanced.
             guard drawn.startIndex > 0 else { return .advanced }
         }
@@ -1383,7 +1391,7 @@ struct CloudConversation: View {
             heldRowID = drawn.first?.id
             hold.top = ConversationHistoryLoader.height
         }
-        firstDrawn = (chatID, held[max(0, drawn.startIndex - Self.rowsPerStep)].id)
+        firstDrawn = TranscriptPin(chatID, held[max(0, drawn.startIndex - Self.rowsPerStep)])
         if holding {
             try? await Task.sleep(for: .milliseconds(40))
             if generation == historyGeneration { isPrependingHistory = false }
@@ -1712,9 +1720,32 @@ private final class TranscriptMeasurements {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "wovenmatter.desktop", category: "transcript")
 }
 
+/// An older page may contain the beginning of a reply that the byte
+/// budget split in two. The rejoined reply takes its turn's id, but it
+/// still shows the same text item and the same part of the row.
+private struct TranscriptPin {
+    let chatID: String
+    let rowID: String
+    let itemID: String?
+    let content: ConversationMessageLayout.Row.Content
+
+    init(_ chatID: String, _ row: ConversationMessageRow) {
+        self.chatID = chatID
+        rowID = row.id
+        itemID = row.message.itemIDs.first
+        content = row.layout.content
+    }
+
+    func index(in rows: [ConversationMessageRow]) -> Int? {
+        if let index = rows.firstIndex(where: { $0.id == rowID }) { return index }
+        guard let itemID else { return nil }
+        return rows.firstIndex { $0.layout.content == content && $0.message.shows(itemID) }
+    }
+}
+
 /// The first row a transcript draws (`CloudConversation.firstDrawn`).
 private final class FirstDrawnRow {
-    var value: (chatID: String, rowID: String)?
+    var value: TranscriptPin?
 }
 
 /// Where the held row is, read in layout callbacks and so not observed.

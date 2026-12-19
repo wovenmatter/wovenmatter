@@ -399,6 +399,24 @@ func aChatOpensWithItsMessagesAndItsWorkComesWhenATurnIsOpened() async throws {
   #expect(echo.input == #"{"text":"live"}"# && echo.output == "live" && echo.abridged == nil)
 }
 
+/// A reader may hold a newer page from the owner when it goes offline.
+/// The local library must report just the sequences it can supply.
+@Test(.timeLimit(.minutes(1)))
+func anOlderPageDoesNotClaimUnsyncedItems() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let request = SessionTranscript(sessionID: session.id, beforeSequence: 5)
+  let empty = try await client.call(request)
+  #expect(empty.isEmpty)
+  let item = try await machine.server.library.appendItem(sessionID: session.id, content: .userMessage(text: "First"))
+  let local = try await client.call(request)
+  #expect(local.end == item.sequence)
+  let newer = SessionPage(start: 5, end: 6)
+  #expect(local.joined(withNewer: newer).start == newer.start)
+}
+
 /// A call that started before the person's next message and finished
 /// after it shows in the turn it started in, so it is that turn's block
 /// that holds it, and the reader shows the block there.
