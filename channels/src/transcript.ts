@@ -18,6 +18,8 @@ export type DisplayEntry = {
   readonly createdAt: number;
   /** Words in a tool round, not the answer that ends a turn. Never the call itself. */
   readonly commentary?: true;
+  /** An input accepted into work already in progress, rather than a new request. */
+  readonly steering?: true;
   readonly error?: string;
   /** What the user can do about `error` (issues.ts); clients show the matching actions. */
   readonly issue?: ErrorIssue;
@@ -90,6 +92,18 @@ export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
   return attachmentsOf(data.attachments);
 }
 
+// Pi appends an idle input at submission, but a queued steer is appended by the
+// running task at a round boundary. Task IDs themselves change between rounds.
+export function isSteering(entry: EntryRecord): boolean {
+  return entry.kind === "channel.input" && entry.byTaskId !== undefined;
+}
+
+/** A clean finish with no words (for example after publishing a file) still ends the clock. */
+export function endsWithoutText(message: Message): boolean {
+  return message.role === "assistant" && message.stopReason === "stop" &&
+    !message.content.some((block) => block.type === "toolCall" || (block.type === "text" && block.text));
+}
+
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
   const visualReplies: VisualReply[] = [];
@@ -115,7 +129,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
         ? ((message as AssistantMessage).errorMessage ?? "model error")
         : undefined;
     const attachments: readonly FileAttachment[] = message.role === "user" ? inputAttachments(entry) : files;
-    if (!text && !error && !attachments.length && stopReason !== "aborted") continue;
+    if (!text && !error && !attachments.length && stopReason !== "aborted" && !endsWithoutText(message)) continue;
     // Pi Durable starts another round only with both the reason and an actual call. A
     // provider can say toolUse without a call, and an interrupted call can have partial text.
     const commentary = message.role === "assistant" && message.stopReason === "toolUse" &&
@@ -127,6 +141,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       role: message.role,
       createdAt: message.role === "assistant" ? replyTime(message) : message.timestamp,
       ...(commentary ? { commentary: true as const } : {}),
+      ...(message.role === "user" && isSteering(entry) ? { steering: true as const } : {}),
       // A caption stands in for words the reply does not have.
       text: text || (message.role === "assistant" ? captions : ""),
       ...(error ? { error } : {}),

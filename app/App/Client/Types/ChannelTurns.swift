@@ -34,9 +34,19 @@ struct ChannelTurn: Identifiable {
         var input: ChannelDisplayEntry?
         var notes: [ChannelDisplayEntry] = []
         var output: [ChannelDisplayEntry] = []
+        func finish() {
+            if let last = output.last ?? notes.last {
+                rows.append(Self(id: .reply(last.id), startedAt: input?.createdAt, commentary: notes, messages: output))
+            }
+            input = nil
+            notes = []
+            output = []
+        }
         for entry in entries {
             if entry.isUser {
-                // Further inputs can steer the same turn after a tool round.
+                // Stopping during a tool can leave no final assistant entry. Only a
+                // steer may carry the clock, notes or publications into this input.
+                if !entry.isSteering { finish() }
                 if input == nil { input = entry }
                 rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
             } else if entry.isCommentary {
@@ -45,10 +55,7 @@ struct ChannelTurn: Identifiable {
                 output.append(entry)
                 // A file (including its caption) or visual is published mid-turn, not a final answer.
                 if entry.isPublication && !entry.isStopped && entry.error == nil { continue }
-                rows.append(Self(id: .reply(entry.id), startedAt: input?.createdAt, commentary: notes, messages: output))
-                input = nil
-                notes = []
-                output = []
+                finish()
             }
         }
         // A final entry arrives just before run.end. Don't put a second Working
@@ -57,9 +64,8 @@ struct ChannelTurn: Identifiable {
         if (running && hasWork) || streaming != nil {
             rows.append(Self(id: .working(input?.id ?? 0), startedAt: input?.createdAt ?? startedAt,
                              commentary: notes, messages: output, streaming: streaming))
-        } else if let last = output.last ?? notes.last {
-            // A turn can stop between calls without leaving a final text entry.
-            rows.append(Self(id: .reply(last.id), startedAt: input?.createdAt, commentary: notes, messages: output))
+        } else {
+            finish()
         }
         return rows
     }
@@ -86,6 +92,7 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     let issue: ChannelReplyIssue?
     var isStopped: Bool
     var isCommentary = false
+    var isSteering = false
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
     /// Images the person attached to their message, or the files the channel handed back with `send_file`.
@@ -128,7 +135,7 @@ extension ChannelDisplayEntry {
         self.init(id: entry.id, conversationId: entry.conversationId, isUser: entry.role == "user", text: entry.text,
                   createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
                   error: entry.error, issue: ChannelReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
-                  isCommentary: entry.commentary == true,
+                  isCommentary: entry.commentary == true, isSteering: entry.steering == true,
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
@@ -164,8 +171,9 @@ extension ChannelDisplayEntry {
         for item in items.sorted(by: { $0.sequence < $1.sequence }) {
             defer { previous = item }
             switch item.content {
-            case .userMessage(let text, let attachments):
+            case .userMessage(let text, let attachments, let steering):
                 var shown = entry(item, isUser: true, text: text)
+                shown.isSteering = steering
                 shown.attachments = attachments
                 entries.append(shown)
             case .assistantMessage(let text, let attachments):
@@ -181,6 +189,8 @@ extension ChannelDisplayEntry {
                 entries.append(shown)
             // A report of a session the channel started is a message the channel was sent, not a failure.
             case .notice(let notice) where notice.kind == .subagentReport: break
+            case .notice(let notice) where notice.kind == .turnEnded:
+                entries.append(entry(item, isUser: false, text: ""))
             case .notice(let notice):
                 let stopped = notice.kind == .interrupted
                 let error = stopped ? nil : notice.text

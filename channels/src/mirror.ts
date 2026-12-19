@@ -5,7 +5,9 @@ import type { Channel, ChannelManager } from "./channels.ts";
 import type { HostLink } from "./host/link.ts";
 import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
-import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply, replyTime } from "./transcript.ts";
+import {
+  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageText, publishedVisualReply, replyTime,
+} from "./transcript.ts";
 
 /** Items in one push. */
 export const MIRROR_BATCH = 200;
@@ -51,6 +53,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             conversationId: entry.conversationId,
             createdAt: message.timestamp,
             kind: "user",
+            ...(isSteering(entry) ? { steering: true as const } : {}),
             text,
             ...(from ? { from } : {}),
             ...(attachments.length ? { attachments } : {}),
@@ -118,6 +121,8 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
         });
       } else if (message.stopReason === "aborted") {
         built.push({ key: "", conversationId: entry.conversationId, createdAt, kind: "stopped" });
+      } else if (endsWithoutText(message)) {
+        built.push({ key: "", conversationId: entry.conversationId, createdAt, kind: "ended" });
       }
     }
     for (const [n, item] of built.entries()) {

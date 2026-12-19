@@ -387,7 +387,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
              "createdAt": "2026-11-01T10:00:00.000Z"},
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
-       {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello",
+       {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello", "steering": true,
         "from": {"name": "Build", "sessionId": "s-1"},
         "attachments": [{"name": "Pasted Image.png", "mimeType": "image/png", "digest": "\(String(repeating: "a", count: 64))", "size": 68}]},
        {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
@@ -412,7 +412,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(items.map(\.sequence) == [1, 2, 3, 4])
   #expect(items.map(\.content) == [
     .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
-                                                         digest: String(repeating: "a", count: 64), size: 68)]),
+                                                         digest: String(repeating: "a", count: 64), size: 68)], steering: true),
     .assistantMessage(text: "Hi"),
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),

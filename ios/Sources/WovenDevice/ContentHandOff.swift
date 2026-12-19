@@ -89,7 +89,7 @@ actor ContentHandOff {
 
   private static func digests(_ content: ItemContent) -> [String] {
     switch content {
-    case .userMessage(_, let attachments): attachments.map(\.digest)
+    case .userMessage(_, let attachments, _): attachments.map(\.digest)
     case .visualReply(let reply): [reply.digest]
     default: []
     }

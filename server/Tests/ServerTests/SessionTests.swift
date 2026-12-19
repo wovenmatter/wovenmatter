@@ -762,7 +762,7 @@ func continuingALostChatGoesOnInANewNativeSessionPointedToTheSavedConversation()
   #expect(replies[2] == "Turn 2: three")
   // Only what the person wrote is saved, in the same chat.
   let sent = items.compactMap { item -> String? in
-    if case .userMessage(let text, _) = item.content { text } else { nil }
+    if case .userMessage(let text, _, _) = item.content { text } else { nil }
   }
   #expect(sent == ["apples", "two", "three"])
   #expect(store.started == 2)
@@ -923,7 +923,7 @@ func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
   #expect(replies.count == 4 && replies[0] == "Turn 1: apples")
   #expect(replies[2].hasPrefix("Turn 1: This chat was just moved") && replies[2].contains("session \(session.id)"))
   #expect(replies[2].hasSuffix("\n\nContinue where you left off.") && replies[3] == "Turn 2: two")
-  #expect(!items.contains { if case .userMessage(let text, _) = $0.content { text.hasPrefix("Continue") } else { false } })
+  #expect(!items.contains { if case .userMessage(let text, _, _) = $0.content { text.hasPrefix("Continue") } else { false } })
   #expect(storeA.started == 1 && storeB.started == 1 && storeB.lastDirectory == folder.path)
   // The sequence goes on from the old owner's items.
   #expect(items.map(\.sequence) == Array(1...items.count))

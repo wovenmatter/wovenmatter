@@ -43,7 +43,10 @@ struct ChannelTurnView<Message: View>: View {
                     }
                 }
                 ForEach(turn.messages) { entry in
-                    message(entry).id(entry.id)
+                    // A stop or clean finish without words sets the header only.
+                    if !entry.text.isEmpty || entry.isPublication || entry.error != nil {
+                        message(entry).id(entry.id)
+                    }
                 }
                 if turn.isRunning {
                     VStack(alignment: .leading, spacing: ConversationMetrics.labelGap) {

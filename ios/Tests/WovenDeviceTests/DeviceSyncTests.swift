@@ -154,7 +154,7 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   #expect(try await eventually {
     let items = try await phone.device.library.items(sessionID: started.id)
     return items.contains { item in
-      if case .userMessage("Look", let files) = item.content { return files == [image] }
+      if case .userMessage("Look", let files, _) = item.content { return files == [image] }
       return false
     } && content(items).contains("assistant: Turn 1: Look")
   })
