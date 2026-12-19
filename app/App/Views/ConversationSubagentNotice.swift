@@ -1,9 +1,8 @@
 import SwiftUI
 import WovenProtocol
 
-/// A notice about the chat's subagents (`Notice.subagents`): the card of one
-/// it started, as it stands now, or a compact row for each one that
-/// finished, needs input or was stopped, with Open.
+/// A subagent's card, or a compact row for a question, a stop notice or
+/// a report from an independently managed chat.
 struct ConversationSubagentNotice: View {
     let message: WorkspaceMessageRecord
     @Environment(\.workspaceApplicationModel) private var model
