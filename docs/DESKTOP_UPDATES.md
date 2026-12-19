@@ -79,18 +79,17 @@ Reference: [publishing](https://sparkle-project.org/documentation/publishing/).
 ## Release pipeline
 
 Release preparation consumes committed selections and runs only the read-only
-`scripts/release-check.py --security-only` assessment locally. The companion
-checker change must land before use. Report low and moderate findings. Triage
+`scripts/release-check.py --security-only` assessment locally. Report low and
+moderate findings. Triage
 exit 1 and hold for known exploitation, confirmed serious risk in shipped code
 or unresolved risk. Retry incomplete checks (exit 2) once, then hold on
 continued failure. Freshness checks and dependency PRs belong to maintenance.
 Release preparation never waits for merges or CI.
 
-Manual publication requires Trey's explicit approval of the exact notes and
-commit via the release skill. A separately authorized Mac Mini automation can
-run at 2 a.m. and noon in `America/New_York`. This repository installs no timer.
-The job uses `scripts/scheduled-release.py plan` and `execute --standing-authority`
-as described in the skill. It compares the latest public stable tag with the
+A release request and a configured release schedule both run
+`scripts/release.py plan` and `scripts/release.py execute --plan TOKEN --notes FILE`.
+Execution publishes after private verification without another prompt. The
+runner compares the latest public stable tag with the
 fetched main SHA. No advance means no release. Any advance counts, including
 documentation. Increment the patch digit, carrying into the minor number
 (0.6.9 to 0.7.0 and 0.9.9 to 0.10.0). Never select 1.0 automatically.
@@ -101,12 +100,10 @@ Mac holds one local release lock throughout execution. A draft for the
 planned tag stops a new run. Drafts for other tags are left alone. Before
 publication the runner requires exactly one draft for the planned tag,
 with the ID and source commit it recorded. Conflicting tags, changed
-baselines and signing failures also stop automation.
-Investigate partial releases before retrying. Never automatically replace
-or delete their drafts or tags. Scheduled publication uses the runner's
-`--scheduled-notes` path after private verification. Only manual approval
-uses `--approved-notes`. Both paths verify again and read back the public
-release and exact notes.
+baselines and signing failures stop the run. Preserve failed drafts and tags
+for diagnosis. After fixing a failed build, follow the release skill to retry
+through the same runner. The runner checks the signed assets again immediately
+before publication and reads back the public release and exact notes.
 
 `scripts/cut-release.sh build X.Y.Z` makes a fresh
 worktree of the selected main commit on this Mac and compiles the production
@@ -169,8 +166,12 @@ which compiles `scripts/update-assembly.swift` with the app's own
 chains continued from the newest published `assembly.json`. A file that pack
 already holds is copied from it, checked against its signed piece hash, so only
 new and changed files are compressed, largest first. Every larger changed file
-gets its patch; one that cannot be made fails the step, and 900 seconds is only
-a guard against a hung build. The signed archive is then rebuilt as a client
+gets its patch. The builder indexes every eighth byte of the old file and
+scans the new file byte by byte to find matching runs. It applies each patch
+and compares the result to the new file before compressing the patch. A
+failure stops the release. The 30-minute limit covers the entire assembly
+and verification process, including releases that replace both browsers.
+The signed archive is then rebuilt as a client
 would, from nothing (every file from the new pack alone) and from the published
 release's app; each must match its signed length and SHA-256, and the rebuild
 from nothing must equal the signed file byte for byte. At the same
