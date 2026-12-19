@@ -742,7 +742,10 @@ when an intentional design change is accepted.
   as wide as it asked to be; its title, unless the page starts with that same
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
-  on hover, while zoomed, or with focus. Copy takes the whole answer: the
+  on hover, while zoomed, or with focus. On Mac, Expand opens a resizable
+  window over the dimmed chat, filling most of the workspace. Its title bar
+  has its own zoom controls. Click the dimmed area, press Escape or close
+  the window to return to the chat. Copy takes the whole answer: the
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
