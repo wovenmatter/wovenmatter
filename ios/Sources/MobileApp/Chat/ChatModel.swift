@@ -204,8 +204,11 @@ final class ChatModel {
         }
         // No default, or one this device doesn't offer. Show what it will open.
         if !options.models.contains(where: { $0.id == settings?.model }) {
-            settings = SessionSettings(options)
-            if let thinking = draft.chosen.thinking { settings?.thinking = thinking }
+            var fallback = SessionSettings(options)
+            if let thinking = settings?.thinking, fallback.thinkingLevels.contains(thinking) {
+                fallback.thinking = thinking
+            }
+            return fallback
         }
         return settings
     }
