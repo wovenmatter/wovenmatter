@@ -389,7 +389,7 @@ func aModelNamedBeforeItsRuntimeRanTakesTheLevelItsIdWould() async throws {
 
 private func userMessages(_ client: Client, _ sessionID: String) async throws -> [String] {
   try await client.call(SessionItems(sessionID: sessionID)).compactMap {
-    if case .userMessage(let text, _) = $0.content { text } else { nil }
+    if case .userMessage(let text, _, _) = $0.content { text } else { nil }
   }
 }
 

@@ -101,7 +101,7 @@ func aChatSwitchesHarnessAndBackHandingEachWhatItMissed() async throws {
   #expect(fromB.hasSuffix("\n\npears"))
   #expect(storeB.started == 1)
   // Only the person's words are saved as their message.
-  #expect(items.compactMap { if case .userMessage(let text, _) = $0.content { text } else { nil } } == ["apples", "pears"])
+  #expect(items.compactMap { if case .userMessage(let text, _, _) = $0.content { text } else { nil } } == ["apples", "pears"])
   // A stays parked, to be picked up again.
   #expect(try await machine.server.library.parkedNativeSession(session.id, runtime: StandInRuntime.kind)?.handle == handleA)
 

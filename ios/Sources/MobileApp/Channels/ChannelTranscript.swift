@@ -77,11 +77,10 @@ struct ChannelTranscriptScroll<Content: View>: View {
 }
 
 /// One message of a channel's chat: the person's in the shared user bubble, the
-/// channel's under its name in the shared transcript text, with its visual
-/// replies, a stop or failure, and the threads started from it.
+/// channel's in the shared transcript text, with its visual replies, a
+/// failure, and the threads started from it.
 struct ChannelEntryRow: View {
     let entry: ChannelDisplayEntry
-    let channelName: String
     let replies: [ChannelThread]
     let canStartThread: Bool
     let onStartThread: () -> Void
@@ -91,8 +90,6 @@ struct ChannelEntryRow: View {
 
     var body: some View {
         ChannelMessageLayout(isUser: entry.isUser) {
-            // A visual reply on its own continues the reply above it.
-            if !entry.isUser && !visualReplyOnly { ChannelAuthorName(name: channelName) }
             if !entry.text.isEmpty || !entry.attachments.isEmpty {
                 if entry.isUser {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -102,7 +99,8 @@ struct ChannelEntryRow: View {
                         .contextMenu { menu }
                 } else {
                     if !entry.text.isEmpty {
-                        ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+                        ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
+                                             showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply)
                             .padding(.horizontal, 4)
                     }
                     ChannelFiles(files: entry.attachments)
@@ -111,7 +109,6 @@ struct ChannelEntryRow: View {
             ForEach(entry.visualReplies, id: \.id) { reply in
                 ConversationHTMLRenderView(reference: reply).padding(.horizontal, 4)
             }
-            if entry.isStopped { ChannelQuietLine(text: "Stopped") }
             if let error = entry.error { ChannelInlineError(text: error) }
             if !replies.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
@@ -136,28 +133,6 @@ struct ChannelEntryRow: View {
         if canStartThread {
             Button { onStartThread() } label: { Label("Start thread", glyph: .gitBranch) }
         }
-    }
-}
-
-/// The reply being written: the channel's name, its text so far or a static
-/// Thinking label, and the running dots under it.
-struct ChannelStreamingRow: View {
-    let channelName: String
-    let text: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ChannelAuthorName(name: channelName)
-            if let text, !text.isEmpty {
-                ConversationResponse(content: text, isStreaming: true, showsCopyButton: false)
-                    .padding(.horizontal, 4)
-            } else {
-                ChannelThinkingLabel(text: "Thinking…")
-            }
-            ConversationRunningDots().padding(.horizontal, 4)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -186,37 +161,6 @@ struct ChannelMessageLayout<Content: View>: View {
                 .frame(maxWidth: isUser ? nil : .infinity, alignment: isUser ? .trailing : .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-struct ChannelAuthorName: View {
-    let name: String
-
-    var body: some View {
-        Text(name)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 4)
-    }
-}
-
-struct ChannelThinkingLabel: View {
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            LucideIcon(glyph: .brain, size: 15).foregroundStyle(WovenPalette.mutedForeground)
-            Text(text).font(.subheadline).foregroundStyle(WovenPalette.mutedForeground)
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
-struct ChannelQuietLine: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(.caption).foregroundStyle(WovenPalette.mutedForeground).padding(.horizontal, 4)
     }
 }
 

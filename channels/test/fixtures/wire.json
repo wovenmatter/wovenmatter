@@ -102,6 +102,22 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
+      },
+      {
+        "id": 15,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check iOS too.",
+        "createdAt": 1795080603000,
+        "steering": true
       }
     ],
     "running": true,
@@ -725,6 +741,22 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
+      },
+      {
+        "id": 15,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check iOS too.",
+        "createdAt": 1795080603000,
+        "steering": true
       }
     ],
     "running": true,
@@ -1079,6 +1111,7 @@
           "conversationId": 4,
           "createdAt": 1795080600000,
           "kind": "user",
+          "steering": true,
           "text": "The tests pass now.",
           "from": {
             "name": "Fix the build",

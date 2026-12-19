@@ -518,12 +518,14 @@ export type MirrorItem = {
   conversationId: number;
   /** Epoch ms. */
   createdAt: number;
-  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "error" | "stopped";
+  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "error" | "stopped" | "ended";
   /** user, assistant, thinking (the model's reasoning, as sessions save it), error. */
   text?: string;
   tool?: { name: string; input: string; output?: string; failed: boolean };
   /** visualReply: shown in place of the `render_html` call that published it. */
   visualReply?: VisualReply;
+  /** user: joined a turn that was already running. */
+  steering?: true;
   /** user: an agent session that sent it (`message_channel`), not the person. */
   from?: { name: string; sessionId: string };
   /**

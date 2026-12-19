@@ -9,7 +9,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
-import type { ChannelSummary, MirrorChannel } from "../src/protocol.ts";
+import type { ChannelSummary, ConversationSnapshot, MirrorChannel } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -147,7 +147,7 @@ describe("a channel's turns in the library", () => {
       const last = messages.at(-1);
       if (last?.role === "toolResult") return fauxAssistantMessage([fauxText("Here it is.")]);
       if (last?.role === "user" && JSON.stringify(last.content).includes("look it up")) {
-        return fauxAssistantMessage([fauxThinking("Ask Woven first."), fauxToolCall("woven_list_places", {})], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxThinking("Ask Woven first."), fauxText("Checking."), fauxToolCall("woven_list_places", {})], { stopReason: "toolUse" });
       }
       return fauxAssistantMessage([fauxText("ok")]);
     };
@@ -184,12 +184,71 @@ describe("a channel's turns in the library", () => {
     expect(items.map((item) => [item.kind, item.text ?? item.tool])).toEqual([
       ["user", "look it up"],
       ["thinking", "Ask Woven first."],
+      ["assistant", "Checking."],
       ["tool", { name: "woven_list_places", input: "{}", output: placesText, failed: false }],
       ["assistant", "Here it is."],
     ]);
     // From the session that sent it, not the person.
     expect(items[0]?.from).toEqual({ name: "Build", sessionId: "s-1" });
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+  });
+
+  it("marks the same commentary live and on reopen, without sending the thinking or the tool", async () => {
+    const channel = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId: channel.id });
+    await open();
+    await server.request("message.send", { channelId: channel.id, text: "look it up" });
+    await server.waitFor((message) => message.type === "event" && message.event.kind === "entry" &&
+      message.event.entry.text === "Here it is.");
+    const live = server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "entry" ? [message.event.entry] : []);
+    expect(live.map((entry) => [entry.text, entry.commentary])).toEqual([
+      ["look it up", undefined], ["Checking.", true], ["Here it is.", undefined],
+    ]);
+    expect((await open()).entries).toEqual(live);
+  });
+
+  it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {
+    const { id: channelId } = await start();
+    const channel = await app.manager.get(channelId);
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const send = (text: string) => server.request("message.send", { channelId, text });
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    await open();
+    await send("look it up");
+    await server.until(() => server.calls("tools.call").length > 0);
+    try {
+      if (stop) {
+        // Hold the tool until the abort is committed, not for a guessed time.
+        const aborted = server.request("conversation.abort", { channelId });
+        await expect.poll(async () => (await channel.harness.inspect(BACKGROUND_CONTEXT)).tasks
+          .some((task) => task.record.abortRequested)).toBe(true);
+        gate.resolve();
+        await aborted;
+      }
+      await send("another request");
+    } finally {
+      gate.resolve();
+    }
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    await server.waitFor((message) => message.type === "event" && message.event.kind === "entry" && message.event.entry.text === "ok");
+    const live = server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "entry" ? [message.event.entry] : []);
+    expect(live.map((entry) => entry.text)).toEqual(["look it up", "Checking.", "another request", "ok"]);
+    expect(live[2]?.steering).toBe(stop ? undefined : true);
+    expect((await open()).entries).toEqual(live);
+    expect(library.items(channelId).filter((item) => item.kind === "user").map((item) => item.steering))
+      .toEqual([undefined, stop ? undefined : true]);
+    if (stop) {
+      const events = server.messages.flatMap((message) => message.type === "event" ? [message.event] : []);
+      const start = events.findLastIndex((event) => event.kind === "run" && event.state === "start");
+      expect(events[start - 1]).toMatchObject({ kind: "entry", entry: { text: "another request" } });
+    }
   });
 
   it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {
@@ -222,6 +281,25 @@ describe("library items", () => {
   });
   const entry = (id: number, model: unknown[]): EntryRecord =>
     ({ id, conversationId: 1, kind: "pi.message", model }) as unknown as EntryRecord;
+
+  it("marks only words in a real tool round, not the answer, a partial reply or the tool itself", () => {
+    const text = { type: "text", text: "Checking." };
+    const tool = { type: "toolCall", id: "c1", name: "read", arguments: { path: "private" } };
+    const note = entry(2, [assistant([text, tool])]);
+    expect(displayEntry(note)).toEqual({ id: 2, conversationId: 1, role: "assistant", text: "Checking.", createdAt: 2000, commentary: true });
+    expect(displayEntry(entry(3, [assistant([tool])]))).toBeUndefined();
+    expect(displayEntry(entry(4, [assistant([text])]))?.commentary).toBeUndefined();
+    for (const stopReason of ["stop", "length", "aborted", "error"]) {
+      expect(displayEntry(entry(5, [assistant([text, tool], { stopReason })]))?.commentary).toBeUndefined();
+    }
+    expect(displayEntry(entry(6, [assistant([], { stopReason: "aborted" })]))?.stopped).toBe(true);
+    const empty = entry(6, [assistant([], { stopReason: "stop", durationMs: 500 })]);
+    expect(displayEntry(empty)).toMatchObject({ role: "assistant", text: "", createdAt: 2500 });
+    expect(mirrorItems([empty]).items[0]?.item).toMatchObject({ kind: "ended", createdAt: 2500 });
+    const answer = entry(7, [assistant([text], { stopReason: "stop", durationMs: 1420 })]);
+    expect(displayEntry(answer)?.createdAt).toBe(3420);
+    expect(mirrorItems([answer]).items[0]?.item.createdAt).toBe(3420);
+  });
 
   it("gives each tool call its result and holds a call until its result", () => {
     const user = entry(1, [{ role: "user", content: "list files", timestamp: 1000 }]);

@@ -34,6 +34,7 @@ final class ChannelChatStore {
     }
     private var earlier: Cursor?
     var hasEarlier: Bool { earlier != nil }
+    @ObservationIgnored private var savedToolEntry: String?
     @ObservationIgnored private var paging: Task<Bool, Never>?
 
     /// Subscribed to the runtime's conversation, not reading the library's copy.
@@ -67,14 +68,8 @@ final class ChannelChatStore {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
-    /// Each pane pins the first entry it has drawn. A live reply extends
-    /// the window without shifting the reader's oldest message out of it.
-    func shownEntries(from first: Int?, newest: Int) -> ArraySlice<ChannelDisplayEntry> {
-        let entries = visibleEntries
-        if let first, let index = entries.firstIndex(where: { $0.id == first }) {
-            return entries[index...]
-        }
-        return entries.suffix(newest)
+    var turns: [ChannelTurn] {
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
 
     func attach() {
@@ -133,6 +128,7 @@ final class ChannelChatStore {
         paging?.cancel()
         paging = nil
         earlier = nil
+        savedToolEntry = nil
     }
 
     private func opened(_ reply: ChannelsOpened) {
@@ -194,7 +190,7 @@ final class ChannelChatStore {
             guard !Task.isCancelled else { return }
             viewedID = chat.conversationID
             state = ChannelConversationState()
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID)
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID, continuing: &savedToolEntry)
             if let oldest = items.first?.sequence, oldest > 1 {
                 earlier = .saved(sessionID: chat.session.id, before: oldest)
             }
@@ -236,7 +232,7 @@ final class ChannelChatStore {
                         let items = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: before,
                                                                         limit: Self.savedPage))
                         guard !Task.isCancelled else { return false }
-                        entries = ChannelDisplayEntry.saved(items, conversationID: viewedID)
+                        entries = ChannelDisplayEntry.saved(items, conversationID: viewedID, continuing: &savedToolEntry)
                         if let oldest = items.first?.sequence, oldest > 1, oldest < before {
                             next = .saved(sessionID: sessionID, before: oldest)
                         } else {

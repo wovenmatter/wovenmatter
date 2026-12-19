@@ -186,7 +186,7 @@ func content(_ items: [SessionItem]) -> [String] {
   items.compactMap { item in
     if case .notice(let notice) = item.content, notice.kind == .turnEnded { return nil }
     return switch item.content {
-    case .userMessage(let text, _): "user: \(text)"
+    case .userMessage(let text, _, _): "user: \(text)"
     case .assistantMessage(let text, _): "assistant: \(text)"
     case .toolCall(let call): "tool: \(call.name)\(call.failed ? " failed" : "")"
     case .notice(let notice): "notice: \(notice.text)"

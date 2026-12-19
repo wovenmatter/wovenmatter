@@ -1128,7 +1128,7 @@ final class SessionStore {
                 continue
             }
             switch content {
-            case .userMessage(let text, let attachments):
+            case .userMessage(let text, let attachments, _):
                 // A goal's turns and a timer's or wake-up's prompts are marked as such.
                 let sender: WorkspaceSessionDeliveryKind? = switch entry.author?.source {
                 case .goal: .goal

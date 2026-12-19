@@ -228,6 +228,10 @@ public enum ChannelsWire {
     public var text: String
     /// The saved message timestamp, in epoch milliseconds.
     public var createdAt: Int64
+    /// Text in a tool round rather than a final answer.
+    public var commentary: Bool?
+    /// An input that joined the running turn.
+    public var steering: Bool?
     public var error: String?
     /// "signIn" or "limit".
     public var issue: String?

@@ -99,6 +99,15 @@ run_swift_tests() (
     python3 -B scripts/test-swift-ci.py "${args[@]}"
   else
     swift test "${args[@]}"
+    if [ "$(uname -s)" = Darwin ]; then
+      # Test the two apps' channel presentation against the protocol the server just built.
+      local products
+      products="$(swift build "${args[@]}" --show-bin-path)"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
+        -o "$products/check-channel-turns"
+      "$products/check-channel-turns"
+    fi
   fi
 )
 

@@ -214,27 +214,8 @@ struct ConversationWorkTranscript: View {
         // to read as its caption.
         let thoughtsCloseVisual = hasFollowingResponse && Self.thoughtsCloseVisual(entries)
         VStack(alignment: .leading, spacing: 0) {
-            let headerStyle = content.failureMessage != nil ? WovenPalette.danger : WovenPalette.mutedForeground
-            if foldable {
-                Button { workExpanded.wrappedValue.toggle() } label: {
-                    HStack(spacing: ConversationMetrics.labelGap) {
-                        headerLabel(failed: content.failureMessage != nil)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .rotationEffect(.degrees(workExpanded.wrappedValue ? 90 : 0))
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(ConversationElapsedButtonStyle())
-                .foregroundStyle(headerStyle)
-                .accessibilityValue(workExpanded.wrappedValue ? "Expanded" : "Collapsed")
-                .accessibilityHint(workExpanded.wrappedValue ? "Hides this turn's work" : "Shows this turn's thinking and tool calls")
-                .accessibilityIdentifier("work-turn:" + run.id)
-            } else {
-                headerLabel(failed: content.failureMessage != nil)
-                    .foregroundStyle(headerStyle)
-            }
+            ConversationWorkHeader(id: run.id, status: run.status, presentation: presentation,
+                                   expansion: foldable ? workExpanded : nil)
 
             // Failure belongs to the run, not to its optional work history.
             // Keep it visible even when no tool or thinking event was supplied.
@@ -522,6 +503,39 @@ struct ConversationWorkTranscript: View {
             local: running ? $localRunningOpened : $localWorkExpanded,
             interaction: transcriptInteraction.perform)
     }
+}
+
+/// The elapsed header and its optional disclosure are the same in both kinds of chat.
+struct ConversationWorkHeader: View {
+    let id: String
+    let status: RunStatus
+    let presentation: ConversationWorkPresentation?
+    var expansion: Binding<Bool>?
+    var expandedHint = "Shows this turn's thinking and tool calls"
+
+    var body: some View {
+        let headerStyle = status == .failed ? WovenPalette.danger : WovenPalette.mutedForeground
+        if let workExpanded = expansion {
+            Button { workExpanded.wrappedValue.toggle() } label: {
+                HStack(spacing: ConversationMetrics.labelGap) {
+                    headerLabel(failed: status == .failed)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(workExpanded.wrappedValue ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ConversationElapsedButtonStyle())
+            .foregroundStyle(headerStyle)
+            .accessibilityValue(workExpanded.wrappedValue ? "Expanded" : "Collapsed")
+            .accessibilityHint(workExpanded.wrappedValue ? "Hides this turn's work" : expandedHint)
+            .accessibilityIdentifier("work-turn:" + id)
+        } else {
+            headerLabel(failed: status == .failed)
+                .foregroundStyle(headerStyle)
+        }
+    }
 
     /// The elapsed label, after an alert icon when the turn failed.
     @ViewBuilder
@@ -565,7 +579,7 @@ struct ConversationWorkTranscript: View {
 
     @ViewBuilder
     private var elapsedText: some View {
-        switch run.status {
+        switch status {
         case .running:
             Self.workingLabel(startedAt: presentation?.startedAt)
         case .queued:

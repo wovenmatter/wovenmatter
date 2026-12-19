@@ -149,13 +149,15 @@ export function streamEvents(
   const before = previous.docs["pi.live"] as LiveState | undefined;
   const live = current.docs["pi.live"] as LiveState | undefined;
   const out: StreamEvent[] = [];
-  if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
   const oldEntries = new Map(previous.entries.map((entry) => [entry.id, entry]));
   for (const entry of current.entries) {
     if (JSON.stringify(oldEntries.get(entry.id)) === JSON.stringify(entry)) continue;
     const display = displayEntry(entry);
     if (display) out.push({ kind: "entry", entry: display });
   }
+  // Deliver the input before starting the clock. Otherwise a new run can briefly
+  // reopen an earlier turn that stopped without a final assistant entry.
+  if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
