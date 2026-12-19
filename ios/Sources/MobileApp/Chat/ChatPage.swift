@@ -22,7 +22,7 @@ struct ChatPage: View {
                 await app.sessions.follow(id)
             }
             .task(id: [chat.sessionID, chat.machineID, chat.runtime.rawValue, chat.isMachineOnline ? "online" : nil]) {
-                await chat.loadNewChatOptions()
+                await chat.followComposerOptions()
             }
             .homeItemPrompts(actions, model: model)
             // Trashed here or on another machine: back to where it was opened from.

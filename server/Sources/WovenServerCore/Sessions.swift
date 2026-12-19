@@ -463,7 +463,9 @@ package actor SessionManager {
 
   private func refreshIfDue(_ kind: RuntimeKind, at now: ContinuousClock.Instant) -> Task<Void, Never>? {
     if let read = discoveries[kind]?.reading { return read }
-    if let next = discoveries[kind]?.nextRead, now < next { return nil }
+    // Direct reads can recheck the device's sign-ins on request. A Keychain
+    // change doesn't go through the library's settings watcher.
+    if let next = discoveries[kind]?.nextRead, now < next, !(runtimes[kind] is any RuntimeOptionSource) { return nil }
     readAgain(kind)
     return discoveries[kind]?.reading
   }
@@ -568,6 +570,9 @@ package actor SessionManager {
   /// A failed model switch retains that model's last known levels until retry.
   private static func readOptions(_ runtime: any Runtime, in directory: URL, previous: SessionConfiguration?) async
     -> (configuration: SessionConfiguration, partial: Bool)? {
+    if let source = runtime as? any RuntimeOptionSource {
+      return await source.readOptions().map { ($0, false) }
+    }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let start = RuntimeStart(sessionID: "options", directory: directory.path, nativeHandle: nil, openLimit: .seconds(30))
     guard let session = try? await runtime.open(start) else { return nil }

@@ -29,6 +29,8 @@ private struct CompactToolToggleStyle: ToggleStyle {
 /// a chat not started yet what its runtime offers, kept until it starts.
 struct ChatComposerControls<Accessory: View, Submission: View>: View {
     let settings: SessionSettings?
+    /// Quick Chat offers exactly the device's list, even if the active model was removed.
+    let models: [String]
     /// The open session, for its tools; nil for a chat not started yet.
     let sessionID: String?
     /// The last change that failed.
@@ -79,8 +81,7 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
 
     /// Something to choose in the model popout: another model, or a harness.
     private var offersModels: Bool {
-        let models = settings?.selectableModels ?? []
-        return configurable && (models.count > 1 || models.first != settings?.model || !harnesses.isEmpty)
+        configurable && (models.contains { $0 != settings?.model } || !harnesses.isEmpty)
     }
 
     var body: some View {
@@ -174,7 +175,6 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
     }
 
     private var modelPopout: some View {
-        let models = settings?.selectableModels ?? []
         let matches = models.filter {
             search.isEmpty || modelName($0).localizedCaseInsensitiveContains(search)
         }

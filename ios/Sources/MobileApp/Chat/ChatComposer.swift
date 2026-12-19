@@ -49,7 +49,10 @@ struct ChatComposer: View {
                     .accessibilityIdentifier("chat-composer")
                 MobileDictationMicrophone(editor: dictationEditor)
             }
-            ChatComposerControls(settings: session?.settings ?? chat.newChatSettings, sessionID: session?.sessionID,
+            let settings = chat.composerSettings
+            let models = chat.isQuickChat ? settings?.modelOptions : settings?.selectableModels
+            ChatComposerControls(settings: settings, models: models ?? [],
+                                 sessionID: session?.sessionID,
                                  error: session?.error, harnesses: chat.harnesses,
                                  chooseHarness: { [chat] in chat.choose($0) },
                                  offersPermissions: AgentRuntimeKind(runtime: chat.runtime)?.offersPermissions == true,
