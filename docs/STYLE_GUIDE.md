@@ -408,7 +408,9 @@ when an intentional design change is accepted.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
-  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  as available only through TestFlight. Show only the iOS heading and this
+  description by default. Clicking anywhere on the header expands or collapses
+  the connection details and device list. Show this Mac’s QR code on a white tile,
   Copy connection link, and the selectable short code and tailnet address.
   The QR code and button use the same link, with the development app scheme
   for development builds. Without a tailnet address, explain how to get one.
