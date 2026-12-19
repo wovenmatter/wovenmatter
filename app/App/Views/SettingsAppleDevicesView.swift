@@ -3,17 +3,30 @@ import CoreImage
 import SwiftUI
 import WovenProtocol
 
-/// The iOS section on the Devices page. Scanning and pasting use the same link.
+/// The iOS section on the Devices page.
 struct SettingsAppleDevicesView: View {
+    let devices: DevicesStore
+
+    var body: some View {
+        DisclosureGroup {
+            AppleDeviceDetails(devices: devices)
+        } label: {
+            SettingsSection(
+                title: "iOS",
+                detail: "Woven Matter for iPhone and iPad is in beta and available only through TestFlight."
+            ) {}
+        }
+    }
+}
+
+/// Scanning and pasting use the same link.
+private struct AppleDeviceDetails: View {
     let devices: DevicesStore
     @State private var pendingRemoval: DeviceStatus?
     @State private var copiedLink: URL?
 
     var body: some View {
-        SettingsSection(
-            title: "iOS",
-            detail: "Woven Matter for iPhone and iPad is in beta and available only through TestFlight."
-        ) {
+        SettingsSection {
             if let error = devices.errorMessage { SettingsError(error) }
             if let code = devices.connectionCode, devices.errorMessage == nil {
                 connection(code)
