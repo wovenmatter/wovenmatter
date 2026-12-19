@@ -926,13 +926,17 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   full. The device holds none of its own and reads them from a connected
   machine. With no machine connected it says databases live on your machines
   and offers Connect a device.
-- **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
+- **Usage:** a tab with the Analytics and Limits switch fixed under the title.
+  Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
   it, keeping its place with a hollow swatch. A tap on the graph shows a
   period's values. This device is "This iPhone" and its Pi Durable is "Quick
   Chat". API estimates use the price list an online machine downloads. Limits
-  stay in Usage on the Mac, and the page says so.
+  shows each account once, with its machines, remaining allowances, reset
+  times and any spending the provider reports. Use the Mac's bars and pace
+  marks, with the amounts above and reset times below. Name machines that
+  could not be reached. With none connected, offer Connect a device.
 - **Settings:** the first tab holds a list with an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
   Quick Chat, Devices and Dictation. A link from another page opens its

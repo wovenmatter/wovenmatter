@@ -6,14 +6,14 @@ import WovenProtocol
 /// This Mac's server sums every machine's synced records, which cover every harness on
 /// that machine, inside Woven Matter or not. Limits are read from every machine this Mac
 /// reaches, and an account signed in on several of them is one account.
-/// On an iPhone or iPad the device's core sums the same synced records; limits are
-/// not read there, since a device holds no machine's sign-ins, and the public price
-/// table comes from an online machine's server.
+/// On an iPhone or iPad the device's core sums the same synced records. The UI
+/// asks connected machines for their limits and one online machine for prices.
 @MainActor
 @Observable
 final class UsageStore {
-    /// Records and limits for the selected range. Nil until the server first answers.
-    private(set) var snapshot: UsageSnapshot?
+    /// Synced records for the selected range and live limits load independently.
+    private(set) var analytics: UsageAnalyticsSnapshot?
+    private(set) var limits: UsageLimitsSnapshot?
     /// The last failure to read usage or limits.
     private(set) var error: String?
     private(set) var isRefreshing = false
@@ -24,17 +24,19 @@ final class UsageStore {
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machineStore: MachinesStore?
     @ObservationIgnored private weak var deviceStore: DevicesStore?
-    @ObservationIgnored private var limits: [UsageLimitAccount] = []
-    @ObservationIgnored private var limitsUnreached: [String] = []
-    @ObservationIgnored private var limitsRead = false
     /// Usage reads started, so a reply can tell whether a later one began.
     @ObservationIgnored private var refreshes = 0
     /// The refresh the refreshing flags belong to.
     @ObservationIgnored private var flagsOwner = 0
-    /// Limit reads started, likewise.
+    /// A later request or a change of machines supersedes an earlier read.
     @ObservationIgnored private var limitRequests = 0
+    #if os(macOS)
     /// A refresh took on reading limits and has not finished it.
     @ObservationIgnored private var limitsOwed = false
+    #else
+    @ObservationIgnored private var limitSources: [String: String] = [:]
+    @ObservationIgnored private var limitsReadAt = Date.distantPast
+    #endif
     /// The range the page last asked for; nil until it first did.
     @ObservationIgnored private var lastRange: UsageTimeRange?
     @ObservationIgnored private var automatic: Task<Void, Never>?
@@ -48,16 +50,6 @@ final class UsageStore {
         deviceStore = devices
     }
 
-    /// Usage opened: read the selected range.
-    func destinationAppeared(range: UsageTimeRange) async {
-        await refresh(range: range, refreshLimits: !limitsRead)
-    }
-
-    /// The Analytics page was chosen.
-    func analyticsSelected(range: UsageTimeRange) async {
-        await refresh(range: range)
-    }
-
     /// Re-reads usage for the range, and provider limits when asked. Only the
     /// most recent read sets the usage it reads and the error, so a slow reply
     /// for a range no longer selected changes nothing; the refreshing flags
@@ -68,21 +60,25 @@ final class UsageStore {
         refreshes += 1
         let generation = refreshes
         flagsOwner = generation
+        #if os(macOS)
         // Limits are read when asked for, when they never have been, and when
         // an earlier refresh still owed them: this call takes that read over
         // from the start, so an older call's reply can no longer apply.
         var limitsOwner: Int?
-        if Self.readsLimits, refreshLimits || limitsOwed || !limitsRead {
+        if refreshLimits || limitsOwed || limits == nil {
             limitsOwed = true
             limitRequests += 1
             limitsOwner = limitRequests
         }
-        isRefreshing = true
         isRefreshingLimits = limitsOwner != nil
+        #endif
+        isRefreshing = true
         defer {
             if flagsOwner == generation {
                 isRefreshing = false
+                #if os(macOS)
                 isRefreshingLimits = false
+                #endif
             }
         }
         guard let server, server.isConnected else {
@@ -90,23 +86,20 @@ final class UsageStore {
             return
         }
         await read(range: range, generation: generation, from: server)
+        #if os(macOS)
         // Only the latest refresh the page asked for reads limits.
         guard let limitsOwner, limitsOwner == limitRequests, flagsOwner == generation else { return }
         do {
-            let (read, unreached) = try await readLimits(local: server)
+            let result = try await readLimits(on: machineStore?.machines ?? [], local: server)
             guard limitsOwner == limitRequests else { return }
-            limits = read
-            limitsUnreached = unreached
-            limitsRead = true
+            limits = result
             limitsOwed = false
-            if let current = snapshot {
-                snapshot = UsageSnapshot(analytics: current.analytics, limits: read, limitsUnreached: unreached)
-            }
         } catch {
             guard limitsOwner == limitRequests else { return }
             limitsOwed = false
             self.error = error.localizedDescription
         }
+        #endif
     }
 
     /// The library's usage changed: the page re-reads the range it last
@@ -128,12 +121,29 @@ final class UsageStore {
 
     private static let automaticInterval: TimeInterval = 5
 
-    /// Limits are the answering server's own sign-ins: this Mac's. A device's
-    /// core has none to read.
-    #if os(macOS)
-    static let readsLimits = true
-    #else
-    static let readsLimits = false
+    #if os(iOS)
+    /// Start reads only while Limits is visible. Switching away and back can
+    /// reuse a pending read or a recent answer from the same online machines.
+    func refreshDeviceLimits(on machines: [Machine], visible: Bool, force: Bool = false) async {
+        let online = machines.filter(\.isOnline)
+        let sources = Dictionary(uniqueKeysWithValues: online.map { ($0.id, $0.name) })
+        if sources != limitSources {
+            limitSources = sources
+            limitRequests += 1
+            isRefreshingLimits = false
+            limits = nil
+        }
+        guard visible, !online.isEmpty, !isRefreshingLimits else { return }
+        guard force || limits == nil || Date().timeIntervalSince(limitsReadAt) >= 60 else { return }
+        let request = limitRequests
+        isRefreshingLimits = true
+        // Only the Mac's own server can throw. An unreachable remote is named.
+        let result = try? await readLimits(on: online)
+        guard request == limitRequests else { return }
+        limits = result
+        limitsReadAt = result?.unreached.count == online.count ? .distantPast : Date()
+        isRefreshingLimits = false
+    }
     #endif
 
     /// The server the price table is read from: this Mac's. A device's core
@@ -171,9 +181,7 @@ final class UsageStore {
                                     status: .available, location: "Woven library",
                                     discoveredSessions: Set(values.map(\.sessionID)).count, attributedSamples: values.count, detail: "")
             }.sorted { $0.sourceName < $1.sourceName }
-            snapshot = UsageSnapshot(
-                analytics: UsageAnalyticsSnapshot(range: range, generatedAt: now, samples: samples, sources: sources),
-                limits: limits, limitsUnreached: limitsUnreached)
+            analytics = UsageAnalyticsSnapshot(range: range, generatedAt: now, samples: samples, sources: sources)
             machines = summaries(report)
             if reportsErrors { error = nil }
         } catch {
@@ -272,21 +280,24 @@ final class UsageStore {
         }
     }
 
-    /// The limits of every machine this Mac reaches now, as one list: an account
-    /// signed in on several machines is one, read where it was read last. This
-    /// Mac's server must answer; another machine that cannot is named.
-    private func readLimits(local: ServerConnection) async throws -> (accounts: [UsageLimitAccount], unreached: [String]) {
-        let machines = machineStore?.machines ?? []
+    /// Ask each machine once. Only a Mac includes its own server. A device's
+    /// in-app core has no limits route and never receives a request.
+    private func readLimits(on machines: [Machine], local: ServerConnection? = nil) async throws -> UsageLimitsSnapshot {
         let thisID = machines.first(where: \.isThisMachine)?.id ?? ""
         let names = Dictionary(machines.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let others = machines.filter { !$0.isThisMachine }
-        var targets: [(id: String, connection: ServerConnection?)] = [(thisID, local)]
+        var targets: [(id: String, connection: ServerConnection?)] = []
+        if let local { targets.append((thisID, local)) }
         targets += others.map { ($0.id, machineStore?.connection(for: $0.id)) }
         // Every machine is asked at once; each answers in its own time.
         let asks = targets.map { target in
             (target.id, Task { () -> Result<[UsageLimit], any Error>? in
                 guard let connection = target.connection else { return nil }
-                do { return .success(try await connection.call(ReadUsageLimits())) } catch { return .failure(error) }
+                // Give remote machines longer than the server's provider checks,
+                // but don't let one stalled reply block all the other readings.
+                let timeout: Duration? = target.id == thisID ? nil : .seconds(45)
+                do { return .success(try await connection.call(ReadUsageLimits(), timeout: timeout)) }
+                catch { return .failure(error) }
             })
         }
         var read: [String: Result<[UsageLimit], any Error>] = [:]
@@ -297,7 +308,7 @@ final class UsageStore {
         }
         let unreached = others.filter { (try? read[$0.id]?.get()) == nil }.map(\.name)
         let accounts = UsageLimit.merged(readings).compactMap { Self.account($0, names: names) }
-        return (accounts, unreached)
+        return UsageLimitsSnapshot(accounts: accounts, unreached: unreached)
     }
 
     private static func account(_ merged: UsageLimit.Merged, names: [String: String]) -> UsageLimitAccount? {
