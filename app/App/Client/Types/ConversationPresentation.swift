@@ -64,6 +64,22 @@ struct WorkspaceMessageRecord: Identifiable, Hashable, Sendable {
     var libraryItemID: String { itemIDs.last ?? id }
 
     func shows(_ itemID: String) -> Bool { id == itemID || itemIDs.contains(itemID) }
+
+    #if os(macOS)
+    /// A subagent's card and the overview show its outcome. A single report
+    /// may also carry questions or results from independently managed chats.
+    /// Keep the original report in the session, including when it starts a turn.
+    func forTranscript(independentSessionIDs: Set<String>) -> Self? {
+        guard notice?.kind == .subagentReport else { return self }
+        let visible = notice?.subagents?.filter {
+            $0.outcome == .question || independentSessionIDs.contains($0.sessionID)
+        } ?? []
+        guard !visible.isEmpty else { return nil }
+        var message = self
+        message.notice?.subagents = visible
+        return message
+    }
+    #endif
 }
 
 enum RunStatus: Hashable, Sendable {

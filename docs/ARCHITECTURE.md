@@ -833,9 +833,12 @@ for permissions and waits.
   message; clicking opens it, and hovering offers Stop. How its newest turn
   ended, whether it is still working on what it was asked, and how long its
   turns ran are read from its synced transcript with its session in lists
-  (`Session.subagent`), never stored. Reports show as compact
-  rows that open the subagent; the subagent's chat opens with a rule naming
-  its parent. Over the composer, a chat with subagents shows how many are
+  (`Session.subagent`), never stored. In the Mac app, the card and the
+  overview show the outcome. A subagent's completion report stays in the
+  transcript for delivery and turn timing without taking a row. Questions,
+  stop notices and reports from independently managed sessions keep their
+  compact rows. The subagent's chat opens with a rule naming its parent.
+  Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
   Trash, a quiet subagent is omitted from Recents unless awaiting approval.

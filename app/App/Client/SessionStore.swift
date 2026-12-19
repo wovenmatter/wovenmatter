@@ -38,6 +38,10 @@ final class SessionStore {
         messages.last { $0.role == .user && $0.senderKind == nil }?.id
     }
 
+    /// Resolve reports against the current workspace even when the transcript
+    /// arrived before the list of sessions.
+    var independentSessionIDs: Set<String> { workspace?.independentSessionIDs ?? [] }
+
     /// Send can finish before the live subscription delivers its item.
     /// Keep showing it without holding up the next send.
     var acceptedSend: PendingSend?
