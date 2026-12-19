@@ -124,6 +124,13 @@ export const requestSchema = z.discriminatedUnion("type", [
     channelId,
     conversationId: conversationId.optional(),
   }),
+  z.strictObject({
+    id: requestId,
+    type: z.literal("conversation.history"),
+    channelId,
+    conversationId,
+    beforeEntryId: z.number().int().positive(),
+  }),
   z.object({
     id: requestId,
     type: z.literal("conversation.close"),
@@ -309,15 +316,20 @@ export type ThreadSummary = {
  */
 export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
-export type ConversationSnapshot = {
+export type ConversationHistory = {
+  /** Oldest first, without inherited messages. */
+  entries: DisplayEntry[];
+  /** Ask for entries strictly before this raw id. Absent at the start of the chat. */
+  beforeEntryId?: number;
+};
+
+export type ConversationSnapshot = ConversationHistory & {
   subscriptionId?: string | number;
   channelId: string;
   conversationId: number;
   mainConversationId: number;
   /** The starting message, also included when it falls outside the recent history window. */
   threadOrigin?: DisplayEntry;
-  /** Oldest first; inherited entries carry their parent's conversationId. */
-  entries: DisplayEntry[];
   running: boolean;
   /** Text of an assistant message still being generated when the conversation was opened. */
   streaming?: string;
@@ -435,6 +447,7 @@ export type Replies = {
   "account.notes": { notes: string; updatedAt?: string };
   "account.setNotes": { saved: true };
   "conversation.open": ConversationSnapshot;
+  "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
   /** `duplicate`: a retry of a delivery id already accepted. */

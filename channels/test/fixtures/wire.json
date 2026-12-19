@@ -86,13 +86,6 @@
     },
     "entries": [
       {
-        "id": 12,
-        "conversationId": 1,
-        "role": "user",
-        "text": "Why does the build fail?",
-        "createdAt": 1795080600000
-      },
-      {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
@@ -732,13 +725,6 @@
     },
     "entries": [
       {
-        "id": 12,
-        "conversationId": 1,
-        "role": "user",
-        "text": "Why does the build fail?",
-        "createdAt": 1795080600000
-      },
-      {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
@@ -774,7 +760,20 @@
       }
     ],
     "running": true,
-    "streaming": "Looking at the log"
+    "streaming": "Looking at the log",
+    "beforeEntryId": 13
+  },
+  "reply.conversation.history": {
+    "entries": [
+      {
+        "id": 12,
+        "conversationId": 1,
+        "role": "user",
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
+      }
+    ],
+    "beforeEntryId": 12
   },
   "reply.conversation.close": {
     "closed": true

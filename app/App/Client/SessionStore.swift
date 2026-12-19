@@ -52,7 +52,7 @@ final class SessionStore {
     private(set) var runsByAssistantMessageID: [String: WorkspaceRunRecord] = [:]
     private(set) var taskProgress: ConversationTaskProgress?
     private(set) var hasOlderMessages = false
-    private(set) var isLoadingOlderMessages = false
+    @ObservationIgnored private var olderRead: Task<Bool, Never>?
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     /// A chat shown again from what was kept counts as reached while its live view resumes.
@@ -355,11 +355,22 @@ final class SessionStore {
     /// items were replaced meanwhile.
     @discardableResult
     func loadOlderMessages() async -> Bool {
+        // Two panels showing this session and a Library jump can all
+        // reach the same boundary. Give each the result of that read.
+        if let olderRead { return await olderRead.value }
+        guard hasOlderMessages else { return false }
+        let task = Task { @MainActor in
+            defer { olderRead = nil }
+            return await readOlderMessages()
+        }
+        olderRead = task
+        return await task.value
+    }
+
+    private func readOlderMessages() async -> Bool {
         let fromOwner = isOwnerReachable
         let oldest = held.start
-        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1, !isLoadingOlderMessages else { return false }
-        isLoadingOlderMessages = true
-        defer { isLoadingOlderMessages = false }
+        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1 else { return false }
         do {
             let older = try await source.call(SessionTranscript(sessionID: sessionID, beforeSequence: oldest))
             // A snapshot that replaced the items meanwhile starts elsewhere: this
@@ -367,7 +378,12 @@ final class SessionStore {
             // pages on from where the items start now.
             guard held.start == oldest else { return true }
             let found = !older.items.isEmpty || !older.work.isEmpty
-            if found { held = older.joined(withNewer: held) }
+            if found {
+                // An offline copy may end before the page we hold. A join
+                // across that gap would keep the same cursor and read forever.
+                guard older.start < oldest, older.end >= oldest - 1 else { return false }
+                held = older.joined(withNewer: held)
+            }
             // Only the owner has them all; this Mac's library may not have them yet.
             if !found && fromOwner { noOlderItems = true }
             project()
@@ -1073,7 +1089,7 @@ final class SessionStore {
         /// message is a turn the runtime started by itself.
         var ended = false
         func currentRun(at date: Date, id: String, live: Bool) -> Int {
-            if ended {
+            if ended || runs.isEmpty {
                 // It is its own run, named and timed by its own first item:
                 // from when this view first saw it, while that item was in
                 // progress, so finishing it does not move the start.
@@ -1083,9 +1099,6 @@ final class SessionStore {
                 closeRun()
                 runs.append(WorkspaceRunRecord(id: runID, conversationID: sessionID, status: .completed,
                                                startedAt: start, completedAt: start))
-            } else if runs.isEmpty {
-                runs.append(WorkspaceRunRecord(id: "run-start-\(sessionID)", conversationID: sessionID, status: .completed,
-                                               startedAt: date, completedAt: date))
             }
             ended = false
             return runs.count - 1

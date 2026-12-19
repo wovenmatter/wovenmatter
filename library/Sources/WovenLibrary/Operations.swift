@@ -467,9 +467,7 @@ extension Library {
         bytes += entry.size
         return rows.count == 1 || bytes < byteBudget
       }
-      guard let newest = rows.first else {
-        return SessionPage(start: 1, end: beforeSequence == .max ? 0 : beforeSequence - 1)
-      }
+      guard let newest = rows.first else { return SessionPage() }
       rows.reverse()
       var (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
       // A thought that comes, comes whole: with those counted, the page may
@@ -495,8 +493,9 @@ extension Library {
         }
       }
       let items = rows.compactMap { row -> SessionItem? in row.item ?? abridged[row.sequence] }
-      return SessionPage(items: items, work: work, start: oldest.sequence,
-                         end: beforeSequence == .max ? newest.sequence : beforeSequence - 1)
+      // A remote owner may have supplied a boundary beyond what has
+      // synced here. Only claim the range this library actually holds.
+      return SessionPage(items: items, work: work, start: oldest.sequence, end: newest.sequence)
     }
   }
 

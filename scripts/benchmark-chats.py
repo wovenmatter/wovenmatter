@@ -12,6 +12,7 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   scroll5 the same with five long chats side by side
   steady  scrolling one long chat up a trackpad step at a time, before and
           after the window narrows: how far what shows moves beyond each step
+  history switch away and back, then reach the first message via the scroll view
   load    the main thread and switching while ten chats stream turns
   stress  clicking down the sidebar every 100 ms, then flicking the last
           chat up hard, twelve times: the main thread must keep answering
@@ -54,6 +55,7 @@ BUDGETS = {
     "load.idle.longestStallMs": 50,
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
+    "history.failed": 0,
     "stress.hung": 0,
     "stress.refusedWriteBacks": 0,
 }
@@ -265,6 +267,12 @@ def summarize(results):
         if name in results:
             flat[f"{label}.maxMovePt"] = results[name]["maxMove"]
             flat[f"{label}.steps"] = results[name]["steps"]
+    if "history" in results:
+        history = results["history"]
+        flat["history.failed"] = int(not history["complete"])
+        flat["history.steps"] = len(history["steps"])
+        flat["history.messages"] = history["steps"][-1]["messages"]
+        flat["history.longestStallMs"] = history["longestStallMs"]
     if "load" in results:
         load = results["load"]
         flat["load.idle.longestStallMs"] = load["idle"]["longestStallMs"]
@@ -306,7 +314,9 @@ def main():
     parser.add_argument("--instance", default="bench")
     parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
-    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load,stress")
+    parser.add_argument("--history-wheel", action="store_true",
+                        help="use wheel gestures with momentum for the history benchmark")
+    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load,history,stress")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
@@ -374,6 +384,9 @@ def main():
         if "load" in only and len(shorts) >= 34:
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
             results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))
+        if "history" in only and longs and shorts:
+            mode = "wheel" if args.history_wheel else "offset"
+            results["history"] = measure("history", lambda: app.bench("history", ",".join([longs[-1], shorts[0]]), mode, timeout=90))
         if "stress" in only and longs:
             results["stress"] = measure("stress", lambda: app.bench(
                 "stress", ",".join(longs + prose + shorts[:16]), "12", "0.1", timeout=900))
