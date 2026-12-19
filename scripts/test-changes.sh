@@ -107,6 +107,10 @@ run_swift_tests() (
         app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/ConversationPresentation.swift app/App/Views/ConversationRowBand.swift \
+        scripts/test-support/ConversationTranscriptTests.swift -o "$products/check-transcript"
+      "$products/check-transcript"
     fi
   fi
 )

@@ -601,7 +601,7 @@ when an intentional design change is accepted.
   separate rows in the conversation; never replace the preceding tool with the
   latest call. A new thinking, commentary,
   or other standalone event condenses only the preceding tool list into a
-  reopenable disclosure. Show supplied subagent rows at their event position.
+  reopenable disclosure. Show a runtime's own delegated work at its event position.
   Preserve the reader's position; follow new work
   or reasoning only from the live edge. Only the reader decides whether the
   transcript follows: scrolling away, opening or selecting something stops it,
@@ -638,9 +638,10 @@ when an intentional design change is accepted.
   (Working, Done, Failed, Stopped), or a warning capsule (Needs approval,
   Needs input), and how long its turns have run (12s, 4m, 1.3h, 12h),
   counting each second only while one runs. No spinner. The whole card
-  opens the subagent; hovering a running one offers Stop. A report is one
-  quiet row per subagent with the branch glyph, "‹title› finished" (failed,
-  stopped, needs input) and Open. A subagent's chat opens with
+  opens the subagent; hovering a running one offers Stop. On Mac the card
+  and overview show the outcome. Omit individual completion rows and their
+  spacing. Keep the quiet row with the branch glyph and Open for questions,
+  stop notices and reports from independently managed chats. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens

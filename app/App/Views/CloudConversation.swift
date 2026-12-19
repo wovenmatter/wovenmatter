@@ -187,6 +187,14 @@ struct CloudConversation: View {
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
                             Color.clear.frame(height: 1)
+                        } else if held.isEmpty, let session, session.hasOlderMessages {
+                            // A page of completion reports has no visible row to
+                            // host the history loader. Page back while the first
+                            // message changes, stopping at the first visible row.
+                            Color.clear.frame(height: 1)
+                                .task(id: session.messages.first?.id) {
+                                    await session.loadOlderMessages()
+                                }
                         } else if held.isEmpty {
                             if let runtimeKind = conversation?.runtimeKind {
                                 newChatEmptyState(runtimeKind: runtimeKind)
@@ -1488,11 +1496,12 @@ private struct ConversationTranscriptRows: View, Equatable {
     /// a run that has not started yet is not shown.
     static func rows(of session: SessionStore) -> [ConversationMessageRow] {
         let runs = session.runsByAssistantMessageID
-        return session.messages.flatMap { message in
-            message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
-                ? ConversationMessageLayout.rows(messageID: message.id, role: message.role)
-                    .map { ConversationMessageRow(message: message, layout: $0) }
-                : []
+        let independent = session.independentSessionIDs
+        return session.messages.flatMap { message -> [ConversationMessageRow] in
+            guard message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued,
+                  let shown = message.forTranscript(independentSessionIDs: independent) else { return [] }
+            return ConversationMessageLayout.rows(messageID: shown.id, role: shown.role)
+                .map { ConversationMessageRow(message: shown, layout: $0) }
         }
     }
 
