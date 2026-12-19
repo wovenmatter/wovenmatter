@@ -141,7 +141,7 @@ final class UsageStore {
         let result = try? await readLimits(on: online)
         guard request == limitRequests else { return }
         limits = result
-        limitsReadAt = Date()
+        limitsReadAt = result?.unreached.count == online.count ? .distantPast : Date()
         isRefreshingLimits = false
     }
     #endif
@@ -293,7 +293,11 @@ final class UsageStore {
         let asks = targets.map { target in
             (target.id, Task { () -> Result<[UsageLimit], any Error>? in
                 guard let connection = target.connection else { return nil }
-                do { return .success(try await connection.call(ReadUsageLimits())) } catch { return .failure(error) }
+                // Give remote machines longer than the server's provider checks,
+                // but don't let one stalled reply block all the other readings.
+                let timeout: Duration? = target.id == thisID ? nil : .seconds(45)
+                do { return .success(try await connection.call(ReadUsageLimits(), timeout: timeout)) }
+                catch { return .failure(error) }
             })
         }
         var read: [String: Result<[UsageLimit], any Error>] = [:]
