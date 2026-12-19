@@ -12,7 +12,7 @@ enum MobileRoute: Hashable {
     /// The channels.
     case channels
     case settings(SettingsPage)
-    case scheduledTasks, databases
+    case scheduledTasks, library, databases
     /// One scheduled task, by its entry's id.
     case scheduledTask(String)
     /// One database's tables, then one table's rows.
@@ -27,7 +27,7 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allProjects, .project, .trash, .channels, .settings, .scheduledTasks, .scheduledTask, .databases,
+        case .allProjects, .project, .trash, .channels, .settings, .scheduledTasks, .scheduledTask, .library, .databases,
              .database, .databaseTable: false
         case .chat, .channel, .artifact: true
         }
@@ -49,6 +49,7 @@ struct MobileRoutePage: View {
         case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
+        case .library: LibraryPage(model: model).mobileBarInset()
         case .databases: DatabasesPage(model: model).mobilePageSurface().mobileBarInset()
         case let .database(machineID, databaseID):
             DatabasesTablesPage(model: model, machineID: machineID, databaseID: databaseID)

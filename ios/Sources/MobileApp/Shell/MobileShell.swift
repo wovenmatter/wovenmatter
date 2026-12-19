@@ -1,9 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The app's five tabs, each with its own
-/// navigation stack and state, switched by the bottom bar on iPhone and a
-/// leading rail on iPad.
+/// Each tab has its own navigation stack and state. The bottom bar on iPhone
+/// and the leading rail on iPad switch tabs and offer the same New menu.
 /// A chat, a channel's page, a note or an app takes the whole screen, with the
 /// bar gone.
 struct MobileShell: View {
@@ -27,8 +26,7 @@ struct MobileShell: View {
                     // The bar floats over the pages; the pages that keep it leave
                     // room for it, so it comes and goes without moving them.
                     if showsBar {
-                        MobileTabBar(selection: model.tab, unread: InboxContent.unreadCount(model: model),
-                                     select: model.select)
+                        MobileTabBar(model: model, unread: InboxContent.unreadCount(model: model))
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -89,13 +87,12 @@ struct MobileShell: View {
         case .settings: SettingsList(model: model)
         case .usage: UsagePage(model: model, root: true)
         case .home: HomeTab(model: model)
-        case .library: LibraryPage(model: model, root: true)
         case .inbox: InboxTab(model: model)
         }
     }
 }
 
-/// The iPad's leading rail: the five tabs by name.
+/// The iPad's leading rail lists the tabs and New by name.
 private struct MobileRail: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -107,6 +104,10 @@ private struct MobileRail: View {
                 .padding(.top, 20)
                 .padding(.bottom, 16)
             ForEach(MobileModel.Tab.allCases) { row($0) }
+            MobileNewMenu(model: model) {
+                MobileRailLabel(glyph: .plus, title: "New")
+            }
+            .hoverEffect(.highlight)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
@@ -115,41 +116,41 @@ private struct MobileRail: View {
     }
 
     private func row(_ tab: MobileModel.Tab) -> some View {
-        MobileRailRow(glyph: tab.glyph, title: tab.title, selected: model.tab == tab,
-                      unread: tab == .inbox ? InboxContent.unreadCount(model: model) : 0) { model.select(tab) }
-            .accessibilityIdentifier("tab-\(tab.rawValue)")
-    }
-}
-
-private struct MobileRailRow: View {
-    @Environment(\.wovenTheme) private var theme
-    let glyph: LucideGlyph
-    let title: String
-    let selected: Bool
-    /// The Inbox's unread threads, counted at the row's trailing edge.
-    var unread = 0
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                LucideIcon(glyph: glyph, size: 20).frame(width: 24)
-                Text(title).font(.body.weight(selected ? .semibold : .regular))
-                Spacer(minLength: 0)
-                if unread > 0 { MobileUnreadCount(count: unread) }
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(selected ? theme.palette.themeSoft : .clear,
-                        in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .contentShape(Rectangle())
+        let unread = tab == .inbox ? InboxContent.unreadCount(model: model) : 0
+        let selected = model.tab == tab
+        return Button { model.select(tab) } label: {
+            MobileRailLabel(glyph: tab.glyph, title: tab.title, selected: selected, unread: unread)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
-        .accessibilityLabel(title)
+        .accessibilityLabel(tab.title)
         .accessibilityValue(unread > 0 ? "\(unread) unread" : "")
+        .accessibilityIdentifier("tab-\(tab.rawValue)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct MobileRailLabel: View {
+    @Environment(\.wovenTheme) private var theme
+    let glyph: LucideGlyph
+    let title: String
+    var selected = false
+    /// The Inbox's unread threads, counted at the row's trailing edge.
+    var unread = 0
+
+    var body: some View {
+        HStack(spacing: 14) {
+            LucideIcon(glyph: glyph, size: 20).frame(width: 24)
+            Text(title).font(.body.weight(selected ? .semibold : .regular))
+            Spacer(minLength: 0)
+            if unread > 0 { MobileUnreadCount(count: unread) }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(selected ? theme.palette.themeSoft : .clear,
+                    in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .contentShape(Rectangle())
+        .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
     }
 }

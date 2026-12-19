@@ -1,10 +1,6 @@
 import XCTest
 
-/// A fresh install with no machine connected: the app opens on Home, the
-/// five tabs are there, switch, and each stands on its own without a Mac.
-/// The Inbox says it has no chats yet, Settings has its own stack,
-/// and a page opened from Home or the Library keeps the bottom bar. A new Quick Chat fills the screen without the bar, says what
-/// it needs, and back returns to Home with the bar.
+/// Navigation and creation on a fresh install with no machine connected.
 @MainActor
 final class MobileShellUITests: XCTestCase {
     func testColdLinkWaitsForConfirmation() throws {
@@ -71,8 +67,8 @@ final class MobileShellUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let any = app.descendants(matching: .any)
-        XCTAssertTrue(app.buttons["tab-library"].waitForExistence(timeout: 10))
-        app.buttons["tab-library"].tap()
+        XCTAssertTrue(any["home-library"].waitForExistence(timeout: 10))
+        any["home-library"].tap()
         let filters = any["library-filters"]
         XCTAssertTrue(filters.waitForExistence(timeout: 5))
         XCTAssertFalse(any["library-kind"].exists)
@@ -103,19 +99,25 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(any["home-connect-mac"].exists)
 
         XCTAssertFalse(any["home-settings"].exists)
-        let tabs = ["settings", "usage", "home", "library", "inbox"]
-        let frames = tabs.map { app.buttons["tab-\($0)"].frame }
+        XCTAssertFalse(app.buttons["tab-library"].exists)
+        let tabs = ["settings", "usage", "home", "inbox"]
+        let frames = tabs.map { app.buttons["tab-\($0)"].frame } + [app.buttons["new-menu"].frame]
         for frame in frames {
             XCTAssertGreaterThanOrEqual(frame.height, 44)
             XCTAssertGreaterThanOrEqual(frame.width, 44)
             XCTAssertTrue(app.frame.contains(frame))
         }
-        for (left, right) in zip(frames, frames.dropFirst()) {
-            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "Settings, Usage, Home, Library, Inbox")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            for (above, below) in zip(frames, frames.dropFirst()) {
+                XCTAssertLessThanOrEqual(above.maxY, below.minY + 1)
+            }
+        } else {
+            for (left, right) in zip(frames, frames.dropFirst()) {
+                XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "Settings, Usage, Home, Inbox, New")
+            }
+            XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
         }
-        XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
-        let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat",
-                     "library": "library-databases", "inbox": "inbox-new-chat"]
+        let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat", "inbox": "inbox-new-chat"]
         for tab in tabs {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
@@ -152,13 +154,6 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["settings-general"].isHittable)
 
-        // The Library holds Databases, which opens on its stack.
-        app.buttons["tab-library"].tap()
-        any["library-databases"].tap()
-        XCTAssertTrue(app.navigationBars["Databases"].waitForExistence(timeout: 5), "Databases opens from the Library")
-        XCTAssertTrue(app.buttons["tab-library"].exists, "Databases keeps the bar")
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(any["library-scheduled-tasks"].waitForExistence(timeout: 5), "Back returns to the Library")
         app.buttons["tab-home"].tap()
 
         // New Chat's menu: Quick Chat first.
@@ -170,7 +165,9 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(any["chat-empty-state"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["chat-composer"].exists)
         XCTAssertTrue(any["quick-chat-setup"].waitForExistence(timeout: 10), "Quick Chat's sign-in notice")
-        XCTAssertTrue(app.buttons["tab-home"].waitForNonExistence(timeout: 5), "The chat page hides the bar")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertTrue(app.buttons["tab-home"].waitForNonExistence(timeout: 5), "The chat page hides the bar")
+        }
 
         let back = app.buttons["detail-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
@@ -178,5 +175,53 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab-home"].waitForExistence(timeout: 5), "Back brings the bar back")
         XCTAssertTrue(app.buttons["tab-home"].isSelected)
         XCTAssertTrue(any["home-new-chat"].isHittable, "Back returns to Home")
+    }
+
+    func testHomeOpensScheduledTasksAndLibrary() {
+        let app = XCUIApplication()
+        app.launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["home-channels"].waitForExistence(timeout: 10))
+        let rows = ["home-channels", "home-scheduled-tasks", "home-library", "home-projects-heading"]
+        for (above, below) in zip(rows, rows.dropFirst()) {
+            XCTAssertLessThan(any[above].frame.midY, any[below].frame.midY)
+        }
+        any["home-scheduled-tasks"].tap()
+        XCTAssertTrue(app.navigationBars["Scheduled Tasks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tab-home"].isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(any["home-library"].waitForExistence(timeout: 5))
+        any["home-library"].tap()
+        XCTAssertTrue(any["library-databases"].waitForExistence(timeout: 5))
+        XCTAssertFalse(any["library-scheduled-tasks"].exists)
+        any["library-databases"].tap()
+        XCTAssertTrue(app.navigationBars["Databases"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tab-home"].isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(any["library-databases"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(any["home-library"].waitForExistence(timeout: 5))
+    }
+
+    func testNewMenuOpensOnCurrentStack() {
+        let app = XCUIApplication()
+        app.launch()
+        let any = app.descendants(matching: .any)
+        let menu = app.buttons["new-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        app.buttons["tab-inbox"].tap()
+        for (choice, title) in [("quick-chat", "New Quick Chat"), ("chat", "New Chat"), ("note", "New Note")] {
+            menu.tap()
+            let action = app.buttons["new-menu-\(choice)"]
+            XCTAssertTrue(action.waitForExistence(timeout: 5))
+            XCTAssertEqual(action.label, title)
+            action.tap()
+            let page = choice == "note" ? "artifact-more" : "chat-composer"
+            XCTAssertTrue(any[page].waitForExistence(timeout: 5))
+            any["detail-back"].tap()
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["tab-inbox"].isSelected)
+            XCTAssertTrue(any["inbox-new-chat"].isHittable)
+        }
     }
 }

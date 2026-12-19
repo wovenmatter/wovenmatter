@@ -1,10 +1,8 @@
 import SwiftUI
 import WovenProtocol
 
-/// Home, where the app opens and you find your way around, as the Mac's
-/// sidebar is: the mark and the name with New Chat and New Note; Channels; then
-/// Projects, with All projects, New project, every project (pinned first)
-/// and Trash, all at one level; then Recents across everything.
+/// Home opens with Channels, Scheduled Tasks and Library. Projects follows
+/// the Mac sidebar's order, then Recents across everything.
 struct HomeTab: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -27,6 +25,10 @@ struct HomeTab: View {
             }
             List {
                 row(glyph: .bot, title: "Channels", identifier: "home-channels") { model.push(.channels) }
+                row(glyph: .calendarClock, title: "Scheduled Tasks", identifier: "home-scheduled-tasks") {
+                    model.push(.scheduledTasks)
+                }
+                row(glyph: .libraryBig, title: "Library", identifier: "home-library") { model.push(.library) }
                 projectsSection
                 recents
             }

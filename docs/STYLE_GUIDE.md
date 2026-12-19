@@ -833,7 +833,7 @@ Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
 The app draws chats, replies, work, notes and apps with the Mac's shared views.
 
-- **Frame:** five destinations, Settings, Usage, Home, Library and Inbox, from
+- **Frame:** Settings, Usage, Home and Inbox, then a plus button for New, from
   left to right. The app opens on Home in the centre. On iPhone the icon-only
   bottom bar sits on the page itself, with no plate or divider. The five
   21-point icons share the available width evenly, up to 80 points apart,
@@ -843,7 +843,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   beneath the bar over 12 points. The bar floats over the pages, hides while
   the keyboard is up, and leaves with the push of a chat, a channel's page, a note
   or an app, coming back on the way out. At regular width a leading rail lists
-  the five by name in the same order and stays on every page. Each destination
+  the four tabs and New by name in the same order and stays on every page. Each tab
   keeps its own stack, scroll position and drafts. A chat, channel, note or app
   opens on the stack of the tab the person is
   on, so back returns to where they were, and choosing the tab showing returns
@@ -855,19 +855,24 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
   trashed anywhere closes.
+- **New:** the plus button opens a native menu with New Quick Chat, New Chat
+  and New Note. Each opens on the current tab. New Chat and New Note use the
+  open project on a project's page and No project elsewhere.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
-  trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
-  Mac's sidebar has it: one heading holding All projects, New project, every
-  project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
-  level; then Recents, the newest chats and notes, in a 760-point column.
+  trailing edge as the Mac sidebar's icons. Channels, Scheduled Tasks and
+  Library each have a row above Projects. As in the Mac sidebar, one Projects
+  heading groups All projects, New project, every project (pinned first)
+  with how many chats, notes and apps it holds, and Trash at one level.
+  Recents follows with the newest chats and notes in a 760-point column.
   Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
   their own heading, its devices and their folders in its "…" menu, and one
   New in its header: a chat, note or app, as the switch shows.
-- **New Chat and New Note:** native pop-out menus, never sheets. New Chat
-  lists Quick Chat, then No project and every project; New Note lists No
-  project and every project. A chat opens at once with the harness last used.
+- **Home and Inbox shortcuts:** use native pop-out menus. New Chat
+  lists Quick Chat, then No project when a machine is connected, then every
+  project. Home's New Note lists No project and every project. A chat opens
+  at once with the harness last used.
 - **Chat:** the open chat, or a new one. The subtitle says where an open chat
   runs ("Claude Code · Mac name", "Quick Chat"). A new chat has its project and
   device above the composer, as menus until its first message, and the model
@@ -902,8 +907,6 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Channels row,
-  above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
   how its last run went, and a switch. A task opens its details with Edit and
@@ -911,7 +914,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Mac's one stream under Search Library. The top-right menu
+- **Library:** the Databases row above Search Library and the Mac's one
+  stream. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or
