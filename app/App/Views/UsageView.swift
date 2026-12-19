@@ -1,24 +1,10 @@
 import SwiftUI
 
-enum UsagePage: String, CaseIterable, Identifiable {
-    case analytics
-    case limits
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .analytics: "Analytics"
-        case .limits: "Limits"
-        }
-    }
-}
-
 struct UsageView: View {
     @Environment(\.wovenTheme) private var theme
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
-    @AppStorage("wovenmatter.usage.page") private var page = UsagePage.analytics
+    @AppStorage("wovenmatter.usage.page") private var page = UsageSection.analytics
     @AppStorage("wovenmatter.usage.chart-style") private var chartStyle = UsageChartStyle.lines
     @AppStorage("wovenmatter.usage.chart-metric") private var chartMetric = UsageChartMetric.tokens
     @State private var range: UsageTimeRange = {
@@ -39,7 +25,7 @@ struct UsageView: View {
             case .analytics:
                 // Before the first snapshot arrives, the full layout shows with placeholders.
                 UsageAnalyticsPage(
-                    snapshot: model.usage.snapshot?.analytics
+                    snapshot: model.usage.analytics
                         ?? UsageAnalyticsSnapshot(range: range, generatedAt: Date(), samples: [], sources: []),
                     filters: $filters,
                     range: rangeSelectionBinding,
@@ -47,20 +33,20 @@ struct UsageView: View {
                     chartMetric: $chartMetric,
                     machines: model.usage.machines,
                     prices: model.usage.prices,
-                    isRefreshing: model.usage.isRefreshing || model.usage.snapshot == nil,
+                    isRefreshing: model.usage.isRefreshing || model.usage.analytics == nil,
                     retryPrices: { Task { await model.usage.loadPrices(force: true) } }
                 )
             case .limits:
                 ScrollView {
                     Group {
-                        if let snapshot = model.usage.snapshot {
+                        if model.usage.analytics != nil {
                             UsageLimitsPage(
                                 accounts: UsageLimitsPage.accounts(
-                                    from: snapshot,
+                                    from: model.usage.limits?.accounts ?? [],
                                     isRefreshingLimits: model.usage.isRefreshingLimits,
                                     error: model.usage.error
                                 ),
-                                unreached: snapshot.limitsUnreached
+                                unreached: model.usage.limits?.unreached ?? []
                             )
                         } else {
                             UsageLimitsPlaceholder()
@@ -91,14 +77,14 @@ struct UsageView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .tracking(-0.2)
             WovenSegmentedSelector(
-                options: UsagePage.allCases,
+                options: UsageSection.allCases,
                 selection: pageBinding
             ) { $0.title }
             .frame(width: 168)
             Spacer(minLength: 8)
             if page == .limits {
                 ManageAccountsLink()
-            } else if let analytics = model.usage.snapshot?.analytics, !analytics.sources.isEmpty {
+            } else if let analytics = model.usage.analytics, !analytics.sources.isEmpty {
                 // An empty placeholder has no sources, and hasn't really been updated.
                 Text("Updated \(analytics.generatedAt, format: .relative(presentation: .named))")
                     .font(.system(size: 11))
@@ -137,7 +123,7 @@ struct UsageView: View {
         .frame(minHeight: reservesRailControlSpace ? 60 : 54)
     }
 
-    private var pageBinding: Binding<UsagePage> {
+    private var pageBinding: Binding<UsageSection> {
         Binding(
             get: { page },
             set: { value in

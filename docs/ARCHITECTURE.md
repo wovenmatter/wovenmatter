@@ -194,7 +194,9 @@ machine.
   databases: its UI lists them from a connected machine's server and reads a
   database's tables and rows from its owner, or from any online machine's
   latest copy. The price list for API estimates is read from an online
-  machine. A device never reads limits, which are a machine's own sign-ins.
+  machine. While Usage → Limits is open, the UI asks each connected machine
+  for its live limits. Only that machine's server reads its own sign-ins.
+  The device's core neither reads nor stores provider limits.
 - **Channels.** A device runs no channels. Its UI lists them from the device's
   library (`channels.saved`) and follows and calls each on the server of the
   machine it runs on, as a Mac's UI does. A rename or deletion of a channel's
