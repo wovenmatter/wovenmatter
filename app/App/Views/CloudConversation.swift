@@ -423,16 +423,16 @@ struct CloudConversation: View {
                 // Once the newest rows are drawn, the first of them stays the
                 // first drawn as rows arrive below it.
                 .task(id: [transcriptIdentity.conversationID, rows.first?.id]) {
-                    guard let chatID = conversation?.id, let first = rows.first,
+                    guard let chatID = conversation?.id, !rows.isEmpty,
                           firstDrawn?.chatID != chatID || !held.contains(where: { $0.id == firstDrawn?.rowID }) else { return }
                     // The row already first: pinned without drawing again.
-                    firstDrawnRow.value = TranscriptPin(chatID, first)
+                    firstDrawnRow.value = TranscriptPin(chatID, rows)
                 }
                 #if DEBUG
                 .onReceive(NotificationCenter.default.publisher(for: DebugBenchmark.drawAllRows)) { _ in
                     // Only the chats that show: a hidden one drawing every row would be measured too.
                     guard panelPresence?.isShown != false else { return }
-                    if let chatID = conversation?.id, let first = held.first { firstDrawn = TranscriptPin(chatID, first) }
+                    if let chatID = conversation?.id { firstDrawn = TranscriptPin(chatID, held[...]) }
                 }
                 #endif
                 .conversationEdges(stackHeight: bottomStackHeight,
@@ -1152,7 +1152,7 @@ struct CloudConversation: View {
         guard let target = held.firstIndex(where: { $0.message.id == messageID }),
               let first = drawnRows(of: held).first, let index = held.firstIndex(where: { $0.id == first.id }),
               target < index else { return }
-        firstDrawn = TranscriptPin(chatID, held[target])
+        firstDrawn = TranscriptPin(chatID, held[target...])
     }
 
     nonisolated static let contentSpace = "conversation-content"
@@ -1371,8 +1371,7 @@ struct CloudConversation: View {
             guard !Task.isCancelled, generation == historyGeneration, panelPresence?.isShown != false else { return .stopped }
             guard loaded else { return session.hasOlderMessages ? .failed : .stopped }
             held = heldRows
-            if rowBand.drawsEveryRow, let first = drawn.first,
-               let index = TranscriptPin(chatID, first).index(in: held) {
+            if rowBand.drawsEveryRow, let index = TranscriptPin(chatID, drawn)?.index(in: held) {
                 // VoiceOver exposes the whole page at once. Restore the
                 // reader relative to the first row from before the fetch.
                 drawn = held[index...]
@@ -1391,7 +1390,8 @@ struct CloudConversation: View {
             heldRowID = drawn.first?.id
             hold.top = ConversationHistoryLoader.height
         }
-        firstDrawn = TranscriptPin(chatID, held[max(0, drawn.startIndex - Self.rowsPerStep)])
+        let start = max(0, drawn.startIndex - Self.rowsPerStep)
+        firstDrawn = TranscriptPin(chatID, held[start...])
         if holding {
             try? await Task.sleep(for: .milliseconds(40))
             if generation == historyGeneration { isPrependingHistory = false }
@@ -1728,18 +1728,27 @@ private struct TranscriptPin {
     let rowID: String
     let itemID: String?
     let content: ConversationMessageLayout.Row.Content
+    let nextMessageID: String?
 
-    init(_ chatID: String, _ row: ConversationMessageRow) {
+    init?(_ chatID: String, _ rows: ArraySlice<ConversationMessageRow>) {
+        guard let row = rows.first else { return nil }
         self.chatID = chatID
         rowID = row.id
         itemID = row.message.itemIDs.first
         content = row.layout.content
+        // A visual reply or a stopped turn can have no text to match.
+        // Its next message is unchanged when the turn's beginning arrives.
+        nextMessageID = itemID == nil && row.message.role == .assistant
+            ? rows.first { $0.message.id != row.message.id }?.id : nil
     }
 
     func index(in rows: [ConversationMessageRow]) -> Int? {
         if let index = rows.firstIndex(where: { $0.id == rowID }) { return index }
-        guard let itemID else { return nil }
-        return rows.firstIndex { $0.layout.content == content && $0.message.shows(itemID) }
+        if let itemID {
+            return rows.firstIndex { $0.layout.content == content && $0.message.shows(itemID) }
+        }
+        guard let nextMessageID, let next = rows.firstIndex(where: { $0.id == nextMessageID }) else { return nil }
+        return rows[..<next].lastIndex { $0.layout.content == content && $0.message.role == .assistant }
     }
 }
 
