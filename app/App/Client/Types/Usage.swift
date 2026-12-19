@@ -27,6 +27,20 @@ enum ProviderKind: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
+enum UsageSection: String, CaseIterable, Identifiable {
+    case analytics
+    case limits
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .analytics: "Analytics"
+        case .limits: "Limits"
+        }
+    }
+}
+
 enum UsageTimeRange: String, CaseIterable, Identifiable, Hashable, Sendable {
     case today
     case yesterday
@@ -382,12 +396,11 @@ struct UsageLimitAccount: Identifiable, Hashable, Sendable {
     }
 }
 
-/// What the Usage pages show for the selected range: records and provider limits.
-struct UsageSnapshot: Hashable, Sendable {
-    let analytics: UsageAnalyticsSnapshot
-    let limits: [UsageLimitAccount]
+/// Live readings from the machines asked, independent of the analytics range.
+struct UsageLimitsSnapshot: Hashable, Sendable {
+    let accounts: [UsageLimitAccount]
     /// Machines whose limits could not be read, by name.
-    var limitsUnreached: [String] = []
+    let unreached: [String]
 }
 
 // MARK: - Machines

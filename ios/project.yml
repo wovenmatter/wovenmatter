@@ -49,9 +49,10 @@ targets:
       - path: ../app/App/Views/ConversationPullRequests.swift
       - path: ../app/App/Views/RemoteInteractionCard.swift
       - path: ../app/App/Views/WorkspaceSessionActivity.swift
-      # Usage's chart and formatting, which the Usage page shares with the Mac.
+      # Usage's chart, allowance bars and formatting, shared with the Mac.
       - path: ../app/App/Views/UsageChart.swift
       - path: ../app/App/Views/UsageFormat.swift
+      - path: ../app/App/Views/UsageLimitBar.swift
       # The artifact editors both apps share: Apps and their histories.
       - path: ../app/App/Documents
       - path: ../app/App/Views/AppBuildPrompt.swift
