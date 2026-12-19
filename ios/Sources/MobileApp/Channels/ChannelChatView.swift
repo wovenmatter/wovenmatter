@@ -15,7 +15,8 @@ struct ChannelChatView: View {
     let embedded: Bool
     @State private var attached: ChannelChatStore?
     @State private var following = true
-    @State private var shownMessages = ChannelChatView.messagePage
+    @State private var firstShownID: Int?
+    @State private var loadingEarlier = false
     @State private var dismissedStatus: String?
 
     private var channels: ChannelsStore { model.app.channels }
@@ -23,6 +24,9 @@ struct ChannelChatView: View {
     private var key: ChannelConversationKey { controller.key }
     private var state: ChannelConversationState { controller.state }
     private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
+    private var shownEntries: ArraySlice<ChannelDisplayEntry> {
+        controller.shownEntries(from: firstShownID, newest: Self.messagePage)
+    }
     private var threads: [ChannelThread] { channels.threads(for: channel.id) }
     private var thread: ChannelThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
     private var isThread: Bool { conversationID != nil }
@@ -56,6 +60,12 @@ struct ChannelChatView: View {
             controller.attach()
             attached = controller
         }
+        .onChange(of: entries.last?.id, initial: true) { _, _ in
+            if !controller.loading { firstShownID = shownEntries.first?.id }
+        }
+        .onChange(of: controller.loading) { _, loading in
+            firstShownID = loading ? nil : entries.suffix(Self.messagePage).first?.id
+        }
         .onDisappear {
             attached?.detach()
             attached = nil
@@ -74,25 +84,28 @@ struct ChannelChatView: View {
                        detail: isThread ? "It picks up from the message you chose."
                            : "This is its main conversation. Start a thread from any message.")
         } else {
-            let hidden = max(0, entries.count - shownMessages)
-            if hidden > 0 || controller.hasEarlier {
-                let firstShown = entries[hidden...].first
-                Button("Show earlier messages") {
+            let shown = shownEntries
+            if shown.startIndex > 0 || controller.hasEarlier {
+                Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
                     following = false
-                    shownMessages += Self.messagePage
+                    loadingEarlier = true
                     Task { @MainActor in
-                        if hidden == 0 { _ = await controller.loadEarlier() }
+                        defer { loadingEarlier = false }
+                        if shown.startIndex == 0, !(await controller.loadEarlier()) { return }
+                        guard let first = shown.first, let index = entries.firstIndex(where: { $0.id == first.id }) else { return }
+                        firstShownID = entries[max(0, index - Self.messagePage)].id
                         await Task.yield()
-                        if let firstShown { proxy.scrollTo(firstShown.id, anchor: .top) }
+                        proxy.scrollTo(first.id, anchor: .top)
                     }
                 }
+                .disabled(loadingEarlier)
                 .font(.footnote)
                 .buttonStyle(WovenQuietButtonStyle())
                 .padding(.bottom, 20)
                 .accessibilityIdentifier("channel-show-earlier")
             }
             LazyVStack(spacing: 14) {
-                ForEach(entries[hidden...]) { entry in
+                ForEach(shown) { entry in
                     ChannelEntryRow(entry: entry, channelName: channel.name, replies: replies(to: entry),
                                 canStartThread: controller.isReady,
                                 onStartThread: { startThread(from: entry) }, onOpenThread: openThread)

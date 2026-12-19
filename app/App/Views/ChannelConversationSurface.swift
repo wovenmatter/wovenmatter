@@ -291,7 +291,6 @@ struct ChannelHeaderInsets: Equatable {
 private struct ChannelConversationPane: View {
     /// The window of recent messages rendered at once, like a regular chat's message page.
     private static let messagePage = 12
-    private static let endID = "channel-chat-end"
 
     @Bindable var channels: ChannelsStore
     let channel: ChannelSummary
@@ -318,7 +317,7 @@ private struct ChannelConversationPane: View {
     @State private var firstShownID: Int?
     @State private var nearHistoryStart = false
     @State private var rowBand = ConversationRowBand()
-    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var position = ScrollPosition()
     @State private var anchor = ChannelHistoryAnchor()
     @State private var heldID: Int?
     @State private var bottomStackHeight: CGFloat = 0
@@ -418,140 +417,136 @@ private struct ChannelConversationPane: View {
     // MARK: Transcript
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let startingMessage {
-                        ChannelThreadOrigin(entry: startingMessage)
-                            .padding(.bottom, 20)
-                    }
-                    VStack(spacing: 0) { transcriptContent }
-                        .coordinateSpace(.named("channel-history"))
-                    Color.clear
-                        .frame(height: bottomClearance)
-                        .id(Self.endID)
+        ScrollView {
+            VStack(spacing: 0) {
+                if let startingMessage {
+                    ChannelThreadOrigin(entry: startingMessage)
+                        .padding(.bottom, 20)
                 }
-                .frame(maxWidth: ConversationMetrics.column)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 32)
-                .padding(.top, 16)
+                VStack(spacing: 0) { transcriptContent }
+                    .coordinateSpace(.named("channel-history"))
+                Color.clear
+                    .frame(height: bottomClearance)
             }
-            .scrollIndicators(.never)
-            // Opening or selecting something is the reader taking over: the
-            // newest reply no longer pulls the view down.
-            .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
-            .defaultScrollAnchor(isNewThread ? .top : .bottom, for: .initialOffset)
-            .defaultScrollAnchor(.top, for: .sizeChanges)
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: Bool.self, of: ConversationHistoryLoader.nearTop) { _, near in
-                nearHistoryStart = near
+            .frame(maxWidth: ConversationMetrics.column)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 32)
+            .padding(.top, 16)
+            .coordinateSpace(.named("channel-content"))
+        }
+        .scrollIndicators(.never)
+        // Opening or selecting something is the reader taking over: the
+        // newest reply no longer pulls the view down.
+        .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
+        .defaultScrollAnchor(isNewThread ? .top : .bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .sizeChanges)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Bool.self, of: ConversationHistoryLoader.nearTop) { _, near in
+            nearHistoryStart = near
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            anchor.offset = offset
+        }
+        .onScrollPhaseChange { _, phase in
+            isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+            if isUserScrolling, targetsMessage { channels.pendingMessage = nil }
+        }
+        .onScrollGeometryChange(for: ConversationGeometry.self) { geometry in
+            ConversationGeometry(geometry)
+        } action: { old, new in
+            if new.isObscured != endObscured { endObscured = new.isObscured }
+            let resized = old.contentHeight != new.contentHeight || old.viewportHeight != new.viewportHeight
+            if isNewThread {
+                // A new thread opens at the top, with its starting message in view.
+            } else if resized, following, !isUserScrolling {
+                jumpToEnd()
+            } else if !resized || isUserScrolling {
+                // Any movement of the reader's own decides whether the newest reply stays in view.
+                following = new.isAtLiveEdge
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                anchor.offset = offset
-            }
-            .onScrollPhaseChange { _, phase in
-                isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
-            }
-            .onScrollGeometryChange(for: ConversationGeometry.self) { geometry in
-                ConversationGeometry(geometry)
-            } action: { old, new in
-                if new.isObscured != endObscured { endObscured = new.isObscured }
-                let resized = old.contentHeight != new.contentHeight || old.viewportHeight != new.viewportHeight
-                if isNewThread {
-                    // A new thread opens at the top, with its starting message in view.
-                } else if resized, following, !isUserScrolling {
-                    Task { @MainActor in
-                        await Task.yield()
-                        guard following, !isUserScrolling else { return }
-                        proxy.scrollTo(Self.endID, anchor: .bottom)
-                    }
-                } else if !resized || isUserScrolling {
-                    // Any movement of the reader's own decides whether the newest reply stays in view.
-                    following = new.isAtLiveEdge
-                }
-            }
-            .onChange(of: entries.last?.id, initial: true) { _, _ in
-                // Pin a row, not a count. New replies must not push the row
-                // the reader is looking at off the top of the window.
-                if !controller.loading { firstShownID = shownEntries.first?.id }
-            }
-            .onChange(of: controller.loading) { _, loading in
-                heldID = nil
-                firstShownID = loading ? nil : entries.suffix(Self.messagePage).first?.id
-                guard !loading, following, !isNewThread else { return }
-                jumpToEnd(proxy)
-            }
-            // A conversation already loaded opens at its newest message, too.
-            .onAppear {
-                guard !controller.loading, following, !isNewThread else { return }
-                jumpToEnd(proxy)
-            }
-            .conversationEdges(stackHeight: bottomStackHeight, jumpLabel: following || !endObscured ? nil : "Latest reply") {
-                following = true
-                jumpToEnd(proxy)
-            }
-            .task(id: ChannelPendingJump(target: channels.pendingMessage, loading: controller.loading)) {
-                await showPendingMessage(proxy)
-            }
+        }
+        .onChange(of: entries.last?.id, initial: true) { _, _ in
+            // Pin a row, not a count. New replies must not push the row
+            // the reader is looking at off the top of the window.
+            if !controller.loading { firstShownID = shownEntries.first?.id }
+        }
+        .onChange(of: controller.loading) { _, loading in
+            heldID = nil
+            firstShownID = loading ? nil : entries.suffix(Self.messagePage).first?.id
+            guard !loading, following, !isNewThread else { return }
+            jumpToEnd()
+        }
+        // A conversation already loaded opens at its newest message, too.
+        .onAppear {
+            guard !controller.loading, following, !isNewThread else { return }
+            jumpToEnd()
+        }
+        .conversationEdges(stackHeight: bottomStackHeight, jumpLabel: following || !endObscured ? nil : "Latest reply") {
+            following = true
+            jumpToEnd()
+        }
+        .task(id: ChannelPendingJump(target: channels.pendingMessage, loading: controller.loading)) {
+            await showPendingMessage()
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
     }
 
-    /// Scrolls to the message the Library chose, once this conversation has
-    /// loaded, paging in earlier saved messages until it is there.
-    private func showPendingMessage(_ proxy: ScrollViewProxy) async {
-        guard let target = channels.pendingMessage, target.channelID == key.channelID, !controller.loading,
-              target.conversationID == controller.viewedID, let id = controller.shownID(of: target) else { return }
-        while !entries.contains(where: { $0.id == id }), controller.hasEarlier, !Task.isCancelled {
+    /// Stop as soon as the page spans the target, even if the entry was
+    /// hidden. User input or another Library target cancels the jump.
+    private func showPendingMessage() async {
+        guard targetsMessage, let target = channels.pendingMessage, !controller.loading else { return }
+        defer { if channels.pendingMessage == target { channels.pendingMessage = nil } }
+        guard let id = controller.shownID(of: target) else { return }
+        while entries.first.map({ $0.id > id }) ?? true, controller.hasEarlier, !Task.isCancelled {
             guard await controller.loadEarlier() else { break }
         }
-        guard !Task.isCancelled else { return }
-        channels.pendingMessage = nil
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         following = false
+        heldID = nil
         if index < shownEntries.startIndex { firstShownID = id }
-        rowBand.keep(String(id))
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(100))
-        proxy.scrollTo(id, anchor: .top)
+        anchor.jump = id
         highlightedID = id
         try? await Task.sleep(for: .seconds(2))
-        if highlightedID == id { highlightedID = nil }
+        if highlightedID == id {
+            highlightedID = nil
+            anchor.jump = nil
+        }
     }
 
-    private func jumpToEnd(_ proxy: ScrollViewProxy) {
+    private func jumpToEnd() {
         Task { @MainActor in
             await Task.yield()
-            proxy.scrollTo(Self.endID, anchor: .bottom)
+            guard following, !isUserScrolling else { return }
+            heldID = nil
+            position.scrollTo(edge: .bottom)
         }
     }
 
     private var shownEntries: ArraySlice<ChannelDisplayEntry> {
-        let entries = entries
-        if let firstShownID, let index = entries.firstIndex(where: { $0.id == firstShownID }) {
-            return entries[index...]
-        }
-        return entries.suffix(Self.messagePage)
+        controller.shownEntries(from: firstShownID, newest: Self.messagePage)
     }
 
-    private func prependEarlier() async -> Bool {
-        let first = shownEntries.first?.id
-        if shownEntries.startIndex == 0 {
-            guard await controller.loadEarlier() else { return false }
+    private func prependEarlier() async -> ConversationHistoryLoader.Step {
+        let shown = shownEntries
+        let first = shown.first?.id
+        if shown.startIndex == 0 {
+            let loaded = await controller.loadEarlier()
+            guard !Task.isCancelled, !controller.loading else { return .stopped }
+            guard loaded else { return controller.hasEarlier ? .failed : .stopped }
         }
-        guard !Task.isCancelled else { return false }
         let entries = entries
         guard let first, let index = entries.firstIndex(where: { $0.id == first }) else {
             firstShownID = entries.suffix(Self.messagePage).first?.id
-            return true
+            return .advanced
         }
         if !following || isUserScrolling {
             following = false
+            // Its top starts immediately below the fixed-height loader.
             heldID = first
             anchor.top = ConversationHistoryLoader.height
         }
         firstShownID = entries[max(0, index - Self.messagePage)].id
-        return true
+        return .advanced
     }
 
     @ViewBuilder private var transcriptContent: some View {
@@ -585,7 +580,7 @@ private struct ChannelConversationPane: View {
                                           load: prependEarlier)
             }
             VStack(spacing: 12) {
-                ChannelHistoryRows(entries: shown, band: rowBand, heldID: heldID, moved: { id, top in
+                ChannelHistoryRows(entries: shown, band: rowBand, heldID: heldID, highlightedID: highlightedID, moved: { id, top in
                     guard id == heldID, !following else { return }
                     let delta = top - anchor.top
                     anchor.top = top
@@ -600,6 +595,19 @@ private struct ChannelConversationPane: View {
                     )
                     .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
                                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    .background {
+                        // Rows standing in for a measured stretch can split
+                        // while jumping. Use the actual target's layout once.
+                        if entry.id == highlightedID {
+                            Color.clear.onGeometryChange(for: CGFloat.self) {
+                                $0.frame(in: .named("channel-content")).minY
+                            } action: { top in
+                                guard anchor.jump == entry.id else { return }
+                                anchor.jump = nil
+                                position.scrollTo(y: max(0, top - 16))
+                            }
+                        }
+                    }
                 }
                 ForEach(state.pending) { item in
                     ChannelPendingMessage(text: item.text)
@@ -781,6 +789,7 @@ private struct ChannelConversationPane: View {
 private final class ChannelHistoryAnchor {
     var offset: CGFloat = 0
     var top: CGFloat = 0
+    var jump: Int?
 }
 
 /// The same measured stand-ins as a regular chat. Only this view observes
@@ -789,6 +798,7 @@ private struct ChannelHistoryRows<Content: View>: View {
     let entries: ArraySlice<ChannelDisplayEntry>
     let band: ConversationRowBand
     let heldID: Int?
+    let highlightedID: Int?
     let moved: (Int, CGFloat) -> Void
     let content: (ChannelDisplayEntry) -> Content
     @Environment(\.conversationTranscriptInteraction) private var interaction
@@ -807,7 +817,8 @@ private struct ChannelHistoryRows<Content: View>: View {
         let _ = band.chatInteraction = interaction
         let _ = band.passes
         let pieces = band.pieces(entries.map(Row.init), of: String(entries.first?.conversationId ?? 0), gap: { _ in 12 }) {
-            $0.entry.id == heldID || !$0.entry.attachments.isEmpty || !$0.entry.visualReplies.isEmpty
+            $0.entry.id == heldID || $0.entry.id == highlightedID
+                || !$0.entry.attachments.isEmpty || !$0.entry.visualReplies.isEmpty
         }
         VStack(spacing: 0) {
             ForEach(pieces) { piece in
@@ -828,7 +839,6 @@ private struct ChannelHistoryRows<Content: View>: View {
                             }
                         }
                         .padding(.top, row.entry.id == entries.first?.id ? 0 : 12)
-                        .id(row.entry.id)
                 }
             }
         }

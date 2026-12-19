@@ -314,6 +314,8 @@ def main():
     parser.add_argument("--instance", default="bench")
     parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
+    parser.add_argument("--history-wheel", action="store_true",
+                        help="use wheel gestures with momentum for the history benchmark")
     parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load,history,stress")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
@@ -383,7 +385,8 @@ def main():
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
             results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))
         if "history" in only and longs and shorts:
-            results["history"] = measure("history", lambda: app.bench("history", ",".join([longs[-1], shorts[0]]), timeout=90))
+            mode = "wheel" if args.history_wheel else "offset"
+            results["history"] = measure("history", lambda: app.bench("history", ",".join([longs[-1], shorts[0]]), mode, timeout=90))
         if "stress" in only and longs:
             results["stress"] = measure("stress", lambda: app.bench(
                 "stress", ",".join(longs + prose + shorts[:16]), "12", "0.1", timeout=900))

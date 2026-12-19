@@ -514,7 +514,7 @@ struct CloudConversation: View {
             scroll { $0.scrollTo(y: hold.offset) }
             scrollState.setNearBottom(false)
         }
-        actions.heldRowMoved = { top in heldRowMoved(to: top) }
+        actions.heldRowMoved = { id, top in heldRowMoved(id, to: top) }
         actions.cite = { citation in onCite(citation) }
         actions.activityDetails = { runID, activityID in
             guard let session else { return nil }
@@ -1290,39 +1290,25 @@ struct CloudConversation: View {
     private func scrolled(to offset: CGFloat) {
         hold.offset = offset
         measured.offset = offset
-        // The reader moved the held row; it holds where they put it.
-        if isUserScrolling, heldRowID != nil, let top = hold.top { hold.screenTop = top - offset }
     }
 
     /// Rows above the held one were laid out or measured again: scroll by
     /// what they moved it, so it stays where it was on screen, whatever
     /// else grows below.
-    private func heldRowMoved(to top: CGFloat) {
+    private func heldRowMoved(_ id: String, to top: CGFloat) {
+        guard id == heldRowID, let previous = hold.top else { return }
         hold.top = top
-        guard let screenTop = hold.screenTop, !followsBottom else {
-            hold.screenTop = top - hold.offset
-            return
-        }
-        let offset = top - screenTop
-        guard abs(offset - hold.offset) >= 0.5 else { return }
-        hold.offset = offset
-        scroll { $0.scrollTo(y: offset) }
-    }
-
-    /// Holds the topmost row whose identity survives older rows arriving: a
-    /// reply's first part can join a turn that starts above it.
-    private func holdTopRow(in drawn: ArraySlice<ConversationMessageRow>) {
-        let row = drawn.first { $0.message.role != .assistant } ?? drawn.first
-        let top = row.flatMap { rowBand.top(of: $0.id) }.map { $0 + ConversationHistoryLoader.height }
-        hold.top = top
-        hold.screenTop = top.map { $0 - hold.offset }
-        heldRowID = row?.id
+        // Always move from the latest offset, including wheel and keyboard
+        // movement which may have no scroll phase.
+        let delta = top - previous
+        guard !followsBottom, abs(delta) >= 0.5 else { return }
+        hold.offset = max(0, hold.offset + delta)
+        scroll { $0.scrollTo(y: hold.offset) }
     }
 
     private func releaseHeldRow() {
         heldRowID = nil
         hold.top = nil
-        hold.screenTop = nil
     }
 
     @MainActor
@@ -1374,31 +1360,35 @@ struct CloudConversation: View {
     /// A fetch extends the store, but the first drawn row stays pinned.
     /// Reveal the next stretch in this same step, holding the row only
     /// when inserting above it, never while waiting on a server.
-    private func prependOlderMessages() async -> Bool {
-        guard let session, let chatID = conversation?.id, panelPresence?.isShown != false else { return false }
+    private func prependOlderMessages() async -> ConversationHistoryLoader.Step {
+        guard let session, let chatID = conversation?.id, panelPresence?.isShown != false else { return .stopped }
         let generation = historyGeneration
         var held = heldRows
         var drawn = drawnRows(of: held)
         if drawn.startIndex == 0 {
-            guard await session.loadOlderMessages() else { return false }
-            guard !Task.isCancelled, generation == historyGeneration, panelPresence?.isShown != false else { return false }
+            let loaded = await session.loadOlderMessages()
+            guard !Task.isCancelled, generation == historyGeneration, panelPresence?.isShown != false else { return .stopped }
+            guard loaded else { return session.hasOlderMessages ? .failed : .stopped }
             held = heldRows
             drawn = drawnRows(of: held)
             // A page of work may add no new rows. The cursor still advanced.
-            guard drawn.startIndex > 0 else { return true }
+            guard drawn.startIndex > 0 else { return .advanced }
         }
         // Short chats filling a tall window still follow the latest reply.
         let holding = !followsBottom || measured.endDistance > 0
         if holding {
             isPrependingHistory = true
-            holdTopRow(in: drawn)
+            // The fetch has already merged any split turn. Hold the first
+            // drawn row: its top is known even before any rows are measured.
+            heldRowID = drawn.first?.id
+            hold.top = ConversationHistoryLoader.height
         }
         firstDrawn = (chatID, held[max(0, drawn.startIndex - Self.rowsPerStep)].id)
         if holding {
             try? await Task.sleep(for: .milliseconds(40))
             if generation == historyGeneration { isPrependingHistory = false }
         }
-        return true
+        return .advanced
     }
 
     private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to id: some Hashable, anchor: UnitPoint) {
@@ -1550,7 +1540,7 @@ private struct ConversationTranscriptRow: View, Equatable {
                 Color.clear.onGeometryChange(for: CGFloat.self) { geometry in
                     geometry.frame(in: .named(CloudConversation.contentSpace)).minY
                 } action: { [actions] top in
-                    actions.heldRowMoved(top)
+                    actions.heldRowMoved(rowID, top)
                 }
             }
         }
@@ -1733,8 +1723,6 @@ private final class HeldRowPosition {
     var offset: CGFloat = 0
     /// The held row's top in the content.
     var top: CGFloat?
-    /// The held row's top from the top of the visible area.
-    var screenTop: CGFloat?
 }
 
 /// A transcript's scroll view: one per chat, made again when its first view

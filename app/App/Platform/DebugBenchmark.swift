@@ -99,7 +99,7 @@ final class DebugBenchmark {
             case "switch": result = await switching(ids(arguments.first), passes: Int(arguments.dropFirst().first ?? "") ?? 2,
                                                     press: Double(arguments.dropFirst(2).first ?? ""))
             case "rapid": result = await rapid(ids(arguments.first), interval: Double(arguments.dropFirst().first ?? "") ?? 0.12)
-            case "history": result = await history(ids(arguments.first))
+            case "history": result = await history(ids(arguments.first), wheel: arguments.dropFirst().first == "wheel")
             case "scroll": result = await scrolling(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 0)
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
             case "steady": result = await steadiness(arguments.first ?? "", messages: Int(arguments.dropFirst().first ?? "") ?? 300,
@@ -329,7 +329,7 @@ final class DebugBenchmark {
     /// Reopens a long chat, then repeatedly goes to the top as a reader
     /// does. Unlike the scroll timing benchmark this never loads a page
     /// directly or forces the transcript to draw its held rows.
-    private func history(_ chats: [String]) async -> [String: Any] {
+    private func history(_ chats: [String], wheel: Bool) async -> [String: Any] {
         guard let workspace, let chat = chats.first, let other = chats.last, chat != other else {
             return ["error": "history needs two chats"]
         }
@@ -360,7 +360,12 @@ final class DebugBenchmark {
                abs(offset) <= 1 {
                 return ["complete": true, "steps": steps, "longestStallMs": meter.longest * 1000]
             }
-            NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-y:0")
+            if wheel {
+                let feed = WheelFeed(scrollView: view, gestures: [(130, 24)], momentum: 16)
+                _ = await feed.run(until: deadline) { await self.nextFrame() }
+            } else {
+                NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-y:0")
+            }
             try? await Task.sleep(for: .milliseconds(200))
             if count == drawn[chat]?.rows {
                 try? await Task.sleep(for: .seconds(1))

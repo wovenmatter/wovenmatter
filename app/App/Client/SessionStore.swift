@@ -378,7 +378,12 @@ final class SessionStore {
             // pages on from where the items start now.
             guard held.start == oldest else { return true }
             let found = !older.items.isEmpty || !older.work.isEmpty
-            if found { held = older.joined(withNewer: held) }
+            if found {
+                // An offline copy may end before the page we hold. A join
+                // across that gap would keep the same cursor and read forever.
+                guard older.start < oldest, older.end >= oldest - 1 else { return false }
+                held = older.joined(withNewer: held)
+            }
             // Only the owner has them all; this Mac's library may not have them yet.
             if !found && fromOwner { noOlderItems = true }
             project()

@@ -67,6 +67,16 @@ final class ChannelChatStore {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
+    /// Each pane pins the first entry it has drawn. A live reply extends
+    /// the window without shifting the reader's oldest message out of it.
+    func shownEntries(from first: Int?, newest: Int) -> ArraySlice<ChannelDisplayEntry> {
+        let entries = visibleEntries
+        if let first, let index = entries.firstIndex(where: { $0.id == first }) {
+            return entries[index...]
+        }
+        return entries.suffix(newest)
+    }
+
     func attach() {
         viewers += 1
         if viewers == 1 { open() }
