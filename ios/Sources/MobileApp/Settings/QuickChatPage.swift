@@ -56,8 +56,7 @@ struct QuickChatPage: View {
         return agent.catalog.first { $0.id == id }?.name ?? id
     }
 
-    /// The thinking levels Quick Chat last reported for its model; until a
-    /// Quick Chat has started there are none to choose from.
+    /// The thinking levels the device offers for Quick Chat's default model.
     private func loadThinking() async {
         do {
             thinking = try await model.app.settings.agentSelectionDefaults(runtime: .defaultAgent, machineID: deviceID).resolved.thinking

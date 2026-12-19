@@ -1,16 +1,14 @@
 import SwiftUI
 
-/// The Mac's Usage Analytics on a phone, from the shared `UsageStore`: the
-/// range, the total, the graph over time with its provider legend, the token
-/// breakdown, then usage by machine and device, by agent and by model. The
-/// device's core reads every machine's and device's synced usage; API
-/// estimates use the price list an online machine downloads. Limits are a
-/// machine's own sign-ins, so they stay in Usage on the Mac.
+/// Analytics reads synced usage from this device's core. Limits asks the
+/// connected machines for live readings from their signed-in accounts.
 struct UsagePage: View {
     @Bindable var model: MobileModel
+    @Environment(\.scenePhase) private var scenePhase
     /// The Usage tab's root, rather than a page pushed onto a stack.
     var root = false
     // Shared with the Mac's Usage page, under the same keys.
+    @AppStorage("wovenmatter.usage.page") private var page = UsageSection.analytics
     @AppStorage("wovenmatter.usage.chart-style") private var chartStyle = UsageChartStyle.lines
     @AppStorage("wovenmatter.usage.chart-metric") private var chartMetric = UsageChartMetric.tokens
     @State private var range: UsageTimeRange = {
@@ -28,38 +26,53 @@ struct UsagePage: View {
 
     /// Nothing has been read yet for this range, as opposed to a range with no usage.
     private var isAwaitingData: Bool {
-        guard let snapshot = usage.snapshot else { return usage.error == nil }
-        return snapshot.analytics.samples.isEmpty && snapshot.analytics.sources.isEmpty && usage.isRefreshing
+        guard let snapshot = usage.analytics else { return usage.error == nil }
+        return snapshot.samples.isEmpty && snapshot.sources.isEmpty && usage.isRefreshing
+    }
+
+    private var isRefreshing: Bool {
+        page == .limits ? usage.isRefreshingLimits : usage.isRefreshing
+    }
+
+    /// All tabs stay alive, even behind a page on their navigation stack.
+    private var limitsVisible: Bool {
+        scenePhase == .active && model.tab == .usage && page == .limits && model.paths[.usage]?.isEmpty != false
+    }
+
+    private struct LimitsKey: Equatable {
+        let visible: Bool
+        let machines: [Machine]
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                rangeSelector
-                if let error = usage.error {
-                    UsageErrorNotice(text: error)
+        VStack(spacing: 0) {
+            WovenSegmentedSelector(options: UsageSection.allCases, selection: $page) { $0.title }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 760)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    switch page {
+                    case .analytics: analytics
+                    case .limits: MobileUsageLimits(model: model)
+                    }
                 }
-                if isAwaitingData {
-                    UsageLoadingPlaceholder()
-                } else {
-                    report
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .id(page)
+            .scrollIndicators(.never)
+            .refreshable { await refresh() }
+            .accessibilityIdentifier("usage-page")
         }
-        .scrollIndicators(.never)
-        .refreshable { await refresh() }
         .mobilePageSurface()
-        // On the scroll view: on the tab's header it would name its button too.
-        .accessibilityIdentifier("usage-page")
         .mobilePageTitle("Usage", root: root) {
             Button { Task { await refresh() } } label: {
                 Group {
-                    if usage.isRefreshing {
+                    if isRefreshing {
                         ProgressView()
                     } else {
                         Image(LucideGlyph.rotate.rawValue).renderingMode(.template)
@@ -67,27 +80,40 @@ struct UsagePage: View {
                 }
                 .frame(minWidth: 44, minHeight: 44)
             }
-            .disabled(usage.isRefreshing)
-            .accessibilityLabel(usage.isRefreshing ? "Refreshing" : "Refresh")
+            .disabled(isRefreshing || (page == .limits && !anyMachineOnline))
+            .accessibilityLabel(isRefreshing ? "Refreshing" : "Refresh")
             .accessibilityIdentifier("usage-refresh")
         }
         // As a tab it is there from launch, so it reads once the device's core is connected.
         .task(id: model.deviceID != nil) {
             guard model.deviceID != nil else { return }
-            await usage.destinationAppeared(range: range)
+            await usage.refresh(range: range)
         }
-        // Prices download only after API estimates are chosen, and once a machine is online to give them.
-        .task(id: PricesKey(metric: chartMetric, online: anyMachineOnline)) {
+        .task(id: chartMetric == .apiEstimate && anyMachineOnline) {
             if chartMetric == .apiEstimate, anyMachineOnline { await usage.loadPrices() }
+        }
+        .task(id: LimitsKey(visible: limitsVisible, machines: model.app.machines.connectedMachines)) {
+            await usage.refreshDeviceLimits(on: model.app.machines.connectedMachines, visible: limitsVisible)
         }
     }
 
-    private struct PricesKey: Hashable {
-        let metric: UsageChartMetric
-        let online: Bool
+    @ViewBuilder private var analytics: some View {
+        rangeSelector
+        if let error = usage.error {
+            UsageErrorNotice(text: error)
+        }
+        if isAwaitingData {
+            UsageLoadingPlaceholder()
+        } else {
+            report
+        }
     }
 
     private func refresh() async {
+        if page == .limits {
+            await usage.refreshDeviceLimits(on: model.app.machines.connectedMachines, visible: limitsVisible, force: true)
+            return
+        }
         async let read: Void = usage.refresh(range: range)
         if chartMetric == .apiEstimate, anyMachineOnline { await usage.loadPrices(force: true) }
         await read
@@ -120,7 +146,7 @@ struct UsagePage: View {
     // MARK: Report
 
     @ViewBuilder private var report: some View {
-        let snapshot = usage.snapshot?.analytics
+        let snapshot = usage.analytics
             ?? UsageAnalyticsSnapshot(range: range, generatedAt: Date(), samples: [], sources: [])
         let table = chartMetric == .apiEstimate ? usage.prices.table : nil
         let all = snapshot.samples
@@ -245,7 +271,6 @@ struct UsagePage: View {
             if chartMetric == .apiEstimate, let fetchedAt = usage.prices.fetchedAt {
                 Text("API estimates use public list prices from LiteLLM, updated \(Text(fetchedAt, format: .relative(presentation: .named))). They are not your bill.")
             }
-            Text("Subscription limits are your machines’ own sign-ins, so they show in Usage on your Mac.")
             Text("Usage tracking saves totals and metadata, not prompts or chat contents.")
         }
         .font(.caption)

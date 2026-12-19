@@ -48,9 +48,14 @@ Switch the graph to **API estimate** to see what the same usage would cost at
 public API list prices. This is an estimate for comparison, not your bill.
 Models with no known price show as **Unpriced**.
 
-**Limits** shows each saved account and the limits its provider reports, read
-with this machine's sign-ins. Use **Manage subscriptions and keys** to add or
-manage accounts in **Settings → Subscriptions & API Keys**. A limit the
-provider does not report is never shown as zero or full.
+**Limits** shows the accounts signed in on your online Macs and Linux
+machines. An account signed in on several machines appears once. Each bar
+shows how much you have left. The mark shows how much would be left if you
+used the allowance evenly until it resets.
+
+On iPhone or iPad, tap **Limits** at the top of **Usage**. Connect a Mac or
+Linux machine to see its live limits. Accounts used only for Quick Chat on
+your phone or tablet don't appear here. On Mac, use **Manage subscriptions
+and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 
 Next: [Channels](channels.md).

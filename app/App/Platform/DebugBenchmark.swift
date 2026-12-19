@@ -351,9 +351,8 @@ final class DebugBenchmark {
             let offset = Int(view.contentView.bounds.minY)
             steps.append(["rows": count, "messages": session.messages.count, "offset": offset,
                           "views": Self.count(view.documentView)])
-            let allRows = session.messages.reduce(0) {
-                $0 + ConversationMessageLayout.rows(messageID: $1.id, role: $1.role).count
-            }
+            // Completion reports remain in the store without taking a row.
+            let allRows = ConversationMessageRow.rows(of: session).count
             // The stand-in numbers each question from zero. Reaching the
             // top of a truncated snapshot must not count as completion.
             if !session.hasOlderMessages, count == allRows, session.messages.first?.content.hasSuffix(" n=0") == true,

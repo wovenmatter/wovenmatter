@@ -21,11 +21,21 @@ final class WorkspaceStore {
             let subagents = Dictionary(grouping: (workspaceOverview?.conversations ?? [])
                 .filter { $0.parentID != nil && !$0.isArchived }) { $0.parentID ?? "" }
             if subagents != subagentsByParent { subagentsByParent = subagents }
+            #if os(macOS)
+            let independent = Set((workspaceOverview?.conversations ?? []).lazy
+                .filter { $0.managerID != nil && $0.parentID == nil }.map(\.id))
+            if independent != independentSessionIDs { independentSessionIDs = independent }
+            #endif
         }
     }
     /// Each chat's subagents that are not archived, as the sidebar orders
     /// chats, observed apart from the overview like `projectList`.
     private(set) var subagentsByParent: [String: [WorkspaceConversationRecord]] = [:]
+    #if os(macOS)
+    /// Sessions whose reports have no card. A preview or activity change alone
+    /// must not rebuild the transcript of every chat with reports.
+    private(set) var independentSessionIDs: Set<String> = []
+    #endif
     /// The overview's projects, observed apart from it: a chat that looks up its
     /// project is not drawn again when another chat's preview or activity changes.
     private(set) var projectList: [ProjectRecord] = []

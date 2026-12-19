@@ -40,6 +40,33 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertFalse(any["connect-submit"].isEnabled)
     }
 
+    func testUsageSwitchesBetweenAnalyticsAndLimitsWithoutAMachine() {
+        let app = XCUIApplication()
+        app.launch()
+        let usage = app.buttons["tab-usage"]
+        XCTAssertTrue(usage.waitForExistence(timeout: 10))
+        usage.tap()
+        let analytics = app.buttons["Analytics"]
+        let limits = app.buttons["Limits"]
+        XCTAssertTrue(analytics.waitForExistence(timeout: 5))
+        analytics.tap()
+        let total = app.descendants(matching: .any)["usage-total"]
+        XCTAssertTrue(total.waitForExistence(timeout: 10))
+        limits.tap()
+        let connect = app.buttons["usage-limits-connect"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        XCTAssertTrue(limits.isSelected)
+        XCTAssertFalse(total.exists)
+        connect.tap()
+        XCTAssertTrue(app.textFields["connect-code"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        analytics.tap()
+        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertTrue(analytics.isSelected)
+        XCTAssertFalse(connect.exists)
+    }
+
     func testLibraryTypesShareTheFilterMenu() {
         let app = XCUIApplication()
         app.launch()

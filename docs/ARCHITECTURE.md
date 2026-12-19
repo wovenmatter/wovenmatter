@@ -176,7 +176,10 @@ machine.
 - **Quick Chat** is a Pi Durable session owned by the device. The core runs
   it through the one adapter interface, with the Pi Durable SDK in the app and
   the device's own provider sign-ins from its Keychain, and saves each
-  finished item once, as on a machine. It is named from the first line of its
+  finished item once, as on a machine. Its model menu follows the device's
+  current composer list, in the order set in Settings. Editing the list
+  leaves an open chat's active model and thinking level alone.
+  It is named from the first line of its
   first message, with no model asked. It is not given the session tools by
   default, since a device reaches only its own sessions. A machine shows a
   device's session with its saved items and sending disabled. A machine
@@ -194,7 +197,9 @@ machine.
   databases: its UI lists them from a connected machine's server and reads a
   database's tables and rows from its owner, or from any online machine's
   latest copy. The price list for API estimates is read from an online
-  machine. A device never reads limits, which are a machine's own sign-ins.
+  machine. While Usage → Limits is open, the UI asks each connected machine
+  for its live limits. Only that machine's server reads its own sign-ins.
+  The device's core neither reads nor stores provider limits.
 - **Channels.** A device runs no channels. Its UI lists them from the device's
   library (`channels.saved`) and follows and calls each on the server of the
   machine it runs on, as a Mac's UI does. A rename or deletion of a channel's
@@ -529,9 +534,11 @@ behind one adapter interface in the server and are treated alike:
   new chat's from what its machine says its runtime offers there.
 - The server discovers each ready runtime’s options after initial sync, after
   installation and account or provider changes, and periodically while running.
-  A scratch session reads models, each model’s thinking levels, permission modes
-  and slash commands. It sends no prompt. Local model servers are checked with
-  a catalog GET. The server discards the scratch session and saves one complete
+  On a machine a scratch session reads models, each model’s thinking levels,
+  permission modes and slash commands. It sends no prompt and is discarded.
+  Local model servers are checked with a catalog GET. Quick Chat reads the
+  same options directly from the device’s provider catalogs and composer
+  settings without creating a conversation. The server saves one complete
   snapshot per runtime. A failed read retains the last usable data and retries.
   A signed-out runtime explicitly offers nothing on this machine. A running chat
   keeps its own configuration and cannot replace a discovered snapshot.
@@ -833,9 +840,12 @@ for permissions and waits.
   message; clicking opens it, and hovering offers Stop. How its newest turn
   ended, whether it is still working on what it was asked, and how long its
   turns ran are read from its synced transcript with its session in lists
-  (`Session.subagent`), never stored. Reports show as compact
-  rows that open the subagent; the subagent's chat opens with a rule naming
-  its parent. Over the composer, a chat with subagents shows how many are
+  (`Session.subagent`), never stored. In the Mac app, the card and the
+  overview show the outcome. A subagent's completion report stays in the
+  transcript for delivery and turn timing without taking a row. Questions,
+  stop notices and reports from independently managed sessions keep their
+  compact rows. The subagent's chat opens with a rule naming its parent.
+  Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
   Trash, a quiet subagent is omitted from Recents unless awaiting approval.

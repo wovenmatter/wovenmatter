@@ -408,7 +408,9 @@ when an intentional design change is accepted.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
-  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  as available only through TestFlight. Show only the iOS heading and this
+  description by default. Clicking anywhere on the header expands or collapses
+  the connection details and device list. Show this Mac’s QR code on a white tile,
   Copy connection link, and the selectable short code and tailnet address.
   The QR code and button use the same link, with the development app scheme
   for development builds. Without a tailnet address, explain how to get one.
@@ -601,7 +603,7 @@ when an intentional design change is accepted.
   separate rows in the conversation; never replace the preceding tool with the
   latest call. A new thinking, commentary,
   or other standalone event condenses only the preceding tool list into a
-  reopenable disclosure. Show supplied subagent rows at their event position.
+  reopenable disclosure. Show a runtime's own delegated work at its event position.
   Preserve the reader's position; follow new work
   or reasoning only from the live edge. Only the reader decides whether the
   transcript follows: scrolling away, opening or selecting something stops it,
@@ -638,9 +640,10 @@ when an intentional design change is accepted.
   (Working, Done, Failed, Stopped), or a warning capsule (Needs approval,
   Needs input), and how long its turns have run (12s, 4m, 1.3h, 12h),
   counting each second only while one runs. No spinner. The whole card
-  opens the subagent; hovering a running one offers Stop. A report is one
-  quiet row per subagent with the branch glyph, "‹title› finished" (failed,
-  stopped, needs input) and Open. A subagent's chat opens with
+  opens the subagent; hovering a running one offers Stop. On Mac the card
+  and overview show the outcome. Omit individual completion rows and their
+  spacing. Keep the quiet row with the branch glyph and Open for questions,
+  stop notices and reports from independently managed chats. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -923,13 +926,17 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   full. The device holds none of its own and reads them from a connected
   machine. With no machine connected it says databases live on your machines
   and offers Connect a device.
-- **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
+- **Usage:** a tab with the Analytics and Limits switch fixed under the title.
+  Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
   it, keeping its place with a hollow swatch. A tap on the graph shows a
   period's values. This device is "This iPhone" and its Pi Durable is "Quick
   Chat". API estimates use the price list an online machine downloads. Limits
-  stay in Usage on the Mac, and the page says so.
+  shows each account once, with its machines, remaining allowances, reset
+  times and any spending the provider reports. Use the Mac's bars and pace
+  marks, with the amounts above and reset times below. Name machines that
+  could not be reached. With none connected, offer Connect a device.
 - **Settings:** the first tab holds a list with an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
   Quick Chat, Devices and Dictation. A link from another page opens its
