@@ -33,14 +33,11 @@
   a separate Swift build folder. Tests must not consume provider services.
 - Keep one-off audit reports, generated coverage inventories, and review evidence
   out of Git. Record results in PR descriptions or external build artifacts.
-- Manual desktop releases, installation, publication and delivery require an explicit
-  request. For manual publication verify the private draft and obtain Trey's
-  explicit approval of the exact description for that commit. Version
-  confirmation alone is insufficient. Only the separately authorized Mac Mini
-  scheduled desktop job may publish under standing authority, without per-run
-  approval. Never use `--approved-notes` for that job. Both paths build locally,
-  sign and notarize on GitHub, verify privately, and read back publication.
-  Follow `.agents/skills/cut-release-wovenmatter/SKILL.md`.
+- A desktop release request or configured release schedule starts the same
+  process through publication. Follow `.agents/skills/cut-release-wovenmatter/SKILL.md`.
+  Build locally, sign and notarize on GitHub, verify privately, publish and
+  confirm public state without asking for approval of the version or notes.
+  Installation and delivery outside the release still require an explicit request.
 - Validate the iPhone and iPad app in `ios/` with `scripts/test-ios.sh`.
   Its TestFlight and App Store builds follow `ios/README.md` independently
   of desktop releases. Use the iOS tooling only for iOS delivery.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan in a clean checkout of main. Only the authorized Mac Mini job may execute."""
+"""Plan and publish a desktop release from a clean checkout of main."""
 import argparse
 import hashlib
 import json
@@ -30,7 +30,7 @@ def run(*args):
 
 
 def version(tag):
-    require(re.fullmatch(r'v0\.(0|[1-9][0-9]*)\.[0-9]', tag), f'Unsupported scheduled version: {tag}')
+    require(re.fullmatch(r'v0\.(0|[1-9][0-9]*)\.[0-9]', tag), f'Unsupported release version: {tag}')
     return tuple(map(int, tag[1:].split('.')))
 
 
@@ -87,7 +87,7 @@ def inspect_state(sha, draft_id=None):
         require(len(drafts) == 1 and drafts[0]['id'] == draft_id
                 and drafts[0]['target_commitish'] == sha and not drafts[0]['prerelease']
                 and drafts[0]['body'] == PLACEHOLDER and tags.get(tag) == sha,
-                'Scheduled draft or tag changed')
+                'Release draft or tag changed')
     return base, previous, latest['id'], tag, sha
 
 
@@ -129,6 +129,9 @@ def wait_for_signing(tag, sha):
     for _ in range(240):
         runs = json.loads(output('gh', 'run', 'list', '--repo', REPO, '--workflow', 'release.yml',
                                  '--event', 'push', '--branch', tag, '--json', 'headSha,status,conclusion'))
+        # A retry can reuse a failed tag after the underlying fix lands.
+        runs = [r for r in runs if r['headSha'] == sha or r['status'] != 'completed'
+                or r['conclusion'] != 'failure']
         if runs:
             require(len(runs) == 1 and runs[0]['headSha'] == sha, 'Conflicting signing run')
             if runs[0]['status'] == 'completed':
@@ -144,7 +147,7 @@ def execute(state, body):
     with tempfile.TemporaryDirectory() as directory:
         notes = Path(directory) / 'notes.md'
         notes.write_text(body, encoding='utf-8')
-        os.environ.update(WOVEN_SCHEDULED_WORK=directory + '/build', WOVEN_SCHEDULED_SHA=sha)
+        os.environ.update(WOVEN_RELEASE_WORK=directory + '/build', WOVEN_RELEASE_SHA=sha)
         source = Path(directory) / 'build/source'
         try:
             run('scripts/cut-release.sh', 'build', tag[1:])
@@ -156,16 +159,15 @@ def execute(state, body):
         draft_id = int((Path(directory) / 'build/draft-id').read_text())
         wait_for_signing(tag, sha)
         digest = hashlib.sha256(body.encode()).hexdigest()
-        os.environ['WOVEN_SCHEDULED_STATE'] = json.dumps([state, draft_id, digest])
+        os.environ['WOVEN_RELEASE_STATE'] = json.dumps([state, draft_id, digest])
         run('scripts/publish-release.sh', '--verify-only', tag, sha)
-        run('scripts/publish-release.sh', '--scheduled-notes', str(notes), tag, sha)
+        run('scripts/publish-release.sh', '--notes', str(notes), tag, sha)
         require(refs().get(tag) == sha, 'Public tag no longer matches verified source')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['plan', 'execute', 'guard'])
-    parser.add_argument('--standing-authority', action='store_true')
     parser.add_argument('--plan')
     parser.add_argument('--tag')
     parser.add_argument('--sha')
@@ -176,15 +178,15 @@ def main():
     os.environ.update(PYTHONDONTWRITEBYTECODE='1', GH_HOST='github.com', GH_REPO=REPO,
                       GH_PROMPT_DISABLED='1', GH_BROWSER='/usr/bin/false')
     if args.action == 'guard':
-        state, draft_id, digest = json.loads(os.environ['WOVEN_SCHEDULED_STATE'])
-        require([args.tag, args.sha] == state[-2:], 'Unexpected scheduled tag or source')
+        state, draft_id, digest = json.loads(os.environ['WOVEN_RELEASE_STATE'])
+        require([args.tag, args.sha] == state[-2:], 'Unexpected release tag or source')
         if args.notes:
-            require(hashlib.sha256(args.notes.read_bytes()).hexdigest() == digest, 'Scheduled notes changed')
+            require(hashlib.sha256(args.notes.read_bytes()).hexdigest() == digest, 'Release notes changed')
             validate_notes(args.notes.read_text(encoding='utf-8'), state[0], args.tag)
         require(list(inspect_state(state[-1], draft_id)) == state, 'Release baseline changed')
         return
     if args.action == 'execute':
-        require(args.standing_authority and args.notes and args.plan, 'Standing authority, notes and plan required')
+        require(args.notes and args.plan, 'Notes and plan required')
     run('scripts/check-release-access.sh')
     sha = output('git', 'rev-parse', 'HEAD')
     state = inspect_state(sha)
