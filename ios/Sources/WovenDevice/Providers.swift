@@ -122,16 +122,16 @@ struct Providers: Sendable {
     return models
   }
 
-  /// The models the Pi Durable settings offer, as a machine's Pi Durable
-  /// chooses them: the enabled providers' (a model server's always), those
-  /// listed with the default first, or every one when none is listed.
+  /// Keep the composer's order, including the default where the person put
+  /// it. As in Settings, prepend the default only when it isn't listed.
   func offered(settings: [String: JSONValue]) async -> [InferenceModel] {
     let available = await models()
     let providers = settings["providers"]?.array.map { Set($0.compactMap(\.string)) }
     let enabled = providers.map { providers in
       available.filter { providers.contains($0.provider) || $0.provider.hasPrefix(ModelServers.prefix) }
     } ?? available
-    let listed = ([settings["defaultModel"]?.string] + (settings["models"]?.array ?? []).map(\.string)).compactMap { $0 }
+    var listed = settings["models"]?.array?.compactMap(\.string) ?? []
+    if let model = settings["defaultModel"]?.string, !listed.contains(model) { listed.insert(model, at: 0) }
     guard !listed.isEmpty else { return enabled }
     var seen = Set<String>()
     let offered = listed.filter { seen.insert($0).inserted }.compactMap { reference in enabled.first { $0.reference == reference } }

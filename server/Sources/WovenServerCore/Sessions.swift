@@ -568,6 +568,9 @@ package actor SessionManager {
   /// A failed model switch retains that model's last known levels until retry.
   private static func readOptions(_ runtime: any Runtime, in directory: URL, previous: SessionConfiguration?) async
     -> (configuration: SessionConfiguration, partial: Bool)? {
+    if let source = runtime as? any RuntimeOptionSource {
+      return await source.readOptions().map { ($0, false) }
+    }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let start = RuntimeStart(sessionID: "options", directory: directory.path, nativeHandle: nil, openLimit: .seconds(30))
     guard let session = try? await runtime.open(start) else { return nil }

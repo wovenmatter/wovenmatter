@@ -101,13 +101,20 @@ actor Credentials: InferenceCredentialUpdating {
   }
 }
 
-/// OpenAI's model catalog: one stand-in model.
+/// The connected providers' stand-in models.
 struct Catalog: CatalogHTTPTransport {
   func fetch(_ request: URLRequest) async throws -> CatalogHTTPResponse {
-    let model: [String: Any] = ["id": "stand-in", "name": "Stand-in", "provider": "openai", "api": "openai-responses",
-                                "baseUrl": "https://api.openai.com/v1", "contextWindow": 100_000, "maxTokens": 4096,
-                                "input": ["text"], "cost": ["input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0]]
-    return CatalogHTTPResponse(status: 200, data: try JSONSerialization.data(withJSONObject: [model]))
+    let models: [InferenceModel]
+    if request.url?.lastPathComponent == "opencode-go" {
+      models = ["other", "hidden"].map {
+        InferenceModel(id: $0, name: $0, provider: "opencode-go", api: "openai-responses",
+                       baseUrl: "https://opencode.ai/inference/go/openai/v1", reasoning: true)
+      }
+    } else {
+      models = [InferenceModel(id: "stand-in", name: "Stand-in", provider: "openai", api: "openai-responses",
+                               baseUrl: "https://api.openai.com/v1", contextWindow: 100_000)]
+    }
+    return CatalogHTTPResponse(status: 200, data: try JSONEncoder().encode(models))
   }
 }
 
@@ -193,6 +200,37 @@ func content(_ items: [SessionItem]) -> [String] {
     case .visualReply(let reply): "visual: \(reply.title)"
     }
   }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throws {
+  let model = Model()
+  let phone = try await Device.start(model)
+  defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
+
+  let draft = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
+  #expect(draft.reply.models.map(\.id) == ["openai/stand-in"])
+  let device = phone.device.library.machineID
+  _ = try await phone.ui.call(SetAPIKey(provider: "opencode-go", key: "test-key"))
+  _ = try await phone.ui.call(SetSetting(key: "agentDefaults.piDurable.\(device)", value: .object(["model": .string("openai/stand-in")])))
+  let key = "piDurable.\(device)"
+  let chosen = ["opencode-go/other", "openai/stand-in"]
+  _ = try await phone.ui.call(SetSetting(key: key, value: .object(["models": .array(chosen.map(JSONValue.string))])))
+  let options = try #require(try await draft.events.first { $0.models.map(\.id) == chosen })
+  #expect(options.model == "openai/stand-in")
+  #expect(options.modelThinkingLevels?["opencode-go/other"]?.contains { $0.id == "high" } == true)
+  #expect(options.modelThinkingLevels?["openai/stand-in"] == [])
+
+  // Removing the other model and adding a new one keeps the default in the menu.
+  _ = try await phone.ui.call(SetSetting(key: key, value: .object(["models": .array([.string("opencode-go/hidden")])])))
+  let updated = try #require(try await draft.events.first { $0.models.map(\.id) == ["openai/stand-in", "opencode-go/hidden"] })
+  #expect(await model.requests.isEmpty)
+  #expect(try await phone.ui.call(ListSessions()).isEmpty)
+  await model.then({ $0.text("Hello") })
+  let chat = try await phone.ui.call(StartSession(runtime: .piDurable, title: "Quick Chat", model: "opencode-go/hidden", text: "hello"))
+  let live = try await phone.ui.subscribe(SubscribeSession(sessionID: chat.id))
+  #expect(live.reply.configuration.model == "opencode-go/hidden")
+  #expect(live.reply.configuration.models == updated.models)
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -529,9 +529,11 @@ behind one adapter interface in the server and are treated alike:
   new chat's from what its machine says its runtime offers there.
 - The server discovers each ready runtime’s options after initial sync, after
   installation and account or provider changes, and periodically while running.
-  A scratch session reads models, each model’s thinking levels, permission modes
-  and slash commands. It sends no prompt. Local model servers are checked with
-  a catalog GET. The server discards the scratch session and saves one complete
+  On a machine a scratch session reads models, each model’s thinking levels,
+  permission modes and slash commands. It sends no prompt and is discarded.
+  Local model servers are checked with a catalog GET. Quick Chat reads the
+  same options directly from the device’s provider catalogs and composer
+  settings without creating a conversation. The server saves one complete
   snapshot per runtime. A failed read retains the last usable data and retries.
   A signed-out runtime explicitly offers nothing on this machine. A running chat
   keeps its own configuration and cannot replace a discovered snapshot.

@@ -357,6 +357,12 @@ package protocol UpdatableSession: RuntimeSession {
   func idleForUpdate() async -> Bool
 }
 
+/// A runtime that can report its complete options, including each model's
+/// thinking levels, without opening a scratch session. Nil on a failed read.
+public protocol RuntimeOptionSource: Runtime {
+  func readOptions() async -> SessionConfiguration?
+}
+
 /// Discovery work for a runtime backed by the machine's local model servers.
 package protocol LocalModelDiscovery: Runtime {
   func refreshLocalModels() async throws

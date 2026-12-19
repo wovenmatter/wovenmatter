@@ -12,7 +12,7 @@ import WovenServerCore
 /// `<data folder>/pi-durable/pi-durable.sqlite`, whose usage the core counts;
 /// inference uses the device's own sign-ins. It offers what a machine's Pi
 /// Durable offers, from the same synced settings read for this device's id.
-final class QuickChatRuntime: Runtime {
+final class QuickChatRuntime: RuntimeOptionSource {
   var kind: RuntimeKind { .piDurable }
 
   let directory: URL
@@ -40,12 +40,28 @@ final class QuickChatRuntime: Runtime {
     get async { await library.piDurableSettings() ?? [:] }
   }
 
-  func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+  /// The same choice for discovery and for the first message. The default
+  /// need not be first in the composer's list.
+  private func selection(_ requested: String?) async -> (InferenceModel, [InferenceModel])? {
     let settings = await settings
     let offered = await providers.offered(settings: settings)
-    guard !offered.isEmpty else { throw RuntimeError.unavailable(signInFirst) }
-    let model = offered.first { $0.reference == start.choices.model }
-      ?? offered.first { $0.reference == settings["defaultModel"]?.string } ?? offered[0]
+    guard let first = offered.first else { return nil }
+    let model = offered.first { $0.reference == requested }
+      ?? offered.first { $0.reference == settings["defaultModel"]?.string } ?? first
+    return (model, offered)
+  }
+
+  /// The provider catalogs already describe every model. Opening an SDK
+  /// conversation here would reserve its id permanently in the device's store.
+  func readOptions() async -> SessionConfiguration? {
+    guard let (model, offered) = await selection(nil) else { return nil }
+    var options = Self.configuration(model: model, thinking: Self.thinking(nil, for: model), offered: offered)
+    options.modelThinkingLevels = Dictionary(uniqueKeysWithValues: offered.map { ($0.reference, Self.levels(for: $0)) })
+    return options
+  }
+
+  func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    guard let (model, offered) = await selection(start.choices.model) else { throw RuntimeError.unavailable(signInFirst) }
     let platform = (try? await library.machine(library.machineID))?.platform ?? .iPhone
     let session = QuickChatSession(
       conversationID: start.nativeHandle ?? start.sessionID, runtime: self, tools: start.sessionTools,
@@ -67,6 +83,12 @@ final class QuickChatRuntime: Runtime {
     return levels.contains("medium") ? "medium" : levels.first ?? "off"
   }
 
+  private static func levels(for model: InferenceModel) -> [SessionOption] {
+    let levels = model.supportedThinkingLevels
+    guard levels.count > 1 else { return [] }
+    return levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) }
+  }
+
   /// The composer's options, in the shape a machine's Pi Durable reports:
   /// the offered models with the current one, its thinking levels when it has
   /// more than one, and Full access as the only permission.
@@ -75,10 +97,10 @@ final class QuickChatRuntime: Runtime {
     if !offered.contains(where: { $0.reference == model.reference }) {
       models.insert(SessionOption(id: model.reference, name: model.name), at: 0)
     }
-    let levels = model.supportedThinkingLevels
+    let levels = levels(for: model)
     return SessionConfiguration(
-      model: model.reference, thinking: levels.count > 1 ? thinking : nil, permission: fullAccess, models: models,
-      thinkingLevels: levels.count > 1 ? levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) } : [],
+      model: model.reference, thinking: levels.isEmpty ? nil : thinking, permission: fullAccess, models: models,
+      thinkingLevels: levels,
       permissionModes: [SessionOption(id: fullAccess, name: "Full access")])
   }
 

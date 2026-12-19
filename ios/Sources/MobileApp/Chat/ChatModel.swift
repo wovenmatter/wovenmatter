@@ -176,19 +176,28 @@ final class ChatModel {
         updateNewChat { $0.tools = tools }
     }
 
-    /// The new chat's settings as its composer shows them from its first
-    /// frame: what its owner will start it with, as every Mac draws a new
-    /// chat, with the person's picks over them.
-    var newChatSettings: SessionSettings? {
+    /// An open chat keeps its own choices. Quick Chat's menu follows the
+    /// device even if the chat started before the person edited the list.
+    var composerSettings: SessionSettings? {
+        if let session {
+            guard isQuickChat, var current = session.settings else { return session.settings }
+            let offered = app.settings.localOptions(.piDurable, on: thisDeviceID).map(SessionSettings.init)
+            current.modelOptions = offered?.modelOptions ?? []
+            if let offered { current.modelOptionMetadata.merge(offered.modelOptionMetadata) { _, new in new } }
+            return current
+        }
         let draft = draft
-        return app.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen)
+        var settings = app.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen)
+        if isQuickChat, app.settings.localOptions(.piDurable, on: draft.machineID) == nil {
+            // Keep the initial choice, but don't offer a synced catalog while the device answers.
+            settings?.modelOptions = []
+        }
+        return settings
     }
 
-    /// Reads the models the new chat's machine offers for its harness.
-    func loadNewChatOptions() async {
-        guard sessionID == nil, !isQuickChat else { return }
-        let draft = draft
-        await app.settings.followOptions(runtime: draft.runtime, machineID: draft.machineID, machines: app.machines) {}
+    func followComposerOptions() async {
+        guard sessionID == nil || isQuickChat, let machineID, !machineID.isEmpty else { return }
+        await app.settings.followOptions(runtime: runtime, machineID: machineID, machines: app.machines) {}
     }
 
     /// A project's folder on a machine for a new chat: the project's preferred
