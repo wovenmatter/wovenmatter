@@ -58,11 +58,11 @@ final class ChannelChatStore {
         return key.conversationID.map { $0 == viewedID } ?? (viewedID == mainID)
     }
 
-    /// In a thread, only what was said in the thread. Inherited history stays with its parent.
     /// The id a message shows under here: the runtime's entry while it is
     /// followed, the saved item's place while the library's copy is read.
     func shownID(of target: ChannelMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
 
+    /// Only what was said in this thread. Inherited history stays with its parent.
     var visibleEntries: [ChannelDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
@@ -74,7 +74,14 @@ final class ChannelChatStore {
 
     func detach() {
         viewers = max(0, viewers - 1)
-        if viewers == 0 { close() }
+        if viewers == 0 {
+            close()
+            // The window keeps this store for an instant reopen. Keep only
+            // a recent page once the last reader has left the conversation.
+            if state.entries.count > Self.savedPage {
+                state.entries = Array(state.entries.suffix(Self.savedPage))
+            }
+        }
     }
 
     /// The runtime came or went: follow it, or read the library's copy.

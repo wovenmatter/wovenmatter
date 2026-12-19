@@ -55,7 +55,7 @@ BUDGETS = {
     "load.idle.longestStallMs": 50,
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
-    "history.incomplete": 0,
+    "history.failed": 0,
     "stress.hung": 0,
     "stress.refusedWriteBacks": 0,
 }
@@ -269,7 +269,7 @@ def summarize(results):
             flat[f"{label}.steps"] = results[name]["steps"]
     if "history" in results:
         history = results["history"]
-        flat["history.incomplete"] = int(not history["complete"])
+        flat["history.failed"] = int(not history["complete"])
         flat["history.steps"] = len(history["steps"])
         flat["history.messages"] = history["steps"][-1]["messages"]
         flat["history.longestStallMs"] = history["longestStallMs"]

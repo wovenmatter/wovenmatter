@@ -354,7 +354,10 @@ final class DebugBenchmark {
             let allRows = session.messages.reduce(0) {
                 $0 + ConversationMessageLayout.rows(messageID: $1.id, role: $1.role).count
             }
-            if !session.hasOlderMessages, count == allRows, count > 0, offset <= 1 {
+            // The stand-in numbers each question from zero. Reaching the
+            // top of a truncated snapshot must not count as completion.
+            if !session.hasOlderMessages, count == allRows, session.messages.first?.content.hasSuffix(" n=0") == true,
+               abs(offset) <= 1 {
                 return ["complete": true, "steps": steps, "longestStallMs": meter.longest * 1000]
             }
             NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-y:0")
