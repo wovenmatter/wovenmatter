@@ -97,6 +97,14 @@ final class ChatModel {
         guard var draft = newChat else { return quickChat(in: nil) }
         // A Quick Chat opened before this device's core answered.
         if draft.machineID.isEmpty { draft.machineID = thisDeviceID }
+        // A model removed in Settings while this draft was open can't be
+        // requested with its first message. Use the device's defaults again.
+        if draft.machineID == thisDeviceID, let model = draft.chosen.model,
+           let options = app.settings.localOptions(.piDurable, on: draft.machineID),
+           !options.models.contains(where: { $0.id == model }) {
+            draft.chosen.model = nil
+            draft.chosen.thinking = nil
+        }
         if app.workspace.workspaceOverview != nil, draft.folderID != nil, app.workspace.folder(id: draft.folderID) == nil {
             draft.folderID = nil
         }
@@ -188,9 +196,16 @@ final class ChatModel {
         }
         let draft = draft
         var settings = app.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen)
-        if isQuickChat, app.settings.localOptions(.piDurable, on: draft.machineID) == nil {
+        guard isQuickChat else { return settings }
+        guard let options = app.settings.localOptions(.piDurable, on: draft.machineID) else {
             // Keep the initial choice, but don't offer a synced catalog while the device answers.
             settings?.modelOptions = []
+            return settings
+        }
+        // No default, or one this device doesn't offer. Show what it will open.
+        if !options.models.contains(where: { $0.id == settings?.model }) {
+            settings = SessionSettings(options)
+            if let thinking = draft.chosen.thinking { settings?.thinking = thinking }
         }
         return settings
     }

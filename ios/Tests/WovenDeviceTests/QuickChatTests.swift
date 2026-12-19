@@ -102,17 +102,27 @@ actor Credentials: InferenceCredentialUpdating {
 }
 
 /// The connected providers' stand-in models.
-struct Catalog: CatalogHTTPTransport {
+actor Catalog: CatalogHTTPTransport {
+  private var failNextGoRead: Bool
+
+  init(failNextGoRead: Bool = false) { self.failNextGoRead = failNextGoRead }
+
   func fetch(_ request: URLRequest) async throws -> CatalogHTTPResponse {
     let models: [InferenceModel]
     if request.url?.lastPathComponent == "opencode-go" {
+      if failNextGoRead {
+        failNextGoRead = false
+        return CatalogHTTPResponse(status: 503)
+      }
       models = ["other", "hidden"].map {
         InferenceModel(id: $0, name: $0, provider: "opencode-go", api: "openai-responses",
                        baseUrl: "https://opencode.ai/inference/go/openai/v1", reasoning: true)
       }
     } else {
-      models = [InferenceModel(id: "stand-in", name: "Stand-in", provider: "openai", api: "openai-responses",
-                               baseUrl: "https://api.openai.com/v1", contextWindow: 100_000)]
+      models = ["stand-in", "extra"].map {
+        InferenceModel(id: $0, name: $0, provider: "openai", api: "openai-responses",
+                       baseUrl: "https://api.openai.com/v1", contextWindow: 100_000)
+      }
     }
     return CatalogHTTPResponse(status: 200, data: try JSONEncoder().encode(models))
   }
@@ -153,13 +163,13 @@ struct Device {
   static func start(_ model: Model, folder: URL = FileManager.default.temporaryDirectory
                       .appendingPathComponent("woven-device-\(UUID().uuidString)"),
                     release: String = appVersion, shape: String = Schema.shape,
-                    dial: Machines.Dial? = nil) async throws -> Device {
+                    catalog: Catalog = Catalog(), dial: Machines.Dial? = nil) async throws -> Device {
     var options = WovenDevice.Options(dataFolder: folder, deviceName: "Phone", appVersion: release)
     options.dial = dial
     options.libraryShape = shape
     options.platform = .iPhone
     options.credentials = Credentials()
-    options.catalogTransport = Catalog()
+    options.catalogTransport = catalog
     options.inference = { _, request, emit in try await model.infer(request, emit: emit) }
     let device = try await WovenDevice.start(options)
     let ui = Client(transport: device.connect())
@@ -209,7 +219,7 @@ func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throw
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
 
   let draft = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
-  #expect(draft.reply.models.map(\.id) == ["openai/stand-in"])
+  #expect(draft.reply.models.map(\.id) == ["openai/stand-in", "openai/extra"])
   let device = phone.device.library.machineID
   _ = try await phone.ui.call(SetAPIKey(provider: "opencode-go", key: "test-key"))
   _ = try await phone.ui.call(SetSetting(key: "agentDefaults.piDurable.\(device)", value: .object(["model": .string("openai/stand-in")])))
@@ -231,6 +241,33 @@ func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throw
   let live = try await phone.ui.subscribe(SubscribeSession(sessionID: chat.id))
   #expect(live.reply.configuration.model == "opencode-go/hidden")
   #expect(live.reply.configuration.models == updated.models)
+  if live.reply.run != .idle {
+    _ = try #require(try await live.events.first { $0 == .runState(.idle) })
+  }
+
+  // The session can take a model added after it opened.
+  _ = try await phone.ui.call(SetSetting(key: key, value: .object(["models": .array(chosen.map(JSONValue.string))])))
+  let latest = try #require(try await draft.events.first { $0.models.map(\.id) == chosen })
+  let switched = try await phone.ui.call(ConfigureSession(sessionID: chat.id, model: "opencode-go/other"))
+  #expect(switched.model == "opencode-go/other")
+  #expect(switched.models == latest.models)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func quickChatKeepsItsLastCatalogUntilEverySelectedProviderAnswers() async throws {
+  let phone = try await Device.start(Model(), catalog: Catalog(failNextGoRead: true))
+  defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
+  let draft = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
+  _ = try await phone.ui.call(SetAPIKey(provider: "opencode-go", key: "test-key"))
+  let chosen = ["opencode-go/other", "openai/stand-in"]
+  _ = try await phone.ui.call(SetSetting(key: "piDurable.\(phone.device.library.machineID)",
+                                         value: .object(["models": .array(chosen.map(JSONValue.string))])))
+  #expect(try await eventually { try await phone.ui.call(GetRuntimeDiscovery()).first?.failure != nil })
+  // The next draft gets the intact snapshot while the device retries.
+  let next = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
+  #expect(next.reply == draft.reply)
+  let refreshed = try await next.events.first { $0.models.map(\.id) == chosen }
+  #expect(refreshed != nil)
 }
 
 @Test(.timeLimit(.minutes(1)))

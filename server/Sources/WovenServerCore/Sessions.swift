@@ -463,7 +463,9 @@ package actor SessionManager {
 
   private func refreshIfDue(_ kind: RuntimeKind, at now: ContinuousClock.Instant) -> Task<Void, Never>? {
     if let read = discoveries[kind]?.reading { return read }
-    if let next = discoveries[kind]?.nextRead, now < next { return nil }
+    // Direct reads can recheck the device's sign-ins on request. A Keychain
+    // change doesn't go through the library's settings watcher.
+    if let next = discoveries[kind]?.nextRead, now < next, !(runtimes[kind] is any RuntimeOptionSource) { return nil }
     readAgain(kind)
     return discoveries[kind]?.reading
   }
