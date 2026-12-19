@@ -9,7 +9,7 @@ import WovenProtocol
 package func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: Bool = false) -> String? {
   let who = item.author?.name
   switch item.content {
-  case .userMessage(let text, let attachments):
+  case .userMessage(let text, let attachments, _):
     let files = attachments.isEmpty ? "" : " [attached: \(attachments.map(\.name).joined(separator: ", "))]"
     return "#\(item.sequence) \(who ?? "person"): \(text)\(files)"
   case .assistantMessage(let text, let attachments):

@@ -205,6 +205,7 @@ struct MirrorChannel: Decodable, Sendable {
     var visualReply: VisualReply?
     /// A message an agent session sent (`message_channel`).
     var from: From?
+    var steering: Bool?
     /// The images the person attached to their message, or the file the channel handed back (`send_file`).
     var attachments: [Attachment]?
 
@@ -349,7 +350,7 @@ enum ChannelsMirrorMapping {
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
     switch item.kind {
-    case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [])
+    case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [], steering: item.steering == true)
     case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
     // Saved as sessions save the model's reasoning, and calls capped as theirs are.
     case "thinking":
@@ -360,6 +361,7 @@ enum ChannelsMirrorMapping {
         name: tool.name, input: tool.input, output: tool.output, failed: tool.failed,
         kind: tool.name.lowercased() == "bash" ? .execute : OpenCodeProjection.kind(tool.name)))))
     case "stopped": return .notice(Notice(kind: .interrupted, text: "Stopped."))
+    case "ended": return .notice(Notice(kind: .turnEnded, text: ""))
     default: return .notice(Notice(kind: .failure, text: item.text ?? "Something went wrong."))
     }
   }

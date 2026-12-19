@@ -109,7 +109,7 @@ do {
 
 func describe(_ content: ItemContent) -> String {
   switch content {
-  case .userMessage(let text, let attachments):
+  case .userMessage(let text, let attachments, _):
     return "you: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")
   case .assistantMessage(let text, let attachments):
     return "assistant: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")

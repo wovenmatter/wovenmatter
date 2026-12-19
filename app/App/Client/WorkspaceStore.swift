@@ -715,7 +715,7 @@ final class WorkspaceStore {
         for item in items {
             let role: String, text: String, attachments: [Attachment]
             switch item.content {
-            case .userMessage(let body, let files): (role, text, attachments) = ("User", body, files)
+            case .userMessage(let body, let files, _): (role, text, attachments) = ("User", body, files)
             case .assistantMessage(let body, let files): (role, text, attachments) = ("Assistant", body, files)
             default: continue
             }

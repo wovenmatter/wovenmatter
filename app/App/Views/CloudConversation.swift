@@ -1615,7 +1615,7 @@ private struct PendingTurn: View {
             .fixedSize(horizontal: false, vertical: true)
             .conversationMessageHover()
             VStack(alignment: .leading, spacing: 0) {
-                ConversationWorkTranscript.workingLabel(startedAt: nil)
+                ConversationWorkHeader.workingLabel(startedAt: nil)
                     .font(.system(size: NSFont.systemFontSize).monospacedDigit())
                     .foregroundStyle(WovenPalette.mutedForeground)
                 if pending.worktree {

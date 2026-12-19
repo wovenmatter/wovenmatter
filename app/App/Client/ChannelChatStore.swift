@@ -36,6 +36,7 @@ final class ChannelChatStore {
     static let savedPage = 200
     @ObservationIgnored private var savedSessionID: String?
     @ObservationIgnored private var oldestSaved: Int?
+    @ObservationIgnored private var savedToolEntry: String?
     @ObservationIgnored private weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -61,6 +62,10 @@ final class ChannelChatStore {
 
     var visibleEntries: [ChannelDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
+    }
+
+    var turns: [ChannelTurn] {
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
 
     func attach() {
@@ -107,6 +112,7 @@ final class ChannelChatStore {
         isLive = false
         hasEarlierSaved = false
         savedSessionID = nil
+        savedToolEntry = nil
     }
 
     private func opened(_ reply: ChannelsOpened) {
@@ -166,7 +172,7 @@ final class ChannelChatStore {
             guard !Task.isCancelled else { return }
             viewedID = chat.conversationID
             state = ChannelConversationState()
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID)
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID, continuing: &savedToolEntry)
             savedSessionID = chat.session.id
             oldestSaved = items.first?.sequence
             hasEarlierSaved = (items.first?.sequence ?? 1) > 1
@@ -184,7 +190,7 @@ final class ChannelChatStore {
         do {
             let items = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: oldest, limit: Self.savedPage))
             guard savedSessionID == sessionID else { return }
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: viewedID) + state.entries
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: viewedID, continuing: &savedToolEntry) + state.entries
             oldestSaved = items.first?.sequence ?? oldest
             hasEarlierSaved = (items.first?.sequence ?? 1) > 1
         } catch {

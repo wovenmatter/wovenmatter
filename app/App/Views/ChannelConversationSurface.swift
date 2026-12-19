@@ -316,6 +316,7 @@ private struct ChannelConversationPane: View {
     @State private var endObscured = false
     @State private var isUserScrolling = false
     @State private var shownMessages = ChannelConversationPane.messagePage
+    @State private var expanded: Set<ChannelTurn.ID> = []
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var dismissedStatus: String?
@@ -489,9 +490,13 @@ private struct ChannelConversationPane: View {
         }
         guard !Task.isCancelled else { return }
         channels.pendingMessage = nil
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let turns = controller.turns
+        guard let index = turns.firstIndex(where: { turn in
+            turn.messages.contains { $0.id == id } || turn.commentary.contains { $0.id == id }
+        }) else { return }
         following = false
-        shownMessages = max(shownMessages, entries.count - index)
+        if turns[index].commentary.contains(where: { $0.id == id }) { expanded.insert(turns[index].id) }
+        shownMessages = max(shownMessages, turns.count - index)
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(100))
         proxy.scrollTo(id, anchor: .top)
@@ -532,8 +537,9 @@ private struct ChannelConversationPane: View {
                 detail: isThread ? "It picks up from the message you chose." : "This is its main conversation. Start a thread from any message."
             )
         } else {
-            let hidden = max(0, entries.count - shownMessages)
-            if hidden > 0 || controller.hasEarlierSaved, let firstShown = entries[hidden...].first {
+            let turns = controller.turns
+            let hidden = max(0, turns.count - shownMessages)
+            if hidden > 0 || controller.hasEarlierSaved, let firstShown = turns[hidden...].first {
                 Button("Show earlier messages") {
                     following = false
                     shownMessages += Self.messagePage
@@ -546,24 +552,26 @@ private struct ChannelConversationPane: View {
                 .buttonStyle(SettingsQuietButtonStyle())
                 .padding(.bottom, 24)
             }
-            VStack(spacing: 12) {
-                ForEach(entries[hidden...]) { entry in
-                    ChannelMessageRow(
-                        entry: entry,
-                        replies: replies(to: entry),
-                        canStartThread: controller.isReady,
-                        onStartThread: { startThread(from: entry) },
-                        onOpenThread: onOpenThread
-                    )
-                    .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
-                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .id(entry.id)
+            VStack(spacing: ConversationMetrics.turnGap) {
+                ForEach(turns[hidden...]) { turn in
+                    ChannelTurnView(turn: turn, expanded: $expanded) { entry in
+                        ChannelMessageRow(
+                            entry: entry,
+                            replies: replies(to: entry),
+                            canStartThread: controller.isReady,
+                            onStartThread: { startThread(from: entry) },
+                            onOpenThread: onOpenThread
+                        )
+                        .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    }
+                    .id(turn.id)
                 }
                 ForEach(state.pending) { item in
                     ChannelPendingMessage(text: item.text)
                 }
-                if state.streaming != nil || state.running {
-                    ChannelStreamingMessage(text: state.streaming)
+                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                    ChannelPendingWork()
                 }
             }
         }
@@ -752,7 +760,8 @@ private struct ChannelMessageRow: View {
                     if entry.isUser {
                         ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
                     } else {
-                        ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+                        ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
+                                             showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply)
                     }
                 }
                 // The files the channel handed back with `send_file`.
@@ -761,11 +770,6 @@ private struct ChannelMessageRow: View {
                 }
                 ForEach(entry.visualReplies, id: \.id) { reply in
                     ConversationHTMLRenderView(reference: reply)
-                }
-                if entry.isStopped {
-                    Text("Stopped")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(WovenPalette.mutedForeground)
                 }
                 if let error = entry.error {
                     InlineError(text: error)
@@ -851,24 +855,6 @@ struct ChannelPendingMessage: View {
                 .opacity(0.6)
         }
         .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct ChannelStreamingMessage: View {
-    let text: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ConversationMetrics.labelGap) {
-            if let text, !text.isEmpty {
-                ConversationResponse(content: text, isStreaming: true, showsCopyButton: false)
-                ConversationRunningDots()
-            } else {
-                ConversationThinkingLabel(text: "Thinking…")
-                ConversationRunningDots().padding(.leading, ConversationMetrics.textInset)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
