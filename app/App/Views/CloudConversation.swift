@@ -13,12 +13,6 @@ struct ConversationDraft {
     let binding: Binding<String>
 }
 
-private struct ConversationMessageRow: Identifiable {
-    let message: WorkspaceMessageRecord
-    let layout: ConversationMessageLayout.Row
-    var id: String { layout.id }
-}
-
 struct CloudConversation: View {
     /// Not the preview closure itself: a view that reads a closure from its
     /// environment is drawn again on every pass of its panel, as if it changed.
@@ -188,13 +182,7 @@ struct CloudConversation: View {
                             // Its first view has not arrived: nothing yet, then the chat whole.
                             Color.clear.frame(height: 1)
                         } else if held.isEmpty, let session, session.hasOlderMessages {
-                            // A page of completion reports has no visible row to
-                            // host the history loader. Page back while the first
-                            // message changes, stopping at the first visible row.
-                            Color.clear.frame(height: 1)
-                                .task(id: session.messages.first?.id) {
-                                    await session.loadOlderMessages()
-                                }
+                            ConversationHistoryLoader(session: session)
                         } else if held.isEmpty {
                             if let runtimeKind = conversation?.runtimeKind {
                                 newChatEmptyState(runtimeKind: runtimeKind)
@@ -1141,7 +1129,7 @@ struct CloudConversation: View {
 
     /// The rows of the messages the chat holds, in order.
     private var heldRows: [ConversationMessageRow] {
-        session.map(ConversationTranscriptRows.rows(of:)) ?? []
+        session.map(ConversationMessageRow.rows(of:)) ?? []
     }
 
     private func historyLoaderID(oldestRowID: String) -> String {
@@ -1492,26 +1480,13 @@ private struct ConversationTranscriptRows: View, Equatable {
             || band.hasVisualReply(run.id, in: activities[run.id] ?? [])
     }
 
-    /// The rows of the messages `session` holds, in order. An empty reply to
-    /// a run that has not started yet is not shown.
-    static func rows(of session: SessionStore) -> [ConversationMessageRow] {
-        let runs = session.runsByAssistantMessageID
-        let independent = session.independentSessionIDs
-        return session.messages.flatMap { message -> [ConversationMessageRow] in
-            guard message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued,
-                  let shown = message.forTranscript(independentSessionIDs: independent) else { return [] }
-            return ConversationMessageLayout.rows(messageID: shown.id, role: shown.role)
-                .map { ConversationMessageRow(message: shown, layout: $0) }
-        }
-    }
-
     var body: some View {
         let runs = session.runsByAssistantMessageID
         let activities = session.activitiesByRunID
         // Only while the runtime still has no session and its owner can take the request.
         let continueNoticeID = offersContinue && session.isNativeSessionGone && session.isOwnerReachable
             ? session.goneNoticeID : nil
-        let held = Self.rows(of: session)
+        let held = ConversationMessageRow.rows(of: session)
         let rows = held.firstIndex { $0.id == firstRowID }.map { Array(held[$0...]) }
             ?? Array(held.suffix(CloudConversation.firstRows))
         let _ = band.chatInteraction = chatInteraction
