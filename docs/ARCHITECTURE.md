@@ -322,7 +322,7 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, schedules, scheduled
+  project joins, folders, folder references, settings, Vault links, schedules, scheduled
   task runs, sealed secrets, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
@@ -1098,6 +1098,29 @@ apps and visual replies are not in it.
   itself nor a name reserved for examples. A path in text is never an item.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
+
+## Vault
+
+Vault holds links a person explicitly saves. Each row of `vault` has its own
+identifier, web address, title, note and capture time. The portable core
+handles saves, edits, deletion and paged search on every host. Saving the
+same address again on a host that has it keeps its existing title and note
+and brings it to the top. Two hosts saving a new address while apart can
+each add a row. Deletion spreads by the usual marker.
+
+The Mac and iOS share extensions accept a web URL or text containing one.
+They write a `SaveToVault` request atomically to the app group's inbox,
+one file per delivery. No extension has the library or a server connection.
+The app watches that directory and checks it when connected, on return to
+the foreground on iOS and when Vault opens. It hands each request to its
+own server and removes the file only after success. The capture identifier
+stays with a request across retries. Debug and distribution apps have
+separate groups, as does each Mac development instance.
+
+The Vault tool group offers `search_vault` in the core catalog, including
+Quick Chat. It reads the same saved fields as the person sees. Saving a
+link does no network lookup. An agent needs access to the original site
+to read anything beyond the saved context.
 
 ## Projects and the sidebar
 

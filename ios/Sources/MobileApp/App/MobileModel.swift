@@ -136,6 +136,12 @@ final class MobileModel {
         showChat()
     }
 
+    func askAboutLink(_ prompt: String) {
+        newChat(in: nil)
+        let existing = chat.drafts[chat.draftKey] ?? ""
+        chat.drafts[chat.draftKey] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
+    }
+
     /// Shows the chat page with the chat open now. Already on top, it switches
     /// in place; deeper in the stack, it moves to the top, so back returns to
     /// where the person was.

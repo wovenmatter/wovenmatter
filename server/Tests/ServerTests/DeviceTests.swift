@@ -141,6 +141,13 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let created = toolCall(in: try await turn(#"woven create_artifact {"kind":"note","title":"Groceries","text":"Milk"}"#))
   #expect(created?.failed == false)
   #expect(try await phone.artifacts().map(\.title) == ["Groceries"])
+  // Vault is available offline on a device and only to enabled agents.
+  let share = SaveToVault(url: "https://swift.org/blog/", title: "Swift news")
+  _ = try await ui.call(share)
+  let lookup = #"woven search_vault {"query":"swift"}"#
+  #expect(toolCall(in: try await turn(lookup))?.failed == true)
+  _ = try await ui.call(UpdateSession(sessionID: chat.id, tools: [.vault]))
+  #expect(toolCall(in: try await turn(lookup))?.output?.contains("Swift news") == true)
   // The channels' saved chats are read from the device's own library.
   #expect(try await ui.call(ListSavedChannels()).channels.isEmpty)
   #expect(try await phone.session(chat.id)?.machineID == phone.machineID)
@@ -173,8 +180,16 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(try await eventually { try await b.server.library.items(sessionID: chat.id).count == saved })
   #expect(try await b.server.library.session(chat.id)?.machineID == phone.machineID)
 
-  // A note written on a server reaches the device.
+  // The saved link also reaches B. Edits and removal travel both ways.
   let onB = try await b.connect()
+  #expect(try await eventually { try await onB.call(SearchVault()).items.first?.url == share.url })
+  let link = try #require(try await onB.call(SearchVault()).items.first)
+  _ = try await onB.call(EditVaultItem(id: link.id, title: link.title, note: "Discuss"))
+  #expect(try await eventually { try await ui.call(SearchVault(query: "discuss")).items.first?.id == link.id })
+  _ = try await ui.call(DeleteVaultItem(id: link.id))
+  #expect(try await eventually { try await onB.call(SearchVault()).items.isEmpty })
+
+  // A note written on a server reaches the device.
   let note = try await onB.call(CreateArtifact(kind: .note, title: "Plans"))
   #expect(try await eventually { (try? await phone.artifact(note.artifact.id)) != nil })
   // So does a scheduled task, which the device's core lists from its own library.

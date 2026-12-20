@@ -16,6 +16,7 @@
 		06635CE0E8F61A66DD86147E /* ScheduledTasksPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFA2039797C4E00C265FFA4 /* ScheduledTasksPage.swift */; };
 		097DAB14872CE56F47D5880A /* UsageLimitBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC97D5BDA6280756AA86CA8E /* UsageLimitBar.swift */; };
 		0A49FF9973FCA32C1152F86A /* DictationTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = C764EBE6D11C1ABC31D062D3 /* DictationTranscript.swift */; };
+		0BC9ED71C2C6EE4CBE6EEFA4 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F2498662735486A5018D41A /* ShareViewController.swift */; };
 		0DEEE5EBB6080E6DCC113E25 /* AppBuildPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74135371E3453223C40E302F /* AppBuildPrompt.swift */; };
 		0FF6BBD263BC84AB13E8D769 /* ChannelTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 670B1C45F71E3C220362E916 /* ChannelTranscript.swift */; };
 		10862CA84CF2FCEB5186DA41 /* ChatPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08919099EA95EA9C16F95D07 /* ChatPage.swift */; };
@@ -35,8 +36,11 @@
 		2AB1CB02DB751D2F758A9EB5 /* SettingsStore+AgentDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = 722462D0F5FD81E35674920D /* SettingsStore+AgentDefaults.swift */; };
 		2DAA709035C7B8D1FC6E9646 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE937061F24394AF241EA06 /* SettingsStore.swift */; };
 		2E49E12BE63ECFDE19AA94A2 /* WovenAppLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 917C39FF6B11F4E219834020 /* WovenAppLink.swift */; };
+		30BA8862E1D05A430B175775 /* VaultInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F9A54308686FAAF83749767 /* VaultInbox.swift */; };
+		32BDF2E960DF0F0F7AB6141E /* VaultSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6132752BFA80408A80B29E /* VaultSurface.swift */; };
 		32EF973480AADDBB67766F4E /* DictationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310CECC7376533CD0BD7994B /* DictationSession.swift */; };
 		3460058F91160CA362D82B90 /* ChannelsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C1A5B2F52CA6BCD0EC144AD /* ChannelsStore.swift */; };
+		34B667178E203648DF6E1B2B /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F6295A01CA4FC396D07187 /* VaultStore.swift */; };
 		3812F7E48AA2CDFAEF94BECB /* ConversationWorkTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C704E61D4F27F662004FB /* ConversationWorkTranscript.swift */; };
 		397B81B3CA47F300FA87FDF4 /* Usage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9705F868819418AC8C38B03A /* Usage.swift */; };
 		3981E4B9734EC79330504D90 /* WovenStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C58737E48D59FEFF97F7D18 /* WovenStyle.swift */; };
@@ -64,6 +68,7 @@
 		56ED17EBC7FA2C53A0F0647B /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D6B1C9EBAED4AE75211DE99 /* Workspace.swift */; };
 		5734782CA553E501F93101E1 /* DevicesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E718B3372979AF90799E14A /* DevicesStore.swift */; };
 		57D4A673B3CFF1BA5BF9A7BE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 323AEC71007E4F93D3FF9A6A /* PrivacyInfo.xcprivacy */; };
+		5826FE2A8AA06C1BAE5D73FF /* VaultInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F9A54308686FAAF83749767 /* VaultInbox.swift */; };
 		5CA0D6C04381B51FFB009098 /* AgentToolsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52BF5C4BDAE76249275EF4D3 /* AgentToolsStore.swift */; };
 		5EF675B99F0C5BF04C7AE910 /* ChatPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D4A13091A1B5E052044C43 /* ChatPanelLayout.swift */; };
 		5F6A9893F84501F6B85A0D07 /* RowPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADDA01DEF1956C93BCE1EE5 /* RowPin.swift */; };
@@ -76,6 +81,7 @@
 		63D4CCE9E378041689FE4468 /* UsageFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE12AF1E32650DB04B62C40 /* UsageFormat.swift */; };
 		64795D37DD4D85AAD6DF105E /* HarnessPick.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7061881FC1C1E02B57A0CD6F /* HarnessPick.swift */; };
 		64B044C9E2363887C35F592D /* ChannelsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED6EAE63AC1D3DDCD6A088BC /* ChannelsPage.swift */; };
+		652CEDC97B93F1EA997DD4EF /* VaultShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 89FB8F8356D30A24C98E8D9D /* VaultShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		68F79CAF77897C2D2E438B4A /* WovenMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77FA239B048876D84D64FD9 /* WovenMark.swift */; };
 		6A14C189E0C0786B147E5C1E /* ScheduledTasksStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 955F6BE62C71AA3738BCEF19 /* ScheduledTasksStore.swift */; };
 		6AFB386AB4F5665C6F55636E /* ChannelsWireMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9710B9583D1B7DB0958D4A /* ChannelsWireMapping.swift */; };
@@ -155,6 +161,7 @@
 		D8DA02674EE2ED1E63C97A2A /* NewChatMenuItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BBC0C2FBC3EB6FDF2A5E428 /* NewChatMenuItems.swift */; };
 		D9F75B5A80E3191EB8AB33B1 /* MachinesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0613409F5CE94C78F66692F0 /* MachinesStore.swift */; };
 		DBA2E17BB6608B1A50DA4F7D /* ProjectLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92FBE49C589ADBD83ADCF841 /* ProjectLookup.swift */; };
+		DCF72C72736DD747D85FE060 /* WovenProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 3193A90C8EBD51741F3CFEF7 /* WovenProtocol */; };
 		E5A94C27E1A4020EC1D70B48 /* ChannelPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB6ABD20F5E100B6721FAF7 /* ChannelPage.swift */; };
 		E6897DF9C808E99CF50EB3F9 /* MachinesStore+Harnesses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27FC3E8AC37521DA8156D374 /* MachinesStore+Harnesses.swift */; };
 		EB3CA0AB9005B84246882067 /* DictationInsertion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910AADEFE9200E4774D55B58 /* DictationInsertion.swift */; };
@@ -188,7 +195,28 @@
 			remoteGlobalIDString = C3E9E7E7F43A9FF83FA1DB63;
 			remoteInfo = WovenMatter;
 		};
+		EFE9EAB76AAF9A927CFA908B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 01308825FA357DD758C18D1F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DF1C401A40F471085304281D;
+			remoteInfo = VaultShare;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E208D51C514C1EFA524556AF /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				652CEDC97B93F1EA997DD4EF /* VaultShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		02E03300D5DE0243C9F0C65E /* ServerConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConnection.swift; sourceTree = "<group>"; };
@@ -249,6 +277,7 @@
 		5C5D17C27368676085822C33 /* DatabasesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasesStore.swift; sourceTree = "<group>"; };
 		5CF9F823597B0945A699C82F /* ChatComposerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerControls.swift; sourceTree = "<group>"; };
 		606919EBBE4212A42F71105F /* ScheduledTaskForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskForm.swift; sourceTree = "<group>"; };
+		63F6295A01CA4FC396D07187 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
 		64606BBACEF3BF530C23CF78 /* ChannelTurnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelTurnView.swift; sourceTree = "<group>"; };
 		658083E1EF3D44CC2433D026 /* ConversationPullRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPullRequests.swift; sourceTree = "<group>"; };
 		6693654968F464622831C587 /* MobileTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileTabBar.swift; sourceTree = "<group>"; };
@@ -278,6 +307,7 @@
 		7DA3EA781BD7558081698342 /* ConversationSubagentRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSubagentRow.swift; sourceTree = "<group>"; };
 		7ED777A3DAB862F80D4E8E61 /* SettingsStore+GitHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsStore+GitHub.swift"; sourceTree = "<group>"; };
 		7F204C3B6E67134EA396FBB5 /* MobileDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDictation.swift; sourceTree = "<group>"; };
+		7F9A54308686FAAF83749767 /* VaultInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultInbox.swift; sourceTree = "<group>"; };
 		83F7CF371FEB880C866DEFAF /* MobileNoteEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNoteEditor.swift; sourceTree = "<group>"; };
 		866006F903905BBA5A1C547A /* PersistentArtifactView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentArtifactView.swift; sourceTree = "<group>"; };
 		86791EBCC5FD9813603C689F /* ArtifactStateSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactStateSnapshot.swift; sourceTree = "<group>"; };
@@ -285,6 +315,7 @@
 		8933160D87D206EC92A7C75F /* LibraryItemsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryItemsStore.swift; sourceTree = "<group>"; };
 		896F9281F2924A2C97F656FC /* Schedules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Schedules.swift; sourceTree = "<group>"; };
 		89E2E5DC3D0FDFE3DC6418D9 /* AgentTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentTools.swift; sourceTree = "<group>"; };
+		89FB8F8356D30A24C98E8D9D /* VaultShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VaultShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8AFA013D989EA0CDE5B9E190 /* EventTimes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventTimes.swift; sourceTree = "<group>"; };
 		8CC59D2333B81E6242F051B8 /* WorkspaceAssetTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceAssetTabs.swift; sourceTree = "<group>"; };
 		8EFA2039797C4E00C265FFA4 /* ScheduledTasksPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTasksPage.swift; sourceTree = "<group>"; };
@@ -301,6 +332,7 @@
 		98AC887D9F26FC85D2EFBA07 /* DatabasesTablesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasesTablesPage.swift; sourceTree = "<group>"; };
 		9BC47829107187CC29B0922A /* AssistantStreamingText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantStreamingText.swift; sourceTree = "<group>"; };
 		9E718B3372979AF90799E14A /* DevicesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesStore.swift; sourceTree = "<group>"; };
+		9F2498662735486A5018D41A /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		A287FC64F5E3188933970332 /* WorkspaceSessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSessionActivity.swift; sourceTree = "<group>"; };
 		A61EEABB8578B0F0C06DB6DC /* MobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileApp.swift; sourceTree = "<group>"; };
 		A66CB5ED0EDC6BE074031FD7 /* ConversationResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationResponse.swift; sourceTree = "<group>"; };
@@ -340,6 +372,7 @@
 		D97F4533269158AACB456C9C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DA5FBDF3BE137DFD563BF075 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		DA60ACE9655AA02871F2143A /* InboxTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxTab.swift; sourceTree = "<group>"; };
+		DA6132752BFA80408A80B29E /* VaultSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSurface.swift; sourceTree = "<group>"; };
 		DBC588F184EC8A5636B956FD /* DevicesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesPage.swift; sourceTree = "<group>"; };
 		DDA6AEFD67101BCE75C8D154 /* MachineServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineServer.swift; sourceTree = "<group>"; };
 		DF280053CFA9FC52BF624FB4 /* ChannelsStore+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChannelsStore+Settings.swift"; sourceTree = "<group>"; };
@@ -377,6 +410,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		68CE6B0449C5CBFB368CC984 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DCF72C72736DD747D85FE060 /* WovenProtocol in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -391,6 +432,15 @@
 				670B1C45F71E3C220362E916 /* ChannelTranscript.swift */,
 			);
 			path = Channels;
+			sourceTree = "<group>";
+		};
+		0C95291D284F566D1CEB2D9B /* VaultShare */ = {
+			isa = PBXGroup;
+			children = (
+				9F2498662735486A5018D41A /* ShareViewController.swift */,
+			);
+			name = VaultShare;
+			path = ../app/VaultShare;
 			sourceTree = "<group>";
 		};
 		21F401DAE658C232D88E944F /* Packages */ = {
@@ -447,6 +497,8 @@
 				6ECB3142BD1396580E06FAD7 /* SettingsStore+Dictation.swift */,
 				7ED777A3DAB862F80D4E8E61 /* SettingsStore+GitHub.swift */,
 				1DB3195FEA04118F0B2999EA /* UsageStore.swift */,
+				7F9A54308686FAAF83749767 /* VaultInbox.swift */,
+				63F6295A01CA4FC396D07187 /* VaultStore.swift */,
 				67BFDB99E62AAA0EAA041780 /* WorkspaceStore.swift */,
 				DD7AA4377FECB1C2906777E0 /* Connection */,
 				722558E71E271826A232EBA8 /* Types */,
@@ -488,6 +540,7 @@
 				FC44F8BAD72479CD4636D930 /* MobileUITests */,
 				21F401DAE658C232D88E944F /* Packages */,
 				751DB4E783AC4B4BA9D20EB3 /* Platform */,
+				0C95291D284F566D1CEB2D9B /* VaultShare */,
 				9CA2863437363E240EF646EE /* Views */,
 				9959D7D4FDC4FD024F490589 /* Products */,
 			);
@@ -584,6 +637,7 @@
 			isa = PBXGroup;
 			children = (
 				11D878B18930E942902ED24F /* MobileUITests.xctest */,
+				89FB8F8356D30A24C98E8D9D /* VaultShare.appex */,
 				37C9459F43D4462FD229B6B1 /* WovenMatter.app */,
 			);
 			name = Products;
@@ -613,6 +667,7 @@
 				28DFF6137637CA714CAD1782 /* UsageChart.swift */,
 				AAE12AF1E32650DB04B62C40 /* UsageFormat.swift */,
 				CC97D5BDA6280756AA86CA8E /* UsageLimitBar.swift */,
+				DA6132752BFA80408A80B29E /* VaultSurface.swift */,
 				A287FC64F5E3188933970332 /* WorkspaceSessionActivity.swift */,
 				2A50738627F0CC4BE977B930 /* WovenColors.swift */,
 				B77FA239B048876D84D64FD9 /* WovenMark.swift */,
@@ -789,10 +844,12 @@
 				6214AC3EA07FDB2A111C07EA /* Sources */,
 				19757368FADFAA1B53E2802A /* Resources */,
 				239FD586A9CC30792201F9E9 /* Frameworks */,
+				E208D51C514C1EFA524556AF /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AF7AECEF553D790A30974FAC /* PBXTargetDependency */,
 			);
 			name = WovenMatter;
 			packageProductDependencies = (
@@ -802,6 +859,25 @@
 			productName = WovenMatter;
 			productReference = 37C9459F43D4462FD229B6B1 /* WovenMatter.app */;
 			productType = "com.apple.product-type.application";
+		};
+		DF1C401A40F471085304281D /* VaultShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 272664CD13992FC88608942A /* Build configuration list for PBXNativeTarget "VaultShare" */;
+			buildPhases = (
+				8350D39EA54F224B62024F73 /* Sources */,
+				68CE6B0449C5CBFB368CC984 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VaultShare;
+			packageProductDependencies = (
+				3193A90C8EBD51741F3CFEF7 /* WovenProtocol */,
+			);
+			productName = VaultShare;
+			productReference = 89FB8F8356D30A24C98E8D9D /* VaultShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -817,6 +893,10 @@
 						TestTargetID = C3E9E7E7F43A9FF83FA1DB63;
 					};
 					C3E9E7E7F43A9FF83FA1DB63 = {
+						DevelopmentTeam = 3M84Q9NAMN;
+						ProvisioningStyle = Automatic;
+					};
+					DF1C401A40F471085304281D = {
 						DevelopmentTeam = 3M84Q9NAMN;
 						ProvisioningStyle = Automatic;
 					};
@@ -841,6 +921,7 @@
 			projectRoot = "";
 			targets = (
 				C3E9E7E7F43A9FF83FA1DB63 /* WovenMatter */,
+				DF1C401A40F471085304281D /* VaultShare */,
 				6F72DF4517F427A623C09D8F /* MobileUITests */,
 			);
 		};
@@ -1018,6 +1099,9 @@
 				49BC65EAD5BF2240C5D49300 /* UsagePage.swift in Sources */,
 				8CCA62900951D42EE5D3A5C8 /* UsagePageParts.swift in Sources */,
 				C83F2CA6501ABE9CAC7F4876 /* UsageStore.swift in Sources */,
+				5826FE2A8AA06C1BAE5D73FF /* VaultInbox.swift in Sources */,
+				34B667178E203648DF6E1B2B /* VaultStore.swift in Sources */,
+				32BDF2E960DF0F0F7AB6141E /* VaultSurface.swift in Sources */,
 				B3002D0820DD6724AF641495 /* WebLinkDestination.swift in Sources */,
 				56ED17EBC7FA2C53A0F0647B /* Workspace.swift in Sources */,
 				9F324D1CAFC8C508869D4445 /* WorkspaceAssetTabs.swift in Sources */,
@@ -1032,6 +1116,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8350D39EA54F224B62024F73 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0BC9ED71C2C6EE4CBE6EEFA4 /* ShareViewController.swift in Sources */,
+				30BA8862E1D05A430B175775 /* VaultInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F9E7DAF99D67FE80BDEF960C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1043,6 +1136,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		AF7AECEF553D790A30974FAC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DF1C401A40F471085304281D /* VaultShare */;
+			targetProxy = EFE9EAB76AAF9A927CFA908B /* PBXContainerItemProxy */;
+		};
 		CCBA7F918269AC02D6E8E2AF /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = C3E9E7E7F43A9FF83FA1DB63 /* WovenMatter */;
@@ -1051,6 +1149,28 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		213D562599FBE22E9B243D35 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E5D4471F89B1DFF76CE370F7 /* Version.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Vault.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3M84Q9NAMN;
+				INFOPLIST_FILE = ../app/VaultShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVEN_APP_ID).share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		7D94A12F4C26960A0C351577 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1074,6 +1194,7 @@
 			baseConfigurationReference = E5D4471F89B1DFF76CE370F7 /* Version.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Vault.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -1083,22 +1204,44 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.wovenmatter.wovenmatter;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVEN_APP_ID)";
 				PRODUCT_MODULE_NAME = WovenMatterMobileApp;
 				PRODUCT_NAME = WovenMatter;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				WOVENMATTER_DISPLAY_NAME = "Woven Matter";
 				WOVENMATTER_URL_SCHEME = wovenmatter;
 			};
 			name = Release;
+		};
+		BE8FE014C08E238D29602F8A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E5D4471F89B1DFF76CE370F7 /* Version.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Vault.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3M84Q9NAMN;
+				INFOPLIST_FILE = ../app/VaultShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVEN_APP_ID).share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		D3D231F1BDF4B1791E2AEAA7 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = E5D4471F89B1DFF76CE370F7 /* Version.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Vault.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -1108,13 +1251,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.wovenmatter.wovenmatter.dev;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVEN_APP_ID)";
 				PRODUCT_MODULE_NAME = WovenMatterMobileApp;
 				PRODUCT_NAME = WovenMatter;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				WOVENMATTER_DISPLAY_NAME = "Woven Matter Dev";
 				WOVENMATTER_URL_SCHEME = "wovenmatter-dev";
 			};
 			name = Debug;
@@ -1197,6 +1339,10 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
+				WOVENMATTER_DISPLAY_NAME = "Woven Matter Dev";
+				WOVEN_APP_ID = com.wovenmatter.wovenmatter.dev;
+				WOVEN_SHARE_NAME = "$(WOVENMATTER_DISPLAY_NAME)";
+				WOVEN_VAULT_GROUP = "group.$(WOVEN_APP_ID).vault";
 			};
 			name = Debug;
 		};
@@ -1253,12 +1399,25 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
+				WOVENMATTER_DISPLAY_NAME = "Woven Matter";
+				WOVEN_APP_ID = com.wovenmatter.wovenmatter;
+				WOVEN_SHARE_NAME = "$(WOVENMATTER_DISPLAY_NAME)";
+				WOVEN_VAULT_GROUP = "group.$(WOVEN_APP_ID).vault";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		272664CD13992FC88608942A /* Build configuration list for PBXNativeTarget "VaultShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BE8FE014C08E238D29602F8A /* Debug */,
+				213D562599FBE22E9B243D35 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		7B7C314CA45D78F76278D126 /* Build configuration list for PBXProject "WovenMatter" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1300,6 +1459,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		3193A90C8EBD51741F3CFEF7 /* WovenProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WovenProtocol;
+		};
 		70353826E79A5AA270484D10 /* WovenDevice */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WovenDevice;

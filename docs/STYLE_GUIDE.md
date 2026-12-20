@@ -478,8 +478,9 @@ when an intentional design change is accepted.
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
-  Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
+  Settings, Vault, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
+  While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
   rail, never on a project, the Inbox or another content-rail page.
 - **Content rail pages:** a project (or All projects) and the Inbox share one shape:
@@ -564,6 +565,9 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
+- **Vault:** paste or drop a link above Search Vault. Both apps use the same
+  newest-first list of saved links. Each row opens its source and has an
+  Ask agent button for a new draft and a menu to edit, copy or remove the link.
 - **Library:** one stream of the links, images and files exchanged with agents,
   with no collection switch. Under the title and **Search Library**, one row of
   filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
@@ -902,7 +906,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Channels row,
+- **Library tab:** Vault, Scheduled Tasks and Databases as rows, as Home's Channels row,
   above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and

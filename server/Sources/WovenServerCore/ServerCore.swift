@@ -137,6 +137,7 @@ public final class ServerCore: Sendable {
     registerProjects(&all, library: library, peers: peers, root: foldersRoot)
     registerArtifacts(&all, library: library)
     registerLibraryItems(&all, library: library)
+    registerVault(&all, library: library)
     registerSchedules(&all, library: library, sessions: sessions)
     registerGoals(&all, library: library, sessions: sessions)
     registerRuntimeList(&all, sessions: sessions)

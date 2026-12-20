@@ -9,7 +9,7 @@ import WovenProtocol
 /// The tools every host offers, in catalog order: sessions and their
 /// subagents, visual replies, files handed to the person, notes and the
 /// rest, and goals.
-package let coreTools = sessionTools + sessionManagementTools + visualReplyTools + handedFileTools + artifactTools
+package let coreTools = sessionTools + sessionManagementTools + visualReplyTools + handedFileTools + artifactTools + [searchVault]
 package let goalTools = [goalMet]
 
 // MARK: Schema helpers

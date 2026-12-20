@@ -1071,9 +1071,10 @@ struct SidebarUtilityBar: View {
     let actions: SidebarActions
 
     var body: some View {
-        // No gaps, so Update still fits between the insets beside the other six.
+        // Share the space when Update is present, keeping every icon visible.
         HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
+            utilityButton(.vault, glyph: .container, title: "Vault")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
             utilityButton(.databases, glyph: .database, title: "Databases")
@@ -1081,7 +1082,7 @@ struct SidebarUtilityBar: View {
             Button(action: actions.onNewBrowserTab) {
                 LucideIcon(glyph: .globe, size: 14)
                     .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                    .frame(maxWidth: SidebarHeaderMetrics.button, minHeight: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("New browser tab")
@@ -1092,7 +1093,7 @@ struct SidebarUtilityBar: View {
                 Button(action: actions.onOpenUpdates) {
                     LucideIcon(glyph: .circleArrowUp, size: 14)
                         .foregroundStyle(WovenPalette.foreground)
-                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                        .frame(maxWidth: SidebarHeaderMetrics.button, minHeight: SidebarHeaderMetrics.button)
                 }
                 .buttonStyle(WovenIconButtonStyle())
                 .help("Update")
@@ -1113,7 +1114,7 @@ struct SidebarUtilityBar: View {
             // The New chat button's size and weight.
             LucideIcon(glyph: glyph, size: 14)
                 .foregroundStyle(WovenPalette.foreground)
-                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                .frame(maxWidth: SidebarHeaderMetrics.button, minHeight: SidebarHeaderMetrics.button)
                 .background(
                     destination == target ? theme.palette.themeSoft : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)

@@ -29,6 +29,10 @@ without a Woven Matter account or hosted service.
   conversations, notes, scheduled tasks, and files, and syncs it with the others.
   **Library** collects the files, links, and photos exchanged in your
   conversations.
+- **Save links to Vault.** Paste or drop a link into Vault, or choose
+  **Save to Woven Matter** in the Share menu on Mac, iPhone or iPad.
+  Search by site, address, title or note. **Ask agent** opens a draft with the
+  link. Agents with Vault enabled can also find your saves from a chat.
 - **Use Woven MCP.** Choose which tools agents can use to manage sessions,
   edit notes, search history and Library, schedule work, query databases
   and browse the web.

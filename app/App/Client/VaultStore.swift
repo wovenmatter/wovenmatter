@@ -1,0 +1,55 @@
+import Foundation
+import Observation
+import WovenProtocol
+
+/// Each window searches independently. All of them follow the same
+/// library changes and the same inbox of shares.
+@Observable @MainActor
+final class VaultStore {
+    var revision = 0
+    private(set) var importError: String?
+    @ObservationIgnored private weak var server: ServerConnection?
+    @ObservationIgnored private var watch: (any DispatchSourceFileSystemObject)?
+    @ObservationIgnored private var importing = false
+    @ObservationIgnored private var needsImport = false
+
+    func attach(_ server: ServerConnection) {
+        self.server = server
+        guard let inbox = try? VaultInbox() else { return }
+        let descriptor = open(inbox.folder.path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        let changes = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        changes.setCancelHandler { close(descriptor) }
+        changes.setEventHandler { [weak self] in
+            Task { @MainActor in self?.importShares() }
+        }
+        changes.activate()
+        watch = changes
+    }
+
+    func call<R: Request>(_ request: R) async throws -> R.Reply {
+        guard let server, server.isConnected else { throw ClientError.notConnected }
+        return try await server.call(request)
+    }
+
+    /// Drain on connection, on foreground and on directory changes.
+    /// If a call failed keep its file for retry and continue with the rest.
+    func importShares() {
+        guard server?.isConnected == true else { return }
+        if importing { needsImport = true; return }
+        guard let inbox = try? VaultInbox() else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            repeat {
+                needsImport = false
+                do {
+                    try await inbox.deliver { link in _ = try await self.call(link) }
+                    importError = nil
+                } catch {
+                    importError = DatabasesStore.message(error)
+                }
+            } while needsImport
+        }
+    }
+}

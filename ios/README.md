@@ -13,6 +13,22 @@ device (Settings → Subscriptions & API Keys), kept in its
 Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
 (Exa, Brave Search or Firecrawl), or a model server on the tailnet.
 
+## Vault
+
+Open **Library → Vault** to paste a link, search saved links or ask an agent
+about one. From another app, share a web link to **Save to Woven Matter**.
+The extension queues the link on this device. Return to Woven Matter for
+the app to import and sync it. Vault keeps the link and any supplied title
+or caption. Add your own searchable title or note from the row menu.
+
+The app and the embedded VaultShare extension require the same App Group
+in both provisioning profiles. For distribution the extension ID is
+`com.wovenmatter.wovenmatter.share` and the group is
+`group.com.wovenmatter.wovenmatter.vault`. For Debug use
+`com.wovenmatter.wovenmatter.dev.share` and
+`group.com.wovenmatter.wovenmatter.dev.vault`. Unsigned builds can exercise
+the in-app UI. Test the share sheet with a provisioned build on a device.
+
 ## Connecting
 
 Update all machines to a release with iOS support first. With Tailscale

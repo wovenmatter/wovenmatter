@@ -751,6 +751,13 @@ struct WorkspaceView: View {
                             selectConversation(conversationID)
                         }
                     )
+                case .vault:
+                    VaultSurface(vault: model.vault) { prompt in
+                        let key = NewChatDraft.draftKey(chatPanels.activePanelID)
+                        let existing = draftsByConversationID[key] ?? ""
+                        draftsByConversationID[key] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
+                        openNewChat(folderID: nil)
+                    }
                 case .library:
                     LibrarySurface(library: model.library, onShowInConversation: showInConversation)
                 case .databases:
@@ -1684,6 +1691,7 @@ enum WindowDestination: String, Equatable {
     case workspace
     case scheduledTasks
     case library
+    case vault
     case databases
     case usage
     case settings

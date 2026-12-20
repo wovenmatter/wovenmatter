@@ -63,7 +63,10 @@ private func schema(_ folder: URL) throws -> [String: [String]] {
 private func versions(_ folder: URL, tables: [String: String]) throws -> [String: [String]] {
   let database = try ReadOnlyDatabase(path: folder.appendingPathComponent("library.sqlite").path)
   var result: [String: [String]] = [:]
+  // Tables introduced after the fixture was recorded start empty.
+  let present = Set(try database.query("SELECT name FROM sqlite_master WHERE type = 'table'").compactMap { $0.text("name") })
   for (table, name) in tables {
+    guard present.contains(table) else { result[name] = []; continue }
     result[name] = try database.query("SELECT stamp || ' ' || changed || ' ' || deleted AS version FROM \"\(table)\"")
       .compactMap { $0.text("version") }.sorted()
   }

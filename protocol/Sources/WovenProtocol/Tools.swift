@@ -124,7 +124,7 @@ public struct ToolCaller: Codable, Sendable, Hashable {
 /// A group of Woven tools a session or a channel may be allowed or refused. Tools
 /// in no group (goals, places, channels) are always offered.
 public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
-  case notes, history, sessions, timers, scheduledTasks, library, browser, computer
+  case notes, history, sessions, timers, scheduledTasks, library, vault, browser, computer
 
   public var id: String { rawValue }
 
@@ -136,6 +136,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
     case .timers: "Timers"
     case .scheduledTasks: "Scheduled tasks"
     case .library: "Library"
+    case .vault: "Vault"
     case .browser: "Browser Use"
     case .computer: "Computer Use"
     }

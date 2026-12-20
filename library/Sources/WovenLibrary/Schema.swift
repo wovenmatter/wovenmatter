@@ -145,6 +145,9 @@ public enum Schema {
       .text("ssh_host", ""),
       .text("ssh_user", ""),
     ]),
+    Table("vault", .newestWins, [
+      .text("url", ""), .text("title", ""), .text("note", ""), .integer("saved_at", 0),
+    ], indexes: [["deleted", "saved_at", "id"], ["url"]]),
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),
