@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -14,7 +15,7 @@ private struct TestServer {
 
   static func start(folder: URL? = nil, runtime: any Runtime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false) async throws -> TestServer {
-    let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+    let folder = folder ?? testDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
@@ -1056,7 +1057,7 @@ func movingAChatToAnotherMachineBringsItsBranchAndUncommittedChangesAlong() asyn
   await b.server.discoverMachines()
 
   // One repository, cloned on each machine; on A, work no remote has.
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let origin = root.appendingPathComponent("origin.git"), seed = root.appendingPathComponent("seed")
   let repoA = root.appendingPathComponent("a-repo"), repoB = root.appendingPathComponent("b-repo")
@@ -1199,7 +1200,7 @@ private func repositoryWithWork(in root: URL) throws -> (origin: URL, clone: URL
 func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() async throws {
   let machine = try await TestServer.start(runtime: StandInRuntime())
   defer { machine.server.stopLater() }
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let (origin, mine) = try repositoryWithWork(in: root)
   let notes = root.appendingPathComponent("Notes")
@@ -1262,7 +1263,7 @@ func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() 
 func aNewChatInANewWorktreeStartsFromOriginsDefaultBranchWhereverTheFolderIs() async throws {
   let a = try await TestServer.start(runtime: StandInRuntime())
   defer { a.server.stopLater() }
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-worktree-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-worktree-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let origin = root.appendingPathComponent("origin.git"), seed = root.appendingPathComponent("seed")
   let repo = root.appendingPathComponent("repo"), plain = root.appendingPathComponent("plain")

@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
@@ -23,7 +24,7 @@ private func earlierLibrary(_ name: String, in root: URL) throws -> URL {
 }
 
 private func temporaryRoot() -> URL {
-  FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-conversion-\(UUID().uuidString)")
+  testDirectory.appendingPathComponent("woven-channels-conversion-\(UUID().uuidString)")
 }
 
 private func machineName(_ name: String) -> String { name == "a" ? "Mac A" : "Mac B" }

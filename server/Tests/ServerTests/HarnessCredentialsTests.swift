@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Synchronization
 import Testing
 import WovenLibrary
@@ -40,7 +41,7 @@ struct StandInHarnesses {
   var auth: URL { folder.appendingPathComponent("auth.json") }
 
   init() throws {
-    folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-harnesses-\(UUID().uuidString)")
+    folder = testDirectory.appendingPathComponent("woven-harnesses-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let dir = folder.path
     try write("codex", """
@@ -471,7 +472,7 @@ private func signInEvents(_ harnesses: StandInHarnesses, method: String) async t
 }
 
 @Test func theSubscriptionsPiDurableOnceKeptAreRemovedWhenTheServerStarts() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-former-sign-ins-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-former-sign-ins-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let store = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
   for name in ["sign-in/openai-codex", "sign-in/xai", "sign-in/claude-subscription"] { try store.write(name, Data(#"{"type":"oauth"}"#.utf8)) }

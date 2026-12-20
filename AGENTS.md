@@ -12,6 +12,9 @@
   breaks one of its rules is wrong even if it works.
 - No version numbers inside the codebase: not on schemas, protocols, routes,
   tables, files, types, capabilities or features. Only the app has a version.
+- For a Mac compile check, use `scripts/build_and_run.sh check`. It discards
+  the build on exit. Only create a named instance when you need to keep or
+  run the app. Reuse that instance within the task.
 - Build and launch: `scripts/build_and_run.sh --instance NAME`. Each instance
   has its own bundle identifier, its own data folder and its own server. It
   never reads or changes the data of an installed app. `--port PORT` puts the
@@ -29,8 +32,10 @@
   (including `library/` and `protocol/`), Pi Durable and the channels runtime
   (`channels/`).
   Macs also build the iOS server core and run iOS package tests. See
-  CONTRIBUTING.md for Linux CI scope. Set `WOVEN_SWIFT_SCRATCH_PATH` for
-  a separate Swift build folder. Tests must not consume provider services.
+  CONTRIBUTING.md for Linux CI scope. In linked worktrees the script removes
+  its own Swift builds and Node installs on exit. Prefer it over manual installs.
+  Set `WOVEN_SWIFT_SCRATCH_PATH` only to keep a build folder you manage.
+  Tests must not consume provider services.
 - Keep one-off audit reports, generated coverage inventories, and review evidence
   out of Git. Record results in PR descriptions or external build artifacts.
 - A desktop release request or configured release schedule starts the same

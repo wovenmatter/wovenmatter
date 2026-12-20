@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 @testable import WovenLibrary
 import WovenProtocol
@@ -17,7 +18,7 @@ private let convertedStore = repository.appendingPathComponent("channels/test/fi
 private let ada = "f5624e80a82d40dfb31953dd986cb176", bea = "e1b8a7b301bb4ee481b5bd0d0db94429"
 
 private func earlierStoreFile() throws -> (root: URL, path: String) {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-store-conversion-\(UUID().uuidString)")
+  let root = testDirectory.appendingPathComponent("woven-store-conversion-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   let path = root.appendingPathComponent("bots.sqlite").path
   // The AUTOINCREMENT table makes `sqlite_sequence`; only SQLite's shell may make it itself.

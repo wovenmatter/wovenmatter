@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 import Testing
 import WovenProtocol
 @testable import WovenServerKit
@@ -50,7 +51,7 @@ chmodSync(bin, 0o755);
 
 @Test(.enabled(if: Resources.node != nil))
 func aFreshDataFolderInstallsTheAdapterForAPresentCLIWithoutTouchingTheCLI() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-harness-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-harness-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bin = folder.appendingPathComponent("bin", isDirectory: true)
   try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -104,7 +105,7 @@ func aFreshDataFolderInstallsTheAdapterForAPresentCLIWithoutTouchingTheCLI() asy
 
 @Test(.enabled(if: Resources.node != nil))
 func codexPreservesComputerUsePromptsWithoutChangingTurnPolicy() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-codex-\(UUID().uuidString)")
+  let folder = testDirectory.appendingPathComponent("woven-codex-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bin = folder.appendingPathComponent("harnesses/bin")
   try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -169,7 +170,7 @@ func codexPreservesComputerUsePromptsWithoutChangingTurnPolicy() async throws {
 }
 
 @Test func storageIsTheDataFoldersVolume() throws {
-  let storage = try machineStorage(FileManager.default.temporaryDirectory)
+  let storage = try machineStorage(testDirectory)
   #expect(storage.capacityBytes > 0 && storage.availableBytes >= 0 && storage.availableBytes <= storage.capacityBytes)
 }
 

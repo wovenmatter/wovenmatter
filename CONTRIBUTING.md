@@ -19,6 +19,10 @@ Read the [architecture](docs/ARCHITECTURE.md) first.
 | `channels/` | Channel runtime, a Node child of the server |
 | `harnesses/` | The harness catalog and adapters |
 
+For a compile-only check, run `scripts/build_and_run.sh check`. It builds
+unsigned in a temporary directory and discards the app, DerivedData and
+package checkouts on exit. Use a named build when you need the app afterwards.
+
 Build and launch a development instance:
 
 ```sh
@@ -57,6 +61,13 @@ It checks the tree and tests the server (including the library and protocol),
 Pi Durable and channels. Macs also build the iOS server core and run iOS
 package tests. Use deterministic stand-ins without provider credentials or
 model calls. Keep one test per critical behavior.
+
+In a linked Git worktree, each validation uses temporary Swift build folders
+and installs the Node test dependencies in temporary copies of both packages.
+Repeated runs trade incremental builds for less retained disk space.
+Set `WOVEN_SWIFT_SCRATCH_PATH` to reuse a Swift build folder you manage.
+Primary checkouts retain incremental builds and Node installs. In either
+case the server tests clean up their own temporary databases.
 
 Pull request CI always runs static checks. If the
 merge changes only Swift files under `app/App/` or Markdown at the root or
