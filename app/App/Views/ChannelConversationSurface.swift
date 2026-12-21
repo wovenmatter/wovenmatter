@@ -291,6 +291,8 @@ struct ChannelHeaderInsets: Equatable {
 private struct ChannelConversationPane: View {
     /// The window of recent messages rendered at once, like a regular chat's message page.
     private static let messagePage = 12
+    /// Leave enough of the title to identify the chat beside the message column.
+    private static let minimumTitleMargin: CGFloat = 96
 
     @Bindable var channels: ChannelsStore
     let channel: ChannelSummary
@@ -350,18 +352,22 @@ private struct ChannelConversationPane: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if let status = channel.modelStatus, let statusKey = statusKey(status), statusKey != dismissedStatus {
-                ChannelModelStatusBanner(text: ChannelModelStatusText(status: status, channelName: channel.name),
-                                     showsFixes: status.kind == .paused || status.kind == .fallback) { dismissedStatus = statusKey }
-                    .frame(maxWidth: ConversationMetrics.column)
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 8)
-            }
+        GeometryReader { pane in
+            let margin = max(ConversationMetrics.sideInset, (pane.size.width - ConversationMetrics.column) / 2)
+            // Where the title would cover messages, let it scroll away in the first row's inset.
+            let floatingTitle = margin - headerInsets.left >= Self.minimumTitleMargin
             ZStack(alignment: .bottom) {
-                transcript.environment(\.conversationCopyScope, copyScope)
+                transcript(height: pane.size.height, scrollingTitleInset: floatingTitle ? nil : max(margin, headerInsets.right))
+                    .environment(\.conversationCopyScope, copyScope)
                 bottomStack
+            }
+            .overlay(alignment: .topLeading) {
+                if floatingTitle {
+                    title.frame(width: margin, alignment: .leading)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                controls.frame(width: margin, alignment: .trailing)
             }
         }
         .background(theme.palette.workspace)
@@ -382,7 +388,7 @@ private struct ChannelConversationPane: View {
 
     // MARK: Header
 
-    private var header: some View {
+    private var title: some View {
         HStack(spacing: 8) {
             Text(isThread ? (thread?.label ?? "Untitled thread") : channel.name)
                 .font(.system(size: 13, weight: .medium))
@@ -394,30 +400,47 @@ private struct ChannelConversationPane: View {
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if let profile = channel.profileName, !profile.isEmpty {
-                ChannelProfileSwitcher(channels: channels, channel: channel)
-            }
-            ForEach(headerActions) { item in
-                Button(action: item.action) {
-                    LucideIcon(glyph: item.glyph, size: 14)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .accessibilityLabel(item.title)
-                .help(item.title)
-            }
         }
         .padding(.leading, 16 + headerInsets.left)
-        .padding(.trailing, 10 + headerInsets.right)
-        .frame(height: 44)
-        .padding(.top, 8)
+        .padding(.trailing, ConversationMetrics.rowGap)
+        .frame(height: WovenMetrics.floatingControlSize)
+        .padding(.top, WovenMetrics.floatingControlInset)
+        .allowsHitTesting(false)
+    }
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: ConversationMetrics.rowGap) { headerButtons(compact: false) }
+                .padding(.trailing, 10 + headerInsets.right)
+            // In a narrow margin, stack the buttons below any workspace controls.
+            VStack(spacing: 0) { headerButtons(compact: true) }
+                .frame(width: ConversationMetrics.sideInset)
+                .padding(.top, headerInsets.right > 0 ? WovenMetrics.floatingControlSize : 0)
+        }
+        .padding(.top, WovenMetrics.floatingControlInset)
+    }
+
+    @ViewBuilder private func headerButtons(compact: Bool) -> some View {
+        if let profile = channel.profileName, !profile.isEmpty {
+            ChannelProfileSwitcher(channels: channels, channel: channel, compact: compact)
+                .frame(height: WovenMetrics.floatingControlSize)
+        }
+        ForEach(headerActions) { item in
+            Button(action: item.action) {
+                LucideIcon(glyph: item.glyph, size: 14)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .accessibilityLabel(item.title)
+            .help(item.title)
+            .frame(height: WovenMetrics.floatingControlSize)
+        }
     }
 
     // MARK: Transcript
 
-    private var transcript: some View {
+    private func transcript(height: CGFloat, scrollingTitleInset: CGFloat?) -> some View {
         ScrollView {
             VStack(spacing: 0) {
                 if let startingMessage {
@@ -431,9 +454,15 @@ private struct ChannelConversationPane: View {
             }
             .frame(maxWidth: ConversationMetrics.column)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 32)
-            .padding(.top, 16)
+            .padding(.horizontal, ConversationMetrics.sideInset)
+            .padding(.top, ConversationMetrics.topInset)
+            .overlay(alignment: .topLeading) {
+                if let scrollingTitleInset {
+                    title.padding(.trailing, scrollingTitleInset)
+                }
+            }
             .coordinateSpace(.named("channel-content"))
+            .frame(minHeight: height, alignment: .top)
         }
         .scrollIndicators(.never)
         // Opening or selecting something is the reader taking over: the
@@ -611,7 +640,7 @@ private struct ChannelConversationPane: View {
                                 } action: { top in
                                     guard anchor.jump == entry.id else { return }
                                     anchor.jump = nil
-                                    position.scrollTo(y: max(0, top - 16))
+                                    position.scrollTo(y: max(0, top - ConversationMetrics.topInset))
                                 }
                             }
                         }
@@ -647,6 +676,11 @@ private struct ChannelConversationPane: View {
 
     private var bottomStack: some View {
         VStack(spacing: 8) {
+            if let status = channel.modelStatus, let statusKey = statusKey(status), statusKey != dismissedStatus {
+                ChannelModelStatusBanner(text: ChannelModelStatusText(status: status, channelName: channel.name),
+                                         showsFixes: status.kind == .paused || status.kind == .fallback) { dismissedStatus = statusKey }
+                    .frame(maxWidth: ConversationMetrics.column)
+            }
             // A failed reply already shows its error on the message itself.
             if let error = controller.error, error != entries.last?.error {
                 ChannelDismissibleError(text: error) { controller.error = nil }
@@ -984,6 +1018,7 @@ struct ChannelPendingMessage: View {
 }
 
 struct ChannelModelStatusBanner: View {
+    @Environment(\.wovenTheme) private var theme
     let text: ChannelModelStatusText
     var showsFixes = false
     let onDismiss: () -> Void
@@ -1018,7 +1053,9 @@ struct ChannelModelStatusBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(tint.opacity(0.08))
+        .background(theme.palette.workspace)
         .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .conversationCoverSnapshot(radius: WovenMetrics.controlRadius)
         .accessibilityElement(children: .contain)
     }
 }

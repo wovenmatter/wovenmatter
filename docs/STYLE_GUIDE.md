@@ -806,7 +806,10 @@ when an intentional design change is accepted.
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply is a small round one
+  composer. A channel's title and controls sit in the margins beside the
+  messages. When space is tight, the title scrolls with the first message
+  and the profile and thread buttons stack in the right margin. Model status
+  appears above the composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
   as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and
