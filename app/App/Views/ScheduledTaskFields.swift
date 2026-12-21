@@ -11,7 +11,8 @@ struct ScheduledTaskFields: View {
 
     static func machineName(_ id: String, in model: ApplicationModel) -> String {
         guard !id.isEmpty else { return "This Mac" }
-        return model.machines.machine(id: id)?.name ?? "Unavailable device"
+        guard let machine = model.machines.machine(id: id) else { return "Unavailable device" }
+        return machine.isOnline && !machine.syncs ? "\(machine.name) · Update to sync tasks" : machine.name
     }
 
     private var catalogKey: String {

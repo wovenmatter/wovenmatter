@@ -43,6 +43,8 @@ public final class WovenServer: Sendable {
     var channelsHosting: ChannelsHosting = .standard
     /// The scheduler's clock; tests move it.
     var schedulerClock: @Sendable () -> Date = { Date() }
+    /// Time for a peer to reconnect on each attempt before a scheduled takeover.
+    var schedulerCheckInterval: Duration = .seconds(15)
     /// How pull requests and runs are read; tests give a stand-in for `gh`.
     var gitHubReader: any GitHubReading = GitHubCLI()
     /// The runtime that names new chats.
@@ -181,11 +183,8 @@ public final class WovenServer: Sendable {
     await sessions.start()
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     let pullRequests = PullRequestWatcher(library: library, sessions: sessions, reader: options.gitHubReader)
-    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
-                              online: { await peers.syncingMachineIDs().union([library.machineID]) },
-                              settled: { await peers.firstRoundDone },
-                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
-                              woke: { await peers.newRound() }, pullRequests: pullRequests)
+    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock, peers: peers,
+                              checkInterval: options.schedulerCheckInterval, pullRequests: pullRequests)
     await pullRequests.setPoke { await scheduler.poke() }
     sessions.pullRequestEvents.set { sessionID in await pullRequests.readSoon(sessionID) }
     await sessions.settle(on: { await peers.firstRoundDone })
