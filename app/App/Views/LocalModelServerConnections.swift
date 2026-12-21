@@ -12,6 +12,9 @@ struct LocalModelServerConnections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SettingsNote("OpenAI Responses-compatible servers sync across devices when you use a Tailscale IP address or a full .ts.net name.")
+            if Set(servers.map(\.url)).count < servers.count {
+                SettingsNote("Servers added separately on different devices keep their own keys and chat settings. Check which one your chats use before removing a duplicate.")
+            }
             ForEach(servers) { server in
                 SettingsSummaryRow(server.name, value: server.models.count == 1 ? "1 model" : "\(server.models.count) models") {
                     LocalModelServerDetails(agent: agent, machineID: machineID, server: server, changed: reload)
@@ -21,6 +24,8 @@ struct LocalModelServerConnections: View {
                 NewLocalModelServerForm(agent: agent, machineID: machineID) { adding = false; reload() }
             } else if servers.count < LocalModelServer.maximumServers {
                 Button("Add model server") { adding = true }.buttonStyle(SettingsQuietButtonStyle())
+            } else {
+                SettingsNote("To add a server, remove saved servers until you have fewer than \(LocalModelServer.maximumServers).")
             }
             if let error { SettingsError(error) }
         }

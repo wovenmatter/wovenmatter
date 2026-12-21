@@ -8,7 +8,6 @@ extension Library {
     UNION ALL SELECT 1 FROM model_server_keys WHERE changed > ?1 AND (machine_id = ?2 OR deleted = 1)
     """
 
-
   /// Local and synced changes that can alter Pi Durable's catalog on this machine.
   /// Uses the changed indexes and never opens a credential. Deletions count too.
   public func piCatalogChanged(after: Int64) async throws -> Bool {

@@ -125,6 +125,7 @@ public final class WovenServer: Sendable {
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+  private let sharingServers = Mutex<Task<Void, Never>?>(nil)
   private let watcher = Mutex<Task<Void, Never>?>(nil)
   let dataFolder: URL
   let socketPath: String?
@@ -336,6 +337,13 @@ public final class WovenServer: Sendable {
     await usage?.start()
     await analytics.start()
     server.watchLibrary()
+    server.sharingServers.withLock { task in
+      task = Task {
+        while !Task.isCancelled, !library.isRemoved, await secrets.shareModelServers() {
+          try? await Task.sleep(for: .seconds(60))
+        }
+      }
+    }
     return server
   }
 
@@ -398,6 +406,7 @@ public final class WovenServer: Sendable {
   public func stop() async {
     await control.close()
     watcher.withLock { $0?.cancel() }
+    sharingServers.withLock { $0?.cancel() }
     await scheduler.stop()
     await subagents.stop()
     await keepAwake.stop()

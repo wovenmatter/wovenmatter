@@ -1,17 +1,37 @@
 import Foundation
 import WovenProtocol
-#if os(Linux)
-import Glibc
-#else
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
+
+/// Use the same base URL as Pi Durable's probe, including its default path.
+public func modelServerBase(_ address: String) -> String? {
+  guard var parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased() else { return nil }
+  parts.scheme = scheme
+  parts.host = host
+  if parts.port == (scheme == "https" ? 443 : 80) { parts.port = nil }
+  var path = parts.percentEncodedPath
+  while path.hasSuffix("/") { path.removeLast() }
+  parts.percentEncodedPath = path.isEmpty ? "/v1" : path
+  return parts.url?.standardized.absoluteString
+}
 
 /// A short HTTP MagicDNS name can resolve differently on another network.
 /// Pin it to its Tailscale address before sharing. Never change a TLS host.
-public func modelServerAddress(_ address: String, lookup: @Sendable (String) async -> [String] = lookupIPv4) async -> String {
-  guard var parts = URLComponents(string: address), parts.scheme?.lowercased() == "http",
+public func shortModelServerHost(_ address: String) -> String? {
+  guard let parts = URLComponents(string: address), parts.scheme?.lowercased() == "http",
         let host = parts.host, !isLoopbackHost(host), host.contains(where: \.isLetter),
-        host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return address }
+        host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
+  return host
+}
+
+public func modelServerAddress(_ address: String, lookup: @Sendable (String) async -> [String] = lookupIPv4) async -> String {
+  guard let host = shortModelServerHost(address), var parts = URLComponents(string: address) else { return address }
   let addresses = await lookup(host)
   guard let first = addresses.first, ConnectionCode(address: first) != nil,
         addresses.allSatisfy({ $0 == first }) else { return address }
@@ -26,7 +46,7 @@ public func lookupIPv4(_ name: String) async -> [String] {
     DispatchQueue.global(qos: .userInitiated).async {
       var hints = addrinfo()
       hints.ai_family = AF_INET
-      #if os(Linux)
+      #if canImport(Glibc)
       hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
       #else
       hints.ai_socktype = SOCK_STREAM

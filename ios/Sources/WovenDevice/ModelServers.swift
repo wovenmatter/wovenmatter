@@ -41,18 +41,29 @@ actor ModelServers: InferenceCredentialReading {
       try await credentials.save(key.rawRepresentation.base64EncodedString(), connectionID: account)
     }
     let shared = try await SharedModelServers.open(library: library, privateKey: key)
-    let file = library.folder.appendingPathComponent("model-servers.json")
-    if FileManager.default.fileExists(atPath: file.path) {
-      let saved = try JSONDecoder().decode([LocalModelServer].self, from: Data(contentsOf: file))
-      for server in saved where server.id.hasPrefix(Self.prefix) && server.isShared {
-        guard let secret = try await credentials.read(connectionID: server.id) else { continue }
-        try await shared.publish([SavedModelServer(server: server, key: secret)])
-        try await credentials.remove(connectionID: server.id)
-      }
-      try FileManager.default.removeItem(at: file)
-    }
+    try await publishSavedServers(to: shared)
     shared.watch()
     return shared
+  }
+
+  func forgetPrivateKey() async {
+    try? await credentials.remove(connectionID: "model-servers/" + library.machineID)
+  }
+
+  private func publishSavedServers(to shared: SharedModelServers) async throws {
+    let file = library.folder.appendingPathComponent("model-servers.json")
+    // An unreadable old catalog must not block new or synced servers.
+    guard let data = try? Data(contentsOf: file),
+          let saved = try? JSONDecoder().decode([LocalModelServer].self, from: data) else { return }
+    for var server in saved where server.id.hasPrefix(Self.prefix) && UUID(uuidString: String(server.id.dropFirst(Self.prefix.count))) != nil {
+      if let base = modelServerBase(server.url), tailnetModelURL(base) != nil,
+         let secret = try await credentials.read(connectionID: server.id), !secret.isEmpty {
+        server.url = base
+        try await shared.publish([SavedModelServer(server: server, key: secret)])
+      }
+      try await credentials.remove(connectionID: server.id)
+    }
+    try? FileManager.default.removeItem(at: file)
   }
 
   func list() async -> [LocalModelServer] {
@@ -80,10 +91,8 @@ actor ModelServers: InferenceCredentialReading {
       return nil
     }
     let original = try previous(in: saved)
-    var trimmed = original?.server.url ?? address.trimmingCharacters(in: .whitespacesAndNewlines)
-    while trimmed.hasSuffix("/") { trimmed.removeLast() }
-    if original == nil { trimmed = await modelServerAddress(trimmed) }
-    guard tailnetModelURL(trimmed) != nil else {
+    let address = original?.server.url ?? address.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let trimmed = modelServerBase(await modelServerAddress(address)), tailnetModelURL(trimmed) != nil else {
       throw ProtocolError(.badRequest, "Use the model server's Tailscale address and port, with a path ending in /v1.")
     }
     let entered = key.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -385,6 +385,10 @@ func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async 
   try await first.updateLocalModelServers { $0.append(entry) }
   try await b.apply(a.pull(after: 0), from: a.machineID)
 
+  // One machine can be offline or lack access to the shared server.
+  try await second.applyLocalCatalogs([.null], for: [entry])
+  #expect(try await second.localModelServers() == [entry])
+
   // B sees a different catalog while A has replaced the key and set an override.
   try await first.updateLocalModelServers {
     $0[0].server.contextWindows = ["chat": 8192]
@@ -405,6 +409,82 @@ func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async 
   #expect(try await first.localModelServers().isEmpty)
   #expect(try await second.localModelServers().isEmpty)
   #expect(try await b.rows("model_server_keys").isEmpty)
+  await a.close()
+  await b.close()
+}
+
+/// A failed cleanup must leave the committed server authoritative, including
+/// after it was removed on another machine before the next attempt.
+private struct RefusingCleanup: SecretStore {
+  let store: FileSecretStore
+  func read(_ name: String) throws -> Data? { try store.read(name) }
+  func write(_ name: String, _ data: Data?) throws {
+    if name == "local-model-servers" { throw CocoaError(.fileWriteNoPermission) }
+    try store.write(name, data)
+  }
+}
+
+@Test func savedShortNamesWaitForMagicDNSAndRetryFailedCleanup() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-retry-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder, machineName: "Mini")
+  let store = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "http://studio:8000/v1",
+                                models: ["chat"], verifiedAt: Date())
+  let original = SavedModelServer(server: server, key: "before-sync")
+  try store.write("local-model-servers", JSONEncoder().encode([original]))
+  let first = try await Secrets.open(library: library, store: RefusingCleanup(store: store))
+  #expect(await first.shareModelServers { _ in [] })
+  #expect(try await first.localModelServers() == [original])
+  #expect(try await library.rows("model_servers").isEmpty)
+  let address = [100, 80, 1, 2].map(String.init).joined(separator: ".")
+  #expect(await first.shareModelServers { _ in [address] })
+  let list = try await first.localModelServers()
+  #expect(list.map(\.server.url) == ["http://\(address):8000/v1"])
+  #expect(try store.read("local-model-servers") != nil)
+  try await first.updateLocalModelServers { $0.removeAll() }
+  #expect(try await first.localModelServers().isEmpty)
+  let next = try await Secrets.open(library: library, store: store)
+  #expect(await next.shareModelServers { _ in [address] } == false)
+  #expect(try store.read("local-model-servers") == nil)
+  #expect(try await next.localModelServers().isEmpty)
+  await library.close()
+}
+
+@Test func modelServerKeysCanArriveLastAndConcurrentReplacementsConverge() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-keys-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let a = try await Library.open(folder: folder.appendingPathComponent("a"), machineName: "A")
+  let b = try await Library.open(folder: folder.appendingPathComponent("b"), machineName: "B")
+  let first = try await Secrets.open(library: a, store: FileSecretStore(file: a.folder.appendingPathComponent("secrets.json")))
+  let second = try await Secrets.open(library: b, store: FileSecretStore(file: b.folder.appendingPathComponent("secrets.json")))
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "https://studio.example.ts.net/v1",
+                                models: ["chat", "code"], verifiedAt: Date())
+  try await first.updateLocalModelServers { $0.append(SavedModelServer(server: server, key: "original")) }
+  let page = try await a.pull(after: 0)
+  let keys = page.rows.filter { $0.table == "model_server_keys" }
+  try await b.apply(SyncPage(rows: page.rows.filter { $0.table != "model_server_keys" }, next: 1, more: true), from: a.machineID)
+  #expect(try await second.localModelServers().isEmpty)
+  try await b.apply(SyncPage(rows: keys, next: page.next, more: false), from: a.machineID)
+  #expect(try await second.localModelServers().first?.server == server)
+  try await first.updateLocalModelServers {
+    $0[0].server.contextWindows = ["chat": 512]
+    $0[0].key = "from-first"
+  }
+  try await second.updateLocalModelServers {
+    $0[0].server.maxOutputTokens = ["code": 256]
+    $0[0].key = "from-second"
+  }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  let winner = try #require(try await first.localModelServers().first)
+  #expect(["from-first", "from-second"].contains(winner.key))
+  #expect(winner.server.contextWindows == ["chat": 512])
+  #expect(winner.server.maxOutputTokens == ["code": 256])
+  #expect(try await second.localModelServers() == [winner])
+  #expect(try await eventually { try await a.rows("model_server_keys").count == 2 })
+  #expect(try await eventually { try await b.rows("model_server_keys").count == 2 })
   await a.close()
   await b.close()
 }

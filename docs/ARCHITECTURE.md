@@ -1657,10 +1657,13 @@ keeps it for all its channels.
   sync across Macs, Linux machines, iPhones and iPads. A short HTTP name
   that resolves to a single Tailscale address is saved by that address.
   Other addresses, including loopback, stay in the machine's private store.
-  At startup each host publishes its saved tailnet servers under their
-  existing provider identifiers. Each server has its own row. A background
-  catalog check writes only the catalog, so it cannot change the key or
-  the person's token limit overrides. Removing the server removes all three.
+  Each host publishes its saved tailnet servers under their existing
+  provider identifiers. The desktop server listens before doing this and
+  retries if DNS or private storage was unavailable. Each server has its
+  own row. Each model's context window and output override sync separately.
+  A background check writes only the catalog and keeps the last one if
+  this machine cannot reach a shared server. Removing the server removes
+  the catalog, overrides and sealed keys.
 - Each model server key is sealed for every device and bound to the server
   and its URL. Replacing a key selects a fresh set of sealed copies. When
   another device joins, any holder of the current key can seal a copy for

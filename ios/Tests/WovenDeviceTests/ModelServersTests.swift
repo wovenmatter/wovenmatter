@@ -54,3 +54,32 @@ private struct LocalCatalog: InferenceHTTPTransport {
   await phone.close()
   await mac.close()
 }
+
+@Test func oldModelServersKeepTheirIDsAndUseDesktopAddresses() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-upgrade-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let phone = try await Library.open(folder: root, machineName: "Phone", platform: .iPhone)
+  let credentials = Credentials(signedIn: false)
+  let file = root.appendingPathComponent("model-servers.json")
+  let original = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "https://Studio.example.ts.net:443",
+                                  models: ["chat"], verifiedAt: Date())
+  try JSONEncoder().encode([original]).write(to: file)
+  await credentials.save("old-key", connectionID: original.id)
+  let mobile = ModelServers(library: phone, credentials: credentials)
+  let migrated = try #require(await mobile.list().first)
+  #expect(migrated.id == original.id)
+  #expect(migrated.url == "https://studio.example.ts.net/v1")
+  #expect(try await mobile.read(connectionID: original.id) == "old-key")
+  #expect(await credentials.read(connectionID: original.id) == nil)
+  #expect(!FileManager.default.fileExists(atPath: file.path))
+  // An unreadable old catalog cannot prevent opening the synced list.
+  try Data("bad json".utf8).write(to: file)
+  let reopened = ModelServers(library: phone, credentials: credentials)
+  #expect(await reopened.list() == [migrated])
+  let server = try await reopened.connect(url: "http://\(dotted(100, 80, 1, 5)):9000/", key: "device-test-key",
+                                          replacing: nil, transport: LocalCatalog())
+  #expect(server.url.hasSuffix("/v1"))
+  await reopened.forgetPrivateKey()
+  #expect(await credentials.read(connectionID: "model-servers/" + phone.machineID) == nil)
+  await phone.close()
+}

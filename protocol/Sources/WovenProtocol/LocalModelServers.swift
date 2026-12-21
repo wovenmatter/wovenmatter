@@ -1,4 +1,11 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 
 /// An OpenAI Responses-compatible model server. Only the server core
 /// handles its key, sealed separately for each device on the tailnet.

@@ -65,6 +65,9 @@ struct ProvidersPage: View {
                 SettingsHeader(title: "Web search", detail: "Pi Durable uses the provider chosen on its page.")
             }
             Section {
+                if Set(connections.localServers.map(\.url)).count < connections.localServers.count {
+                    SettingsCaption("Servers added separately on different devices keep their own keys and chat settings. Check which one your chats use before removing a duplicate.")
+                }
                 ForEach(connections.localServers) { server in
                     SettingsLinkRow(title: server.name, value: server.models.count == 1 ? "1 model" : "\(server.models.count) models",
                                     page: .modelServer(server.id))
@@ -72,6 +75,8 @@ struct ProvidersPage: View {
                 if connections.localServers.count < LocalModelServer.maximumServers {
                     SettingsLinkRow(title: "Add a model server", page: .modelServer(nil))
                         .accessibilityIdentifier("add-model-server")
+                } else {
+                    SettingsCaption("To add a server, remove saved servers until you have fewer than \(LocalModelServer.maximumServers).")
                 }
             } header: {
                 SettingsHeader(title: "Model servers", detail: "OpenAI-compatible servers on your tailnet sync across your devices.")

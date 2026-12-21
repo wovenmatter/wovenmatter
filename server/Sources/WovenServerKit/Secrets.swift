@@ -97,8 +97,17 @@ public struct KeychainSecretStore: SecretStore {
 
   public func write(_ name: String, _ data: Data?) throws {
     let query = query(name)
-    SecItemDelete(query as CFDictionary)
-    guard let data else { return }
+    guard let data else {
+      let status = SecItemDelete(query as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw RuntimeError.failed("The Keychain refused to remove \(name) (\(status)).")
+      }
+      return
+    }
+    // Keep the old item intact if writing the new value fails.
+    let update = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+    if update == errSecSuccess { return }
+    guard update == errSecItemNotFound else { throw RuntimeError.failed("The Keychain refused to save \(name) (\(update)).") }
     var item = query
     item[kSecValueData as String] = data
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -167,7 +176,7 @@ actor Secrets {
     }
     let shared = try await SharedModelServers.open(library: library, privateKey: key)
     let secrets = Secrets(library: library, store: store, privateKey: key, sharedServers: shared, harness: harness)
-    try await secrets.shareModelServers()
+    shared.watch { [changes = secrets.localModelServersChanged] in changes.send() }
     return secrets
   }
 
@@ -308,32 +317,49 @@ actor Secrets {
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
   }
 
-  /// Keep loopback and other machine-specific addresses in the private store.
-  /// Publish any tailnet servers already set up here under their original ids.
-  private func shareModelServers() async throws {
-    var servers = try Self.privateServers(in: store)
-    for index in servers.indices {
-      servers[index].server.url = await modelServerAddress(servers[index].server.url)
+  /// Run after the server starts. A DNS lookup or an unavailable private
+  /// store must never delay listening. Retry while a short name is unresolved
+  /// or a write failed, and never overwrite edits made during a lookup.
+  func shareModelServers(lookup: @Sendable (String) async -> [String] = lookupIPv4) async -> Bool {
+    do {
+      let original = try Self.privateServers(in: store)
+      var shared: [SavedModelServer] = []
+      var retry = false
+      for var entry in original {
+        if !entry.server.isShared, shortModelServerHost(entry.server.url) != nil {
+          entry.server.url = await modelServerAddress(entry.server.url, lookup: lookup)
+          if !entry.server.isShared { retry = true }
+        }
+        if entry.server.isShared { shared.append(entry) }
+      }
+      guard !shared.isEmpty, !Task.isCancelled else { return retry }
+      try await sharedServers.publish(shared) { [store] in try Self.privateServers(in: store) == original }
+      // Retire only committed entries. A failed cleanup is safe to repeat.
+      return try await sharedServers.update(including: { [store] in try Self.privateServers(in: store) }) { [store, retry] _, remaining in
+        guard try Self.privateServers(in: store) == original else { return true }
+        if remaining != original { try Self.savePrivate(remaining, in: store) }
+        return retry
+      }
+    } catch {
+      FileHandle.standardError.write(Data("woven-server: Could not share saved model servers. Will retry.\n".utf8))
+      return true
     }
-    let shared = servers.filter(\.server.isShared)
-    if !shared.isEmpty {
-      try await sharedServers.publish(shared)
-      try Self.savePrivate(servers.filter { !$0.server.isShared }, in: store)
-    }
-    sharedServers.watch { [localModelServersChanged] in localModelServersChanged.send() }
   }
 
   func localModelServers() async throws -> [SavedModelServer] {
-    try await sharedServers.list() + Self.privateServers(in: store)
+    try await sharedServers.list(including: Self.privateServers(in: store))
   }
 
   func updateLocalModelServers<T: Sendable>(_ change: @escaping @Sendable (inout [SavedModelServer]) throws -> T) async throws -> T {
-    let (result, privateChanged) = try await sharedServers.update { [store] shared in
-      let original = try Self.privateServers(in: store)
+    let (result, privateChanged) = try await sharedServers.update(including: { [store] in
+      try Self.privateServers(in: store)
+    }) { [store] shared, original in
       var servers = shared + original
       let result = try change(&servers)
-      shared = servers.filter(\.server.isShared)
-      let local = servers.filter { !$0.server.isShared }
+      // Leave unpublished entries in the private store until publish commits.
+      let pending = Set(original.map(\.server.id))
+      shared = servers.filter { $0.server.isShared && !pending.contains($0.server.id) }
+      let local = servers.filter { !$0.server.isShared || pending.contains($0.server.id) }
       if local != original { try Self.savePrivate(local, in: store) }
       return (result, local != original)
     }

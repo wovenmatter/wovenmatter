@@ -45,6 +45,7 @@ public final class WovenDevice: Sendable {
     let library: Library
     let core: ServerCore
     let machines: Machines
+    let servers: ModelServers
   }
 
   private let options: Options
@@ -144,7 +145,7 @@ public final class WovenDevice: Sendable {
                                           piDurableStore: piDurable.store,
                                           routes: signInRoutes(providers, oauth: { InferenceOAuthSession() }))
     await machines.start(core: core)
-    return Running(library: library, core: core, machines: machines)
+    return Running(library: library, core: core, machines: machines, servers: servers)
   }
 
   private static func end(_ running: Running) async {
@@ -174,6 +175,7 @@ public final class WovenDevice: Sendable {
       guard library.isRemoved else { return }
       let old = running.withLock { $0 }
       await Self.end(old)
+      await old.servers.forgetPrivateKey()
       guard let fresh = try? await Self.run(options) else {
         closeConnections()
         options.resetFailed?()

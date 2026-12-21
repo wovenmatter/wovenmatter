@@ -27,6 +27,13 @@ extension Secrets {
         guard let index = saved.firstIndex(where: { $0.server.id == before.server.id }),
               saved[index].key == before.key, saved[index].server.url == before.server.url,
               saved[index].server.verifiedAt == before.server.verifiedAt else { continue }
+        // A tailnet ACL may allow this server from only some devices. A
+        // background miss here leaves the shared catalog usable elsewhere.
+        // Explicit checks still report the actual failure to the person.
+        if result == .null, before.server.isShared {
+          FileHandle.standardError.write(Data("woven-server: Could not refresh a shared model server. Keeping its last catalog.\n".utf8))
+          continue
+        }
         guard result["url"]?.string == before.server.url, let models = result["models"]?.array?.compactMap(\.string),
               !models.isEmpty else { failed = true; continue }
         var server = saved[index].server
