@@ -15,6 +15,49 @@ public struct Unsubscribe: Request {
 
 // MARK: Machines
 
+/// A device has synced and can answer requests on this connection.
+public struct DeviceReady: Request {
+  public static let method = "devices.ready"
+  public typealias Reply = Done
+  public init() {}
+}
+
+/// Identifiers of the Apple devices answering over their own connections.
+public struct SubscribeConnectedDevices: Subscription {
+  public static let method = "devices.connected"
+  public typealias Reply = Set<String>
+  public typealias Event = Set<String>
+  public init() {}
+}
+
+/// A single reading for the open chat. Its messages still arrive through library sync.
+public struct ReadChatStatus: Request {
+  public static let method = "session.status"
+  public struct Reply: Codable, Sendable {
+    public var run: RunState
+    public var goal: String?
+    public init(run: RunState, goal: String?) {
+      self.run = run
+      self.goal = goal
+    }
+  }
+  public var sessionID: String
+  public init(sessionID: String) { self.sessionID = sessionID }
+}
+
+/// Ask a connected Apple device to do work in its own app container.
+/// The receiving core accepts only the operations it offers to the UI.
+public struct OnDevice<R: Request>: Request {
+  public static var method: String { "devices." + R.method }
+  public typealias Reply = R.Reply
+  public var deviceID: String
+  public var request: R
+  public init(_ deviceID: String, _ request: R) {
+    self.deviceID = deviceID
+    self.request = request
+  }
+}
+
 /// Every Mac and Linux machine in the library, with what this server knows
 /// of it now. This machine's own entry carries the tailnet address and port
 /// its server listens on, when it listens on the tailnet.
@@ -412,7 +455,8 @@ public struct ContinueSession: Request {
 /// same chat, with its transcript and choices; when anything was said in it,
 /// the runtime there goes on in a new native session, whose first turn is
 /// told where the conversation so far is saved, and the chat says it moved.
-/// When it works in a git repository, its git work comes along into the copy
+/// A phone takes the history, leaving code on the computer. Between
+/// computers, its git work comes along into the copy
 /// of that repository there; without one there, it is refused with
 /// `cloneNeeded` unless `clone` says to clone the repository there first. A
 /// running turn stops for the move; within the chat's project its agent
@@ -428,12 +472,16 @@ public struct MoveSession: Request {
   public var folderID: String?
   public var clone: Bool
   public var keepGoing: Bool?
-  public init(sessionID: String, machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil) {
+  /// The person agreed to leave the checkout behind. This says nothing about an active turn.
+  public var historyOnly: Bool?
+  public init(sessionID: String, machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil,
+              historyOnly: Bool? = nil) {
     self.sessionID = sessionID
     self.machineID = machineID
     self.folderID = folderID
     self.clone = clone
     self.keepGoing = keepGoing
+    self.historyOnly = historyOnly
   }
 }
 
@@ -491,6 +539,8 @@ public struct TakeSession: Request {
   public var code: CarriedCode?
   public var clone: Bool
   public var continuation: String?
+  /// Attachment names that remain on the sending device.
+  public var filesLeftBehind: [String]?
   public init(sessionID: String, folderID: String?, lastSequence: Int, stamp: String, code: CarriedCode? = nil, clone: Bool = false,
               continuation: String? = nil) {
     self.sessionID = sessionID

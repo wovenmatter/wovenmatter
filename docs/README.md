@@ -2,7 +2,7 @@
 
 Run Pi Durable, Codex, Claude Code, Grok Build, OpenCode and channels on
 your Macs and Linux machines. Connect the [iPhone and iPad beta](../ios/README.md)
-over your tailnet or use Quick Chat on its own.
+over your tailnet or run chats on the device with Pi Durable.
 
 These pages follow the code on `main`. See the
 [release notes](https://github.com/wovenmatter/wovenmatter/releases) for changes

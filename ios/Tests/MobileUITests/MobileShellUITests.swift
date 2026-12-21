@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Navigation and creation on a fresh install with no machine connected.
@@ -89,6 +90,47 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
     }
 
+    func testProjectOnThisPhoneOpensInTheOrdinaryChatComposer() {
+        let app = XCUIApplication()
+        app.launch()
+        let any = app.descendants(matching: .any)
+        let name = "Travel " + String(UUID().uuidString.prefix(6))
+        XCTAssertTrue(any["home-new-project"].waitForExistence(timeout: 10))
+        any["home-new-project"].tap()
+        let field = app.textFields["home-new-project-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(name)
+        XCTAssertFalse(any["home-new-project-mode"].exists)
+        any["home-new-project-create"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        any["home-new-chat"].tap()
+        XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+        app.buttons[name].tap()
+        let project = any["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.value as? String, name)
+        XCTAssertTrue(any["chat-composer"].exists)
+        project.tap()
+        app.buttons["No project"].tap()
+        XCTAssertEqual(project.value as? String, "No project")
+
+        // From the project page, only the ordinary New Chat inherits the project.
+        any["detail-back"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'home-project-' AND label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
+        for (action, expected) in [("new-menu-chat", name), ("new-menu-quick-chat", "No project")] {
+            app.buttons["new-menu"].tap()
+            app.buttons[action].tap()
+            XCTAssertTrue(project.waitForExistence(timeout: 5))
+            XCTAssertEqual(project.value as? String, expected)
+            any["detail-back"].tap()
+            XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
+        }
+    }
+
     func testFreshInstallShowsHomeTabsAndChatPage() {
         let app = XCUIApplication()
         app.launch()
@@ -107,17 +149,21 @@ final class MobileShellUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(frame.width, 44)
             XCTAssertTrue(app.frame.contains(frame))
         }
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            for (above, below) in zip(frames, frames.dropFirst()) {
-                XCTAssertLessThanOrEqual(above.maxY, below.minY + 1)
+        let sidebar = UIDevice.current.userInterfaceIdiom == .pad && app.frame.width >= 768
+        for (first, next) in zip(frames, frames.dropFirst()) {
+            if sidebar {
+                XCTAssertLessThanOrEqual(first.maxY, next.minY + 1, "Settings, Usage, Home, Inbox, New")
+            } else {
+                XCTAssertLessThanOrEqual(first.maxX, next.minX + 1, "Settings, Usage, Home, Inbox, New")
             }
+        }
+        if sidebar {
+            XCTAssertLessThan(frames[2].maxX, app.frame.midX, "The sidebar stays on the leading edge")
         } else {
-            for (left, right) in zip(frames, frames.dropFirst()) {
-                XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "Settings, Usage, Home, Inbox, New")
-            }
             XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
         }
-        let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat", "inbox": "inbox-new-chat"]
+        let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat",
+                     "inbox": "inbox-new-chat"]
         for tab in tabs {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
@@ -156,16 +202,19 @@ final class MobileShellUITests: XCTestCase {
 
         app.buttons["tab-home"].tap()
 
-        // New Chat's menu: Quick Chat first.
+        // Start in no project, then choose where to run the chat.
         any["home-new-chat"].tap()
-        let quickChat = app.buttons["new-chat-quick-chat"]
-        XCTAssertTrue(quickChat.waitForExistence(timeout: 5), "New Chat's menu offers Quick Chat")
-        quickChat.tap()
+        let noProject = app.buttons["new-chat-no-project"]
+        XCTAssertTrue(noProject.waitForExistence(timeout: 5), "New Chat's menu offers No project")
+        noProject.tap()
 
         XCTAssertTrue(any["chat-empty-state"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["chat-composer"].exists)
-        XCTAssertTrue(any["quick-chat-setup"].waitForExistence(timeout: 10), "Quick Chat's sign-in notice")
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        XCTAssertTrue(any["new-chat-project"].exists)
+        XCTAssertTrue(any["pi-durable-setup"].waitForExistence(timeout: 10), "Pi Durable's sign-in notice")
+        if sidebar {
+            XCTAssertTrue(app.buttons["tab-home"].isHittable, "The chat page keeps the sidebar")
+        } else {
             XCTAssertTrue(app.buttons["tab-home"].waitForNonExistence(timeout: 5), "The chat page hides the bar")
         }
 

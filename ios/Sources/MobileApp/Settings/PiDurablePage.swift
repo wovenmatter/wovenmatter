@@ -1,10 +1,10 @@
 import SwiftUI
 import WovenProtocol
 
-/// Quick Chat on this device: the models it offers, and the
+/// Pi Durable on this device: the models it offers, and the
 /// defaults new chats start with. These are the device's own Pi Durable
 /// settings (`piDurable.<device>`, `agentDefaults.piDurable.<device>`).
-struct QuickChatPage: View {
+struct PiDurablePage: View {
     @Bindable var model: MobileModel
     let deviceID: String
     @State private var thinking: String?
@@ -17,12 +17,12 @@ struct QuickChatPage: View {
         List {
             Section {
                 SettingsLinkRow(title: "Default model", value: defaultModelName, page: .defaultModel)
-                    .accessibilityIdentifier("quick-chat-default-model")
+                    .accessibilityIdentifier("pi-durable-default-model")
                 SettingsLinkRow(title: "In the composer", value: agent.orderedModels.count == 1 ? "1 model" : "\(agent.orderedModels.count) models",
                                 page: .composerModels)
-                    .accessibilityIdentifier("quick-chat-composer-models")
+                    .accessibilityIdentifier("pi-durable-composer-models")
             } header: {
-                SettingsHeader(title: "Models", detail: "Quick Chat runs on this \(ThisDevice.kind) with Pi Durable, on your Subscriptions & API Keys.")
+                SettingsHeader(title: "Models", detail: "Pi Durable uses the accounts set up on this \(ThisDevice.kind).")
             }
             if !thinkingLevels.isEmpty {
                 Section {
@@ -35,14 +35,14 @@ struct QuickChatPage: View {
                     .tint(WovenPalette.mutedForeground)
                     .frame(minHeight: 44)
                     .settingsRow()
-                    .accessibilityIdentifier("quick-chat-thinking")
+                    .accessibilityIdentifier("pi-durable-thinking")
                 } header: {
                     SettingsHeader(title: "Defaults for new chats", detail: "You can change these in each chat.")
                 }
             }
             if let error { SettingsCaption(error, isError: true) }
         }
-        .settingsPage("Quick Chat")
+        .settingsPage("Pi Durable")
         .task {
             agent.loadAccounts(on: deviceID)
             agent.loadCatalog(includeAllModels: true)
@@ -56,7 +56,7 @@ struct QuickChatPage: View {
         return agent.catalog.first { $0.id == id }?.name ?? id
     }
 
-    /// The thinking levels the device offers for Quick Chat's default model.
+    /// The thinking levels the device offers for Pi Durable's default model.
     private func loadThinking() async {
         do {
             thinking = try await model.app.settings.agentSelectionDefaults(runtime: .defaultAgent, machineID: deviceID).resolved.thinking
@@ -85,7 +85,7 @@ struct QuickChatPage: View {
     }
 }
 
-/// The model new Quick Chats start with, chosen from the connected providers' catalogs.
+/// The model new chats start with, chosen from the connected providers' catalogs.
 struct DefaultModelPage: View {
     @Bindable var model: MobileModel
     let deviceID: String
@@ -145,7 +145,7 @@ struct DefaultModelPage: View {
     }
 }
 
-/// The models offered in the Quick Chat composer, in order, and Add models.
+/// The models offered in the Pi Durable composer, in order, and Add models.
 struct ComposerModelsPage: View {
     @Bindable var model: MobileModel
     @State private var adding = false

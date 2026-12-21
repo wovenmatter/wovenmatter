@@ -18,6 +18,7 @@ actor ContentHandOff {
     var handed: [String: [String: Int]] = [:]
     /// Server → files it did not take, tried again on the next connection.
     var waiting: [String: Set<String>] = [:]
+    var unavailable: [String: Set<String>]?
   }
 
   private let library: Library
@@ -37,7 +38,7 @@ actor ContentHandOff {
       for digest in record.waiting[machineID] ?? [] {
         let sent = await put(digest, to: client)
         try Task.checkCancellation()
-        if sent { record.waiting[machineID]?.remove(digest) }
+        remember(sent, digest: digest, machineID: machineID)
       }
       save()
     }
@@ -47,10 +48,10 @@ actor ContentHandOff {
         let items = try await library.items(sessionID: session.id, afterSequence: after)
         guard let last = items.last else { break }
         for item in items {
-          for digest in Self.digests(item.content) {
+          for (digest, _) in Self.files(item.content) {
             let sent = await put(digest, to: client)
             try Task.checkCancellation()
-            if !sent { record.waiting[machineID, default: []].insert(digest) }
+            remember(sent, digest: digest, machineID: machineID)
           }
         }
         try Task.checkCancellation()
@@ -61,36 +62,71 @@ actor ContentHandOff {
     }
   }
 
+  /// Once the new owner takes the chat, the normal scan no longer sees it.
+  /// Include files a previous pass could not deliver, even across restarts.
+  func finish(_ sessionID: String, to client: Client, machineID: String) async throws -> [String] {
+    var missing: [String] = []
+    var after = 0
+    while true {
+      let items = try await library.items(sessionID: sessionID, afterSequence: after)
+      guard let last = items.last else { return missing }
+      for item in items {
+        try Task.checkCancellation()
+        for (digest, name) in Self.files(item.content) {
+          let waiting = record.waiting[machineID]?.contains(digest) == true
+          if item.sequence <= (record.handed[machineID]?[sessionID] ?? 0), !waiting,
+             !(record.unavailable?[machineID] ?? []).contains(digest) { continue }
+          switch await put(digest, to: client) {
+          case .failed: throw ProtocolError(.failed, "Could not transfer \(name). Try moving the chat again.")
+          case .unavailable: missing.append(name)
+          case .sent: break
+          }
+        }
+      }
+      after = last.sequence
+    }
+  }
+
   /// Forgets a server, once the device no longer follows it.
   func forget(_ machineID: String) {
     let handed = record.handed.removeValue(forKey: machineID)
+    record.unavailable?[machineID] = nil
     let waiting = record.waiting.removeValue(forKey: machineID)
     if handed != nil || waiting != nil { save() }
   }
 
-  /// True when the server holds the file now, or never will (it is too large
-  /// to send, or this device no longer holds it).
-  private func put(_ digest: String, to client: Client) async -> Bool {
-    if (try? await client.call(FetchContent(digest: digest, length: 0))) != nil { return true }
+  private enum Delivery { case sent, failed, unavailable }
+
+  private func remember(_ result: Delivery, digest: String, machineID: String) {
+    if result == .failed { record.waiting[machineID, default: []].insert(digest) }
+    else { record.waiting[machineID]?.remove(digest) }
+    if result == .unavailable {
+      if record.unavailable == nil { record.unavailable = [:] }
+      record.unavailable?[machineID, default: []].insert(digest)
+    } else { record.unavailable?[machineID]?.remove(digest) }
+  }
+
+  private func put(_ digest: String, to client: Client) async -> Delivery {
+    if (try? await client.call(FetchContent(digest: digest, length: 0), timeout: .seconds(15))) != nil { return .sent }
     let stored: ContentChunk?
-    do { stored = try await library.content(digest, length: 0) } catch { return false }
-    guard let stored, stored.size <= Self.largestFile else { return true }
+    do { stored = try await library.content(digest, length: 0) } catch { return .failed }
+    guard let stored, stored.size <= Self.largestFile else { return .unavailable }
     var offset: Int64 = 0
     repeat {
       guard !Task.isCancelled,
             let chunk = try? await library.content(digest, offset: offset, length: PutContentPart.partSize),
-            !chunk.data.isEmpty || stored.size == 0 else { return false }
+            !chunk.data.isEmpty || stored.size == 0 else { return .failed }
       let part = PutContentPart(digest: digest, offset: offset, size: stored.size, data: chunk.data)
-      guard (try? await client.call(part, timeout: .seconds(180))) != nil else { return false }
+      guard (try? await client.call(part, timeout: .seconds(180))) != nil else { return .failed }
       offset += Int64(chunk.data.count)
     } while offset < stored.size
-    return true
+    return .sent
   }
 
-  private static func digests(_ content: ItemContent) -> [String] {
+  private static func files(_ content: ItemContent) -> [(String, String)] {
     switch content {
-    case .userMessage(_, let attachments, _): attachments.map(\.digest)
-    case .visualReply(let reply): [reply.digest]
+    case .userMessage(_, let attachments, _): attachments.map { ($0.digest, $0.name) }
+    case .visualReply(let reply): [(reply.digest, reply.title)]
     default: []
     }
   }

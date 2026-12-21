@@ -134,7 +134,7 @@ struct CloudConversation: View {
 
     /// Archived, or its owner is unreachable: saved items show, controls are off.
     private var isReadOnly: Bool {
-        conversation?.isArchived != false || session?.isOwnerReachable != true || session?.isNativeSessionGone == true
+        conversation?.isArchived != false || session?.canSend != true || session?.isNativeSessionGone == true
     }
 
     private var interaction: SessionInteraction? {
@@ -198,7 +198,7 @@ struct CloudConversation: View {
                                         && model.navigation.libraryMessageTarget?.conversationID != conversation?.id,
                                     load: prependOlderMessages
                                 )
-                                .id(session?.isOwnerReachable)
+                                .id(session?.canSend)
                             }
                             if let parentID {
                                 ConversationSubagentOrigin(parentID: parentID)
@@ -591,13 +591,18 @@ struct CloudConversation: View {
         if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
-            // A machine never reaches a device: its Quick Chat continues there.
-            MacAccessNotice(message: model.devices.device(id: conversation.machineID).map { "Continue this Quick Chat on \($0.device.name)." }
+            MacAccessNotice(message: model.devices.device(id: conversation.machineID).map { "Open Woven Matter on \($0.device.name) to reconnect this chat." }
                 ?? "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically, or choose another device below to go on there.",
                 openSettings: nil)
                 .accessibilityIdentifier("remote-conversation-offline")
         }
-        if let conversation, !conversation.isArchived, conversation.runtimeKind == .defaultAgent,
+        if let conversation, !conversation.isArchived, session?.canSend == true,
+           let device = model.devices.device(id: conversation.machineID)?.device {
+            MacAccessNotice(message: "Keep Woven Matter open on \(device.name). Replies appear here as they’re saved.",
+                            openSettings: nil)
+        }
+        if let conversation, !conversation.isArchived, !model.workspace.isRemoteDevice(conversation.machineID),
+           conversation.runtimeKind == .defaultAgent,
            session?.settings?.selectableModels.isEmpty == true, session?.optionsLoading != true {
             Button {
                 model.navigation.pendingDefaultAgentSettingsScope =
@@ -635,7 +640,7 @@ struct CloudConversation: View {
         if let conversation, !conversation.isArchived, WorkspaceGoal.supports(conversation.runtimeKind),
            let session, session.goal != nil {
             ConversationGoalControls(session: session)
-                .disabled(!session.isOwnerReachable)
+                .disabled(!session.canSend)
         }
     }
 
@@ -650,22 +655,23 @@ struct CloudConversation: View {
     /// A new chat's composer: everything it will start with, any of it
     /// changed here, until its first Send starts it.
     private func newChatComposer(_ newChat: NewChatPresentation) -> some View {
-        ConversationComposer(
+        let onDevice = model.workspace.isRemoteDevice(newChat.draft.machineID)
+        return ConversationComposer(
             placeholder: "Message \(newChat.harnessName)…",
             draft: draft.binding,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
-            agentTools: model.agentTools,
+            agentTools: onDevice ? nil : model.agentTools,
             sessionID: nil,
             supportsGoals: newChat.runtimeKind.map { WorkspaceGoal.supports($0) } ?? false,
             showsSessionControls: true,
             showsPermissionControl: newChat.runtimeKind?.offersPermissions == true,
             // Its harness is asked on its machine for what it offers when that is not known yet.
             sessionMetadataLoading: newChatOptionsLoading == Self.optionsKey(newChat),
-            sessionMetadata: newChat.settings,
+            sessionMetadata: onDevice ? nil : newChat.settings,
             harnessLogo: newChat.runtimeKind.map(HarnessLogo.init(runtimeKind:)),
-            sessionControlsDisabled: sendInProgress,
-            sendDisabled: sendInProgress,
+            sessionControlsDisabled: sendInProgress || onDevice,
+            sendDisabled: sendInProgress || (onDevice && !model.workspace.isReachable(newChat.draft.machineID)),
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
             focusRequestGeneration: focusRequestGeneration,
@@ -708,7 +714,7 @@ struct CloudConversation: View {
         }
         // Again when its device comes online.
         .task(id: [newChat.draft.folderID, model.machines.machine(id: newChat.draft.machineID)?.isOnline.description]) {
-            guard let folderID = newChat.draft.folderID else { return }
+            guard !model.workspace.isRemoteDevice(newChat.draft.machineID), let folderID = newChat.draft.folderID else { return }
             await model.workspace.loadFolderRepository(folderID, machineID: newChat.draft.machineID)
         }
     }
@@ -725,6 +731,7 @@ struct CloudConversation: View {
 
     /// Asks the new chat's machine what its harness offers there.
     private func loadOptions(of newChat: NewChatPresentation) async {
+        guard !model.workspace.isRemoteDevice(newChat.draft.machineID) else { return }
         let key = Self.optionsKey(newChat)
         if newChat.settings?.modelOptions.isEmpty ?? true { newChatOptionsLoading = key }
         await model.settings.followOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
@@ -751,6 +758,7 @@ struct CloudConversation: View {
                 model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
             }
         }
+        let onDevice = conversation.map { model.workspace.isRemoteDevice($0.machineID) } == true
         let arriving = model.workspace.isArriving(conversation?.id)
         // A switch waits for the turn, and any question it asks, to end.
         let switchWaits = pick != nil && (session?.isRunning == true || interaction != nil)
@@ -761,18 +769,18 @@ struct CloudConversation: View {
             attachments: attachments,
             citations: citations,
             onChangeCitation: onChangeCitation,
-            agentTools: hasRuntime ? model.agentTools : nil,
+            agentTools: hasRuntime && !onDevice ? model.agentTools : nil,
             // A chat whose own tool choice this Mac has not read yet has none to change.
             toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
             sessionID: conversation?.id,
             supportsGoals: WorkspaceGoal.supports(runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime && runtimeKind?.offersPermissions == true,
-            sessionMetadataLoading: hasRuntime && (settings == nil
+            sessionMetadataLoading: hasRuntime && !onDevice && (settings == nil
                 || (pick == nil ? session?.optionsLoading == true : newChatOptionsLoading == pickKey)),
-            sessionMetadata: hasRuntime ? settings : nil,
+            sessionMetadata: hasRuntime && !onDevice ? settings : nil,
             harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),
-            sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
+            sessionControlsDisabled: !hasRuntime || onDevice || (conversation != nil && !canChangeChoices),
             sessionControlsPending: starting != nil,
             sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)) || switchWaits,
             startsCollapsed: startsComposerCollapsed,
@@ -841,7 +849,9 @@ struct CloudConversation: View {
             get: { moveQuestion != nil },
             set: { if !$0 { moveQuestion = nil } }
         ), presenting: moveQuestion) { pending in
-            if pending.asksToClone {
+            if pending.reason == .historyOnlyNeeded {
+                Button("Move Chat") { answer(pending) }
+            } else if pending.reason == .cloneNeeded {
                 Button("Clone and Move") { answer(pending, clone: true) }
             } else {
                 Button("Move and Keep Going") { answer(pending, keepGoing: true) }
@@ -859,7 +869,7 @@ struct CloudConversation: View {
 
     /// The chat can't move now: it is in Trash, moving or sending, or still arriving here.
     private var movesDisabled: Bool {
-        guard let conversation, model.machines.machine(id: conversation.machineID) != nil else { return true }
+        guard let conversation, !model.moveDevices(for: conversation).isEmpty else { return true }
         return conversation.isArchived || choosingProject || sendInProgress || model.workspace.isArriving(conversation.id)
     }
 
@@ -867,16 +877,12 @@ struct CloudConversation: View {
     /// its harness ready. One where its project has no folder takes it into no
     /// project, and says so.
     private func moveDevices(_ conversation: WorkspaceConversationRecord) -> [ComposerDevice] {
-        guard model.machines.machine(id: conversation.machineID) != nil,
-              let runtime = conversation.runtimeKind else { return [] }
         let project = model.workspace.project(containing: conversation.folderID)
-        let machines = model.machines.machines.filter {
-            $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)
-        }
+        let machines = model.moveDevices(for: conversation)
         return (machines.filter(\.isThisMachine) + machines.filter { !$0.isThisMachine }).map { machine in
             let leavesProject = machine.id != conversation.machineID && project != nil && project?.current(on: machine.id) == nil
             return ComposerDevice(id: machine.id, name: leavesProject ? "\(machine.name) (no project)" : machine.name,
-                                  available: machine.id != conversation.machineID && model.machines.isRuntimeReady(runtime, on: machine.id))
+                                  available: machine.id != conversation.machineID)
         }
     }
 
@@ -885,11 +891,10 @@ struct CloudConversation: View {
     /// other device online with its harness ready; nil when none can take it.
     private func moveDestination(of conversation: WorkspaceConversationRecord,
                                  toProject projectID: String?) -> (machineID: String, folderID: String?)? {
-        guard let runtime = conversation.runtimeKind else { return nil }
         let project = projectID.flatMap { model.workspace.project(id: $0) }
         if projectID != nil, project == nil { return nil }
         let own = model.workspace.isReachable(conversation.machineID) ? [conversation.machineID] : []
-        let others = model.machines.machines.filter { $0.id != conversation.machineID && model.machines.isRuntimeReady(runtime, on: $0.id) }
+        let others = model.moveDevices(for: conversation).filter { $0.id != conversation.machineID }
         let candidates = own + (others.filter(\.isThisMachine) + others.filter { !$0.isThisMachine }).map(\.id)
         for machineID in candidates {
             guard let project else { return (machineID, nil) }
@@ -901,19 +906,20 @@ struct CloudConversation: View {
     /// Moves the chat, asking the person when its server asks whether to clone
     /// its repository there or keep its working agent going.
     private func moveChat(_ conversation: WorkspaceConversationRecord, to machineID: String, folderID: String?,
-                          clone: Bool = false, keepGoing: Bool? = nil) {
+                          clone: Bool = false, keepGoing: Bool? = nil, historyOnly: Bool = false) {
         guard !choosingProject else { return }
         choosingProject = true
         projectSelectionError = nil
         Task {
             do {
                 let moved = try await model.workspace.moveConversation(
-                    id: conversation.id, to: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing)
+                    id: conversation.id, to: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing,
+                    historyOnly: historyOnly)
                 session?.moved(to: moved.machineID)
-            } catch let error as ProtocolError where error.code == .cloneNeeded || error.code == .keepGoingNeeded {
+            } catch let error as ProtocolError where [.cloneNeeded, .keepGoingNeeded, .historyOnlyNeeded].contains(error.code) {
                 moveQuestion = ComposerMoveQuestion(
                     conversation: conversation, machineID: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing,
-                    question: error.message, asksToClone: error.code == .cloneNeeded)
+                    question: error.message, reason: error.code)
             } catch {
                 projectSelectionError = error.localizedDescription
             }
@@ -923,12 +929,12 @@ struct CloudConversation: View {
 
     private func answer(_ pending: ComposerMoveQuestion, clone: Bool? = nil, keepGoing: Bool? = nil) {
         moveChat(pending.conversation, to: pending.machineID, folderID: pending.folderID,
-                 clone: clone ?? pending.clone, keepGoing: keepGoing ?? pending.keepGoing)
+                 clone: clone ?? pending.clone, keepGoing: keepGoing ?? pending.keepGoing, historyOnly: pending.reason == .historyOnlyNeeded)
     }
 
     /// The device the chat runs on.
     private var deviceLabel: String? {
-        (conversation?.machineID ?? startingAgent?.machineID).flatMap { model.machines.machine(id: $0)?.name }
+        (conversation?.machineID ?? startingAgent?.machineID).flatMap { model.projectDevice($0)?.name }
     }
 
     /// The chat's choices can be changed: it is not in Trash or gone, and
@@ -1447,7 +1453,7 @@ private struct ConversationTranscriptRows: View, Equatable {
         let runs = session.runsByAssistantMessageID
         let activities = session.activitiesByRunID
         // Only while the runtime still has no session and its owner can take the request.
-        let continueNoticeID = offersContinue && session.isNativeSessionGone && session.isOwnerReachable
+        let continueNoticeID = offersContinue && session.isNativeSessionGone && session.canSend
             ? session.goneNoticeID : nil
         let held = ConversationMessageRow.rows(of: session)
         let rows = held.firstIndex { $0.id == firstRowID }.map { Array(held[$0...]) }
@@ -1920,5 +1926,5 @@ private struct ComposerMoveQuestion {
     let clone: Bool
     let keepGoing: Bool?
     let question: String
-    let asksToClone: Bool
+    let reason: ProtocolError.Code
 }

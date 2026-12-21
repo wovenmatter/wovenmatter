@@ -346,7 +346,9 @@ struct WorkspaceView: View {
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
                 .alert(moveQuestion?.question ?? "", isPresented: Binding(get: { moveQuestion != nil }, set: { if !$0 { moveQuestion = nil } }),
                        presenting: moveQuestion) { pending in
-                    if pending.asksToClone {
+                    if pending.reason == .historyOnlyNeeded {
+                        Button("Move Chat") { moveConversation(pending) }
+                    } else if pending.reason == .cloneNeeded {
                         Button("Clone and Move") { moveConversation(pending.answering(clone: true)) }
                     } else {
                         Button("Move and Keep Going") { moveConversation(pending.answering(keepGoing: true)) }
@@ -608,7 +610,7 @@ struct WorkspaceView: View {
             style: sidebarStyle,
             adaptiveExpanded: adaptiveExpanded,
             agents: allAgents,
-            machines: model.machines.machines,
+            machines: model.projectDevices,
             projects: model.projects,
             conversations: listedConversations,
             notes: listedNotes,
@@ -1198,10 +1200,10 @@ struct WorkspaceView: View {
             do {
                 let moved = try await model.workspace.moveConversation(
                     id: move.conversationID, to: move.machineID, folderID: move.folderID, clone: move.clone,
-                    keepGoing: move.keepGoing)
+                    keepGoing: move.keepGoing, historyOnly: move.reason == .historyOnlyNeeded)
                 model.sessions.conversationState(for: move.conversationID)?.moved(to: moved.machineID)
-            } catch let error as ProtocolError where error.code == .cloneNeeded || error.code == .keepGoingNeeded {
-                moveQuestion = move.asking(error.message, toClone: error.code == .cloneNeeded)
+            } catch let error as ProtocolError where [.cloneNeeded, .keepGoingNeeded, .historyOnlyNeeded].contains(error.code) {
+                moveQuestion = move.asking(error.message, reason: error.code)
             } catch {
                 showNotice(error.localizedDescription)
             }
@@ -1284,7 +1286,8 @@ struct WorkspaceView: View {
     /// The harness for a new chat on `machineID`: `preferred` when it is
     /// ready there, else the one last started there or anywhere, else the first ready.
     private func harness(on machineID: String, preferred: RuntimeKind? = nil) -> RuntimeKind {
-        NewChatHarnessMemory.pick(among: model.workspace.agents(on: machineID), preferred: preferred,
+        if model.workspace.isRemoteDevice(machineID) { return .piDurable }
+        return NewChatHarnessMemory.pick(among: model.workspace.agents(on: machineID), preferred: preferred,
                                   lastHere: NewChatHarnessMemory.last(on: machineID),
                                   lastAnywhere: NewChatHarnessMemory.last(on: nil))
     }
@@ -1322,7 +1325,7 @@ struct WorkspaceView: View {
             projectID: model.workspace.folder(id: draft.folderID)?.projectID,
             projectName: model.projectName(ofFolder: draft.folderID),
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
-            deviceName: model.machines.machine(id: draft.machineID)?.name,
+            deviceName: model.projectDevice(draft.machineID)?.name,
             devices: newChatDevices(draft),
             worktree: newChatWorktree(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
@@ -1365,16 +1368,16 @@ struct WorkspaceView: View {
     }
 
     private func prefersWorktree(_ draft: NewChatDraft) -> Bool {
-        guard let folderID = draft.folderID else { return false }
+        guard !model.workspace.isRemoteDevice(draft.machineID), let folderID = draft.folderID else { return false }
         return draft.worktree ?? model.settings.newChatWorktree(projectID: model.workspace.folder(id: folderID)?.projectID)
     }
 
     /// The devices a new chat can run on: its project's (every device's in All
     /// projects), each available while it is online.
     private func newChatDevices(_ draft: NewChatDraft) -> [ComposerDevice] {
-        let ids = model.workspace.project(containing: draft.folderID)?.machineIDs ?? model.machines.machines.map(\.id)
+        let ids = model.workspace.project(containing: draft.folderID)?.machineIDs ?? model.projectDevices.map(\.id)
         return ids.compactMap { id in
-            model.machines.machine(id: id).map {
+            model.projectDevice(id).map {
                 ComposerDevice(id: id, name: $0.name, available: $0.isOnline)
             }
         }
@@ -1428,7 +1431,7 @@ struct WorkspaceView: View {
                 if worktree { pendingSends[key]?.worktree = true }
                 let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
                     text: pending.message, attachments: pending.attachments, visibleWorkspace: capturedWorkspace))
-                NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
+                if !model.workspace.isRemoteDevice(draft.machineID) { NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID) }
                 // Keep whatever was typed during setup with the chat it was for.
                 draftsByConversationID[conversationID] = draftsByConversationID.removeValue(forKey: key)
                 attachmentDraftsByConversation[conversationID] = attachmentDraftsByConversation.removeValue(forKey: key)
@@ -2127,12 +2130,12 @@ private struct ConversationMove {
     var clone = false
     var keepGoing: Bool?
     var question = ""
-    var asksToClone = false
+    var reason: ProtocolError.Code?
 
-    func asking(_ question: String, toClone: Bool) -> ConversationMove {
+    func asking(_ question: String, reason: ProtocolError.Code) -> ConversationMove {
         var move = self
         move.question = question
-        move.asksToClone = toClone
+        move.reason = reason
         return move
     }
 

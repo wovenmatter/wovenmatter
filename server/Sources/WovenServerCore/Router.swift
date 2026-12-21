@@ -15,6 +15,7 @@ public struct Caller: Sendable {
   public var origin: Origin
   public var hello: Hello
   let upload = DeviceUpload()
+  var reverse: Client?
 
   package init(origin: Origin, hello: Hello) {
     self.origin = origin
@@ -130,9 +131,11 @@ package actor ServerConnection {
   private let origin: Caller.Origin
   private let hello: Hello
   private var caller: Caller?
+  private let reverse: Client
   private var tasks: [String: Task<Void, Never>] = [:]
 
-  package init(transport: any MessageTransport, router: Router, origin: Caller.Origin, hello: Hello) {
+  package init(transport: any MessageTransport, router: Router, origin: Caller.Origin, hello: Hello, reverse: Client) {
+    self.reverse = reverse
     self.transport = transport
     self.router = router
     self.origin = origin
@@ -153,7 +156,12 @@ package actor ServerConnection {
           guard case .hello(let remote) = message else { break }
           timer.cancel()
           caller = Caller(origin: origin, hello: remote)
+          if remote.role == .device { caller?.reverse = reverse }
           try transport.send(Message.hello(hello).text())
+          continue
+        }
+        if case .reply(let id, let result) = message {
+          await caller.reverse?.receiveReply(id, result)
           continue
         }
         guard case .request(let id, let method, let params) = message else { continue }

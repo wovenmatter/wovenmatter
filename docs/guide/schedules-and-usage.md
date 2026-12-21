@@ -54,7 +54,7 @@ shows how much you have left. The mark shows how much would be left if you
 used the allowance evenly until it resets.
 
 On iPhone or iPad, tap **Limits** at the top of **Usage**. Connect a Mac or
-Linux machine to see its live limits. Accounts used only for Quick Chat on
+Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 

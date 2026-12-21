@@ -69,7 +69,7 @@ struct MobileNewMenu<Content: View>: View {
 
     var body: some View {
         Menu {
-            Button { model.newQuickChat() } label: {
+            Button { model.newChatOnThisDevice() } label: {
                 Label { Text("New Quick Chat") } icon: { harnessImage(.defaultAgent) }
             }
             .accessibilityIdentifier("new-menu-quick-chat")

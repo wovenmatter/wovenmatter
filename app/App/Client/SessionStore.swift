@@ -58,6 +58,37 @@ final class SessionStore {
     private(set) var hasOlderMessages = false
     @ObservationIgnored private var olderRead: Task<Bool, Never>?
 
+    /// A phone takes individual messages on its outbound connection.
+    /// Its finished items arrive by sync, without a live subscription.
+    private var connectedDevice: String? {
+        guard let workspace, let id = namedOwnerID ?? ownerID ?? workspace.conversation(id: sessionID)?.machineID,
+              workspace.isRemoteDevice(id), workspace.isReachable(id) else { return nil }
+        return id
+    }
+
+    var canSend: Bool { isOwnerReachable || connectedDevice != nil }
+
+    // Read once on connection or sync. While running, check again so Stop
+    // clears even when an interruption leaves no new transcript items.
+    @ObservationIgnored private var statusDevice: String?
+    private func readDeviceStatus() async {
+        guard let id = connectedDevice, let workspace else {
+            if statusDevice != nil { run = .idle }
+            statusDevice = nil
+            return
+        }
+        guard statusDevice != id || run == .running else { return }
+        statusDevice = id
+        do {
+            let status = try await workspace.command(ReadChatStatus(sessionID: sessionID), on: id)
+            guard connectedDevice == id, !isFollowing, !Task.isCancelled else { return }
+            if run != status.run { run = status.run }
+            applyGoal(status.goal)
+        } catch {
+            statusDevice = nil
+        }
+    }
+
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     /// A chat shown again from what was kept counts as reached while its live view resumes.
     var isOwnerReachable: Bool { standsLive && owner?.isConnected == true }
@@ -65,7 +96,7 @@ final class SessionStore {
     /// anything. Unlike `isOwnerReachable`, a live view still on its way from
     /// a connected owner does not count, so a chat being opened never reads
     /// as offline.
-    var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true }
+    var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true && connectedDevice == nil }
     /// A turn is running on the owner.
     var isRunning: Bool { run == .running }
     /// The runtime no longer has this chat's native session: it can only be
@@ -229,7 +260,8 @@ final class SessionStore {
             guard let owner = ownerConnection() else {
                 if self.owner != nil { self.owner = nil }
                 await showSaved()
-                try? await Task.sleep(for: .milliseconds(500))
+                await readDeviceStatus()
+                try? await Task.sleep(for: run == .running ? .seconds(2) : .milliseconds(500))
                 continue
             }
             if self.owner !== owner { self.owner = owner }
@@ -339,6 +371,7 @@ final class SessionStore {
     /// the lists show with messages leaves it loading: its owner's snapshot,
     /// or `showSavedUnlessLive` within a second, shows it instead.
     func refresh() async {
+        statusDevice = nil
         guard let server else { return }
         do {
             let saved = try await server.call(SessionTranscript(sessionID: sessionID))
@@ -410,6 +443,21 @@ final class SessionStore {
         let refused = refusals.filter { waitedFor.contains($0.key) }.min { $0.key < $1.key }?.value
         refusals = refusals.filter { $0.key >= waitedFor.upperBound }
         if let refused { throw refused }
+        if let id = connectedDevice, let workspace, let server {
+            harnessPick = nil
+            error = nil
+            defer { statusDevice = nil }
+            if let goal = input.goal {
+                applyGoal(try await workspace.command(SetGoal(sessionID: sessionID, goal: goal), on: id).goal)
+                return
+            }
+            let files = try await workspace.attachments(input.attachments, on: server)
+            _ = try await workspace.command(SendTurn(sessionID: sessionID, text: input.text, attachments: files,
+                                                      context: input.visibleWorkspace?.promptContext,
+                                                      fromMachine: server.remote?.machine.id), on: id)
+            error = nil
+            return
+        }
         guard let owner, isOwnerReachable else { throw ClientError.notConnected }
         // `/goal OBJECTIVE` sets the session's goal, which the owner works toward on every runtime.
         if let goal = input.goal {
@@ -451,15 +499,29 @@ final class SessionStore {
         }
     }
 
+    private func chatCommand<R: Request>(_ request: R) async {
+        if let id = connectedDevice, let workspace {
+            do {
+                _ = try await workspace.command(request, on: id)
+                statusDevice = nil
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+        } else {
+            await command { _ = try await $0.call(request) }
+        }
+    }
+
     func stop() async {
-        await command { _ = try await $0.call(InterruptTurn(sessionID: self.sessionID)) }
+        await chatCommand(InterruptTurn(sessionID: sessionID))
     }
 
     /// Continues the chat after the runtime lost its native session: the
     /// same chat goes on in a new one, which the owner points to this chat's
     /// saved conversation.
     func continueSession() async {
-        await command { _ = try await $0.call(ContinueSession(sessionID: self.sessionID)) }
+        await chatCommand(ContinueSession(sessionID: sessionID))
     }
 
     private func canSubmit(_ card: SecretCard) -> Bool {
@@ -606,6 +668,11 @@ final class SessionStore {
     }
 
     func updateGoal(_ mutation: WorkspaceGoalMutation) async throws {
+        if let id = connectedDevice, let workspace {
+            applyGoal(try await workspace.command(SetGoal(sessionID: sessionID, goal: nil), on: id).goal)
+            statusDevice = nil
+            return
+        }
         guard let owner, isOwnerReachable else { throw ClientError.notConnected }
         switch mutation {
         case .clear: applyGoal(try await owner.call(SetGoal(sessionID: sessionID, goal: nil)).goal)
@@ -618,7 +685,13 @@ final class SessionStore {
     }
 
     /// The chat moved to `machineID`: its live view follows that machine's server from now on.
+    func syncedOwner(_ machineID: String) {
+        if let ownerID, ownerID != machineID { moved(to: machineID) }
+    }
+
     func moved(to machineID: String) {
+        statusDevice = nil
+        harnessPick = nil
         namedOwnerID = nil
         ownerID = machineID
     }

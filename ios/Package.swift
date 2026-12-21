@@ -2,7 +2,7 @@
 import PackageDescription
 
 // The iPhone and iPad app's packages. `WovenDevice` is the in-app host: the
-// server's portable core over the device's library, with Quick Chat. It is the
+// server's portable core over the device's library, with Pi Durable. It is the
 // only target here that reaches the library or the core; the UI talks to it
 // over the protocol. Depending on `server/` brings that package's graph into
 // resolution, but the core links none of it (see docs/DEPENDENCIES.md).

@@ -396,7 +396,7 @@ package actor SessionManager {
   package func supports(_ kind: RuntimeKind) -> Bool { runtimes[kind] != nil }
   /// That this machine lacks a runtime, and the ones it has, by the names tools take.
   package func missing(_ name: String) -> String {
-    "This machine has no \(name) runtime. It has \(runtimes.keys.map(\.rawValue).sorted().joined(separator: ", "))."
+    "This device has no \(name) runtime. It has \(runtimes.keys.map(\.rawValue).sorted().joined(separator: ", "))."
   }
   package var allRuntimes: [any Runtime] { Array(runtimes.values) }
   package func installed(_ kind: RuntimeKind) {
@@ -828,12 +828,19 @@ package actor SessionManager {
     return (choices, used)
   }
 
-  /// The session's host when one is open; never opens one.
+  /// A linked device accepts commands on its own connection.
+  private func ownerError(_ id: String) async -> ProtocolError {
+    if await handOff?.reaches(id) == true {
+      return ProtocolError(.notOwner, "This chat runs on another device.", machineID: id)
+    }
+    return await notOwner(id, "This session runs on another machine.", library: library)
+  }
+
+  /// The session's host when one is open. Never opens one.
   package func openHost(for sessionID: String) -> SessionHost? { hosts[sessionID] }
 
   /// The host of a session this machine owns. A session another machine
-  /// owns is refused with `notOwner`: its live view is on that machine. One
-  /// a device owns cannot be reached at all.
+  /// owns has its live view there. A linked phone accepts single commands.
   package func host(for sessionID: String) async throws -> SessionHost {
     if let host = hosts[sessionID] { return host }
     await restoreHarnesses(sessionID)
@@ -841,7 +848,7 @@ package actor SessionManager {
       throw ProtocolError(.notFound, "No session \(sessionID).")
     }
     guard session.machineID == library.machineID else {
-      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
+      throw await ownerError(session.machineID)
     }
     guard let runtime = runtimes[session.runtime] else {
       throw ProtocolError(.failed, "This machine has no \(session.runtime.rawValue) runtime.")
@@ -889,7 +896,7 @@ package actor SessionManager {
   package func switching(_ sessionID: String, to kind: RuntimeKind, picked: SessionChoices) async throws -> HarnessSwitch {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
+      throw await ownerError(session.machineID)
     }
     guard session.runtime != .channels, kind != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     guard let runtime = runtimes[kind] else { throw ProtocolError(.badRequest, missing(kind.rawValue)) }
@@ -910,7 +917,7 @@ package actor SessionManager {
   package func switchChoices(_ sessionID: String, to kind: RuntimeKind, picked: SessionChoices) async throws -> RuntimeChoices {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
+      throw await ownerError(session.machineID)
     }
     let earlier = try await library.parkedNativeSession(sessionID, runtime: kind)?.choices
     return Self.switchChoices(earlier: earlier, firstUse: await newSessionChoices(kind, model: picked.model), picked: picked)
@@ -951,10 +958,10 @@ package actor SessionManager {
   /// ran, as an agent that moves itself asks. A chat with nothing said in it
   /// yet just moves, with nothing of its directory.
   package func move(_ sessionID: String, to machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil,
-            continuation: String? = nil) async throws -> Session {
+            historyOnly: Bool = false, continuation: String? = nil) async throws -> Session {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
+      throw await ownerError(session.machineID)
     }
     guard session.runtime != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
     if let folderID {
@@ -968,10 +975,16 @@ package actor SessionManager {
     let sameProject = try await projectID(of: session.folderID) == (try await projectID(of: folderID))
     // Whether it can go there at all, and the clone question, come before the keep-going question.
     try await checkMove(session, to: machineID, folderID: folderID, said: said, clone: clone)
-    if !sameProject, keepGoing == nil, await host.isRunning {
+    let toDevice = try await library.machine(machineID)?.platform.isDevice == true && machineID != library.machineID
+    if !sameProject || toDevice, keepGoing == nil, await host.isRunning {
       let place = folderID == nil && machineID == library.machineID
         ? "once it is out of its project" : "in \(await placeName(machineID, folderID))"
-      throw ProtocolError(.keepGoingNeeded, "The agent is working on this chat. Keep it going \(place)?")
+      let change = toDevice && code != nil ? "Pi Durable will have the history. Working files stay here in \(session.directory). " : ""
+      throw ProtocolError(.keepGoingNeeded, "\(change)The agent is working on this chat. Keep it going \(place)?")
+    }
+    if toDevice, !historyOnly, keepGoing == nil, said, await code?.gitDirectory(of: session.directory) != nil {
+      let name = await library.deviceName(session.machineID)
+      throw ProtocolError(.historyOnlyNeeded, "Move this chat’s history to Pi Durable? The checkout and any uncommitted work stay on \(name) in \(session.directory).")
     }
     let goesOn = keepGoing ?? sameProject
     let carriedOn: @Sendable (Bool) -> String? = { wasRunning in
@@ -990,11 +1003,18 @@ package actor SessionManager {
     guard let handOff else { throw ProtocolError(.failed, "This server cannot hand chats to other machines.") }
     let (moved, _) = try await host.move(resumes: goesOn) { lastSequence, wasRunning in
       let directory = try await library.session(sessionID)?.directory ?? session.directory
-      let code = said ? try await self.pack(directory) : nil
+      if toDevice {
+        try await library.checkDeviceMove(sessionID)
+        if self.code != nil, let current = try await library.session(sessionID) { try await library.rememberCheckout(current) }
+      }
+      let code = said && !toDevice ? try await self.pack(directory) : nil
       guard let stamp = try await library.row("sessions", id: sessionID)?.stamp else { throw ProtocolError(.notFound, "No session \(sessionID).") }
       let take = TakeSession(sessionID: sessionID, folderID: folderID, lastSequence: lastSequence, stamp: stamp, code: code, clone: clone,
                              continuation: carriedOn(wasRunning))
       let moved = try await handOff.take(take, machineID)
+      guard moved.id == sessionID, moved.machineID == machineID, moved.folderID == folderID else {
+        throw ProtocolError(.ownerUnreachable, "The destination did not confirm the chat’s new location.", machineID: machineID)
+      }
       // The other machine owns it now, so nothing here may fail the move; sync settles the rest.
       try? await library.sessionMoved(moved)
       return (moved, nil)
@@ -1014,13 +1034,17 @@ package actor SessionManager {
   /// is not in the middle of a merge or the like, and the new place can take
   /// the chat (`checkTake`), refused with `cloneNeeded` unless `clone`.
   private func checkMove(_ session: Session, to machineID: String, folderID: String?, said: Bool, clone: Bool) async throws {
-    let repository = said ? await code?.repository(of: session.directory) : nil
+    let toDevice = try await library.machine(machineID)?.platform.isDevice == true && machineID != library.machineID
+    if toDevice {
+      try await library.checkDeviceMove(session.id)
+    }
+    let repository = said && !toDevice ? await code?.repository(of: session.directory) : nil
     if repository != nil, await packs(session.directory, to: machineID, folderID: folderID) {
       do { try await code?.settled(session.directory) } catch let failure as CodeMove.Failure {
         throw ProtocolError(.failed, failure.description)
       }
     }
-    let check = CheckTakeSession(runtime: session.runtime, folderID: folderID, repository: repository, clone: clone)
+    let check = CheckTakeSession(runtime: toDevice ? .piDurable : session.runtime, folderID: folderID, repository: repository, clone: clone)
     if machineID == library.machineID {
       // Out of every project here, its code stays where it is.
       if folderID != nil { try await checkTake(check, fromElsewhere: false) }
@@ -1050,11 +1074,21 @@ package actor SessionManager {
     guard runtimes[request.runtime] != nil, request.runtime != .channels else {
       throw ProtocolError(.badRequest, missing(request.runtime.rawValue))
     }
+    if fromElsewhere, try await library.machine(library.machineID)?.platform.isDevice == true {
+      try await checkDeviceRuntime()
+    }
     let folder = try await folderHere(request.folderID)
     guard let repository = request.repository, !request.clone else { return }
     let into = folder?.path ?? foldersRoot.path
     if await code?.copy(of: repository, in: into) == nil {
       throw await cloneQuestion(folder, into: into, fromElsewhere: fromElsewhere)
+    }
+  }
+
+  private func checkDeviceRuntime() async throws {
+    guard let runtime = runtimes[.piDurable] else { throw ProtocolError(.badRequest, missing("Pi Durable")) }
+    if await runtime.status().signedIn == false {
+      throw ProtocolError(.refused, "Sign in to a model provider on the receiving device before moving this chat.")
     }
   }
 
@@ -1072,20 +1106,55 @@ package actor SessionManager {
     guard let session = try await waitForSession(request.sessionID, through: request.lastSequence, stamp: request.stamp, ownedBy: owner) else {
       throw ProtocolError(.failed, "This machine has not received the whole chat yet. Try again in a moment.")
     }
-    guard runtimes[session.runtime] != nil, session.runtime != .channels else {
-      throw ProtocolError(.badRequest, missing(session.runtime.rawValue))
+    let toDevice = try await library.machine(library.machineID)?.platform.isDevice == true
+    let fromDevice = try await library.machine(owner)?.platform.isDevice == true
+    let mobile = toDevice || fromDevice
+    let kind = mobile ? RuntimeKind.piDurable : session.runtime
+    guard runtimes[kind] != nil, session.runtime != .channels else {
+      throw ProtocolError(.badRequest, missing(kind.rawValue))
     }
+    if toDevice { try await checkDeviceRuntime() }
+    let choices = mobile ? await newSessionChoices(.piDurable) : nil
     _ = try await folderHere(request.folderID)
-    let placed = try await place(request.sessionID, in: request.folderID, code: request.code, bundle: bundle,
+    var placed = try await place(request.sessionID, in: request.folderID, code: request.code, bundle: bundle,
                                  clone: request.clone, fromElsewhere: true)
+    if mobile {
+      var directory = placed.directory
+      var context: String
+      var clause = ", with the chat history and no working files. This chat now uses Pi Durable and this device’s settings"
+      if toDevice && fromDevice {
+        context = "The history came from another Apple device. Use this device’s Pi Durable settings. There is no shell or Git here."
+      } else if toDevice {
+        let previous = await library.deviceName(owner)
+        context = "Pi Durable has the chat history. The working files stayed on \(previous) in \(session.directory). There is no shell or Git here."
+      } else {
+        context = "The chat came from an Apple device with its history. No working files came with it. Check the local workspace before continuing."
+        if let previous = try await library.checkout(session.id, in: request.folderID), previous != directory {
+          if await canReopenCheckout(previous, in: request.folderID == nil ? nil : directory) {
+            directory = previous
+            context += " This is the original checkout. Check its current branch and any local edits."
+            clause += ". The original checkout is still here at \(previous)"
+          } else {
+            context += " The previous checkout here was \(previous). Verify its location before resuming work."
+            clause += ". The previous checkout at \(previous) could not be verified"
+          }
+        }
+      }
+      if let missing = request.filesLeftBehind, !missing.isEmpty {
+        let files = missing.joined(separator: ", ")
+        clause += ". Files unavailable here: \(files)"
+      }
+      placed = Placement(directory: directory, note: Self.movedNote(directory, context), clause: clause)
+    }
     // Setting up its code can take long enough for the other machine to give up and go on.
     let last = try await library.items(sessionID: request.sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     guard try await library.session(request.sessionID)?.machineID == owner, last == request.lastSequence else {
       throw ProtocolError(.failed, "The chat went on on its machine while it moved. Move it again.")
     }
     if let stale = hosts.removeValue(forKey: request.sessionID) { await stale.end() }
+    try Task.checkCancellation()
     let moved = try await library.moveSession(request.sessionID, folderID: request.folderID, directory: placed.directory,
-                                              note: placed.note)
+                                              note: placed.note, piChoices: choices, from: owner)
     // It is this machine's chat now: what follows must not fail the handover.
     if let host = try? await host(for: request.sessionID) {
       try? await host.arrived(placed.clause)
@@ -1109,12 +1178,12 @@ package actor SessionManager {
       return try await move(sessionID, to: library.machineID, folderID: folderID)
     }
     guard session.runtime != .channels else { throw ProtocolError(.badRequest, "A channel's chat stays with the channels.") }
-    guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
-    // A phone never listens. Its absence from the peer list says nothing
-    // about whether its Quick Chat is running.
-    guard let machine = try await library.machine(session.machineID), !machine.platform.isDevice else {
-      throw ProtocolError(.badRequest, "A Quick Chat stays on the iPhone or iPad that started it.")
+    // Absence from the peer list cannot establish that a phone is idle.
+    guard let machine = try await library.machine(session.machineID), !machine.platform.isDevice,
+          try await library.machine(library.machineID)?.platform.isDevice != true else {
+      throw ProtocolError(.badRequest, "Connect both devices and open Woven Matter to move this chat.")
     }
+    guard runtimes[session.runtime] != nil else { throw ProtocolError(.badRequest, missing(session.runtime.rawValue)) }
     let owner = await library.deviceName(session.machineID)
     if await handOff?.reaches(session.machineID) == true {
       throw ProtocolError(.notOwner, "\(owner) is connected, so the chat moves from there.", machineID: session.machineID)
@@ -1187,6 +1256,18 @@ package actor SessionManager {
   private static func movedNote(_ directory: String, _ code: String? = nil) -> String {
     "This chat was just moved to another project or device, so this is a new session, working in \(directory)."
       + (code.map { " " + $0 } ?? "")
+  }
+
+  /// Only reopen a previously local checkout. A project's repository can
+  /// be the folder itself or one of its direct children. Without a project
+  /// there is no folder to match against the remembered checkout.
+  private func canReopenCheckout(_ previous: String, in folder: String?) async -> Bool {
+    guard let code, let git = await code.gitDirectory(of: previous), await code.checkout(of: previous) != nil else { return false }
+    guard let folder else { return true }
+    if await code.gitDirectory(of: folder) == git { return true }
+    guard let repository = await code.repository(of: previous),
+          let copy = await code.copy(of: repository, in: folder) else { return false }
+    return await code.gitDirectory(of: copy) == git
   }
 
   /// The git work in `directory` (`CodeMove.pack`); nil outside a git repository.

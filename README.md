@@ -24,7 +24,7 @@ without a Woven Matter account or hosted service.
   folder and chats. Channels can message each other across machines.
 - **Connect your machines.** Open remote sessions just like local ones.
   The [iPhone and iPad beta](ios/README.md) connects to your machines and
-  runs Quick Chat on the device, even without a Mac.
+  runs Pi Durable on the device, even without a Mac.
 - **Keep one library everywhere.** Every machine keeps a full copy of your
   conversations, notes, scheduled tasks, and files, and syncs it with the others.
   **Library** collects the files, links, and photos exchanged in your

@@ -38,7 +38,7 @@ struct Providers: Sendable {
     ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"), ("opencode", "OpenCode Zen"),
     ("opencode-go", "OpenCode Go"), ("xai-api", "xAI"),
   ]
-  static let search: [(provider: QuickChatSearchProvider, name: String)] = [
+  static let search: [(provider: DeviceSearchProvider, name: String)] = [
     (.exa, "Exa web search"), (.brave, "Brave web search"), (.firecrawl, "Firecrawl web search"),
   ]
   /// The order models are offered in when the settings list none.
@@ -50,7 +50,7 @@ struct Providers: Sendable {
 
   /// The Keychain item a provider's secret is in.
   static func credentialID(_ provider: String) -> String {
-    QuickChatSearchProvider(rawValue: provider)?.credentialID ?? provider
+    DeviceSearchProvider(rawValue: provider)?.credentialID ?? provider
   }
 
   private func has(_ credentialID: String) async -> Bool {
@@ -84,8 +84,8 @@ struct Providers: Sendable {
     guard !Self.subscriptions.contains(where: { $0.id == provider }) else {
       throw ProtocolError(.badRequest, "\(Self.name(of: provider)) signs in with a subscription, not a key.")
     }
-    guard Self.keyed.contains(where: { $0.id == provider }) || QuickChatSearchProvider(rawValue: provider) != nil else {
-      throw ProtocolError(.badRequest, "Quick Chat does not use \(provider).")
+    guard Self.keyed.contains(where: { $0.id == provider }) || DeviceSearchProvider(rawValue: provider) != nil else {
+      throw ProtocolError(.badRequest, "Pi Durable does not use \(provider).")
     }
     if let key, !key.isEmpty {
       try await credentials.save(key, connectionID: Self.credentialID(provider))
@@ -171,5 +171,5 @@ extension InferenceModel {
   var reference: String { "\(provider)/\(id)" }
 }
 
-/// What a person sees in place of Quick Chat while no model provider is connected.
-let signInFirst = "Sign in to a model provider to use Quick Chat."
+/// What a person sees in place of Pi Durable while no model provider is connected.
+let signInFirst = "Sign in to a model provider to use Pi Durable."
