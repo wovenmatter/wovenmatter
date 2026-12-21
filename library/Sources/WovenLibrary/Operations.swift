@@ -858,6 +858,41 @@ extension Library {
     }
   }
 
+  /// Remember the original location before the destination can change
+  /// ownership through sync, even if the reply to the handover is lost.
+  public func rememberCheckout(_ session: Session) async throws {
+    guard session.machineID == machineID else { throw LibraryError(.invalid, "The chat has already moved.") }
+    try await write { writer in
+      try writer.db.run("""
+        INSERT OR REPLACE INTO session_checkouts (session_id, folder_id, directory) VALUES (?, ?, ?)
+        """, [.text(session.id), .text(session.folderID ?? ""), .text(session.directory)])
+    }
+  }
+
+  public func checkout(_ sessionID: String, in folderID: String?) async throws -> String? {
+    try await read { db in
+      try db.query("SELECT directory FROM session_checkouts WHERE session_id = ? AND folder_id = ?",
+                   [.text(sessionID), .text(folderID ?? "")]).first?.text("directory")
+    }
+  }
+
+  /// An Apple device has no scheduler or GitHub watcher. Check before
+  /// stopping a turn and again in the transaction that takes the session.
+  public func checkDeviceMove(_ id: String) async throws {
+    try await read { try Self.checkDeviceMove(id, $0) }
+  }
+
+  private static func checkDeviceMove(_ id: String, _ db: Connection) throws {
+    let pending = try db.query("""
+      SELECT id FROM schedules WHERE session_id = ? AND deleted = 0 AND enabled = 1 AND kind IN ('timer', 'wakeUp')
+      UNION ALL
+      SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND watching = 1 LIMIT 1
+      """, [.text(id), .text(id)])
+    guard pending.isEmpty else {
+      throw LibraryError(.invalid, "Stop this chat’s timers, wake-ups and GitHub watches before moving it to an iPhone or iPad.")
+    }
+  }
+
   /// This machine takes a session into one of its folders, or none, to work
   /// in `directory`, and owns it from this write on. Its runtime here opens
   /// a new native session for it; when something was said in it, that one
@@ -866,13 +901,19 @@ extension Library {
   /// `moved`). A native session it had here before is kept among its
   /// earlier ones, and none of those is picked up again: they work where
   /// the chat was.
-  public func moveSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
+  public func moveSession(_ id: String, folderID: String?, directory: String, note: String,
+                          piChoices: RuntimeChoices? = nil, from owner: String? = nil) async throws -> Session {
     let machineID = machineID
     try await write { writer in
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No session \(id).")
       }
-      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer)
+      if let owner, row.text("machine_id") != owner { throw LibraryError(.invalid, "The chat has already moved.") }
+      if piChoices != nil, let platform = try writer.row("machines", machineID)?.text("platform"),
+         MachinePlatform(rawValue: platform)?.isDevice == true {
+        try Self.checkDeviceMove(id, writer.db)
+      }
+      try Self.place(id, row, on: machineID, folderID: folderID, directory: directory, note: note, writer, piChoices: piChoices)
     }
     guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
     return session
@@ -900,10 +941,14 @@ extension Library {
   /// working in `directory`, with a new native session told of the move with
   /// `note` when something was said in it (`moveSession`).
   private static func place(_ id: String, _ row: Row, on machineID: String, folderID: String?, directory: String,
-                            note: String, _ writer: Writer) throws {
-    let changes: [String: SQLValue] = [
+                            note: String, _ writer: Writer, piChoices: RuntimeChoices? = nil) throws {
+    var changes: [String: SQLValue] = [
       "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
     ].filter { row[$0.key] != $0.value }
+    // Ownership, runtime and its new native session must become visible together.
+    if let piChoices {
+      changes.merge(piValues(piChoices)) { _, new in new }
+    }
     if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
     let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
                                     [.text(id)]).isEmpty ? 1 : 0
@@ -918,8 +963,14 @@ extension Library {
         VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
       ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
         moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
-      """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
+      """, [.text(id), .text(piChoices == nil ? row.text("runtime") ?? "" : RuntimeKind.piDurable.rawValue), .integer(Int64(said)), .text(said == 1 ? note : ""),
             .integer(Writer.now())])
+  }
+
+  private static func piValues(_ choices: RuntimeChoices) -> [String: SQLValue] {
+    ["runtime": .text(RuntimeKind.piDurable.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
+     "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+     "speed": .null]
   }
 
   /// The machine a session moved to has taken it: this library says so at
@@ -931,11 +982,16 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       guard let row = try writer.row("sessions", moved.id), !row.bool("deleted") else { return }
+      guard row.text("machine_id") == machineID || row.text("machine_id") == moved.machineID else { return }
       try Self.handOver(moved.id, from: machineID, to: moved.machineID, writer)
-      let changes: [String: SQLValue] = [
+      var changes: [String: SQLValue] = [
         "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
         "directory": .text(moved.directory),
       ].filter { row[$0.key] != $0.value }
+      if !changes.isEmpty, moved.runtime == .piDurable, row.text("machine_id") == machineID {
+        changes.merge(Self.piValues(RuntimeChoices(model: moved.model, thinking: moved.thinking, permission: moved.permission))) { _, new in new }
+        changes["speed"] = moved.speed.map(SQLValue.text) ?? .null
+      }
       if !changes.isEmpty { try writer.put("sessions", id: moved.id, changes) }
       try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(moved.id)])
@@ -946,12 +1002,18 @@ extension Library {
   /// The session's timers, wake-ups and pull request links, which fire and
   /// are watched where it runs, go from `from` to `to`.
   private static func handOver(_ sessionID: String, from: String, to: String, _ writer: Writer) throws {
+    // A late timer or watch created while the destination was taking the
+    // chat cannot run there. Keep it paused and leave the link as history.
+    let mobile = try writer.row("machines", to)?.text("platform").flatMap(MachinePlatform.init(rawValue:))?.isDevice == true
+    if mobile { try endWatches(of: sessionID, writer) }
     let schedules = try writer.db.query("""
       SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
       """, [.text(from), .text(sessionID)])
     for schedule in schedules {
       guard let id = schedule.text("id") else { continue }
-      _ = try writer.put("schedules", id: id, ["machine_id": .text(to)])
+      var values: [String: SQLValue] = ["machine_id": .text(to)]
+      if mobile { values["enabled"] = .integer(0) }
+      try writer.put("schedules", id: id, values)
     }
     try movePullRequests(of: sessionID, from: from, to: to, writer)
   }

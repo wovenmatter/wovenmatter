@@ -15,8 +15,14 @@ public protocol Peers: Sendable {
   /// Fetches a file this library lacks from a machine that holds it, into
   /// the content store; true when it did.
   func fetchContent(_ digest: String) async -> Bool
+  /// Hand over content that only this device can supply before its chat leaves.
+  func prepareMove(_ sessionID: String, to machineID: String, client: Client) async throws -> [String]
   /// The connection to another machine's server, while it is reached.
   func client(for machineID: String) async -> Client?
+}
+
+extension Peers {
+  public func prepareMove(_ sessionID: String, to machineID: String, client: Client) async throws -> [String] { [] }
 }
 
 /// Another machine as a host last reached it.
@@ -83,6 +89,7 @@ public final class ServerCore: Sendable {
   package let sessions: SessionManager
   package let listening = Listening()
   private let router: Router
+  private let devices = DeviceLinks()
   package let titles: Titles
   /// Counts the usage of the runtimes' own stores, when the core started alone.
   private let usage: UsageScanner?
@@ -115,7 +122,7 @@ public final class ServerCore: Sendable {
       sessions.historyTurns.set { Task { await usage.nudge() } }
       await usage.start()
     }
-    return ServerCore(library: library,
+    return await ServerCore(library: library,
                       hello: Hello(role: .server, machine: machine, appVersion: appVersion, libraryShape: Schema.shape),
                       sessions: sessions, peers: peers, scratch: scratch,
                       foldersRoot: dataFolder.appendingPathComponent("folders", isDirectory: true),
@@ -125,16 +132,17 @@ public final class ServerCore: Sendable {
   /// The core with `routes`, a machine's own, served beside the core's. A
   /// handler in `routes` for a method the core also serves replaces the core's.
   package init(library: Library, hello: Hello, sessions: SessionManager, peers: any Peers, scratch: URL, foldersRoot: URL,
-               titleRuntime: RuntimeKind?, routes: Router, usage: UsageScanner? = nil, subagents: Subagents? = nil) {
+               titleRuntime: RuntimeKind?, routes: Router, usage: UsageScanner? = nil, subagents: Subagents? = nil) async {
     self.library = library
     self.usage = usage
     self.subagents = subagents
     self.hello = hello
     self.sessions = sessions
+    await sessions.handOff(.init(library: library, peers: peers, devices: devices))
     var all = Router()
     registerCore(&all, library: library, sessions: sessions, peers: peers, appVersion: hello.appVersion,
-                 libraryShape: hello.libraryShape, listening: listening)
-    registerProjects(&all, library: library, peers: peers, root: foldersRoot)
+                 libraryShape: hello.libraryShape, listening: listening, devices: devices)
+    registerProjects(&all, library: library, peers: peers, devices: devices, root: foldersRoot)
     registerArtifacts(&all, library: library)
     registerLibraryItems(&all, library: library)
     registerSchedules(&all, library: library, sessions: sessions)
@@ -150,7 +158,37 @@ public final class ServerCore: Sendable {
   /// Serves one connection until it closes: the client's hello, then its
   /// requests and subscriptions. `origin` is `.local` for the UI on this host.
   public func serve(_ transport: any MessageTransport, origin: Caller.Origin) async {
-    await ServerConnection(transport: transport, router: router, origin: origin, hello: hello).run()
+    let reverse = Client(transport: transport)
+    await ServerConnection(transport: transport, router: router, origin: origin, hello: hello, reverse: reverse).run()
+    await devices.remove(reverse)
+    await reverse.close()
+  }
+
+  /// Installed only on a remembered server's verified, synced link.
+  /// No sign-in, settings, shell, sync or arbitrary filesystem requests.
+  public func answerDeviceRequests(over client: Client, from server: Hello) async throws {
+    guard hello.machine.platform.isDevice, server.role == .server, !server.machine.platform.isDevice,
+          server.libraryShape == hello.libraryShape, await client.remote == server else { throw ConnectionClosed() }
+    let caller = Caller(origin: .tailnet(name: server.machine.name), hello: server)
+    await client.answerRequests { [weak self] method, params in
+      do {
+        guard let self, !library.isRemoved,
+              [CreateFolder.method, DeleteFolder.method, MoveSession.method, StartSession.method, SendTurn.method,
+               SetGoal.method, InterruptTurn.method, ContinueSession.method, ReadChatStatus.method,
+               CheckTakeSession.method, TakeSession.method, TakeFromDevice.method].contains(method) else {
+          throw ProtocolError(.refused, "This device cannot do that.")
+        }
+        try Task.checkCancellation()
+        guard case .reply(let value) = try await router.handle(method, params, caller) else {
+          throw ProtocolError(.badRequest, "Expected one reply.")
+        }
+        return .success(value)
+      } catch { return .failure(ProtocolError(error)) }
+    }
+    _ = try await client.call(DeviceReady(), timeout: .seconds(15))
+    Task { [devices, hello] in
+      await devices.observe(client, server: server.machine.id, ownID: hello.machine.id)
+    }
   }
 
   /// Stops every runtime process, and the usage counting. The library stays open.
@@ -166,7 +204,7 @@ public final class ServerCore: Sendable {
 /// The routes every host serves the same way: the library, the machines,
 /// sessions on this host, sync and content.
 private func registerCore(_ router: inout Router, library: Library, sessions: SessionManager, peers: any Peers,
-                          appVersion: String, libraryShape: String?, listening: Listening) {
+                          appVersion: String, libraryShape: String?, listening: Listening, devices: DeviceLinks) {
   let thisMachine = library.machineID
   /// Libraries of different shapes do not sync, whatever the releases.
   @Sendable func checkShape(_ caller: Caller) throws {
@@ -253,6 +291,17 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     }
     return (first, events.throwing)
   }
+  router.on(DeviceReady.self) { _, caller in
+    let id = try await device(caller)
+    guard let link = caller.reverse, try await library.machine(id)?.platform.isDevice == true else {
+      throw ProtocolError(.refused, "Sync this device before using it.")
+    }
+    try await devices.add(link, id: id)
+    return Done()
+  }
+  router.subscription(SubscribeConnectedDevices.self) { _, _ in await devices.subscribe() }
+  registerDeviceActions(&router, library: library, devices: devices)
+  registerDeviceHandovers(&router, library: library, devices: devices, sessions: sessions, device: device)
   router.on(ListDevices.self) { _, _ in
     var devices: [DeviceStatus] = []
     for device in try await library.devices() {
@@ -271,7 +320,19 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
   }
-  router.on(StartSession.self) { request, _ in
+  // A message addressed to a connected Apple device names attachments
+  // already in the sending Mac's content store. Fetch by digest before the turn.
+  @Sendable func receive(_ files: [Attachment], from caller: Caller) async throws {
+    guard caller.hello.role == .server, !files.isEmpty,
+          try await library.machine(thisMachine)?.platform.isDevice == true else { return }
+    for file in files where try await !library.hasContent(file.digest) {
+      guard await peers.fetchContent(file.digest) else {
+        throw ProtocolError(.notFound, "Could not transfer \(file.name) to this device.")
+      }
+    }
+  }
+  router.on(StartSession.self) { request, caller in
+    try await receive(request.attachments, from: caller)
     let delivered = try deliveredText(request.text, context: request.context)
     // `/goal OBJECTIVE` sets the session's goal, as the app does in a chat already started.
     let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -340,7 +401,15 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     let (current, changes) = sessions.board.subscribe()
     return (current, changes.throwing)
   }
-  router.on(SendTurn.self) { request, _ in
+  router.on(ReadChatStatus.self) { request, _ in
+    guard let chat = try await library.session(request.sessionID), chat.machineID == thisMachine else {
+      throw ProtocolError(.notFound, "This device does not own that chat.")
+    }
+    let state = sessions.board.current.first { $0.sessionID == request.sessionID }
+    return ReadChatStatus.Reply(run: state?.run ?? .idle, goal: chat.goal)
+  }
+  router.on(SendTurn.self) { request, caller in
+    try await receive(request.attachments, from: caller)
     let delivered = try deliveredText(request.text, context: request.context)
     let host = try await sessions.host(for: request.sessionID)
     let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
@@ -391,21 +460,28 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   }
   router.on(MoveSession.self) { request, _ in
     try await sessions.move(request.sessionID, to: request.machineID, folderID: request.folderID, clone: request.clone,
-                            keepGoing: request.keepGoing)
+                            keepGoing: request.keepGoing, historyOnly: request.historyOnly == true)
   }
   router.on(TakeOverSession.self) { request, _ in
     try await sessions.takeOver(request.sessionID, folderID: request.folderID)
   }
   router.on(CheckTakeSession.self) { request, caller in
-    guard caller.hello.role == .server else {
+    if caller.hello.role == .device {
+      _ = try await device(caller)
+    } else if caller.hello.role != .server || caller.hello.machine.platform.isDevice {
       throw ProtocolError(.badRequest, "Only the server that owns a chat asks whether another machine can take it.")
     }
     try await sessions.checkTake(request)
     return Done()
   }
   router.on(TakeSession.self) { request, caller in
-    guard caller.hello.role == .server else {
+    if caller.hello.role == .device {
+      _ = try await device(caller)
+    } else if caller.hello.role != .server || caller.hello.machine.platform.isDevice {
       throw ProtocolError(.badRequest, "Only the server that owns a chat hands it to another machine.")
+    }
+    if request.code != nil, try await library.machine(thisMachine)?.platform.isDevice == true || caller.hello.role == .device {
+      throw ProtocolError(.badRequest, "An Apple device cannot hand over a repository.")
     }
     // The chat's code comes from the content store of the machine it leaves.
     var bundle: URL?

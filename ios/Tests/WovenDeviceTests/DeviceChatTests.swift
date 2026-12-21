@@ -5,7 +5,7 @@ import WovenLibrary
 import WovenProtocol
 @testable import WovenDevice
 
-// Quick Chat through the real in-app host and a UI client on its in-memory
+// Pi Durable through the real in-app host and a UI client on its in-memory
 // connection, with a scripted model in place of a provider, an in-memory
 // store in place of the Keychain, and a stand-in model catalog.
 
@@ -90,7 +90,8 @@ private actor Gate {
 /// The device's Keychain, in memory, signed in to OpenAI with a key.
 actor Credentials: InferenceCredentialUpdating {
   nonisolated let credentialStoreID = "test"
-  private var secrets = ["openai": "test-key"]
+  private var secrets: [String: String]
+  init(signedIn: Bool = true) { secrets = signedIn ? ["openai": "test-key"] : [:] }
   func read(connectionID: String) -> String? { secrets[connectionID] }
   func save(_ secret: String, connectionID: String) { secrets[connectionID] = secret }
   func remove(connectionID: String) { secrets[connectionID] = nil }
@@ -103,15 +104,16 @@ actor Credentials: InferenceCredentialUpdating {
 
 /// The connected providers' stand-in models.
 actor Catalog: CatalogHTTPTransport {
-  private var failNextGoRead: Bool
+  private var goUnavailable: Bool
 
-  init(failNextGoRead: Bool = false) { self.failNextGoRead = failNextGoRead }
+  init(goUnavailable: Bool = false) { self.goUnavailable = goUnavailable }
+
+  func restoreGo() { goUnavailable = false }
 
   func fetch(_ request: URLRequest) async throws -> CatalogHTTPResponse {
     let models: [InferenceModel]
     if request.url?.lastPathComponent == "opencode-go" {
-      if failNextGoRead {
-        failNextGoRead = false
+      if goUnavailable {
         return CatalogHTTPResponse(status: 503)
       }
       models = ["other", "hidden"].map {
@@ -163,12 +165,12 @@ struct Device {
   static func start(_ model: Model, folder: URL = FileManager.default.temporaryDirectory
                       .appendingPathComponent("woven-device-\(UUID().uuidString)"),
                     release: String = appVersion, shape: String = Schema.shape,
-                    catalog: Catalog = Catalog(), dial: Machines.Dial? = nil) async throws -> Device {
+                    catalog: Catalog = Catalog(), signedIn: Bool = true, dial: Machines.Dial? = nil) async throws -> Device {
     var options = WovenDevice.Options(dataFolder: folder, deviceName: "Phone", appVersion: release)
     options.dial = dial
     options.libraryShape = shape
     options.platform = .iPhone
-    options.credentials = Credentials()
+    options.credentials = Credentials(signedIn: signedIn)
     options.catalogTransport = catalog
     options.inference = { _, request, emit in try await model.infer(request, emit: emit) }
     let device = try await WovenDevice.start(options)
@@ -213,7 +215,7 @@ func content(_ items: [SessionItem]) -> [String] {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throws {
+func piDurableFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throws {
   let model = Model()
   let phone = try await Device.start(model)
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
@@ -237,7 +239,7 @@ func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throw
   #expect(await model.requests.isEmpty)
   #expect(try await phone.ui.call(ListSessions()).isEmpty)
   await model.then({ $0.text("Hello") })
-  let chat = try await phone.ui.call(StartSession(runtime: .piDurable, title: "Quick Chat", model: "opencode-go/hidden", text: "hello"))
+  let chat = try await phone.ui.call(StartSession(runtime: .piDurable, title: "Pi Durable", model: "opencode-go/hidden", text: "hello"))
   let live = try await phone.ui.subscribe(SubscribeSession(sessionID: chat.id))
   #expect(live.reply.configuration.model == "opencode-go/hidden")
   #expect(live.reply.configuration.models == updated.models)
@@ -254,8 +256,11 @@ func quickChatFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throw
 }
 
 @Test(.timeLimit(.minutes(1)))
-func quickChatKeepsItsLastCatalogUntilEverySelectedProviderAnswers() async throws {
-  let phone = try await Device.start(Model(), catalog: Catalog(failNextGoRead: true))
+func piDurableKeepsItsLastCatalogUntilEverySelectedProviderAnswers() async throws {
+  // Connecting a provider and changing the model list can each trigger a
+  // refresh. Keep the stand-in down until we have inspected the fallback.
+  let catalog = Catalog(goUnavailable: true)
+  let phone = try await Device.start(Model(), catalog: catalog)
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
   let draft = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
   _ = try await phone.ui.call(SetAPIKey(provider: "opencode-go", key: "test-key"))
@@ -266,18 +271,20 @@ func quickChatKeepsItsLastCatalogUntilEverySelectedProviderAnswers() async throw
   // The next draft gets the intact snapshot while the device retries.
   let next = try await phone.ui.subscribe(SubscribeRuntimeOptions(runtime: .piDurable))
   #expect(next.reply == draft.reply)
+  await catalog.restoreGo()
+  _ = try await phone.ui.call(GetRuntimeDiscovery(refresh: true))
   let refreshed = try await next.events.first { $0.models.map(\.id) == chosen }
   #expect(refreshed != nil)
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aQuickChatTurnStreamsAndSavesEachItemOnce() async throws {
+func aDeviceChatTurnStreamsAndSavesEachItemOnce() async throws {
   let model = Model()
   await model.then({ $0.text("Hel", "lo") })
   let phone = try await Device.start(model)
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
 
-  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
   // The runtime opens after the chat is made, and reports its options then.
   #expect(try await eventually { try await phone.ui.call(GetRuntimeConfiguration(runtime: .piDurable)) != nil })
   let configuration = try #require(try await phone.ui.call(GetRuntimeConfiguration(runtime: .piDurable)))
@@ -302,7 +309,7 @@ func aQuickChatTurnStreamsAndSavesEachItemOnce() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func quickChatCallsWovenToolsAndTakesSteeringAndStop() async throws {
+func piDurableCallsWovenToolsAndTakesSteeringAndStop() async throws {
   let model = Model()
   let gate = Gate()
   await model.then(
@@ -313,7 +320,7 @@ func quickChatCallsWovenToolsAndTakesSteeringAndStop() async throws {
     { reply in reply.text("Partial"); try await Task.sleep(for: .seconds(600)) })
   let phone = try await Device.start(model)
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
-  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
   let watching = try await phone.watch(chat.id)
 
   // A Woven tool runs through the core as this session.
@@ -349,12 +356,12 @@ func quickChatCallsWovenToolsAndTakesSteeringAndStop() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aQuickChatContinuesAfterTheAppStartsAgain() async throws {
+func aDeviceChatContinuesAfterTheAppStartsAgain() async throws {
   let model = Model()
   await model.then({ $0.text("Noted.") }, { $0.text("It was 42.") })
   let first = try await Device.start(model)
   defer { try? FileManager.default.removeItem(at: first.folder) }
-  let chat = try await first.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  let chat = try await first.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
   let watching = try await first.watch(chat.id)
   _ = try await first.ui.call(SendTurn(sessionID: chat.id, text: "remember 42"))
   try await watching.idle(after: 1)
@@ -373,13 +380,13 @@ func aQuickChatContinuesAfterTheAppStartsAgain() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aQuickChatStoppedMidTurnTakesTheNextMessageAsANewTurn() async throws {
+func aDeviceChatStoppedMidTurnTakesTheNextMessageAsANewTurn() async throws {
   let model = Model()
   await model.then({ reply in reply.text("Partial"); try await Task.sleep(for: .seconds(600)) },
                    { $0.text("Answer to the new one.") })
   let first = try await Device.start(model)
   defer { try? FileManager.default.removeItem(at: first.folder) }
-  let chat = try await first.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  let chat = try await first.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
   let watching = try await first.watch(chat.id)
   _ = try await first.ui.call(SendTurn(sessionID: chat.id, text: "answer slowly"))
   try await watching.until { events in events.contains { if case .text(_, "Partial") = $0 { true } else { false } } }

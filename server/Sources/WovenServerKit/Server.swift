@@ -189,25 +189,6 @@ public final class WovenServer: Sendable {
     await pullRequests.setPoke { await scheduler.poke() }
     sessions.pullRequestEvents.set { sessionID in await pullRequests.readSoon(sessionID) }
     await sessions.settle(on: { await peers.firstRoundDone })
-    // A chat moving to another machine is handed to that machine's server.
-    @Sendable func callPeer<R: Request>(_ request: R, on machineID: String, timeout: Duration) async throws -> R.Reply {
-      let name = await library.deviceName(machineID)
-      let unreachable = ProtocolError(.ownerUnreachable, "\(name) is not reachable, so the chat cannot move there now.",
-                                      machineID: machineID)
-      guard let client = await peers.client(for: machineID) else { throw unreachable }
-      do {
-        return try await client.call(request, timeout: timeout)
-      } catch let error as ProtocolError {
-        throw error
-      } catch {
-        throw unreachable
-      }
-    }
-    await sessions.handOff(SessionManager.HandOff(
-      check: { check, machineID in _ = try await callPeer(check, on: machineID, timeout: .seconds(30)) },
-      // Setting up its code there can take a while: cloning its repository, say.
-      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) },
-      reaches: { machineID in await peers.client(for: machineID) != nil }))
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
@@ -284,7 +265,7 @@ public final class WovenServer: Sendable {
                               appVersion: options.appVersion, settled: { await peers.firstRoundDone })
     registerAnalytics(&routes, analytics: analytics)
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
-    let core = ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
+    let core = await ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
                           foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
     await channels.offerTitles(core.titles)
     let pending = PendingServer()

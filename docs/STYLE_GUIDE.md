@@ -78,17 +78,16 @@ when an intentional design change is accepted.
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text at footnote
   size, allow wrapping, and open Pi Durable settings in the relevant device
-  scope (on an Apple device, Quick Chat's Subscriptions & API Keys).
+  scope (on an Apple device, Subscriptions & API Keys).
 - **Components:** reuse the shared cards, selectors, search fields, and button
   styles in `WovenStyle.swift` and `DesktopDesign.swift`, and the page/row
   patterns in
   [SettingsComponents.swift](../app/App/Views/SettingsComponents.swift).
   Preserve intentional differences such as borderless Usage sections.
-- **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
-  with **Powered by Pi Durable** in its setup explanation, on the Apple device and
-  on a Mac that shows its chats. Mac/Linux agents retain their harness names.
-  Quick Chat comes first in the New Chat menu, and the devices follow it, each
-  once under its own name. Every Mac and Linux device is listed, online or
+- **Mobile chats.** Use the same chat and harness names on every device.
+  New Chat lists No project and each project. Above the composer, offer
+  the project and its devices, including this iPhone or iPad when linked,
+  each once under its own name. Every Mac and Linux device is listed, online or
   offline; an offline device's agents are off and its saved chats stay readable.
   On a Mac, Settings → Devices keeps every saved device with its connection
   state; each device's page, this Mac's included, shows its status, then
@@ -98,13 +97,13 @@ when an intentional design change is accepted.
   session shows at once with quiet caption progress ("Sending to …",
   "Starting on …"), never a spinner. A chat starts with its first message,
   wherever it is begun; a chat not started yet already offers its model and
-  thinking level. Quick Chat uses only the Apple device's own sign-ins, in
-  Settings → Quick Chat → Subscriptions & API Keys: model providers, web search
+  thinking level. On-device Pi Durable uses only the Apple device's own sign-ins, in
+  Settings → Subscriptions & API Keys: model providers, web search
   keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
   prompts: connecting a provider is the user's choice to use it. Its composer
-  notice reads "Sign in to a model provider to use Quick Chat", then "Add a web
+  notice reads "Sign in to a model provider to use Pi Durable", then "Add a web
   search key for answers from the web" until a key is saved. With no Mac the app
-  is complete: Quick Chat, the phone's own projects, notes and apps, Settings,
+  is complete: chats, the phone's own projects, notes and apps, Settings,
   and no blocking screens, error banners or "not reachable" wording.
 - **Agent naming:** use **Pi Durable** for the agent in navigation, settings,
   conversation labels, and actions. Use **Pi Durable SDK** for the underlying SDK
@@ -415,10 +414,11 @@ when an intentional design change is accepted.
   The QR code and button use the same link, with the development app scheme
   for development builds. Without a tailnet address, explain how to get one.
   List each connected device by name with its kind, last sync and Remove…,
-  which asks before deleting its Quick Chats and folders from every machine.
-  On a Mac a device's Quick Chat appears in All
-  projects and Recents under the device's name with its saved items, and its
-  composer is off under "Continue this Quick Chat on NAME."
+  which asks before deleting its chats and folders from every machine.
+  On a Mac an Apple device's chats show the harness and device name,
+  with saved items and a composer enabled while the device is connected.
+  Offer the same devices in project and chat controls. Apple devices manage
+  their own folders. Hide their container paths and directory pickers.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   the others; do not add per-machine permissions or execution-sharing switches.
 - **Project sidebar:** one Projects heading, collapsing like Recents, holds the
@@ -866,10 +866,9 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   their own heading, its devices and their folders in its "…" menu, and one
   New in its header: a chat, note or app, as the switch shows.
 - **New Chat and New Note:** native pop-out menus, never sheets. New Chat
-  lists Quick Chat, then No project and every project; New Note lists No
-  project and every project. A chat opens at once with the harness last used.
+  and New Note both list No project and every project. A chat opens at once with the harness last used.
 - **Chat:** the open chat, or a new one. The subtitle says where an open chat
-  runs ("Claude Code · Mac name", "Quick Chat"). A new chat has its project and
+  runs ("Claude Code · Mac name", "Pi Durable · This iPhone"). A new chat has its project and
   device above the composer, as menus until its first message, and the model
   popout has the device's harnesses under the models, as the Mac's does; an
   open chat's harness is fixed. The "…" menu starts another new chat in the
@@ -931,15 +930,15 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
   it, keeping its place with a hollow swatch. A tap on the graph shows a
-  period's values. This device is "This iPhone" and its Pi Durable is "Quick
-  Chat". API estimates use the price list an online machine downloads. Limits
+  period's values. Show “This iPhone” or “This iPad” for this device. Group
+  all Pi Durable usage under Pi Durable. API estimates use the price list an online machine downloads. Limits
   shows each account once, with its machines, remaining allowances, reset
   times and any spending the provider reports. Use the Mac's bars and pace
   marks, with the amounts above and reset times below. Name machines that
   could not be reached. With none connected, offer Connect a device.
 - **Settings:** the first tab holds a list with an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
-  Quick Chat, Devices and Dictation. A link from another page opens its
+  Pi Durable, Devices and Dictation. A link from another page opens its
   Settings page on the tab showing, so back returns. Devices is the connect screen until a
   machine is connected. Offer Scan QR code, Link or code, and Name or IP.
   Once connected, list every machine with its status, Connect another device,

@@ -335,7 +335,7 @@ struct UsageEmptyRange: View {
                 .font(.headline)
             Text(hasUsage
                  ? "Tap a provider or a device below to show it again."
-                 : "Your machines’ usage arrives here as they sync, and Quick Chat on this \(device) counts too.")
+                 : "Your machines’ usage arrives here as they sync, and Pi Durable on this \(device) counts too.")
                 .font(.footnote)
                 .foregroundStyle(WovenPalette.mutedForeground)
                 .multilineTextAlignment(.center)

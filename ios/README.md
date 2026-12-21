@@ -2,16 +2,32 @@
 
 The iPhone and iPad app runs the server’s portable core in process, with
 no listener. The core alone writes the local library, syncs it and runs
-Quick Chat on Pi Durable. **Home → Channels** connects directly to each
+chats with Pi Durable. **Home → Channels** connects directly to each
 channel’s Mac or Linux server. See [Devices](../docs/ARCHITECTURE.md#devices).
 
 The app is a TestFlight beta and is not generally available; to request
 access, email [trey@wovenmatter.com](mailto:trey@wovenmatter.com).
 
-The app is complete without a Mac. Quick Chat uses only sign-ins made on the
+The app is complete without a Mac. Pi Durable uses only sign-ins made on the
 device (Settings → Subscriptions & API Keys), kept in its
 Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
 (Exa, Brave Search or Firecrawl), or a model server on the tailnet.
+
+## Projects and chats
+
+From **New project**, choose this iPhone or iPad, or use **Devices → Add
+device** in an existing project. The app manages its own folder. Start a
+chat in a project or choose **No project**, then choose the device above
+the composer. On a Mac, these choices include connected iPhones and iPads.
+
+Use **Move to** in the chat menu to move between this device and a Mac or
+Linux computer. To move between two iPhones or iPads, connect both to the
+same computer and start the move on the original device or the Mac. Keep
+Woven Matter open on each device until the move finishes.
+The chat keeps its history and uses Pi Durable with the destination’s
+settings. Working files and Git changes stay on the computer. Stop timers,
+wake-ups and GitHub watches before moving to the phone. When you move back,
+you can switch harnesses on the computer.
 
 ## Connecting
 
@@ -54,7 +70,7 @@ right now". The development version defaults to
   device's library, keeps the machines' addresses and links, hands the device's
   rows and content to the servers, and answers sign-in requests from the
   device's Keychain. Only it imports the library and the core.
-- `Sources/PiDurableRuntime`: Quick Chat's Pi Durable SDK, bundled and hosted by
+- `Sources/PiDurableRuntime`: the Pi Durable SDK, bundled and hosted by
   JavaScriptCore; built from `Runtime/` (see [its README](Runtime/README.md)).
 - `Sources/MobileInference`: provider sign-ins, credentials, model catalogs,
   web search and streaming inference.
@@ -180,8 +196,8 @@ It declares no tracking and:
 
 | Data sent off the device | Linked | Purpose | What and where |
 | --- | --- | --- | --- |
-| Other user content | yes | App functionality | Quick Chat messages, history, notes and tool output, to the model provider the person connects |
-| Search history | yes | App functionality | Quick Chat web searches, to the search provider the person connects |
+| Other user content | yes | App functionality | Pi Durable messages, history, notes and tool output, to the model provider the person connects |
+| Search history | yes | App functionality | Pi Durable web searches, to the search provider the person connects |
 
 Nothing else leaves the device for Woven Matter: there are no analytics. What
 syncs with the person's own machines, and on-device dictation, is not
@@ -204,6 +220,6 @@ Internal testers (people on the team in App Store Connect, up to 100) need no
 review: create a group under TestFlight → Internal Testing with automatic
 distribution, run `--ios-only-groups`, and add them. External testers (by email
 or a public link) need Beta App Review for the first build of each version; the
-review notes should say the app works without a Mac and how to try Quick Chat
+review notes should say the app works without a Mac and how to try Pi Durable
 with a test provider key entered only in App Store Connect. A build can be
 tested for 90 days after upload.

@@ -48,6 +48,7 @@ final class WorkspaceStore {
 
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machines: MachinesStore?
+    @ObservationIgnored private weak var devices: DevicesStore?
     /// What the sessions that are not idle are doing, as each connected
     /// machine's server reports its own.
     @ObservationIgnored private var runStateFollowers: [ObjectIdentifier: RunStateFollower] = [:]
@@ -61,7 +62,8 @@ final class WorkspaceStore {
 
     init() {}
 
-    func attach(_ server: ServerConnection, machines: MachinesStore) {
+    func attach(_ server: ServerConnection, machines: MachinesStore, devices: DevicesStore? = nil) {
+        self.devices = devices
         self.server = server
         self.machines = machines
         for follower in runStateFollowers.values { follower.task.cancel() }
@@ -150,9 +152,31 @@ final class WorkspaceStore {
         return owner
     }
 
+    /// The local Apple device uses its in-memory connection like any direct
+    /// owner. Other Apple devices accept individual commands over their link.
+    func isRemoteDevice(_ id: String) -> Bool {
+        id != server?.remote?.machine.id && devices?.device(id: id) != nil
+    }
+
+    private func commandServer(_ id: String) throws -> ServerConnection {
+        if isRemoteDevice(id) {
+            guard server?.remote?.machine.platform.isDevice != true, devices?.connected.contains(id) == true else {
+                throw ClientError.machineNotConnected(devices?.names[id] ?? "That device")
+            }
+            return try server(for: nil)
+        }
+        return try server(for: id)
+    }
+
+    func command<R: Request>(_ request: R, on id: String) async throws -> R.Reply {
+        let connection = try commandServer(id)
+        if isRemoteDevice(id) { return try await connection.call(OnDevice(id, request)) }
+        return try await connection.call(request)
+    }
+
     /// This Mac's server, or the server of the machine `machineID`, is connected now.
     func isReachable(_ machineID: String) -> Bool {
-        (try? server(for: machineID)) != nil
+        (try? commandServer(machineID)) != nil
     }
 
     /// The connection to the server that owns the session, connected or not;
@@ -435,15 +459,17 @@ final class WorkspaceStore {
     /// owner's reply. Nothing is left on the owner when it could not start.
     /// `worktree`: it works in a new worktree of its folder's repository.
     func startChat(_ draft: NewChatDraft, worktree: Bool, input: AgentMessageInput) async throws -> String {
-        let owner = try server(for: draft.machineID)
-        let session = try await owner.call(StartSession(
+        let owner = try commandServer(draft.machineID)
+        let onDevice = isRemoteDevice(draft.machineID)
+        let tools = onDevice ? draft.tools?.intersection(ToolGroup.onDevice.subtracting(ToolGroup.notOnDevices)) : draft.tools
+        let session = try await command(StartSession(
             runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
             model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
-            speed: draft.chosen.speed, tools: draft.tools, text: input.text,
+            speed: draft.chosen.speed, tools: tools, text: input.text,
             attachments: try await attachments(input.attachments, on: owner),
             context: input.visibleWorkspace?.promptContext,
             // This Mac, so the turn's browser calls use its window.
-            fromMachine: server?.remote?.machine.id, worktree: worktree))
+            fromMachine: server?.remote?.machine.id, worktree: worktree), on: draft.machineID)
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)
@@ -638,19 +664,20 @@ final class WorkspaceStore {
     /// device it moves to takes it over (`TakeOverSession`), so the person can
     /// go on with it there.
     func moveConversation(id: String, to machineID: String, folderID: String?, clone: Bool = false,
-                          keepGoing: Bool? = nil) async throws -> Session {
+                          keepGoing: Bool? = nil, historyOnly: Bool = false) async throws -> Session {
         guard let owner = conversation(id: id)?.machineID else { throw ClientError.notConnected }
-        if owner != machineID, !isReachable(owner) {
+        if owner != machineID, !isReachable(owner), !isRemoteDevice(owner), !isRemoteDevice(machineID) {
             let moved = try await server(for: machineID).call(TakeOverSession(sessionID: id, folderID: folderID))
             await refresh()
             return moved
         }
-        let request = MoveSession(sessionID: id, machineID: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing)
+        let request = MoveSession(sessionID: id, machineID: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing,
+                                  historyOnly: historyOnly)
         let moved: Session
         do {
-            moved = try await server(for: owner).call(request)
+            moved = try await command(request, on: owner)
         } catch let error as ProtocolError where error.code == .notOwner && error.machineID != nil {
-            moved = try await server(for: error.machineID).call(request)
+            moved = try await command(request, on: error.machineID ?? owner)
         }
         await refresh()
         return moved
@@ -852,8 +879,8 @@ final class WorkspaceStore {
     func createFolder(name: String, machineID: String, externalRoot: URL?,
                       projectID: String? = nil) async -> Folder? {
         do {
-            let folder = try await server(for: machineID).call(
-                CreateFolder(name: name, path: externalRoot?.path, projectID: projectID))
+            let folder = try await command(CreateFolder(name: name, path: externalRoot?.path, projectID: projectID),
+                                           on: machineID)
             projectMutationError = nil
             await refresh()
             return folder
@@ -890,9 +917,10 @@ final class WorkspaceStore {
         do {
             // Every device must be connected before any directory goes; a removal that
             // still stops part way can be tried again.
-            let owners = try made.map { (folder: $0, server: try server(for: $0.machineID)) }
-            for (folder, server) in owners {
-                _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, projectID: id))
+            for folder in made { _ = try commandServer(folder.machineID) }
+            for folder in made {
+                _ = try await command(DeleteFolder(folderID: folder.id, deleteDirectory: true, projectID: id),
+                                      on: folder.machineID)
             }
         } catch {
             projectMutationError = error.localizedDescription

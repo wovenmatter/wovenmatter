@@ -41,14 +41,16 @@ private final class Reachable: Sendable {
   let takesFiles = Mutex(false)
 }
 
-/// A connection on which the server refuses every file part, as a full
-/// disk or a file too large for it would.
+/// A server that can't accept file parts or handle the readiness request.
+/// Both failures must leave ordinary sync working.
 private final class RefusingFiles: MessageTransport {
   let incoming: AsyncThrowingStream<String, any Error>
   private let inner: any MessageTransport
   private let reply: AsyncThrowingStream<String, any Error>.Continuation
 
-  init(_ inner: any MessageTransport) {
+  private let accepts: Reachable?
+  init(_ inner: any MessageTransport, accepts: Reachable? = nil) {
+    self.accepts = accepts
     self.inner = inner
     let (incoming, reply) = AsyncThrowingStream<String, any Error>.makeStream()
     self.incoming = incoming
@@ -60,7 +62,11 @@ private final class RefusingFiles: MessageTransport {
   }
 
   func send(_ text: String) throws {
-    if case .request(let id, PutContentPart.method, _)? = try? Message(text: text) {
+    if accepts == nil, case .request(let id, DeviceReady.method, _)? = try? Message(text: text) {
+      reply.yield(try Message.reply(id: id, result: .failure(ProtocolError(.refused, "Unknown request."))).text())
+      return
+    }
+    if accepts?.takesFiles.withLock({ $0 }) != true, case .request(let id, PutContentPart.method, _)? = try? Message(text: text) {
       reply.yield(try Message.reply(id: id, result: .failure(ProtocolError(.failed, "The disk is full."))).text())
       return
     }
@@ -107,8 +113,8 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
     }
   }
 
-  // A Quick Chat with a visual reply, before the device knows any machine.
-  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  // A chat with a visual reply, before the device knows any machine.
+  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
   let watching = try await phone.watch(chat.id)
   _ = try await phone.ui.call(SendTurn(sessionID: chat.id, text: "show hi"))
   try await watching.idle(after: 1)
@@ -377,4 +383,241 @@ func aReusedAddressCannotReplaceTheSavedMachine() async throws {
   #expect(try await incoming.next() == nil)
   #expect(AddressBook(file: file).entries == book.entries)
   await phone.device.stop()
+}
+
+@Test(.timeLimit(.minutes(2)))
+func deviceProjectsAndChatHandoversUseTheSyncedConnection() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-moves-\(UUID().uuidString)")
+  let mac = try await Library.open(folder: root, machineName: "Studio", platform: .mac)
+  let core = try await ServerCore.start(library: mac, appVersion: appVersion,
+    runtimes: [StandInRuntime(), StandInRuntime(kind: .piDurable)], dataFolder: root, peers: TestDirectory())
+  @Sendable func connect(_ origin: Caller.Origin) -> any MessageTransport {
+    let (ours, theirs) = InMemoryTransport.pair()
+    Task { await core.serve(theirs, origin: origin) }
+    return ours
+  }
+  let ui = Client(transport: connect(.local))
+  _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: appVersion))
+  let model = Model()
+  await model.then({ $0.text("First phone reply") }, { $0.text("Back on phone") })
+  let phone = try await Device.start(model, dial: { _, _ in connect(.tailnet(name: "Phone")) })
+  defer {
+    Task {
+      await phone.device.stop()
+      await ui.close()
+      await core.stop()
+      await mac.close()
+      try? FileManager.default.removeItem(at: phone.folder)
+      try? FileManager.default.removeItem(at: root)
+    }
+  }
+  let id = phone.device.library.machineID
+  let links = try await ui.subscribe(SubscribeConnectedDevices())
+  #expect(links.reply.isEmpty)
+  var events = links.events.makeAsyncIterator()
+  try await phone.device.add(#require(ConnectionCode(code: "000-0AK")))
+  #expect(try await events.next() == [id])
+  #expect(try await ui.call(ListMachines()).allSatisfy { !$0.machine.platform.isDevice })
+
+  // Both directions of project creation, without a directory picker on the phone.
+  let personal = try await ui.call(OnDevice(id, CreateFolder(name: "Personal")))
+  #expect(personal.machineID == id && personal.managed)
+  #expect(try await eventually {
+    try await ui.call(ListProjects()).contains { $0.id == personal.projectID && $0.preferredMachineID == id }
+  })
+  let work = try await ui.call(CreateFolder(name: "Work"))
+  #expect(try await eventually { try await phone.device.library.folder(work.id) != nil })
+  let mobile = try await ui.call(OnDevice(id, CreateFolder(name: "Work", projectID: work.projectID)))
+  #expect(try await eventually { try await mac.folder(mobile.id) != nil })
+  _ = try await ui.call(UpdateProject(projectID: work.projectID, defaultMachineID: id))
+  #expect(try await ui.call(ListProjects()).first { $0.id == work.projectID }?.preferredMachineID == id)
+  do {
+    _ = try await ui.call(OnDevice(id, CreateFolder(name: "Bad", path: phone.folder.path)))
+    Issue.record("The phone accepted an external directory.")
+  } catch let error as ProtocolError { #expect(error.code == .refused) }
+
+  // A desktop-only runtime. The phone takes the same transcript and feeds
+  // it into its first turn with its own Pi Durable and provider.
+  let chat = try await ui.call(StartSession(runtime: StandInRuntime.kind, title: "Test", folderID: work.id,
+                                            text: "remember the violet kite"))
+  #expect(try await eventually { try await mac.items(sessionID: chat.id).count == 4 })
+  let history = try await mac.items(sessionID: chat.id).map(\.id)
+  let ontoPhone = MoveSession(sessionID: chat.id, machineID: id, folderID: mobile.id)
+  let first = try await ui.call(ontoPhone)
+  #expect(first.machineID == id && first.folderID == mobile.id && first.runtime == .piDurable)
+  #expect(try await mac.session(chat.id)?.runtime == .piDurable)
+  #expect(try await phone.device.library.items(sessionID: chat.id).prefix(history.count).map(\.id) == history)
+  let watch = try await phone.watch(chat.id)
+  _ = try await phone.ui.call(SendTurn(sessionID: chat.id, text: "What color?"))
+  try await watch.idle(after: 1)
+  #expect(await model.requests.last?.contains("violet kite") == true)
+  let original = try #require(try await phone.device.library.nativeSession(for: chat.id)?.handle)
+
+  // Moving from the Mac's UI still asks the phone to hand it over.
+  let toMac = MoveSession(sessionID: chat.id, machineID: mac.machineID, folderID: work.id)
+  let second = try await ui.call(OnDevice(id, toMac))
+  #expect(second.machineID == mac.machineID && second.runtime == .piDurable && second.folderID == work.id)
+  #expect(try await content(mac.items(sessionID: chat.id)).contains("assistant: First phone reply"))
+  let again = try await ui.call(ontoPhone)
+  #expect(again.machineID == id)
+  let back = try await phone.watch(chat.id)
+  _ = try await phone.ui.call(SendTurn(sessionID: chat.id, text: "back again"))
+  try await back.idle(after: 1)
+  #expect(await back.text == "Back on phone")
+  #expect(try await phone.device.library.nativeSession(for: chat.id)?.handle != original)
+  #expect(await model.requests.last?.contains("First phone reply") == true)
+
+  await phone.device.setActive(false)
+  #expect(try await events.next() == [])
+  do {
+    _ = try await ui.call(OnDevice(id, toMac))
+    Issue.record("A disconnected phone handed over a chat.")
+  } catch let error as ProtocolError { #expect(error.code == .ownerUnreachable) }
+  #expect(try await mac.session(chat.id)?.machineID == id)
+  await phone.device.setActive(true)
+  #expect(try await events.next() == [id])
+  let moved = try await phone.ui.call(toMac)
+  #expect(moved.machineID == mac.machineID)
+
+  // No scheduler or watch service on the destination. Refuse before the
+  // source changes ownership or gives up a timer or GitHub watch.
+  for kind in [ScheduleKind.timer, .wakeUp] {
+    let timer = try await mac.saveSchedule(id: nil, ScheduleDraft(machineID: mac.machineID, kind: kind,
+      title: "Check later", prompt: "Check later", sessionID: chat.id, startsAt: Date().addingTimeInterval(3600)))
+    do {
+      _ = try await ui.call(ontoPhone)
+      Issue.record("An active timer or wake-up moved to the phone.")
+    } catch let error as ProtocolError { #expect(error.code == .badRequest) }
+    #expect(try await mac.schedule(timer.id)?.draft.enabled == true)
+    try await mac.deleteSchedule(timer.id)
+  }
+  _ = try await mac.linkPullRequest(sessionID: chat.id, kind: .pullRequest, repository: "example/project", number: 1,
+                                    url: "https://github.com/example/project/pull/1", watching: true)
+  do {
+    _ = try await ui.call(ontoPhone)
+    Issue.record("A watched pull request moved to the phone.")
+  } catch let error as ProtocolError { #expect(error.code == .badRequest) }
+  #expect(try await mac.session(chat.id)?.machineID == mac.machineID)
+
+  // The Mac can also start and interrupt a chat on its linked device. A
+  // fetch by digest travels the other way on the same connection.
+  await model.then({ $0.text("Got the attachment") }, { _ in try await Task.sleep(for: .seconds(30)) })
+  let file = try await ui.call(PutContent(data: Data("Attachment from the Mac".utf8)))
+  let attachment = Attachment(name: "note.txt", mimeType: "text/plain", digest: file.digest, size: file.size)
+  let local = try await ui.call(OnDevice(id, StartSession(runtime: .piDurable, title: "Phone chat", folderID: personal.id,
+                                                          text: "Read this", attachments: [attachment])))
+  #expect(local.machineID == id && local.folderID == personal.id)
+  #expect(try await phone.device.library.hasContent(file.digest))
+  #expect(try await eventually {
+    try await content(mac.items(sessionID: local.id)).contains("assistant: Got the attachment")
+  })
+  let status = OnDevice(id, ReadChatStatus(sessionID: local.id))
+  _ = try await ui.call(OnDevice(id, SendTurn(sessionID: local.id, text: "Wait")))
+  #expect(try await eventually { try await ui.call(status).run == .running })
+  _ = try await ui.call(OnDevice(id, SetGoal(sessionID: local.id, goal: "Check the file")))
+  #expect(try await ui.call(status).goal == "Check the file")
+  _ = try await ui.call(OnDevice(id, SetGoal(sessionID: local.id, goal: nil)))
+  _ = try await ui.call(OnDevice(id, InterruptTurn(sessionID: local.id)))
+  #expect(try await eventually { try await ui.call(status).run == .idle })
+  #expect(try await ui.call(status).goal == nil)
+
+  let remote = Client(transport: connect(.tailnet(name: "Another computer")))
+  _ = try await remote.open(Hello(role: .ui, machine: Machine(id: "remote", name: "UI"), appVersion: appVersion))
+  do {
+    _ = try await remote.call(status)
+    Issue.record("Another machine could forward device commands through this Mac.")
+  } catch let error as ProtocolError { #expect(error.code == .refused) }
+  await remote.close()
+}
+
+@Test(.timeLimit(.minutes(2)))
+func deviceHandoversRequireReadinessAndTransferOutstandingFiles() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-devices-\(UUID().uuidString)")
+  let mac = try await Library.open(folder: root, machineName: "Studio", platform: .mac)
+  let core = try await ServerCore.start(library: mac, appVersion: appVersion,
+    runtimes: [StandInRuntime(kind: .piDurable)], dataFolder: root, peers: TestDirectory())
+  @Sendable func connect(_ origin: Caller.Origin) -> any MessageTransport {
+    let (ours, theirs) = InMemoryTransport.pair()
+    Task { await core.serve(theirs, origin: origin) }
+    return ours
+  }
+  let ui = Client(transport: connect(.local))
+  _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: appVersion))
+  let accepts = Reachable()
+  let model = Model()
+  let phone = try await Device.start(model, signedIn: false, dial: { _, _ in
+    RefusingFiles(connect(.tailnet(name: "First")), accepts: accepts)
+  })
+  let secondModel = Model()
+  let other = try await Device.start(secondModel, dial: { _, _ in connect(.tailnet(name: "Second")) })
+  defer {
+    Task {
+      for device in [phone, other] {
+        await device.device.stop()
+        try? FileManager.default.removeItem(at: device.folder)
+      }
+      await ui.close()
+      await core.stop()
+      await mac.close()
+      try? FileManager.default.removeItem(at: root)
+    }
+  }
+  let first = phone.device.library.machineID, second = other.device.library.machineID
+  let code = try #require(ConnectionCode(code: "000-0AK"))
+  let links = try await ui.subscribe(SubscribeConnectedDevices())
+  var events = links.events.makeAsyncIterator()
+  try await phone.device.add(code)
+  #expect(try await events.next() == [first])
+  let chat = try await ui.call(StartSession(runtime: .piDurable, title: "Busy", text: "hold this thought"))
+  let status = ReadChatStatus(sessionID: chat.id)
+  #expect(try await eventually { try await ui.call(status).run == .running })
+  var move = MoveSession(sessionID: chat.id, machineID: first, folderID: nil)
+  do {
+    _ = try await ui.call(move)
+    Issue.record("A signed-out phone took the chat.")
+  } catch let error as ProtocolError { #expect(error.code == .refused) }
+  #expect(try await ui.call(status).run == .running)
+  _ = try await phone.ui.call(SetAPIKey(provider: "openai", key: "test-key"))
+  do {
+    _ = try await ui.call(move)
+    Issue.record("A phone took a running turn without asking.")
+  } catch let error as ProtocolError { #expect(error.code == .keepGoingNeeded) }
+  #expect(try await ui.call(status).run == .running)
+  await model.then({ $0.text("Continued on the phone") }, { $0.text("Saved a file") })
+  move.keepGoing = true
+  _ = try await ui.call(move)
+  #expect(try await eventually { try await content(mac.items(sessionID: chat.id)).contains("assistant: Continued on the phone") })
+  let file = try await phone.ui.call(PutContent(data: Data("Only on the phone".utf8)))
+  let note = Attachment(name: "note.txt", mimeType: "text/plain", digest: file.digest, size: file.size)
+  _ = try await phone.ui.call(SendTurn(sessionID: chat.id, text: "keep this", attachments: [note]))
+  #expect(try await eventually { try await content(mac.items(sessionID: chat.id)).contains("assistant: Saved a file") })
+  let back = MoveSession(sessionID: chat.id, machineID: mac.machineID, folderID: nil)
+  do {
+    _ = try await phone.ui.call(back)
+    Issue.record("The move left a transferable attachment behind.")
+  } catch let error as ProtocolError { #expect(error.message.contains("note.txt")) }
+  #expect(try await phone.device.library.session(chat.id)?.machineID == first)
+  accepts.takesFiles.withLock { $0 = true }
+  _ = try await phone.ui.call(back)
+  #expect(try await mac.hasContent(file.digest))
+
+  // Stop here instead of continuing on the phone. The next transfer goes
+  // directly from phone to phone through their shared computer.
+  _ = try await ui.call(SendTurn(sessionID: chat.id, text: "hold another thought"))
+  #expect(try await eventually { try await ui.call(status).run == .running })
+  move.keepGoing = false
+  _ = try await ui.call(move)
+  #expect(try await phone.ui.call(status).run == .idle)
+  let destinations = try await phone.ui.subscribe(SubscribeConnectedDevices())
+  var choices = destinations.events.makeAsyncIterator()
+  try await other.device.add(code)
+  #expect(try await choices.next() == [second])
+  #expect(try await eventually { try await phone.device.library.machine(second) != nil })
+  let destination = MoveSession(sessionID: chat.id, machineID: second, folderID: nil)
+  let handed = try await ui.call(OnDevice(first, destination))
+  #expect(handed.machineID == second && handed.runtime == .piDurable)
+  #expect(try await content(other.device.library.items(sessionID: chat.id)).contains("assistant: Saved a file"))
+  await secondModel.then({ $0.text("On the second phone") })
+  _ = try await other.ui.call(SendTurn(sessionID: chat.id, text: "remember?"))
+  #expect(try await eventually { await secondModel.requests.last?.contains("Continued on the phone") == true })
 }

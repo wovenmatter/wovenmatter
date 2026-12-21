@@ -1009,7 +1009,7 @@ func aChatWhoseOwnerIsReachableIsNotTakenOver() async throws {
 
 /// Runs git in `directory` as a test's person would, signing nothing.
 @discardableResult
-private func git(_ directory: URL, _ arguments: String...) throws -> String {
+func git(_ directory: URL, _ arguments: String...) throws -> String {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = ["git", "-C", directory.path, "-c", "user.name=Test", "-c", "user.email=test@example.com",

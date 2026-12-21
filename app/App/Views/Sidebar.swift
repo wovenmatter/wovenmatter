@@ -911,7 +911,7 @@ struct NewFolderPopover: View {
             Text(machine?.name ?? "")
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
-            if machine != nil {
+            if let machine, !machine.platform.isDevice {
                 Picker("Directory", selection: $linksExistingDirectory) {
                     Text("Create new").tag(false)
                     Text("Link existing").tag(true)
@@ -1145,7 +1145,7 @@ struct SidebarProjectPage: View {
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
-    /// Each device's name by id, for the Quick Chats it owns.
+    /// Each device's name by id, for the chats it owns.
     var devices: [String: String] = [:]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
@@ -1679,9 +1679,8 @@ struct ConversationListMeta: Equatable, Sendable {
         foldersByID: [String: WorkspaceFolderRecord]
     ) -> ConversationListMeta {
         let runtime = agent?.runtimeKind ?? conversation.runtimeKind
-        // A device's chats are its Quick Chats, whatever runtime runs them.
-        let isDevice = machine == nil && deviceName != nil
-        let agentLabel = isDevice ? "Quick Chat" : agent.map(agentDisplayName) ?? conversation.runtimeName
+        let isDevice = machine?.platform.isDevice == true || (machine == nil && deviceName != nil)
+        let agentLabel = agent.map(agentDisplayName) ?? conversation.runtimeName
 
         let projectLabel: String
         if let folderID = conversation.folderID,
@@ -1697,7 +1696,7 @@ struct ConversationListMeta: Equatable, Sendable {
             projectLabel: projectLabel,
             locationLabel: machine?.name ?? deviceName ?? "Unknown",
             locationKind: isDevice ? .device : machine?.isThisMachine == false ? .otherMachine : .thisMachine,
-            runtimeLabel: isDevice ? "Quick Chat" : runtime?.displayName ?? conversation.runtimeName,
+            runtimeLabel: runtime?.displayName ?? conversation.runtimeName,
             runtimeKind: runtime
         )
     }
@@ -1708,7 +1707,7 @@ enum ConversationLocationKind: Equatable, Sendable {
     case thisMachine
     /// Another machine.
     case otherMachine
-    /// An iPhone or iPad, for its Quick Chats.
+    /// An iPhone or iPad.
     case device
 
     var glyph: LucideGlyph {
