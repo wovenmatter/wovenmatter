@@ -302,6 +302,7 @@ struct ConversationWorkTranscript: View {
         .task(id: search, priority: .utility) {
             guard let search, let result = try? await search.resolve(using: anchorSearch), !Task.isCancelled else { return }
             anchor = (run.id, result.folder)
+            anchorSearch = .init() // Release the checked prefix only once the decision sticks.
         }
     }
 
@@ -963,8 +964,7 @@ private struct ConversationReasonedCommentary: View {
     }
 }
 
-/// Observe the result here, below the cache lookup. A call too large for
-/// the cache still keeps its preparation as long as its row is on screen.
+/// Observe the result here, below the cache lookup.
 private struct ConversationPreparedWork<Input: Equatable & Sendable, Value: Sendable, Content: View>: View {
     let preparation: ConversationWorkPreparation<Input, Value>
     @ViewBuilder let content: (Value?) -> Content
@@ -972,6 +972,20 @@ private struct ConversationPreparedWork<Input: Equatable & Sendable, Value: Send
     var body: some View {
         content(preparation.value)
             .task(id: preparation.id, priority: .utility) { await preparation.prepare() }
+    }
+}
+
+private struct ConversationPreparedTool<Content: View>: View {
+    let activity: AgentRunActivity
+    let active: Bool
+    @ViewBuilder let content: (ConversationToolLabel?) -> Content
+    @Environment(ConversationWorkCache.self) private var cache
+    @Environment(\.conversationFolder) private var folder
+    @State private var mounted = ConversationWorkCache.MountedLabel()
+
+    var body: some View {
+        let label = cache.label(activity, active: active, folder: folder, mounted: mounted)
+        ConversationPreparedWork(preparation: label, content: content)
     }
 }
 
@@ -1088,7 +1102,6 @@ private struct ConversationWorkGroupRow: View, Equatable {
     @State private var localScrollSnapshot = ConversationWorkScrollSnapshot()
 
     @Environment(ConversationWorkCache.self) private var cache
-    @Environment(\.conversationFolder) private var folder
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.runID == rhs.runID && lhs.runStatus == rhs.runStatus && lhs.group == rhs.group
@@ -1096,13 +1109,12 @@ private struct ConversationWorkGroupRow: View, Equatable {
 
     var body: some View {
         let wasExpanded = transcriptState?.isExpanded(scrollKey) ?? localExpanded
-        if !wasExpanded, group.activities.count == 1, let single = group.activities.first {
+        if group.activities.count == 1, let single = group.activities.first {
             // Only a lone edit needs a summary. Decide that from the row's
             // label so a single long command never waits for both.
             let live = group.showsProgress(single)
-            let label = cache.label(single, active: runStatus == .running && live, folder: folder)
-            ConversationPreparedWork(preparation: label) { value in
-                if value?.action == .edit {
+            ConversationPreparedTool(activity: single, active: runStatus == .running && live) { value in
+                if value?.action == .edit || wasExpanded {
                     disclosure
                 } else {
                     ConversationActivityContent(activity: single, runID: runID, runStatus: runStatus,
@@ -1360,14 +1372,10 @@ private struct ConversationActivityRow: View {
     let runStatus: RunStatus
     /// The activity is unsettled, as its timeline decides; the run gates it.
     let showsProgress: Bool
-    @Environment(\.conversationFolder) private var folder
-
-    @Environment(ConversationWorkCache.self) private var cache
 
     var body: some View {
         if activity.kind == .tool {
-            let label = cache.label(activity, active: showsProgress && runStatus == .running, folder: folder)
-            ConversationPreparedWork(preparation: label) { row($0) }
+            ConversationPreparedTool(activity: activity, active: showsProgress && runStatus == .running) { row($0) }
         } else {
             row(nil)
         }

@@ -16,6 +16,7 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
         try headings()
         labels()
         await preparation()
+        try await mountedLabels()
         try await anchors()
         print("Work timeline tests passed")
     }
@@ -184,6 +185,50 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
         await heading.prepare()
         precondition(heading.value?.summary == "Ran 2 commands")
         precondition(cache.heading("many", tools: [tool, tool]) === heading)
+        let failed = Activity(id: tool.id, kind: .tool, title: script, status: "failed", toolName: "execute")
+        let settling = cache.heading("many", tools: [tool, failed])
+        precondition(settling !== heading && settling.value == heading.value)
+        await settling.prepare()
+        precondition(settling.value?.summary.contains("failed") == true)
+        precondition(cache.heading("many", tools: [tool, corrected]).value == nil)
+
+        // Scrolling away after the last cancellation check should not
+        // throw away a completed result for the very same input.
+        let almostDone = ConversationWorkPreparation<Int, Int>(7, inline: false) { input in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return input
+        }
+        let worker = Task { await almostDone.prepare() }
+        await worker.value
+        precondition(worker.isCancelled && almostDone.value == 7)
+    }
+
+    static func mountedLabels() async throws {
+        let cache = ConversationWorkCache()
+        let row = ConversationWorkCache.MountedLabel()
+        let script = "python3 - <<'END'\n" + String(repeating: "# long line\n", count: 96_000) + "END"
+        let raw = String(decoding: try JSONEncoder().encode(["command": script]), as: UTF8.self)
+        func call(_ output: String) -> Activity {
+            Activity(id: "oversized", kind: .tool, title: script, status: "running", toolName: "execute",
+                     rawInputJSON: raw, rawOutputJSON: output)
+        }
+        let first = cache.label(call("one"), active: true, folder: nil, mounted: row)
+        // This call alone exceeds the whole generation's byte budget.
+        precondition(first !== cache.label(call("one"), active: true, folder: nil))
+        precondition(first === cache.label(call("two"), active: true, folder: nil, mounted: row))
+        await first.prepare()
+        let updated = cache.label(call("three"), active: true, folder: nil, mounted: row)
+        precondition(updated === first && updated.value?.text == "Running a Python script")
+
+        // More mounted rows than both generations combined, as with VoiceOver.
+        let entries = (0..<192).map { i in
+            let owner = ConversationWorkCache.MountedLabel()
+            let tool = Activity(id: "mounted\(i)", kind: .tool, title: "cat file", toolName: "execute")
+            return (owner, tool, cache.label(tool, active: false, folder: nil, mounted: owner))
+        }
+        for (owner, tool, label) in entries {
+            precondition(cache.label(tool, active: false, folder: nil, mounted: owner) === label)
+        }
     }
 
     static func anchors() async throws {
@@ -221,5 +266,12 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
         precondition(changedSnapshot.decided == nil)
         let found = try await changedSnapshot.resolve(using: search)
         precondition(found?.folder == "/one/two/three")
+
+        let prefix = (0...ConversationToolLabel.inlineCount).map { Activity(id: "empty\($0)", kind: .tool) }
+        let deferred = ConversationWorkAnchor(prefix + [late])!
+        precondition(deferred.decided == nil)
+        let absolute = try await deferred.resolve(using: search)
+        precondition(absolute?.folder == "/one/two/three")
+        precondition(ConversationWorkAnchor(prefix + [later])?.decided == absolute)
     }
 }

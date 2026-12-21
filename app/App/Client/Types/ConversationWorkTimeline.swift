@@ -704,7 +704,9 @@ final class ConversationWorkPreparation<Input: Equatable & Sendable, Value: Send
   }
 
   func prepare() async {
-    guard let compute, let result = try? await Self.run(input, compute), !Task.isCancelled else { return }
+    // A cancelled worker stops where it checks for cancellation. If it
+    // finished, its answer still belongs to this exact input on a return.
+    guard let compute, let result = try? await Self.run(input, compute) else { return }
     self.compute = nil
     value = result
   }
@@ -723,32 +725,46 @@ final class ConversationWorkCache {
   typealias Heading = ConversationWorkPreparation<[AgentRunActivity], ConversationWorkGroup.Heading>
   typealias Label = ConversationWorkPreparation<ConversationToolLabel.Input, ConversationToolLabel>
 
+  /// A row already holding a large call keeps its own preparation even
+  /// when the call won't fit in the cache of recently drawn labels.
+  final class MountedLabel {
+    fileprivate var entry: Label?
+  }
+
   @ObservationIgnored private var headings: [String: Heading] = [:]
   @ObservationIgnored private var labels = WorkTimelineGenerations<String, Label>(limit: 64, costLimit: 2 * 1024 * 1024)
 
   func heading(_ id: String, tools: [AgentRunActivity]) -> Heading {
-    if let entry = headings[id], entry.matches(tools) { return entry }
+    let last = headings[id]
+    if let last, last.matches(tools) { return last }
     let inline = tools.count <= ConversationToolLabel.inlineCount
       && tools.reduce(0, { $0 + $1.toolLabelBytes }) <= ConversationToolLabel.inlineBytes
-    let entry = Heading(tools, inline: inline) {
+    let previous = inline ? nil : last?.value { old in
+      tools.elementsEqual(old) { $0.sameLabelInputIgnoringStatus($1) }
+    }
+    let entry = Heading(tools, inline: inline, showing: previous) {
       try ConversationWorkGroup.heading(for: $0, checkCancellation: Task.checkCancellation)
     }
     headings[id] = entry
     return entry
   }
 
-  func label(_ activity: AgentRunActivity, active: Bool, folder: String?) -> Label {
+  func label(_ activity: AgentRunActivity, active: Bool, folder: String?, mounted: MountedLabel? = nil) -> Label {
     let input = ConversationToolLabel.Input(tool: activity.workTimelineLabelInput, active: active, folder: folder)
-    let last = labels.value(activity.id)
-    if let last, last.matches(input) { return last }
+    let last = mounted?.entry ?? labels.value(activity.id)
+    if let last, last.matches(input) {
+      mounted?.entry = last
+      return last
+    }
     // Keep the already redacted label and the title in an open result
     // through a change in tense or folder. A corrected call starts fresh.
     let inline = activity.toolLabelBytes <= ConversationToolLabel.inlineBytes
-    let previous = inline ? nil : last?.value { $0.tool == activity.workTimelineLabelInput(status: $0.tool.status) }
+    let previous = inline ? nil : last?.value { input.tool.sameLabelInputIgnoringStatus($0.tool) }
     let entry = Label(input, inline: inline, showing: previous) {
       ConversationToolLabel($0.tool, active: $0.active, folder: $0.folder)
     }
     labels.insert(activity.id, entry, cost: input.tool.workTimelineRetainedBytes)
+    mounted?.entry = entry
     return entry
   }
 
@@ -827,11 +843,9 @@ struct ConversationWorkAnchor: Equatable, Sendable {
       }
       for tool in snapshot.tools.dropFirst(pathless.count) {
         try Task.checkCancellation()
-        if let found = ConversationWorkAnchor.anchor(of: tool) {
-          try Task.checkCancellation()
-          pathless.removeAll()
-          return found
-        }
+        // Preserve progress even if the task is cancelled on its way
+        // back to the main actor. The transcript releases it on commit.
+        if let found = ConversationWorkAnchor.anchor(of: tool) { return found }
         pathless.append(tool)
       }
       pathless = snapshot.tools
@@ -893,7 +907,11 @@ extension AgentRunActivity {
     workTimelineLabelInput(status: status)
   }
 
-  fileprivate func workTimelineLabelInput(status: String?) -> Self {
+  fileprivate func sameLabelInputIgnoringStatus(_ previous: Self) -> Bool {
+    status == previous.status ? self == previous : workTimelineLabelInput(status: previous.status) == previous
+  }
+
+  private func workTimelineLabelInput(status: String?) -> Self {
     guard kind == .tool else { return self }
     return Self(id: id, kind: kind, title: title, status: status, toolName: toolName,
                 locations: locations, changes: changes, rawInputJSON: rawInputJSON,

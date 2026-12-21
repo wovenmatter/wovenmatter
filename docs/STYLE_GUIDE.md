@@ -710,8 +710,10 @@ when an intentional design change is accepted.
   rather than scroll sideways. Every harness's tool rows use one grammar: a
   verb and a short object (Read docs/README.md, Listed sample, Searched for
   “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
-  turn's first path (fixed, so a shown row never changes), or else their last
-  two components, and commands without the folder plumbing in front of them. A
+  turn's first path, or else their last two components, and commands without
+  the folder plumbing in front of them. While a long turn's first path is
+  being found, paths may show their last two components. Once its folder is
+  known, use it for the rest of the turn. A
   command shows as written only when its runtime titled the row with it;
   under a tool's name ("Bash") the row names only the program. A
   plain read-only shell search, listing or file read takes the same words as the

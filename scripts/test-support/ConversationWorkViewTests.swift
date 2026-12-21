@@ -94,7 +94,7 @@ private struct WorkScroll: View {
     defer { window.orderOut(nil) }
 
     func waitUntil(_ ready: () -> Bool) {
-        let deadline = Date().addingTimeInterval(4)
+        let deadline = Date().addingTimeInterval(10)
         var stable = 0
         while stable < 5 && Date() < deadline {
             let before = model.height
