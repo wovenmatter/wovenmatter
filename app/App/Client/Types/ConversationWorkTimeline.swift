@@ -679,13 +679,17 @@ public enum ConversationToolAction: Hashable, Sendable {
 @MainActor @Observable
 final class ConversationWorkPreparation<Input: Equatable & Sendable, Value: Sendable>: Identifiable {
   @ObservationIgnored private var input: Input
-  private let compute: @Sendable (Input) throws -> Value
+  @ObservationIgnored private var compute: (@Sendable (Input) throws -> Value)?
   private(set) var value: Value?
 
-  init(_ input: Input, inline: Bool, compute: @escaping @Sendable (Input) throws -> Value) {
+  init(_ input: Input, inline: Bool, showing previous: Value? = nil, compute: @escaping @Sendable (Input) throws -> Value) {
     self.input = input
-    self.compute = compute
-    if inline { value = try? compute(input) }
+    if inline, let result = try? compute(input) {
+      value = result
+    } else {
+      value = previous
+      self.compute = compute
+    }
   }
 
   func matches(_ current: Input) -> Bool {
@@ -695,8 +699,13 @@ final class ConversationWorkPreparation<Input: Equatable & Sendable, Value: Send
     return true
   }
 
+  func value(if accepts: (Input) -> Bool) -> Value? {
+    accepts(input) ? value : nil
+  }
+
   func prepare() async {
-    guard value == nil, let result = try? await Self.run(input, compute), !Task.isCancelled else { return }
+    guard let compute, let result = try? await Self.run(input, compute), !Task.isCancelled else { return }
+    self.compute = nil
     value = result
   }
 
@@ -730,8 +739,13 @@ final class ConversationWorkCache {
 
   func label(_ activity: AgentRunActivity, active: Bool, folder: String?) -> Label {
     let input = ConversationToolLabel.Input(tool: activity.workTimelineLabelInput, active: active, folder: folder)
-    if let entry = labels.value(activity.id), entry.matches(input) { return entry }
-    let entry = Label(input, inline: activity.toolLabelBytes <= ConversationToolLabel.inlineBytes) {
+    let last = labels.value(activity.id)
+    if let last, last.matches(input) { return last }
+    // Keep the already redacted label and the title in an open result
+    // through a change in tense or folder. A corrected call starts fresh.
+    let inline = activity.toolLabelBytes <= ConversationToolLabel.inlineBytes
+    let previous = inline ? nil : last?.value { $0.tool == activity.workTimelineLabelInput(status: $0.tool.status) }
+    let entry = Label(input, inline: inline, showing: previous) {
       ConversationToolLabel($0.tool, active: $0.active, folder: $0.folder)
     }
     labels.insert(activity.id, entry, cost: input.tool.workTimelineRetainedBytes)
@@ -876,6 +890,10 @@ extension AgentRunActivity {
   /// cannot change either, except for a read identified as a directory
   /// listing by the start of its output (workTimelineReadsFolder).
   var workTimelineLabelInput: Self {
+    workTimelineLabelInput(status: status)
+  }
+
+  fileprivate func workTimelineLabelInput(status: String?) -> Self {
     guard kind == .tool else { return self }
     return Self(id: id, kind: kind, title: title, status: status, toolName: toolName,
                 locations: locations, changes: changes, rawInputJSON: rawInputJSON,

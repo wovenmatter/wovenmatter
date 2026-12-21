@@ -1006,6 +1006,10 @@ private struct ConversationLiveWorkGroup: View {
     }
 }
 
+private extension FocusedValues {
+    @Entry var liveWorkBlock: Namespace.ID?
+}
+
 /// A lazy stack can estimate the height of every tool from one open
 /// result. Keep the exact space of offscreen, one-line calls instead.
 /// Draw a little beyond either edge, and always lay out open calls and
@@ -1017,12 +1021,13 @@ private struct ConversationLiveTools<Rows: View>: View {
     @ViewBuilder let rows: () -> Rows
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.isFocused) private var focused
+    @Namespace private var block
+    @FocusedValue(\.liveWorkBlock) private var focusedBlock
     @State private var near = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
-            if alwaysDraw || near || voiceOver || focused || needsLayout {
+            if alwaysDraw || near || voiceOver || focusedBlock == block || needsLayout {
                 rows()
             } else {
                 ConversationToolSpace(count: tools.count) {
@@ -1032,6 +1037,7 @@ private struct ConversationLiveTools<Rows: View>: View {
                 .accessibilityHidden(true)
             }
         }
+        .focusedValue(\.liveWorkBlock, block)
         .onGeometryChange(for: Bool?.self) { geometry in
             guard let viewport = geometry.bounds(of: .scrollView) else { return true }
             let distance = max(-viewport.maxY, viewport.minY - geometry.size.height)
