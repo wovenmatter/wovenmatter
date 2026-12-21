@@ -22,6 +22,35 @@ public struct ConnectionClosed: Error, Sendable {
   public init() {}
 }
 
+/// A socket can stay connected across sleep without ever delivering the
+/// WebSocket upgrade reply. Count sleep against the deadline and close the
+/// socket on failure: cancelling a task alone cannot wake a pending read.
+public func withHandshakeDeadline<Value: Sendable>(
+  _ deadline: ContinuousClock.Instant, close: @Sendable () -> Void,
+  _ handshake: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+  try await withThrowingTaskGroup(of: Value.self) { group in
+    group.addTask {
+      try Task.checkCancellation()
+      return try await handshake()
+    }
+    group.addTask {
+      try await Task.sleep(until: deadline, clock: .continuous)
+      throw ConnectionClosed()
+    }
+    defer { group.cancelAll() }
+    do {
+      // Both tasks may be ready when the machine wakes.
+      guard let value = try await group.next(), ContinuousClock.now < deadline else { throw ConnectionClosed() }
+      try Task.checkCancellation()
+      return value
+    } catch {
+      close()
+      throw error
+    }
+  }
+}
+
 /// No reply arrived within the call's time limit. The other side may still
 /// have carried the request out.
 public struct CallTimedOut: Error, Sendable {

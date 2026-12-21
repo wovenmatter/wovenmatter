@@ -245,10 +245,17 @@ events. Its types are defined once in `protocol/`.
   linked to that machine, so the list is sent again whenever a link starts or
   ends, and the UI connects to the address listed.
 
-Every connection is pinged every 5 seconds and closed after 25 seconds of
-silence, so a machine that slept, lost power or left the tailnet is noticed.
-The 25 seconds ride out a short network drop: a closed connection takes the
-live view of what runs there off the screen until it is connected again.
+Clients start a 5-second WebSocket upgrade deadline before connecting.
+Time spent connecting or asleep counts against it. SwiftNIO separately
+limits the initial TCP connection attempt to 5 seconds. A client closes
+an overdue attempt and retries, even if the reply is waiting when the
+machine wakes.
+
+Once upgraded, a connection is pinged every 5 seconds
+and closed after 25 seconds of silence, so a machine that slept, lost power
+or left the tailnet is noticed. The 25 seconds ride out a short network
+drop. A closed connection takes the live view of what runs there off the
+screen until it is connected again.
 
 Machines on any app releases link and show online to each other. They sync
 while their libraries have the same shape: each server's hello carries a digest
