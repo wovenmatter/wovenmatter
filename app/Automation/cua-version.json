@@ -1,10 +1,10 @@
 {
-  "version": "0.77.1",
-  "tag": "cua-driver-rs-v0.77.1",
-  "sourceRevision": "d1e7dc7e4111cf2eaab6a021a9e7ea72574e6558",
-  "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.1/cua-driver-rs-0.77.1-darwin-universal-binary.tar.gz",
-  "archiveSHA256": "d940c886dde0119a4dd64b29312f20487f596a394bc5b4673aae120ecd2b6743",
-  "archiveBytes": 46334413,
-  "binarySHA256": "8f3597b519ef67b22be9c398a3f8d294bcfa9bfcf47c17c6c34d02e5126349dd",
+  "version": "0.79.3",
+  "tag": "cua-driver-rs-v0.79.3",
+  "sourceRevision": "eef1c31fdd28bd0d842539c8e2a903ccd8b0619c",
+  "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.79.3/cua-driver-rs-0.79.3-darwin-universal-binary.tar.gz",
+  "archiveSHA256": "0988f1818c5c0f1be0cb559123842f2721e19a8af76c01ec3bd7a3472c6a44e8",
+  "archiveBytes": 46623853,
+  "binarySHA256": "8a32ee813dee1e7c9621584b7798eef090d5b91f1b9a9f1e573ad78f97d0b459",
   "teamIdentifier": "YCK386LBJ7"
 }

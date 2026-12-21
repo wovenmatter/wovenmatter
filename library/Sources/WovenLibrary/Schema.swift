@@ -490,6 +490,13 @@ public enum Schema {
       .integer("received", 0),
       .integer("received_at"),
     ]),
+    // A checkout stays on its computer while a chat runs on a phone.
+    // Only this computer can supply a path to reopen when the chat returns.
+    Table("session_checkouts", .local, [
+      .key("session_id"),
+      .text("folder_id", ""),
+      .text("directory", ""),
+    ]),
     // The runtime's own handle for each session this machine owns: the
     // native session of the harness the chat runs on now.
     Table("native_sessions", .local, [

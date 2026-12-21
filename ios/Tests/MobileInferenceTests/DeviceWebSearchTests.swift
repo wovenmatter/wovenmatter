@@ -2,8 +2,8 @@ import XCTest
 @testable import MobileInference
 
 private struct SearchCredentials: InferenceCredentialReading {
-  var keys: [QuickChatSearchProvider: String]
-  init(_ keys: [QuickChatSearchProvider: String]) { self.keys = keys }
+  var keys: [DeviceSearchProvider: String]
+  init(_ keys: [DeviceSearchProvider: String]) { self.keys = keys }
   func read(connectionID: String) async throws -> String? {
     keys.first { $0.key.credentialID == connectionID }?.value
   }
@@ -22,10 +22,10 @@ private func body(_ request: URLRequest?) throws -> [String: Any] {
   try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any])
 }
 
-final class QuickChatWebSearchTests: XCTestCase {
+final class DeviceWebSearchTests: XCTestCase {
   func testExaSearchUsesOnlyDeviceKeyAndFixedEndpointAndBoundsResults() async throws {
     let transport = SearchTransport(body: "{\"results\":[{\"title\":\"Source\",\"url\":\"https://example.org/source\",\"text\":\"Useful text\"},{\"url\":\"file:///private/file\"}]}")
-    let output = try await QuickChatWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport).search("question")
+    let output = try await DeviceWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport).search("question")
     let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: [[String: String]]])
     XCTAssertEqual(parsed["results"]?.first?["url"], "https://example.org/source"); XCTAssertFalse(output.contains("file:")); XCTAssertFalse(output.contains("private-key"))
     let requests = await transport.requests
@@ -36,7 +36,7 @@ final class QuickChatWebSearchTests: XCTestCase {
 
   func testBraveAndFirecrawlMatchTheDesktopRequestShapes() async throws {
     let brave = SearchTransport(body: "{\"grounding\":{\"generic\":[{\"title\":\"B\",\"url\":\"https://brave.example/a\",\"snippets\":[\"one\",\"two\"]}]}}")
-    let braveOutput = try await QuickChatWebSearch(provider: .brave, credentials: SearchCredentials([.brave: "brave-key"]), transport: brave).search("news", limit: 3)
+    let braveOutput = try await DeviceWebSearch(provider: .brave, credentials: SearchCredentials([.brave: "brave-key"]), transport: brave).search("news", limit: 3)
     let braveRequest = await brave.requests.first
     XCTAssertEqual(braveRequest?.url?.absoluteString, "https://api.search.brave.com/res/v1/llm/context")
     XCTAssertEqual(braveRequest?.value(forHTTPHeaderField: "X-Subscription-Token"), "brave-key")
@@ -45,7 +45,7 @@ final class QuickChatWebSearchTests: XCTestCase {
     XCTAssertEqual(braveRows["results"]?.first?["text"], "one\n\ntwo")
 
     let firecrawl = SearchTransport(body: "{\"success\":true,\"data\":{\"web\":[{\"title\":\"F\",\"url\":\"https://fire.example/b\",\"markdown\":\"# Page\"}]}}")
-    let fireOutput = try await QuickChatWebSearch(provider: .firecrawl, credentials: SearchCredentials([.firecrawl: "fire-key"]), transport: firecrawl).search("docs")
+    let fireOutput = try await DeviceWebSearch(provider: .firecrawl, credentials: SearchCredentials([.firecrawl: "fire-key"]), transport: firecrawl).search("docs")
     let fireRequest = await firecrawl.requests.first
     XCTAssertEqual(fireRequest?.url?.absoluteString, "https://api.firecrawl.dev/v2/search")
     XCTAssertEqual(fireRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer fire-key")
@@ -53,7 +53,7 @@ final class QuickChatWebSearchTests: XCTestCase {
     XCTAssertTrue(fireOutput.contains("https://fire.example/b"))
 
     let scrape = SearchTransport(body: "{\"success\":true,\"data\":{\"markdown\":\"Body\",\"metadata\":{\"title\":\"T\"}}}")
-    let page = try await QuickChatWebSearch(provider: .firecrawl, credentials: SearchCredentials([.firecrawl: "fire-key"]), transport: scrape).read("https://example.org/page")
+    let page = try await DeviceWebSearch(provider: .firecrawl, credentials: SearchCredentials([.firecrawl: "fire-key"]), transport: scrape).read("https://example.org/page")
     let scrapeRequest = await scrape.requests.first
     XCTAssertEqual(scrapeRequest?.url?.absoluteString, "https://api.firecrawl.dev/v2/scrape")
     XCTAssertEqual(try body(scrapeRequest)["url"] as? String, "https://example.org/page")
@@ -62,28 +62,28 @@ final class QuickChatWebSearchTests: XCTestCase {
 
   func testConnectedProviderSelectionPrefersTheUsersChoiceAndRoutesReadsAwayFromBrave() async throws {
     let none = SearchCredentials([:])
-    do { _ = try await QuickChatWebSearch.service(reading: false, credentials: none); XCTFail("No connection") }
-    catch QuickChatSearchError.unconfigured {}
+    do { _ = try await DeviceWebSearch.service(reading: false, credentials: none); XCTFail("No connection") }
+    catch DeviceSearchError.unconfigured {}
     let braveOnly = SearchCredentials([.brave: "b"])
-    let search = try await QuickChatWebSearch.service(reading: false, credentials: braveOnly)
+    let search = try await DeviceWebSearch.service(reading: false, credentials: braveOnly)
     XCTAssertEqual(search.provider, .brave)
-    do { _ = try await QuickChatWebSearch.service(reading: true, credentials: braveOnly); XCTFail("Brave cannot read") }
-    catch QuickChatSearchError.readUnavailable {}
+    do { _ = try await DeviceWebSearch.service(reading: true, credentials: braveOnly); XCTFail("Brave cannot read") }
+    catch DeviceSearchError.readUnavailable {}
     let all = SearchCredentials([.exa: "e", .brave: "b", .firecrawl: "f"])
-    let defaultSearch = try await QuickChatWebSearch.service(reading: false, credentials: all)
+    let defaultSearch = try await DeviceWebSearch.service(reading: false, credentials: all)
     XCTAssertEqual(defaultSearch.provider, .exa)
-    let preferredSearch = try await QuickChatWebSearch.service(reading: false, credentials: all, preferred: "brave")
+    let preferredSearch = try await DeviceWebSearch.service(reading: false, credentials: all, preferred: "brave")
     XCTAssertEqual(preferredSearch.provider, .brave)
-    let preferredRead = try await QuickChatWebSearch.service(reading: true, credentials: all, preferred: "brave")
+    let preferredRead = try await DeviceWebSearch.service(reading: true, credentials: all, preferred: "brave")
     XCTAssertEqual(preferredRead.provider, .exa, "Reads use the next connected provider that can read")
   }
 
   func testWebReadingDoesNotSendPrivateTailnetURLsOrCallPhoneServices() async throws {
     let transport = SearchTransport()
-    let service = QuickChatWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport)
+    let service = DeviceWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport)
     for url in ["https://host.tail.ts.net/private", "https://127.0.0.1/private", "https://localhost/private", "file:///private/file"] {
       do { _ = try await service.read(url); XCTFail("Private address accepted") }
-      catch QuickChatSearchError.invalidURL {}
+      catch DeviceSearchError.invalidURL {}
     }
     let requests = await transport.requests; XCTAssertTrue(requests.isEmpty)
     _ = try await service.read("https://example.org/page")
@@ -93,10 +93,10 @@ final class QuickChatWebSearchTests: XCTestCase {
 
   func testMissingKeyAndProviderFailureStayExplicitWithoutLeakingBodies() async throws {
     let transport = SearchTransport(status: 401, body: "private-key in upstream error")
-    do { _ = try await QuickChatWebSearch(provider: .exa, credentials: SearchCredentials([:]), transport: transport).search("question"); XCTFail() }
-    catch QuickChatSearchError.unconfigured {}
+    do { _ = try await DeviceWebSearch(provider: .exa, credentials: SearchCredentials([:]), transport: transport).search("question"); XCTFail() }
+    catch DeviceSearchError.unconfigured {}
     let before = await transport.requests.count; XCTAssertEqual(before, 0)
-    do { _ = try await QuickChatWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport).search("question"); XCTFail() }
+    do { _ = try await DeviceWebSearch(provider: .exa, credentials: SearchCredentials([.exa: "private-key"]), transport: transport).search("question"); XCTFail() }
     catch { XCTAssertFalse(error.localizedDescription.contains("private-key")) }
   }
 }

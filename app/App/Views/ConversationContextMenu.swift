@@ -57,11 +57,9 @@ struct ConversationContextMenu: ViewModifier {
     /// project; in each, this Mac first, then the devices where the chat's runtime
     /// can run now, and the chat's own device always.
     private var moveTargets: [ConversationMoveTarget] {
-        guard let model, model.machines.machine(id: conversation.machineID) != nil,
-              let runtime = conversation.runtimeKind else { return [] }
-        let machines = model.machines.machines.filter {
-            $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)
-        }
+        guard let model else { return [] }
+        let machines = model.moveDevices(for: conversation)
+        guard !machines.isEmpty else { return [] }
         let ordered = machines.filter(\.isThisMachine) + machines.filter { !$0.isThisMachine }
         let own = model.workspace.project(containing: conversation.folderID)
         func device(_ machine: Machine, folderID: String?, in projectID: String?) -> ConversationMoveTarget.Device {

@@ -19,7 +19,7 @@ struct ChatComposer: View {
     private var isRunning: Bool { session?.isRunning == true }
     /// Its owner answers: the open chat's, or the machine a new chat starts on.
     private var reachable: Bool {
-        session.map(\.isOwnerReachable) ?? (chat.isQuickChat ? model.app.server?.isConnected == true : chat.isMachineOnline)
+        session.map(\.isOwnerReachable) ?? chat.isMachineOnline
     }
     private var prompt: String { isRunning ? "Steer this run…" : "Message \(chat.agentName)…" }
 
@@ -50,7 +50,7 @@ struct ChatComposer: View {
                 MobileDictationMicrophone(editor: dictationEditor)
             }
             let settings = chat.composerSettings
-            let models = chat.isQuickChat ? settings?.modelOptions : settings?.selectableModels
+            let models = chat.runsHere ? settings?.modelOptions : settings?.selectableModels
             ChatComposerControls(settings: settings, models: models ?? [],
                                  sessionID: session?.sessionID,
                                  error: session?.error, harnesses: chat.harnesses,
@@ -64,7 +64,7 @@ struct ChatComposer: View {
                                      await session.updateSettings(change)
                                      return session.error == nil
                                  },
-                                 tools: model.app.agentTools,
+                                 tools: model.app.agentTools, runsHere: chat.runsHere,
                                  newChatTools: chat.newChatTools,
                                  setNewChatTool: { [chat] in chat.setNewChatTool($0, enabled: $1) },
                                  configurable: (session.map(\.canChangeChoices) ?? true) && !isRunning) {

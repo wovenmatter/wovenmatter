@@ -13,8 +13,7 @@ Woven Matter is three parts that are built and maintained separately.
 
 A Mac has the server, the library and the UI. A Linux machine has the server
 and the library. An iPhone or iPad has the UI, the library and the server's
-core, run in the app and listening on nothing; it runs Quick Chat and
-nothing else.
+core, run in the app and listening on nothing. It runs chats with Pi Durable.
 
 Tailscale is the security boundary. Every machine on the person's own tailnet
 that runs the server is one of their Woven machines.
@@ -63,7 +62,7 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `channels/` | The channel runtime, run by the server as a Node child process. | |
 | `harnesses/` | The harness catalog and adapters. | |
-| `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Quick Chat in the app. | `protocol/`; `library/` and the server's core only in that host |
+| `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Pi Durable in the app. | `protocol/`; `library/` and the server's core only in that host |
 
 The build enforces the dependency column. View code cannot reach the library
 because nothing it can import exposes it; on a device only the in-app host
@@ -173,22 +172,32 @@ machine.
   over an in-memory connection exactly as the Mac UI connects to its own
   server, and to other machines over WebSocket. The core hosts the device's
   sessions and is the only writer of its library.
-- **Quick Chat** is a Pi Durable session owned by the device. The core runs
-  it through the one adapter interface, with the Pi Durable SDK in the app and
+- **Chats.** An iPhone or iPad can be the first, additional or default
+  device of a project. Its core creates a managed directory in the app
+  container. The device runs Pi Durable through the one adapter interface
+  with the Pi Durable SDK in the app and
   the device's own provider sign-ins from its Keychain, and saves each
   finished item once, as on a machine. Its model menu follows the device's
   current composer list, in the order set in Settings. Editing the list
   leaves an open chat's active model and thinking level alone.
   It is named from the first line of its
   first message, with no model asked. It is not given the session tools by
-  default, since a device reaches only its own sessions. A machine shows a
-  device's session with its saved items and sending disabled. A machine
-  cannot take over a Quick Chat, since it cannot tell when the device is idle.
+  default, since a device reaches only its own sessions.
+- **Connected devices.** After matching the remembered server and completing
+  the first pull and push, a device accepts requests on the connection it
+  opened and announces readiness with `devices.ready`. Requests and replies
+  in each direction have separate identifiers. The server lists these links
+  separately from machines. A local Mac UI can ask the connected device to
+  make or remove managed folders, start or move a chat, send or interrupt
+  a turn, continue a chat, set a goal or read the open chat’s status.
+  The Mac shows finished items from its library as they sync. Leaving the
+  foreground closes the connections.
+  Other requests such as provider settings are unavailable on this link.
 - **Usage.** The in-app Pi Durable keeps its conversations as a machine's
   does, in `pi-durable/pi-durable.sqlite` in the device's data folder, through
   the SDK's own SQLite storage over the device's SQLite. The core counts it
   as a machine's server counts its store, under the device, and the Usage
-  page shows it as the device's Quick Chat.
+  page counts it under Pi Durable.
 - **What a device asks a machine for.** Schedules sync like any other table,
   so the core lists every machine's tasks from the device's library
   (`ListSchedules` is a core route), with no last-run state of its own, since
@@ -536,7 +545,7 @@ behind one adapter interface in the server and are treated alike:
   installation and account or provider changes, and periodically while running.
   On a machine a scratch session reads models, each model’s thinking levels,
   permission modes and slash commands. It sends no prompt and is discarded.
-  Local model servers are checked with a catalog GET. Quick Chat reads the
+  Local model servers are checked with a catalog GET. On iOS, Pi Durable reads the
   same options directly from the device’s provider catalogs and composer
   settings without creating a conversation. The server saves one complete
   snapshot per runtime. A failed read retains the last usable data and retries.
@@ -608,8 +617,29 @@ the new owner's answer be lost, the old one learns of the handover from the
 row sync brings: it ends its host for the chat and hands over its timers and
 wake-ups then.
 
-While the chat's owner is not reachable, the person can still move it to
-another device, so they can go on with it there: the app sends
+Moves between a computer and an Apple device require both to be connected
+and syncing. The same owner-to-owner checks and handover run over the
+connection the Apple device opened. Its core can send and receive the
+handover requests. It supplies outstanding attachments and visual replies
+before giving up ownership. A shared computer can also pass a handover from
+one connected Apple device to another. It binds the source to the active
+link, checks ownership and never takes the chat. It forwards no live stream.
+
+For these moves no repository is packed or cloned. The computer asks before
+leaving a checkout behind. It remembers the directory locally in
+`session_checkouts`. Returning to the same folder reopens a separate
+worktree if Git confirms that it shares the common Git directory of
+the folder’s repository or its copy one level inside the folder. For a
+chat outside a project, the remembered checkout must still be valid.
+History stays in the same chat and its next turn uses a fresh Pi Durable
+session and the destination's model choices. The notice and the agent's
+context explain that working files stayed behind. A move onto an Apple
+device asks before continuing a running turn, even in the same project.
+Active timers, wake-ups and GitHub watches must be stopped before moving
+there. A computer cannot infer that an unconnected phone is idle.
+
+Between computers, while the owner is unreachable, the person can still
+move the chat to another computer, so they can go on with it there: the app sends
 `session.takeOver` to that device's server instead, which refuses it with
 `notOwner`, naming the owner, while it reaches the owner, who then moves it
 as above. Otherwise it takes the chat as its library holds it and writes
@@ -624,7 +654,7 @@ from then on, naming the new owner; what it saved of the chat meanwhile syncs
 into the transcript. Should it have written the chat's row after the takeover,
 the newest write wins as ever and the chat is back with it.
 
-A chat whose directory is not in a git repository just moves: nothing of
+Between computers a chat whose directory is not in a git repository just moves: nothing of
 its directory comes along, and nothing is said of code. In a git repository,
 its code comes along into the copy of that repository in the folder it moves
 to: the folder itself, or a directory right inside it, known by its remote's
@@ -988,7 +1018,7 @@ page on any machine reads its own library and so shows every machine.
 - **Pi Durable** and **channels** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on a machine with channels, `channels/channels.sqlite`, both in the
-  server's data folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
+  server's data folder (an iPhone or iPad keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
@@ -1118,9 +1148,9 @@ stays with a request across retries. Debug and distribution apps have
 separate groups, as does each Mac development instance.
 
 The Vault tool group offers `search_vault` in the core catalog, including
-Quick Chat. It reads the same saved fields as the person sees. Saving a
-link does no network lookup. An agent needs access to the original site
-to read anything beyond the saved context.
+chats on iPhone and iPad. It reads the same saved fields as the person sees.
+Saving a link does no network lookup. An agent needs access to the original
+site to read anything beyond the saved context.
 
 ## Projects and the sidebar
 

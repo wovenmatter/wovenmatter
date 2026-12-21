@@ -162,7 +162,7 @@ enum ChannelWovenToolsText {
             switch machine.platform {
             case .mac:
                 "Allows channels to see and control the desktop and apps of \(machine.name), while Woven Matter is open there."
-            case .linux:
+            case .linux, .iPhone, .iPad:
                 "Needs channels on a Mac. Computer Use runs in the Woven Matter app, which \(machine.name) does not have."
             }
         }.joined(separator: " ")

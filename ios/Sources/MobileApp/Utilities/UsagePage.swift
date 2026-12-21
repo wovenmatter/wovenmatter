@@ -281,10 +281,10 @@ struct UsagePage: View {
 
     // MARK: Groups
 
-    /// Usage by harness, Quick Chat for a device's own Pi Durable.
+    /// Usage by harness.
     static func agents(_ samples: [UsageSample], table: UsageRateTable?) -> [UsagePageGroup] {
         UsagePageGroup.grouped(samples, table: table, by: \.harness) { harness, _ in
-            .agent(harness == "Quick Chat" ? .defaultAgent : AgentRuntimeKind.allCases.first { $0.displayName == harness })
+            .agent(AgentRuntimeKind.allCases.first { $0.displayName == harness })
         }
     }
 

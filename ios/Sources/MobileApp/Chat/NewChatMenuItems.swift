@@ -1,25 +1,14 @@
 import SwiftUI
 
-/// New Chat, as a native menu's items: Quick Chat on this device, then No
-/// project and every project, as the Mac's New chat lists them. The chat
-/// opens at once on the tab the person is on, with the harness last used.
+/// A chat starts in a project or in none. Its device is chosen in the composer.
 struct NewChatMenuItems: View {
     @Bindable var model: MobileModel
 
     var body: some View {
-        Button { model.newQuickChat() } label: {
-            Label { Text("Quick Chat") } icon: { harnessImage(.defaultAgent) }
-        }
-        .accessibilityIdentifier("new-chat-quick-chat")
-        let hasMachine = model.app.machines.isConnected
-        let projects = HomePlaces(model: model).projects
+        Button("No project") { model.newChat(in: nil) }
+            .accessibilityIdentifier("new-chat-no-project")
         Section {
-            // Without a machine, a chat in no project is a Quick Chat.
-            if hasMachine {
-                Button("No project") { model.newChat(in: nil) }
-                    .accessibilityIdentifier("new-chat-no-project")
-            }
-            ForEach(projects) { project in
+            ForEach(HomePlaces(model: model).projects) { project in
                 Button(project.name) { model.newChat(in: project) }
                     .accessibilityIdentifier("new-chat-project-\(project.id)")
             }

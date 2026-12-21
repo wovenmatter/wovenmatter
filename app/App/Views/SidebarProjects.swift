@@ -178,7 +178,7 @@ struct ProjectDevicesPopover: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                     }
                 }
-                Text(project.current(on: machineID)?.rootPath ?? "Not linked")
+                Text(machine?.platform.isDevice == true ? "Managed by Woven Matter" : project.current(on: machineID)?.rootPath ?? "Not linked")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(2)
@@ -189,9 +189,11 @@ struct ProjectDevicesPopover: View {
             Menu {
                 Button("Make default") { onMakeDefault(machineID) }
                     .disabled(isDefault)
-                Button("Change folder…") { step = .change(machineID) }
-                    .disabled(machine?.isOnline != true)
-                Button("Reference locations…") { step = .references(machineID) }
+                if machine?.platform.isDevice != true {
+                    Button("Change folder…") { step = .change(machineID) }
+                        .disabled(machine?.isOnline != true)
+                    Button("Reference locations…") { step = .references(machineID) }
+                }
                 Divider()
                 Button("Unlink", role: .destructive) { onUnlink(machineID) }
                     .disabled(!multiple)

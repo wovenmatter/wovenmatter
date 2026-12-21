@@ -50,19 +50,15 @@ struct ChatPage: View {
 
     private var title: String {
         if let conversation = chat.conversation { return conversation.title }
-        return chat.isQuickChat ? "Quick Chat" : "New Chat"
+        return "New Chat"
     }
 
     private var newChatTitle: String {
-        if chat.isQuickChat, chat.project == nil { return "New Quick Chat" }
         return chat.project.map { "New Chat in \($0.name)" } ?? "New Chat"
     }
 
-    /// Where an open chat runs: Quick Chat, or its agent on its device. A new
-    /// chat says its project and device above its composer.
     private var subtitle: String? {
-        if chat.sessionID == nil { return chat.isQuickChat ? chat.project?.name : nil }
-        if chat.isQuickChat { return "Quick Chat" }
+        guard chat.sessionID != nil else { return nil }
         return chat.machineID.map { "\(chat.agentName) · \(chat.machineName($0))" }
     }
 
@@ -74,7 +70,7 @@ struct ChatPage: View {
                 Color.clear
             }
         } else {
-            NewChatEmptyState(runtime: chat.runtime, title: title, agent: chat.isQuickChat ? nil : chat.agentName)
+            NewChatEmptyState(runtime: chat.runtime, title: title, agent: chat.agentName)
         }
     }
 
@@ -90,7 +86,7 @@ struct ChatPage: View {
                 .id(interaction.id)
             }
             ChatNotices(model: model, chat: chat)
-            if chat.sessionID == nil, !chat.isQuickChat { NewChatPlace(chat: chat) }
+            if chat.sessionID == nil { NewChatPlace(chat: chat) }
             ChatComposer(model: model, chat: chat)
         }
         .frame(maxWidth: 768)
@@ -106,14 +102,13 @@ struct ChatPage: View {
 private struct NewChatEmptyState: View {
     let runtime: RuntimeKind
     let title: String
-    /// Whom a message goes to; a Quick Chat has only itself.
-    let agent: String?
+    let agent: String
 
     var body: some View {
         VStack(spacing: 6) {
             AgentIcon(runtime: AgentRuntimeKind(runtime: runtime), size: 40).padding(.bottom, 6)
             Text(title).font(.title3.weight(.semibold))
-            Text(agent.map { "Send a message to \($0) to start this chat." } ?? "Send a message to start this chat.")
+            Text("Send a message to \(agent) to start this chat.")
                 .font(.subheadline)
                 .foregroundStyle(WovenPalette.mutedForeground)
                 .multilineTextAlignment(.center)
@@ -145,20 +140,27 @@ private struct NewChatPlace: View {
             .accessibilityLabel("Project")
             .accessibilityValue(chat.project?.name ?? "No project")
             .accessibilityIdentifier("new-chat-project")
-            let machines = chat.machineChoices
-            if machines.count < 2 {
-                chip(.monitor, chat.machineName(chat.machineID))
+            let machines = chat.deviceChoices
+            if chat.needsFolder && machines.isEmpty {
+                Button("Add \(HomePlaces.deviceTitle)") { Task { await chat.addThisDevice() } }
+                    .disabled(!chat.canAddDevice)
+                    .accessibilityIdentifier("new-chat-add-device")
+            } else if machines.count < 2 && !chat.canAddDevice {
+                chip(chat.runsHere ? .smartphone : .monitor, chat.machineName(chat.machineID))
             } else {
                 Menu {
-                    ForEach(machines) { machine in
-                        let name = chat.machineName(machine.id)
-                        choice(machine.isOnline ? name : "\(name) · Offline", chosen: machine.id == chat.machineID) {
-                            chat.choose(machineID: machine.id)
+                    if chat.canAddDevice {
+                        Button("Add \(HomePlaces.deviceTitle)") { Task { await chat.addThisDevice() } }
+                    }
+                    ForEach(machines, id: \.self) { id in
+                        let name = chat.machineName(id)
+                        choice(chat.isOnline(id) ? name : "\(name) · Offline", chosen: id == chat.machineID) {
+                            chat.choose(machineID: id)
                         }
-                        .disabled(!machine.isOnline)
+                        .disabled(!chat.isOnline(id))
                     }
                 } label: {
-                    chip(.monitor, chat.machineName(chat.machineID))
+                    chip(chat.runsHere ? .smartphone : .monitor, chat.machineName(chat.machineID))
                 }
                 .accessibilityLabel("Device")
                 .accessibilityValue(chat.machineName(chat.machineID))
@@ -189,7 +191,7 @@ private struct NewChatPlace: View {
     }
 }
 
-/// Quiet lines above the composer: Quick Chat's setup, where a chat's owner
+/// Quiet lines above the composer: Pi Durable's setup, where a chat's owner
 /// is, progress of a message just sent, and a send that failed.
 private struct ChatNotices: View {
     @Bindable var model: MobileModel
@@ -200,8 +202,8 @@ private struct ChatNotices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if chat.isQuickChat, let deviceID = model.deviceID {
-                QuickChatSetupNotice(model: model, deviceID: deviceID, isNew: chat.sessionID == nil)
+            if chat.runsHere, let deviceID = model.deviceID {
+                DeviceChatSetupNotice(model: model, deviceID: deviceID, isNew: chat.sessionID == nil)
             }
             if let caption = ownerCaption {
                 caption.font(.caption).foregroundStyle(WovenPalette.mutedForeground)
@@ -223,7 +225,10 @@ private struct ChatNotices: View {
     /// An open chat whose owner the device cannot reach now shows its saved
     /// items, and a new chat can be written; this says why sending is off.
     private var ownerCaption: Text? {
-        if chat.sessionID == nil, !chat.isQuickChat, !chat.isMachineOnline {
+        if chat.needsFolder {
+            return Text("Add this device to the project before sending.")
+        }
+        if chat.sessionID == nil, !chat.isMachineOnline {
             return Text("\(chat.machineName(chat.machineID)) is offline. Choose another device, or send when it’s back.")
         }
         guard let session = chat.session, let conversation = chat.conversation, session.hasLoaded,
@@ -232,32 +237,32 @@ private struct ChatNotices: View {
         if let machine = app.machines.machine(id: conversation.machineID) {
             return Text("\(machine.name) is offline. This chat continues when it’s back.")
         }
-        return Text("Quick Chat from another device")
+        return Text("Continue this chat on \(chat.machineName(conversation.machineID)).")
     }
 }
 
-/// "Sign in to a model provider to use Quick Chat", then "Add a web search key
+/// "Sign in to a model provider to use Pi Durable", then "Add a web search key
 /// for answers from the web", each opening its Settings page.
-private struct QuickChatSetupNotice: View {
+private struct DeviceChatSetupNotice: View {
     @Bindable var model: MobileModel
     let deviceID: String
     let isNew: Bool
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
-        // The core reports Quick Chat signed out until a model provider is signed in on this device.
-        let quickChat = model.app.machines.machineRuntimes[deviceID]?.first { $0.runtime == .piDurable }
+        // The core reports Pi Durable signed out until a model provider is signed in on this device.
+        let piDurable = model.app.machines.machineRuntimes[deviceID]?.first { $0.runtime == .piDurable }
         let signIns = model.app.machines.providerSignIns(on: deviceID)
         let searchKey = signIns.contains {
             $0.state == .credentialsPresent && ProviderConnectionID(rawValue: $0.id)?.isSearchProvider == true
         }
         Group {
-            if quickChat?.signedIn == false {
-                notice("Sign in to a model provider to use Quick Chat", identifier: "quick-chat-setup") {
+            if piDurable?.signedIn == false {
+                notice("Sign in to a model provider to use Pi Durable", identifier: "pi-durable-setup") {
                     model.openSettings(.providers)
                 }
-            } else if quickChat != nil, isNew, !searchKey {
-                notice("Add a web search key for answers from the web", identifier: "quick-chat-web-search-setup") {
+            } else if piDurable != nil, isNew, !searchKey {
+                notice("Add a web search key for answers from the web", identifier: "pi-durable-web-search-setup") {
                     model.openSettings(.provider(model.app.connections.configuration.searchProvider))
                 }
             }

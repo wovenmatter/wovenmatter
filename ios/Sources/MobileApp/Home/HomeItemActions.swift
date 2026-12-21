@@ -72,12 +72,12 @@ final class HomeItemActions {
             do {
                 let moved = try await app.workspace.moveConversation(
                     id: move.conversationID, to: move.machineID, folderID: move.folderID, clone: move.clone,
-                    keepGoing: move.keepGoing)
+                    keepGoing: move.keepGoing, historyOnly: move.reason == .historyOnlyNeeded)
                 app.sessions.conversationState(for: move.conversationID)?.moved(to: moved.machineID)
-            } catch let error as ProtocolError where error.code == .cloneNeeded || error.code == .keepGoingNeeded {
+            } catch let error as ProtocolError where [.cloneNeeded, .keepGoingNeeded, .historyOnlyNeeded].contains(error.code) {
                 var asked = move
                 asked.question = error.message
-                asked.asksToClone = error.code == .cloneNeeded
+                asked.reason = error.code
                 moveQuestion = asked
             } catch {
                 self.error = error.localizedDescription
@@ -116,7 +116,7 @@ struct ChatMove {
     var clone = false
     var keepGoing: Bool?
     var question = ""
-    var asksToClone = false
+    var reason: ProtocolError.Code?
 }
 
 /// The context menus and swipe actions for chats, notes, apps and projects.
@@ -226,7 +226,7 @@ struct HomeMenus {
     }
 
     /// The devices a chat can move to, where its agent is ready, in each project
-    /// that has a folder there and in none. This device's chats stay on it.
+    /// that has a folder there and in none. This device takes the chat with Pi Durable.
     @ViewBuilder
     private func moveMenu(_ chat: WorkspaceConversationRecord) -> some View {
         let devices = moveDevices(chat)
@@ -259,11 +259,15 @@ struct HomeMenus {
     }
 
     private func moveDevices(_ chat: WorkspaceConversationRecord) -> [String] {
-        if places.isDevice(chat.machineID) { return [chat.machineID] }
         guard let runtime = chat.runtimeKind, places.isReachable(chat.machineID) else { return [] }
-        return app.machines.connectedMachines.map(\.id).filter {
-            $0 == chat.machineID || app.machines.isRuntimeReady(runtime, on: $0)
-        }
+        let others = places.isDevice(chat.machineID) ? app.devices.connected.sorted() : []
+        return places.reachableDeviceIDs.filter { id in
+            if id == chat.machineID { return true }
+            if places.isDevice(id) {
+                return app.machines.machineRuntimes[id]?.first { $0.runtime == .piDurable }?.signedIn != false
+            }
+            return app.machines.isRuntimeReady(runtime, on: id)
+        } + others.filter { app.devices.device(id: $0) != nil && $0 != chat.machineID }
     }
 
     private func move(_ chat: WorkspaceConversationRecord, to machineID: String, folderID: String?) {
@@ -313,7 +317,9 @@ private struct HomeItemPrompts: ViewModifier {
             .alert(actions.moveQuestion?.question ?? "",
                    isPresented: Binding(get: { actions.moveQuestion != nil }, set: { if !$0 { actions.moveQuestion = nil } }),
                    presenting: actions.moveQuestion) { move in
-                if move.asksToClone {
+                if move.reason == .historyOnlyNeeded {
+                    Button("Move Chat") { actions.move(move, model.app) }
+                } else if move.reason == .cloneNeeded {
                     Button("Clone and Move") { answer(move) { $0.clone = true } }
                 } else {
                     Button("Move and Keep Going") { answer(move) { $0.keepGoing = true } }

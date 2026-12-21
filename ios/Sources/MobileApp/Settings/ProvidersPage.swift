@@ -29,7 +29,7 @@ struct ProviderRow: Identifiable {
     static func row(_ id: String) -> ProviderRow? { (models + search).first { $0.id == id } }
 }
 
-/// Subscriptions & API Keys for Quick Chat: this device's own sign-ins, kept
+/// Subscriptions & API Keys for Pi Durable: this device's own sign-ins, kept
 /// in its Keychain. Model providers, then web search, then model servers on
 /// the tailnet.
 struct ProvidersPage: View {
@@ -50,7 +50,7 @@ struct ProvidersPage: View {
                         .accessibilityIdentifier("provider-\(row.id)")
                 }
             } header: {
-                SettingsHeader(title: "Model providers", detail: "Quick Chat uses the sign-ins and keys on this \(ThisDevice.kind).")
+                SettingsHeader(title: "Model providers", detail: "Pi Durable uses the sign-ins and keys on this \(ThisDevice.kind).")
             }
             Section {
                 ForEach(ProviderRow.search) { row in
@@ -62,7 +62,7 @@ struct ProvidersPage: View {
                         .accessibilityIdentifier("provider-\(row.id)")
                 }
             } header: {
-                SettingsHeader(title: "Web search", detail: "Quick Chat uses the provider chosen on its page.")
+                SettingsHeader(title: "Web search", detail: "Pi Durable uses the provider chosen on its page.")
             }
             Section {
                 ForEach(connections.localServers) { server in
@@ -103,8 +103,8 @@ struct ProviderPage: View {
     var body: some View {
         List {
             SettingsCaption(row.isSearch
-                ? "Connecting lets Quick Chat send searches and page addresses to \(row.name) when you use it for web search."
-                : "Connecting lets Quick Chat send messages, attachments, conversation history and tool results to \(row.name) when you use its models.")
+                ? "Connecting lets Pi Durable send searches and page addresses to \(row.name) when you use it for web search."
+                : "Connecting lets Pi Durable send messages, attachments, conversation history and tool results to \(row.name) when you use its models.")
             if let subscription = row.subscription {
                 subscriptionSection(subscription)
                 Section {
@@ -125,7 +125,7 @@ struct ProviderPage: View {
             }
             if !row.isSearch && row.ids.contains(where: { !accounts($0).isEmpty }) {
                 Section {
-                    SettingsLinkRow(title: "Choose models for Quick Chat", page: .composerModels)
+                    SettingsLinkRow(title: "Choose models for Pi Durable", page: .composerModels)
                 }
             }
             if !signingIn {
@@ -295,7 +295,7 @@ struct ProviderPage: View {
         answer = ""
     }
 
-    /// Quick Chat's readiness and the composer's notices follow the device's sign-ins.
+    /// Pi Durable's readiness and the composer's notices follow the device's sign-ins.
     private func accountsChanged() {
         Task {
             await model.app.machines.refreshProviderSignIns(on: deviceID)

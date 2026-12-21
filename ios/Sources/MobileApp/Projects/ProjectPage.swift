@@ -201,6 +201,7 @@ struct ProjectPage: View {
             Image(section.newGlyph.rawValue).renderingMode(.template).frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityLabel("New \(section.noun)" + (project.map { " in \($0.name)" } ?? ""))
+        .disabled(project == nil)
         .accessibilityIdentifier("project-add")
     }
 

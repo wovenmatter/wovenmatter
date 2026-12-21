@@ -796,7 +796,7 @@ private let sessionManagementTools: [WovenTool] = [
     }),
   WovenTool(
     name: "move_session",
-    description: "Move your own chat, with its conversation, to another device of its project, or to another project: when the person is leaving this device, or the work belongs elsewhere. In a git repository its code comes along too (its branch, commits not pushed and uncommitted changes), into the copy of the repository in the project's folder there, cloned there first when it has none.\nCall it instead of asking in chat; the person is asked to agree in the chat, and for another project whether you go on there. Stop at a safe point first. Then end your turn: the chat moves when it ends, and the agent there starts at once with the conversation so far and `prompt`, unless the person said to stop. Projects and their devices are in `list_places`.",
+    description: "Move your own chat, with its conversation, to another device of its project, or to another project: when the person is leaving this device, or the work belongs elsewhere. Between computers in a git repository its code comes along too (its branch, commits not pushed and uncommitted changes), into the copy of the repository in the project's folder there, cloned there first when it has none. An iPhone or iPad takes the history and uses Pi Durable, leaving the working files behind.\nCall it instead of asking in chat; the person is asked to agree in the chat, and for another project whether you go on there. Stop at a safe point first. Then end your turn: the chat moves when it ends, and the agent there starts at once with the conversation so far and `prompt`, unless the person said to stop. Projects and their devices are in `list_places`.",
     input: schema(["projectID": text("The project to move to; default your chat's own."),
                    "machineID": text("The device to move to (by id from `list_places`); default your chat's own, else where a new chat in the project starts now."),
                    "prompt": text("What is left to do: the agent there is sent it as it starts.")]),
@@ -844,9 +844,11 @@ private let sessionManagementTools: [WovenTool] = [
       }
       let host = try await tools.sessions.host(for: own)
       // A chat in a git repository takes its code, cloning the repository there when the folder has none.
-      let inRepository = await tools.sessions.code?.repository(of: session.directory) != nil
+      let toDevice = try await library.machine(machineID)?.platform.isDevice == true && machineID != session.machineID
+      let inRepository = toDevice ? false : await tools.sessions.code?.repository(of: session.directory) != nil
       let code = inRepository ? ", with its code," : ""
-      let cloned = inRepository ? " If it doesn't have the repository, it is cloned there first." : ""
+      let cloned = toDevice ? " Pi Durable takes the history. The working files stay here in \(session.directory)."
+        : inRepository ? " If it doesn't have the repository, it is cloned there first." : ""
       // Within its project the agent goes on there; into another, the person says.
       let prompt = sameProject
         ? Prompt(id: UUID().uuidString.lowercased(), kind: .approval, text: "Move this chat to \(destination)\(code) and go on there?\(cloned)",

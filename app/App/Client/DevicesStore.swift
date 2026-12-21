@@ -19,13 +19,36 @@ final class DevicesStore {
 
     init() {}
 
-    func attach(_ server: ServerConnection) {
+    private(set) var connected: Set<String> = []
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    func attach(_ server: ServerConnection, onChange: @escaping @MainActor () -> Void) {
         self.server = server
+        following?.cancel()
+        following = Task { [weak self] in
+            let update: @MainActor (Set<String>) -> Void = { [weak self] ids in
+                guard let self, !hasLoaded || connected != ids else { return }
+                connected = ids
+                onChange()
+            }
+            await server.follow(SubscribeConnectedDevices(), reply: update, event: update)
+        }
+    }
+
+    /// Only project and chat controls offer these alongside the computers.
+    var projectDevices: [Machine] {
+        devices.map { status in
+            let device = status.device
+            return Machine(id: device.id, name: device.name, ownName: device.ownName ?? device.name,
+                           platform: device.platform == .iPad ? .iPad : .iPhone, isThisMachine: false,
+                           connection: connected.contains(device.id) && server?.isConnected == true ? .online : .offline,
+                           runtimes: [.defaultAgent])
+        }
     }
 
     func device(id: String) -> DeviceStatus? { devices.first { $0.device.id == id } }
 
-    /// Each device's name by id, for labelling the Quick Chats it owns.
+    /// Each device's name by id, for labelling the chats it owns.
     var names: [String: String] {
         Dictionary(devices.map { ($0.device.id, $0.device.name) }, uniquingKeysWith: { first, _ in first })
     }
@@ -48,7 +71,7 @@ final class DevicesStore {
         hasLoaded = true
     }
 
-    /// Deletes the device, its Quick Chats and its folders from every library;
+    /// Deletes the device, its chats and its folders from every library;
     /// the device starts again empty.
     func remove(_ deviceID: String) async {
         guard let server, server.isConnected else { return errorMessage = ClientError.notConnected.localizedDescription }
@@ -60,3 +83,25 @@ final class DevicesStore {
         }
     }
 }
+
+#if os(macOS)
+extension ApplicationModel {
+    var projectDevices: [Machine] { machines.machines + devices.projectDevices }
+
+    func projectDevice(_ id: String) -> Machine? {
+        machines.machine(id: id) ?? devices.projectDevices.first { $0.id == id }
+    }
+
+    /// A move across the Apple device boundary needs both ends connected.
+    /// Between computers, an offline owner's chat can still be taken over.
+    func moveDevices(for chat: WorkspaceConversationRecord) -> [Machine] {
+        guard let owner = projectDevice(chat.machineID), let runtime = chat.runtimeKind,
+              !owner.platform.isDevice || owner.isOnline else { return [] }
+        return projectDevices.filter { target in
+            if target.id == owner.id { return true }
+            if target.platform.isDevice { return owner.isOnline && target.isOnline }
+            return machines.isRuntimeReady(runtime, on: target.id)
+        }
+    }
+}
+#endif

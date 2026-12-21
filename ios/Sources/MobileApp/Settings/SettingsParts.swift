@@ -8,7 +8,7 @@ enum SettingsPage: Hashable {
     case devices
     /// Connect another machine without forgetting known ones.
     case connect
-    case quickChat
+    case piDurable
     case providers
     /// One provider's sign-ins and keys, by its row's id in `ProviderRow`.
     case provider(String)

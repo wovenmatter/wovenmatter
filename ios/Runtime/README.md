@@ -1,6 +1,6 @@
 # On-device Pi Durable
 
-Quick Chat runs the real `@earendil-works/pi-durable` SDK inside the app, in
+Pi Durable runs the real `@earendil-works/pi-durable` SDK inside the app, in
 JavaScriptCore. The bundle (`ios/Sources/PiDurableRuntime/Resources/pi-durable.js`)
 is built from the release `default-agent/package-lock.json` locks, the same one
 the server's Pi Durable runs. The app ships no Node and downloads no code, so

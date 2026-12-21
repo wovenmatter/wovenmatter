@@ -64,7 +64,7 @@ private struct AppleDeviceDetails: View {
             }
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
         } message: { status in
-            Text("This deletes its Quick Chats and folders from every machine. The \(Self.kind(status.device)) starts again empty.")
+            Text("This deletes its folders and all chats it owns, including chats moved here, from every device. The \(Self.kind(status.device)) starts again empty.")
         }
     }
 

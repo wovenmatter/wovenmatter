@@ -40,7 +40,7 @@ REQUIRED_REASONS = {
 }
 COLLECTED_DATA = {
     # type: (linked to the user, purposes)
-    'OtherUserContent': (True, ['AppFunctionality']),   # Quick Chat content to the chosen model provider.
+    'OtherUserContent': (True, ['AppFunctionality']),   # Pi Durable content to the chosen model provider.
     'SearchHistory': (True, ['AppFunctionality']),      # Web searches to the chosen search provider.
 }
 USAGE_DESCRIPTIONS = ('NSMicrophoneUsageDescription', 'NSCameraUsageDescription')
@@ -168,7 +168,7 @@ def verify_bundle(app, profile, version=None, build=None):
             'App and share extension must use this build’s Vault group')
     require(info.get('UIDeviceFamily') in (None, [1, 2]), 'The app must target iPhone and iPad')
     modes = info.get('UIBackgroundModes', [])
-    require(isinstance(modes, list) and 'processing' not in modes, 'Quick Chat must not request continued processing')
+    require(isinstance(modes, list) and 'processing' not in modes, 'Pi Durable must not request continued processing')
     require(not info.get('BGTaskSchedulerPermittedIdentifiers'), 'The app must not schedule background tasks')
     for key in USAGE_DESCRIPTIONS:
         value = info.get(key)
