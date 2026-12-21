@@ -361,6 +361,8 @@ func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async 
 
 @Test func onlyUnambiguousTailnetAddressesShareModelServerCredentials() async {
   let address = [100, 100, 1, 5].map(String.init).joined(separator: ".")
+  #expect(modelServerBase("http://[FD7A:115C:A1E0:0:0:0:0:1]/v1") == "http://[fd7a:115c:a1e0::1]/v1")
+  #expect(modelServerBase("http://\(address):9000/v1/./") == "http://\(address):9000/v1")
   let short = "http://workstation:8000/v1"
   #expect(await modelServerAddress(short) { _ in [address] } == "http://\(address):8000/v1")
   #expect(await modelServerAddress(short) { _ in [address, "127.0.0.1"] } == short)

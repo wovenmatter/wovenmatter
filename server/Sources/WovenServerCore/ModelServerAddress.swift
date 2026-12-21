@@ -10,15 +10,25 @@ import Musl
 
 /// Use the same base URL as Pi Durable's probe, including its default path.
 public func modelServerBase(_ address: String) -> String? {
-  guard var parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+  guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+        var parts = URLComponents(url: url.standardized, resolvingAgainstBaseURL: false),
         let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased() else { return nil }
   parts.scheme = scheme
-  parts.host = host
+  if host.hasPrefix("["), host.hasSuffix("]") {
+    var ip = in6_addr()
+    var bytes = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+    guard inet_pton(AF_INET6, String(host.dropFirst().dropLast()), &ip) == 1,
+          inet_ntop(AF_INET6, &ip, &bytes, socklen_t(bytes.count)) != nil else { return nil }
+    let compact = String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    parts.host = "[\(compact)]"
+  } else {
+    parts.host = host
+  }
   if parts.port == (scheme == "https" ? 443 : 80) { parts.port = nil }
   var path = parts.percentEncodedPath
   while path.hasSuffix("/") { path.removeLast() }
   parts.percentEncodedPath = path.isEmpty ? "/v1" : path
-  return parts.url?.standardized.absoluteString
+  return parts.url?.absoluteString
 }
 
 /// A short HTTP MagicDNS name can resolve differently on another network.

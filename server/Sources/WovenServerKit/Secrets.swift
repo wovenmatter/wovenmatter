@@ -141,6 +141,7 @@ actor Secrets {
   private let library: Library
   private let store: any SecretStore
   private let sharedServers: SharedModelServers
+  private var sharingServers: Task<Void, Never>?
   private let privateKey: Curve25519.KeyAgreement.PrivateKey
   /// The ChatGPT and Grok subscriptions: the Codex and Grok Build sign-ins on this machine.
   nonisolated let harness: HarnessCredentials
@@ -317,6 +318,24 @@ actor Secrets {
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
   }
 
+  /// A private LAN name may never resolve on the tailnet. Check less often
+  /// over time and start again when the private list changes.
+  func startSharingModelServers() {
+    sharingServers?.cancel()
+    sharingServers = Task { [weak self, library] in
+      var delay = 60
+      while !Task.isCancelled, !library.isRemoved, await self?.shareModelServers() == true {
+        try? await Task.sleep(for: .seconds(delay))
+        delay = min(900, delay * 2)
+      }
+    }
+  }
+
+  func stopSharingModelServers() {
+    sharingServers?.cancel()
+    sharingServers = nil
+  }
+
   /// Run after the server starts. A DNS lookup or an unavailable private
   /// store must never delay listening. Retry while a short name is unresolved
   /// or a write failed, and never overwrite edits made during a lookup.
@@ -363,7 +382,10 @@ actor Secrets {
       if local != original { try Self.savePrivate(local, in: store) }
       return (result, local != original)
     }
-    if privateChanged { localModelServersChanged.send() }
+    if privateChanged {
+      localModelServersChanged.send()
+      if sharingServers != nil { startSharingModelServers() }
+    }
     return result
   }
 
