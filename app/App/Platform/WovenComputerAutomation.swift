@@ -48,7 +48,7 @@ final class WovenComputerAutomation {
             tool = "get_window_state"; allowed.formUnion(["pid", "windowID", "query", "maxElements", "maxDepth", "includeScreenshot", "since", "treeFormat"])
             input["pid"] = try integer(args["pid"], "pid", 1...Int(UInt32.max))
             input["window_id"] = try integer(args["windowID"], "windowID", 1...Int(UInt32.max))
-            input["max_dimension"] = .number(1280); input["max_image_dimension"] = .number(1280)
+            input["max_image_dimension"] = .number(1280)
             input["max_elements"] = try integer(args["maxElements"] ?? .number(250), "maxElements", 1...1000)
             input["max_depth"] = try integer(args["maxDepth"] ?? .number(25), "maxDepth", 1...50)
             input["timeout_ms"] = .number(3000)

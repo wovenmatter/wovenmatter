@@ -9,7 +9,7 @@ import tempfile
 
 FIELDS = {
     'list_apps': set(), 'list_windows': {'pid'}, 'launch_app': {'bundle_id'},
-    'get_window_state': {'pid', 'window_id', 'max_dimension', 'max_image_dimension', 'max_elements',
+    'get_window_state': {'pid', 'window_id', 'max_image_dimension', 'max_elements',
                          'max_depth', 'timeout_ms', 'query', 'since', 'include_screenshot', 'tree_format'},
     'get_desktop_state': {'max_image_dimension'},
     'click': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'capture_id', 'button', 'count'},
@@ -33,6 +33,11 @@ def validate(binary):
             missing = fields - set(schema['properties'])
             if missing:
                 raise ValueError('Cua %s is missing fields: %s' % (tool, sorted(missing)))
+            if 'max_image_dimension' in fields:
+                limit = schema['properties']['max_image_dimension']
+                if (limit.get('type') != 'integer' or limit.get('minimum', 0) > 1280
+                        or limit.get('maximum', 1280) < 1280):
+                    raise ValueError(f'Cua {tool} must accept the 1280 pixel screenshot limit')
         print('Packaged Cua desktop tool schemas verified (no desktop or provider access).')
 
 
