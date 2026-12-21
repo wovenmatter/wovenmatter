@@ -10,10 +10,12 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
     typealias Record = WorkspaceRunActivityRecord
 
     static func main() async throws {
+        checkLiveWorkScroll()
         oversizedTurn()
         visibility()
         try headings()
         labels()
+        await preparation()
         try await anchors()
         print("Work timeline tests passed")
     }
@@ -81,25 +83,28 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
     }
 
     static func headings() throws {
-        let cache = ConversationWorkHeadings()
+        let cache = ConversationWorkCache()
         func read(_ file: String, output: String = "") -> Activity {
             Activity(id: "read", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"\#(file)"}"#,
                      rawOutputJSON: output).workTimelineLabelInput
         }
         let other = Activity(id: "again", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"a"}"#)
         let inputs = [read("a"), other]
-        let heading = ConversationWorkGroup.heading(for: inputs) {}
-        precondition(heading.summary == "Read 1 file" && heading.action == .read)
-        cache.keep(heading, for: "group", tools: inputs)
-        precondition(cache.heading("group", tools: [read("a", output: "more"), other]) == heading)
-        let corrected = [read("b"), other]
-        precondition(cache.heading("group", tools: corrected) == nil)
-        precondition(ConversationWorkGroup.heading(for: corrected) {}.summary == "Read 2 files")
-        let directory = [read("a", output: "Read directory a, entries"), other]
-        precondition(cache.heading("group", tools: directory) == nil)
-        precondition(ConversationWorkGroup.heading(for: directory) {}.action == nil)
+        let heading = cache.heading("group", tools: inputs)
+        precondition(heading.value?.summary == "Read 1 file" && heading.value?.action == .read)
+        precondition(cache.heading("group", tools: [read("a", output: "more"), other]) === heading)
+        let corrected = cache.heading("group", tools: [read("b"), other])
+        precondition(corrected !== heading && corrected.value?.summary == "Read 2 files")
+        let directory = cache.heading("group", tools: [read("b", output: "Read directory b, entries"), other])
+        precondition(directory !== corrected && directory.value?.action == nil)
         cache.retain(["different"])
-        precondition(cache.heading("group", tools: inputs) == nil)
+        precondition(cache.heading("group", tools: inputs) !== heading)
+
+        let skill = Activity(id: "helper", kind: .tool, toolName: "Skill", rawInputJSON: #"{"skill":"TOKEN=example-value"}"#)
+        let redacted = ConversationWorkGroup.heading(for: [skill]) {}
+        for text in [redacted.summary, redacted.compactSummary] {
+            precondition(text.contains("…") && !text.contains("example-value"))
+        }
         var visited = 0
         do {
             _ = try ConversationWorkGroup.heading(for: inputs) { visited += 1; throw CancellationError() }
@@ -118,6 +123,57 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
         precondition(command.isCommand && !command.text.contains("example-value"))
         let file = label("cat /project/file.txt")
         precondition(!file.isCommand && file.text == "Read file.txt")
+        for (title, expected) in [("\u{2003}cat \n", "cat"), (" cat\tfile ", "execute"),
+                                  ("one\u{a0}two", "execute"), ("\r\n   ", "execute")] {
+            let tool = Activity(id: "words", kind: .tool, title: title, toolName: "execute")
+            precondition(tool.workTimelineToolIdentity == expected)
+        }
+
+        let examples = [
+            Activity(id: "a", kind: .tool, title: "ls dir", toolName: "execute", rawInputJSON: #"{"command":"ls dir"}"#),
+            Activity(id: "b", kind: .tool, status: "failed", toolName: "edit", locations: [.init(path: "x")]),
+            Activity(id: "c", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"dir"}"#,
+                     rawOutputJSON: "Read directory dir, entries"),
+            Activity(id: "d", kind: .tool, toolName: "think", rawInputJSON: #"{"description":"Search"}"#, delegates: true),
+            Activity(id: "e", kind: .tool, toolName: "other", codeCalls: [.init(id: 0, name: "render_html", status: .shownInChat)]),
+            Activity(id: "f", kind: .tool, toolName: "other", questions: [.init(id: 0, title: "Color", text: "Which one?", answer: nil)]),
+            Activity(id: "g", kind: .tool, toolName: "ToolSearch", rawInputJSON: #"{"query":"select:mcp__woven__render_html"}"#),
+            Activity(id: "h", kind: .tool, toolName: "other", changes: [.init(path: "notes", newText: "addition")]),
+        ]
+        for example in examples {
+            for active in [true, false] {
+                let expected = ConversationToolLabel(example, active: active, folder: "/project")
+                precondition(ConversationToolLabel(example.workTimelineLabelInput, active: active, folder: "/project") == expected)
+            }
+        }
+        let whole = ConversationWorkGroup.heading(for: examples) {}
+        precondition(ConversationWorkGroup.heading(for: examples.map(\.workTimelineLabelInput)) {} == whole)
+    }
+
+    static func preparation() async {
+        let cache = ConversationWorkCache()
+        let script = "python3 - <<'END'\n" + String(repeating: "# line\n", count: 1000) + "END"
+        let tool = Activity(id: "heavy", kind: .tool, title: script, toolName: "execute")
+        let label = cache.label(tool, active: true, folder: nil)
+        precondition(label.value == nil)
+        let cancelled = Task { await label.prepare() }
+        cancelled.cancel()
+        await cancelled.value
+        precondition(label.value == nil)
+        let finished = cache.label(tool, active: false, folder: nil)
+        await label.prepare()
+        precondition(label.value?.text == "Running a Python script")
+        precondition(cache.label(tool, active: false, folder: nil) === finished)
+        precondition(finished.value == nil)
+        await finished.prepare()
+        precondition(finished.value?.text == "Ran a Python script")
+        precondition(cache.label(tool, active: false, folder: "/project") !== finished)
+
+        let heading = cache.heading("many", tools: [tool, tool])
+        precondition(heading.value == nil)
+        await heading.prepare()
+        precondition(heading.value?.summary == "Ran 2 commands")
+        precondition(cache.heading("many", tools: [tool, tool]) === heading)
     }
 
     static func anchors() async throws {
@@ -126,11 +182,34 @@ enum WorkspaceSessionDeliveryKind: Hashable {}
         let late = Activity(id: "path", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"/one/two/three/file.txt"}"#)
         let later = Activity(id: "later", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"/a/b/c/file.txt"}"#)
         let incomplete = ConversationWorkAnchor([first, brief, later])!
-        let pending = try await incomplete.resolve(after: nil)
+        let search = ConversationWorkAnchor.Search()
+        let pending = try await incomplete.resolve(using: search)
         precondition(pending == nil)
         let complete = ConversationWorkAnchor([first, late, later])!
-        let decision = try await complete.resolve(after: incomplete)
+        let decision = try await complete.resolve(using: search)
         precondition(decision?.folder == "/one/two/three")
         precondition(ConversationWorkAnchor([first, later])?.decided == decision)
+
+        let relative = Activity(id: "relative", kind: .tool, toolName: "read", rawInputJSON: #"{"path":"file"}"#)
+        let noFolder = ConversationWorkAnchor([relative, later])!
+        precondition(noFolder.decided == .init(folder: nil))
+        let corrected = Activity(id: "relative", kind: .tool, toolName: "read", rawInputJSON: later.rawInputJSON)
+        precondition(ConversationWorkAnchor([corrected])?.decided == .init(folder: nil))
+
+        let start = Activity(id: "start", kind: .tool, title: String(repeating: "a", count: 5000), toolName: "other")
+        let empty = ConversationWorkAnchor([start, first])!
+        let noPath = try await empty.resolve(using: search)
+        precondition(noPath == nil)
+        let changed = Activity(id: first.id, kind: .tool, toolName: "read", rawInputJSON: late.rawInputJSON)
+        let changedSnapshot = ConversationWorkAnchor([start, changed, later])!
+        let cancelled = Task { try await changedSnapshot.resolve(using: search) }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            preconditionFailure("Cancelled search committed its anchor")
+        } catch is CancellationError {}
+        precondition(changedSnapshot.decided == nil)
+        let found = try await changedSnapshot.resolve(using: search)
+        precondition(found?.folder == "/one/two/three")
     }
 }

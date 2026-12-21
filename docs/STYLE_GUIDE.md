@@ -619,6 +619,8 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+  While a long command or group summary is being prepared, the same line takes
+  the label's place. Keep any open list or result below it in view.
 - **Chat dividers:** what happened to a chat rather than in it is one
   `ConversationSystemDivider`: a hairline across the column with a label in
   its middle, one size below the reply in muted ink, and danger's ink when it

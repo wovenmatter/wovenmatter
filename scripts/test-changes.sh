@@ -115,7 +115,9 @@ run_swift_tests() (
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/Types/{AgentRunActivity,AssistantStreamingText,AssistantTranscriptProjection,AssistantTurnDisplay}.swift \
         app/App/Client/Types/{ConversationHTMLRender,ConversationPresentation,ConversationShellOperation,ConversationWorkTimeline}.swift \
-        scripts/test-support/ConversationWorkTimelineTests.swift -o "$products/check-work-timeline"
+        app/App/Client/Types/{ConversationActivityPresentation,ConversationMessageLayout,ConversationTranscriptState}.swift \
+        app/App/Views/{ConversationMetrics,ConversationWorkTranscript,WovenColors,WovenStyle}.swift \
+        scripts/test-support/{ConversationWorkTimelineTests,ConversationWorkViewTests}.swift -o "$products/check-work-timeline"
       "$products/check-work-timeline"
     fi
   fi

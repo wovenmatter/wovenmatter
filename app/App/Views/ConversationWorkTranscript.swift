@@ -130,8 +130,8 @@ struct ConversationWorkTranscript: View {
     /// Why the run's whole tool calls did not come, and the reader's retries.
     @State private var detailsError: String?
     @State private var detailsAttempt = 0
-    @State private var headings = ConversationWorkHeadings()
-    @State private var pathless: ConversationWorkAnchor?
+    @State private var workCache = ConversationWorkCache()
+    @State private var anchorSearch = ConversationWorkAnchor.Search()
     @State private var anchor: (runID: String, folder: String?)?
 
     init(
@@ -297,21 +297,11 @@ struct ConversationWorkTranscript: View {
             : ConversationMetrics.workEndGap)
         .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
         .environment(\.conversationFolder, folder ?? known?.folder ?? search?.decided?.folder)
-        .onChange(of: timeline.entries.map(\.id)) { _, ids in headings.retain(ids) }
-        .task(id: search) {
-            guard let search, !Task.isCancelled else { return }
-            do {
-                let result = try await search.resolve(after: pathless)
-                guard !Task.isCancelled else { return }
-                if let result {
-                    anchor = (run.id, result.folder)
-                    pathless = nil
-                } else {
-                    pathless = search
-                }
-            } catch {
-                // This snapshot has been superseded.
-            }
+        .environment(workCache)
+        .onChange(of: timeline.entries.map(\.id)) { _, ids in workCache.retain(ids) }
+        .task(id: search, priority: .utility) {
+            guard let search, let result = try? await search.resolve(using: anchorSearch), !Task.isCancelled else { return }
+            anchor = (run.id, result.folder)
         }
     }
 
@@ -459,7 +449,7 @@ struct ConversationWorkTranscript: View {
             // its place. The live list draws a line for each such call instead.
             ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
         case .group(let group):
-            ConversationWorkGroupRow(group: group, headings: headings, runID: run.id, runStatus: run.status)
+            ConversationWorkGroupRow(group: group, runID: run.id, runStatus: run.status)
                 .equatable()
         case .activity(let activity):
             if activity.kind == .thought, !activity.workTimelineThoughtHasText {
@@ -973,44 +963,15 @@ private struct ConversationReasonedCommentary: View {
     }
 }
 
-/// A long script can cost more to interpret than a screenful of work.
-/// Use the same one-line placeholder as the detail fetch while preparing
-/// it. Keep the result for this row through appends and other redraws.
-/// A correction, even to a call with the same ID, needs its own result.
+/// Observe the result here, below the cache lookup. A call too large for
+/// the cache still keeps its preparation as long as its row is on screen.
 private struct ConversationPreparedWork<Input: Equatable & Sendable, Value: Sendable, Content: View>: View {
-    let input: Input
-    var cached: Value? = nil
-    var keep: ((Value) -> Void)? = nil
-    let prepare: @Sendable (Input) throws -> Value
-    @ViewBuilder let content: (Value) -> Content
-    @State private var prepared: (input: Input, value: Value)?
+    let preparation: ConversationWorkPreparation<Input, Value>
+    @ViewBuilder let content: (Value?) -> Content
 
     var body: some View {
-        if let value = cached ?? (prepared?.input == input ? prepared?.value : nil) {
-            content(value)
-        } else {
-            ConversationWorkDetailsPlaceholder(error: nil, retry: {})
-                .task(id: input) {
-                    guard let value = try? await prepareWork(input, prepare), !Task.isCancelled else { return }
-                    keep?(value)
-                    prepared = (input, value)
-                }
-        }
-    }
-}
-
-@concurrent
-private func prepareWork<Input: Sendable, Value: Sendable>(
-    _ input: Input, _ prepare: @Sendable (Input) throws -> Value
-) async throws -> Value {
-    try Task.checkCancellation()
-    return try prepare(input)
-}
-
-private extension AgentRunActivity {
-    /// Short, ordinary tool labels are ready in the same layout pass.
-    var toolLabelBytes: Int {
-        (title?.utf8.count ?? 0) + (rawInputJSON?.utf8.count ?? 0) + (toolName?.utf8.count ?? 0)
+        content(preparation.value)
+            .task(id: preparation.id, priority: .utility) { await preparation.prepare() }
     }
 }
 
@@ -1023,30 +984,83 @@ private struct ConversationLiveWorkGroup: View {
     let retryDetails: () -> Void
 
     var body: some View {
-        // Keep every live call in the outer scroll, but only draw the
-        // ones near the viewport when a list has grown long.
-        Group {
-            if group.activities.count > 32 {
-                LazyVStack(alignment: .leading, spacing: ConversationMetrics.rowGap) { liveRows }
-            } else {
-                VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) { liveRows }
+        let calls = group.activities
+        let batch = 16
+        VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
+            ForEach(Array(stride(from: 0, to: calls.count, by: batch)), id: \.self) { start in
+                let tools = calls[start..<min(start + batch, calls.count)]
+                ConversationLiveTools(tools: tools, runID: runID, alwaysDraw: calls.count <= 2 * batch || detailsError != nil) {
+                    ForEach(tools) { activity in
+                        if activity.detailsAvailable == true {
+                            ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
+                        } else {
+                            ConversationActivityRow(activity: activity, runID: runID, runStatus: .running,
+                                showsProgress: group.showsProgress(activity))
+                        }
+                    }
+                }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work-live-group:" + group.id)
     }
+}
 
-    private var liveRows: some View {
-        ForEach(group.activities) { activity in
-            VStack(alignment: .leading, spacing: 0) {
-                if activity.detailsAvailable == true {
-                    ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
-                } else {
-                    ConversationActivityRow(activity: activity, runID: runID, runStatus: .running,
-                        showsProgress: group.showsProgress(activity))
+/// A lazy stack can estimate the height of every tool from one open
+/// result. Keep the exact space of offscreen, one-line calls instead.
+/// Draw a little beyond either edge, and always lay out open calls and
+/// those with a second line, even when the reader scrolls away.
+private struct ConversationLiveTools<Rows: View>: View {
+    let tools: ArraySlice<AgentRunActivity>
+    let runID: String
+    let alwaysDraw: Bool
+    @ViewBuilder let rows: () -> Rows
+    @Environment(\.conversationTranscriptState) private var transcriptState
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.isFocused) private var focused
+    @State private var near = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
+            if alwaysDraw || near || voiceOver || focused || needsLayout {
+                rows()
+            } else {
+                ConversationToolSpace(count: tools.count) {
+                    Text("X").font(.system(size: 13.5)).hidden()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
             }
         }
+        .onGeometryChange(for: Bool?.self) { geometry in
+            guard let viewport = geometry.bounds(of: .scrollView) else { return true }
+            let distance = max(-viewport.maxY, viewport.minY - geometry.size.height)
+            // A wider margin on the way out avoids swapping at a boundary.
+            return distance <= 160 ? true : distance > 320 ? false : nil
+        } action: { if let visible = $0 { near = visible } }
+    }
+
+    private var needsLayout: Bool {
+        guard let transcriptState else { return true }
+        return tools.contains { tool in
+            tool.detail?.isEmpty == false || tool.content?.isEmpty == false ||
+                transcriptState.isExpanded(ConversationTranscriptState.disclosureKey(runID: runID, itemID: "activity:\(tool.id)"))
+        }
+    }
+}
+
+/// Measure the same line as a tool label on this platform.
+private struct ConversationToolSpace: Layout {
+    let count: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let line = subviews[0].sizeThatFits(.unspecified)
+        return CGSize(width: line.width,
+                      height: CGFloat(count) * line.height + CGFloat(count - 1) * ConversationMetrics.rowGap)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: .unspecified)
     }
 }
 
@@ -1054,7 +1068,6 @@ private struct ConversationLiveWorkGroup: View {
 /// Its disclosure and scroll state remain local to this view.
 private struct ConversationWorkGroupRow: View, Equatable {
     let group: ConversationWorkGroup
-    let headings: ConversationWorkHeadings
     let runID: String
     let runStatus: RunStatus
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
@@ -1062,86 +1075,101 @@ private struct ConversationWorkGroupRow: View, Equatable {
     @State private var localExpanded = false
     @State private var localScrollSnapshot = ConversationWorkScrollSnapshot()
 
+    @Environment(ConversationWorkCache.self) private var cache
+    @Environment(\.conversationFolder) private var folder
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.headings === rhs.headings && lhs.runID == rhs.runID && lhs.runStatus == rhs.runStatus && lhs.group == rhs.group
+        lhs.runID == rhs.runID && lhs.runStatus == rhs.runStatus && lhs.group == rhs.group
     }
 
     var body: some View {
-        let tools = group.activities.map(\.workTimelineLabelInput)
-        if tools.count > 12 || tools.reduce(0, { $0 + $1.toolLabelBytes }) > 4096 {
-            ConversationPreparedWork(input: tools, cached: headings.heading(group.id, tools: tools),
-                keep: { headings.keep($0, for: group.id, tools: tools) },
-                prepare: { try ConversationWorkGroup.heading(for: $0, checkCancellation: Task.checkCancellation) }
-            ) { heading in
-                settled(heading)
+        let wasExpanded = transcriptState?.isExpanded(scrollKey) ?? localExpanded
+        if !wasExpanded, group.activities.count == 1, let single = group.activities.first {
+            // Only a lone edit needs a summary. Decide that from the row's
+            // label so a single long command never waits for both.
+            let live = group.showsProgress(single)
+            let label = cache.label(single, active: runStatus == .running && live, folder: folder)
+            ConversationPreparedWork(preparation: label) { value in
+                if value?.action == .edit {
+                    disclosure
+                } else {
+                    ConversationActivityContent(activity: single, runID: runID, runStatus: runStatus,
+                                                showsProgress: live, toolLabel: value)
+                }
             }
         } else {
-            settled(ConversationWorkGroup.heading(for: tools, checkCancellation: {}))
+            disclosure
         }
     }
 
-    @ViewBuilder
-    private func settled(_ heading: ConversationWorkGroup.Heading) -> some View {
-        let runIsActive = runStatus == .running
-        let wasExpanded = transcriptState?.isExpanded(scrollKey) ?? localExpanded
-        // A lone edit keeps its file summary.
-        if !wasExpanded, group.activities.count == 1, let single = group.activities.first, heading.action != .edit {
-            ConversationActivityRow(activity: single, runID: runID, runStatus: runStatus,
-                showsProgress: group.showsProgress(single))
-        } else {
-            let disclosure = conversationDisclosure(transcriptState, runID: runID, itemID: group.id,
-                keepsRunningTurnOpen: runIsActive, local: $localExpanded, interaction: transcriptInteraction.perform)
-            // A tool the reader opened while the list was live keeps the list open around it.
-            let memberKeys = group.activities.map {
-                ConversationTranscriptState.disclosureKey(runID: runID, itemID: "activity:\($0.id)")
+    private var disclosure: some View {
+        let prepared = cache.heading(group.id, tools: group.activities.map(\.workTimelineLabelInput))
+        return ConversationPreparedWork(preparation: prepared) { settled($0) }
+    }
+
+    /// Only the heading waits. An open list keeps its height and scroll
+    /// position through a member's status change or correction.
+    private func settled(_ heading: ConversationWorkGroup.Heading?) -> some View {
+        let disclosure = conversationDisclosure(transcriptState, runID: runID, itemID: group.id,
+            keepsRunningTurnOpen: runStatus == .running, local: $localExpanded, interaction: transcriptInteraction.perform)
+        // A tool the reader opened while the list was live keeps the list open around it.
+        let memberKeys = group.activities.map {
+            ConversationTranscriptState.disclosureKey(runID: runID, itemID: "activity:\($0.id)")
+        }
+        let memberOpen = transcriptState.map { state in memberKeys.contains(where: state.isExpanded) } ?? false
+        let expanded = Binding(get: { disclosure.wrappedValue || memberOpen }, set: { open in
+            disclosure.wrappedValue = open
+            if !open { memberKeys.forEach { transcriptState?.setExpanded($0, false) } }
+        })
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { expanded.wrappedValue.toggle() } label: {
+                if let heading {
+                    headingLabel(heading, expanded: expanded.wrappedValue)
+                } else {
+                    ConversationWorkDetailsPlaceholder(error: nil, retry: {})
+                }
             }
-            let memberOpen = transcriptState.map { state in memberKeys.contains(where: state.isExpanded) } ?? false
-            let expanded = Binding(get: { disclosure.wrappedValue || memberOpen }, set: { open in
-                disclosure.wrappedValue = open
-                if !open { memberKeys.forEach { transcriptState?.setExpanded($0, false) } }
-            })
-            VStack(alignment: .leading, spacing: 0) {
-                Button { expanded.wrappedValue.toggle() } label: {
-                    HStack(spacing: ConversationMetrics.iconGap) {
-                        // A failure marks the icon, as on a single row; the label keeps its ink.
-                        Image(systemName: group.hasFailure ? "exclamationmark.triangle"
-                            : heading.action?.systemImage ?? "wrench.and.screwdriver")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(group.hasFailure ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.foreground))
-                            .frame(width: ConversationMetrics.iconColumn)
-                        // The sentence when it fits on one line, else the
-                        // compact form; never a sentence cut short.
-                        ViewThatFits(in: .horizontal) {
-                            Text(heading.summary).fixedSize(horizontal: true, vertical: false)
-                            Text(heading.compactSummary).lineLimit(1).truncationMode(.tail)
-                        }
-                        .font(.system(size: 13.5, weight: .medium))
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 0)
-                    }
-                    // A step stronger while one of its calls runs.
-                    .foregroundStyle(WovenPalette.foreground.opacity(runStatus == .running && group.hasActiveActivity ? 0.85 : 0.72))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(ConversationElapsedButtonStyle(verticalReach: ConversationElapsedButtonStyle.rowReach))
-                .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
-                .accessibilityIdentifier("work-group:" + group.id)
-                if expanded.wrappedValue {
-                    ConversationBoundedWorkList(group: group, runID: runID, runStatus: runStatus,
-                        followsAppends: false,
-                        initialScrollSnapshot: transcriptState?.workScrollSnapshot(scrollKey) ?? localScrollSnapshot,
-                        saveScrollSnapshot: { snapshot in
-                            if let transcriptState { transcriptState.setWorkScrollSnapshot(scrollKey, snapshot) }
-                            else { localScrollSnapshot = snapshot }
-                        })
-                        .padding(.top, ConversationMetrics.rowGap).padding(.leading, ConversationMetrics.textInset)
-                }
+            .buttonStyle(ConversationElapsedButtonStyle(verticalReach: ConversationElapsedButtonStyle.rowReach))
+            .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("work-group:" + group.id)
+            if expanded.wrappedValue {
+                ConversationBoundedWorkList(group: group, runID: runID, runStatus: runStatus,
+                    followsAppends: false,
+                    initialScrollSnapshot: transcriptState?.workScrollSnapshot(scrollKey) ?? localScrollSnapshot,
+                    saveScrollSnapshot: { snapshot in
+                        if let transcriptState { transcriptState.setWorkScrollSnapshot(scrollKey, snapshot) }
+                        else { localScrollSnapshot = snapshot }
+                    })
+                    .padding(.top, ConversationMetrics.rowGap).padding(.leading, ConversationMetrics.textInset)
             }
         }
+    }
+
+    private func headingLabel(_ heading: ConversationWorkGroup.Heading, expanded: Bool) -> some View {
+        HStack(spacing: ConversationMetrics.iconGap) {
+            // A failure marks the icon, as on a single row; the label keeps its ink.
+            Image(systemName: group.hasFailure ? "exclamationmark.triangle"
+                : heading.action?.systemImage ?? "wrench.and.screwdriver")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(group.hasFailure ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.foreground))
+                .frame(width: ConversationMetrics.iconColumn)
+            // The sentence when it fits on one line, else the
+            // compact form; never a sentence cut short.
+            ViewThatFits(in: .horizontal) {
+                Text(heading.summary).fixedSize(horizontal: true, vertical: false)
+                Text(heading.compactSummary).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.system(size: 13.5, weight: .medium))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .foregroundStyle(WovenPalette.mutedForeground)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+        }
+        // A step stronger while one of its calls runs.
+        .foregroundStyle(WovenPalette.foreground.opacity(runStatus == .running && group.hasActiveActivity ? 0.85 : 0.72))
+        .contentShape(Rectangle())
     }
 
     private var scrollKey: String {
@@ -1322,27 +1350,12 @@ private struct ConversationActivityRow: View {
     let showsProgress: Bool
     @Environment(\.conversationFolder) private var folder
 
-    private struct Input: Equatable, Sendable {
-        let tool: AgentRunActivity
-        let active: Bool
-        let folder: String?
-
-        func label() -> ConversationToolLabel {
-            ConversationToolLabel(tool, active: active, folder: folder)
-        }
-    }
+    @Environment(ConversationWorkCache.self) private var cache
 
     var body: some View {
         if activity.kind == .tool {
-            let input = Input(tool: activity.workTimelineLabelInput, active: showsProgress && runStatus == .running,
-                              folder: folder)
-            if activity.toolLabelBytes > 4096 {
-                ConversationPreparedWork(input: input, prepare: { $0.label() }) { label in
-                    row(label)
-                }
-            } else {
-                row(input.label())
-            }
+            let label = cache.label(activity, active: showsProgress && runStatus == .running, folder: folder)
+            ConversationPreparedWork(preparation: label) { row($0) }
         } else {
             row(nil)
         }
@@ -1408,7 +1421,9 @@ private struct ConversationActivityContent: View {
 
     @ViewBuilder
     private func activityLabel(expanded: Bool?) -> some View {
-        if activity.kind == .activity, let content = activity.content?.nonempty {
+        if activity.kind == .tool, toolLabel == nil {
+            ConversationWorkDetailsPlaceholder(error: nil, retry: {})
+        } else if activity.kind == .activity, let content = activity.content?.nonempty {
             HStack(alignment: .firstTextBaseline, spacing: ConversationMetrics.labelGap) {
                 Text(content)
                     .font(.system(size: 13))
@@ -1512,6 +1527,12 @@ private struct ConversationActivityContent: View {
         if activity.subagents?.isEmpty == false || activity.detailsAvailable == true { return true }
         if activity.rawInputJSON != nil || activity.rawOutputJSON != nil || activity.rawPayloadJSON != nil {
             return true
+        }
+        // A long title can be the only detail. Keep it open while its
+        // updated label is being prepared.
+        if activity.kind == .tool, toolLabel == nil {
+            let key = ConversationTranscriptState.disclosureKey(runID: runID, itemID: "activity:\(activity.id)")
+            if transcriptState?.isExpanded(key) ?? localExpanded { return true }
         }
         guard activity.kind != .activity, let content = activity.content?.nonempty else { return false }
         return content != secondaryLabel

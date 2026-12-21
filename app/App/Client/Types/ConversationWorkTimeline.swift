@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Chronological, display-ready projection of one run's work activity.
 ///
@@ -672,26 +673,75 @@ public enum ConversationToolAction: Hashable, Sendable {
   }
 }
 
-/// Large groups keep their prepared headings through folding, for the
-/// lifetime of this transcript. An ID locates a candidate only; the
-/// inputs must still match, including corrections to settled calls.
-@MainActor
-final class ConversationWorkHeadings {
-  private var entries: [String: (tools: [AgentRunActivity], heading: ConversationWorkGroup.Heading)] = [:]
+/// A row keeps its presentation through appends, folding and scrolling.
+/// A changed input gets a different preparation, so a late result cannot
+/// land on a corrected call. Only the row awaiting it observes its value.
+@MainActor @Observable
+final class ConversationWorkPreparation<Input: Equatable & Sendable, Value: Sendable>: Identifiable {
+  @ObservationIgnored private var input: Input
+  private let compute: @Sendable (Input) throws -> Value
+  private(set) var value: Value?
 
-  func heading(_ id: String, tools: [AgentRunActivity]) -> ConversationWorkGroup.Heading? {
-    guard let entry = entries[id], entry.tools == tools else { return nil }
-    return entry.heading
+  init(_ input: Input, inline: Bool, compute: @escaping @Sendable (Input) throws -> Value) {
+    self.input = input
+    self.compute = compute
+    if inline { value = try? compute(input) }
   }
 
-  func keep(_ heading: ConversationWorkGroup.Heading, for id: String, tools: [AgentRunActivity]) {
-    entries[id] = (tools, heading)
+  func matches(_ current: Input) -> Bool {
+    guard input == current else { return false }
+    // Keep the copy on screen after a page is decoded again.
+    input = current
+    return true
+  }
+
+  func prepare() async {
+    guard value == nil, let result = try? await Self.run(input, compute), !Task.isCancelled else { return }
+    value = result
+  }
+
+  @concurrent
+  private static func run(_ input: Input, _ compute: @Sendable (Input) throws -> Value) async throws -> Value {
+    try Task.checkCancellation()
+    return try compute(input)
+  }
+}
+
+/// One cache per mounted work transcript. Keep one heading per group
+/// and just the labels of recently drawn tools, by both count and bytes.
+@MainActor @Observable
+final class ConversationWorkCache {
+  typealias Heading = ConversationWorkPreparation<[AgentRunActivity], ConversationWorkGroup.Heading>
+  typealias Label = ConversationWorkPreparation<ConversationToolLabel.Input, ConversationToolLabel>
+
+  @ObservationIgnored private var headings: [String: Heading] = [:]
+  @ObservationIgnored private var labels = WorkTimelineGenerations<String, Label>(limit: 64, costLimit: 2 * 1024 * 1024)
+
+  func heading(_ id: String, tools: [AgentRunActivity]) -> Heading {
+    if let entry = headings[id], entry.matches(tools) { return entry }
+    let inline = tools.count <= ConversationToolLabel.inlineCount
+      && tools.reduce(0, { $0 + $1.toolLabelBytes }) <= ConversationToolLabel.inlineBytes
+    let entry = Heading(tools, inline: inline) {
+      try ConversationWorkGroup.heading(for: $0, checkCancellation: Task.checkCancellation)
+    }
+    headings[id] = entry
+    return entry
+  }
+
+  func label(_ activity: AgentRunActivity, active: Bool, folder: String?) -> Label {
+    let input = ConversationToolLabel.Input(tool: activity.workTimelineLabelInput, active: active, folder: folder)
+    if let entry = labels.value(activity.id), entry.matches(input) { return entry }
+    let entry = Label(input, inline: activity.toolLabelBytes <= ConversationToolLabel.inlineBytes) {
+      ConversationToolLabel($0.tool, active: $0.active, folder: $0.folder)
+    }
+    labels.insert(activity.id, entry, cost: input.tool.workTimelineRetainedBytes)
+    return entry
   }
 
   func retain(_ ids: [String]) {
-    guard !entries.isEmpty else { return }
+    guard !headings.isEmpty else { return }
     let current = Set(ids)
-    entries = entries.filter { current.contains($0.key) }
+    headings = headings.filter { current.contains($0.key) }
   }
 }
 
@@ -721,48 +771,89 @@ struct ConversationWorkAnchor: Equatable, Sendable {
 
   @MainActor private static var anchors = WorkTimelineGenerations<String, Decision>(limit: 16_384)
 
-  @MainActor var decided: Decision? { Self.anchors.value(run) }
+  /// A short first call can give the rows their folder on the first
+  /// layout pass. Leave a script, or a longer search, to the worker.
+  @MainActor var decided: Decision? {
+    if let known = Self.anchors.value(run) { return known }
+    var bytes = ConversationToolLabel.inlineBytes
+    for tool in tools.prefix(ConversationToolLabel.inlineCount) {
+      bytes -= tool.toolLabelBytes
+      guard bytes >= 0 else { break }
+      if let found = Self.anchor(of: tool) {
+        Self.anchors.insert(run, found)
+        return found
+      }
+    }
+    return nil
+  }
 
-  /// Keep the first decision. A cancelled search must never commit a
-  /// path from a superseded snapshot.
-  @MainActor func resolve(after previous: Self?) async throws -> Decision? {
-    if let decided { return decided }
-    let found = try await search(after: previous)
+  /// Only the current snapshot can decide the run's anchor.
+  @MainActor func resolve(using search: Search) async throws -> Decision? {
     try Task.checkCancellation()
     if let decided { return decided }
+    let found = try await search.firstPath(in: self)
+    try Task.checkCancellation()
+    if let known = Self.anchors.value(run) { return known }
     if let found { Self.anchors.insert(run, found) }
     return found
   }
 
-  /// An append need only search the new calls. A correction to the
-  /// pathless prefix, including a late input, starts a fresh search.
-  @concurrent
-  private func search(after previous: Self?) async throws -> Decision? {
-    let skip = previous.flatMap { old in
-      run == old.run && tools.starts(with: old.tools) ? old.tools.count : nil
-    } ?? 0
-    for activity in tools.dropFirst(skip) {
+  /// One search per transcript. Cancellation leaves the checked prefix
+  /// for the next append. A late input or other correction before that
+  /// point invalidates it, even when the call IDs stayed the same.
+  actor Search {
+    private var run: String?
+    private var pathless: [AgentRunActivity] = []
+
+    func firstPath(in snapshot: ConversationWorkAnchor) throws -> Decision? {
       try Task.checkCancellation()
-      let folder: String?
-      switch activity.workTimelineOperation {
-      case .list(let path?), .search(_, let path?): folder = path
-      case .read(let path): folder = (path as NSString).deletingLastPathComponent
-      default:
-        guard let path = activity.workTimelineInputPath ?? activity.title?.workTimelineAbsolutePaths.first else { continue }
-        let lists = ConversationToolAction(activity, readsOutput: false) == .list
-        folder = lists || path.workTimelineNamesFolder ? path : (path as NSString).deletingLastPathComponent
+      if run != snapshot.run || !snapshot.tools.starts(with: pathless) {
+        run = snapshot.run
+        pathless.removeAll()
       }
-      // Only an absolute folder well below the root anchors anything.
-      if let folder, folder.hasPrefix("/"), folder.split(separator: "/").count >= 3 { return Decision(folder: folder) }
-      return Decision(folder: nil)
+      for tool in snapshot.tools.dropFirst(pathless.count) {
+        try Task.checkCancellation()
+        if let found = ConversationWorkAnchor.anchor(of: tool) {
+          try Task.checkCancellation()
+          pathless.removeAll()
+          return found
+        }
+        pathless.append(tool)
+      }
+      pathless = snapshot.tools
+      return nil
     }
-    return nil
+  }
+
+  private static func anchor(of activity: AgentRunActivity) -> Decision? {
+    let folder: String?
+    switch activity.workTimelineOperation {
+    case .list(let path?), .search(_, let path?): folder = path
+    case .read(let path): folder = (path as NSString).deletingLastPathComponent
+    default:
+      guard let path = activity.workTimelineInputPath ?? activity.title?.workTimelineAbsolutePaths.first else { return nil }
+      let lists = ConversationToolAction(activity, readsOutput: false) == .list
+      folder = lists || path.workTimelineNamesFolder ? path : (path as NSString).deletingLastPathComponent
+    }
+    // Only an absolute folder well below the root anchors anything.
+    if let folder, folder.hasPrefix("/"), folder.split(separator: "/").count >= 3 { return Decision(folder: folder) }
+    return Decision(folder: nil)
   }
 }
 
 /// A tool row derives its words, typeface and icon together. In particular
 /// it only interprets a long shell script once, even if the row opens.
 struct ConversationToolLabel: Equatable, Sendable {
+  /// Only a few short tools may be interpreted during layout.
+  static let inlineCount = 12
+  static let inlineBytes = 4 * 1024
+
+  struct Input: Equatable, Sendable {
+    let tool: AgentRunActivity
+    let active: Bool
+    let folder: String?
+  }
+
   let action: ConversationToolAction
   let text: String
   let isCommand: Bool
@@ -777,14 +868,19 @@ struct ConversationToolLabel: Equatable, Sendable {
 }
 
 extension AgentRunActivity {
+  var toolLabelBytes: Int {
+    (title?.utf8.count ?? 0) + (rawInputJSON?.utf8.count ?? 0) + (toolName?.utf8.count ?? 0)
+  }
+
   /// Just the fields a tool's heading and label read. Streaming output
   /// cannot change either, except for a read identified as a directory
   /// listing by the start of its output (workTimelineReadsFolder).
   var workTimelineLabelInput: Self {
-    Self(id: id, kind: kind, title: title, status: status, toolName: toolName,
-         locations: locations, changes: changes, rawInputJSON: rawInputJSON,
-         rawOutputJSON: rawOutputJSON?.hasPrefix("Read directory ") == true ? rawOutputJSON : nil,
-         codeCalls: codeCalls, questions: questions, delegates: delegates)
+    guard kind == .tool else { return self }
+    return Self(id: id, kind: kind, title: title, status: status, toolName: toolName,
+                locations: locations, changes: changes, rawInputJSON: rawInputJSON,
+                rawOutputJSON: rawOutputJSON?.hasPrefix("Read directory ") == true ? rawOutputJSON : nil,
+                codeCalls: codeCalls, questions: questions, delegates: delegates)
   }
 }
 
@@ -1018,6 +1114,8 @@ public extension AgentRunActivity {
     guard let given = workTimelineInput?["command"] as? String else {
       return title?.workTimelineHasSeveralWords == true ? title : nil
     }
+    // Some runtimes use the full script verbatim as the title.
+    if let title, title == given { return title.contains { !$0.isWhitespace } ? given : nil }
     guard let title = title?.workTimelineSingleLine else { return nil }
     func titled(_ command: String, _ title: String) -> String? {
       guard let line = command.workTimelineSingleLine else { return nil }
