@@ -163,6 +163,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
           app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
         "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/VisualReplyPanel.swift \
+          scripts/test-support/VisualReplyPanelTests.swift -o "$scratch/check-visual-reply"
+        "$scratch/check-visual-reply"
         swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
           scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
         "$scratch/check-note-paste"
