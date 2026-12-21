@@ -95,6 +95,9 @@ private struct Fixture: View {
         show(nil, "Draft")
         drain()
         precondition(focused() == "Draft")
+        let composer = window.firstResponder as! ComposerNativeTextView
+        precondition(composer.isContinuousSpellCheckingEnabled, "Composer should check spelling as you type")
+        precondition(!composer.isAutomaticSpellingCorrectionEnabled, "Composer should leave corrections to the user")
         if recycle {
             for i in 0..<16 { prepare("Cached \(i)") }
             drain()
