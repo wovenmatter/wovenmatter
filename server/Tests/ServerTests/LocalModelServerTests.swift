@@ -273,3 +273,100 @@ private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
   }
   return false
 }
+
+/// A machine joining later can run both servers already configured elsewhere.
+@Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(2)))
+func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-sync-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let agent = root.appendingPathComponent("agent")
+  let package = agent.appendingPathComponent("node_modules/@earendil-works/pi-durable")
+  try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+  try #"{"version":"1.0.0"}"#.write(to: package.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+  try offeringAgent.write(to: agent.appendingPathComponent("src/main.mjs"), atomically: true, encoding: .utf8)
+  try #"{"models":["chat"],"contextWindows":{"chat":4096},"maxOutputTokens":{"chat":512}}"#
+    .write(to: agent.appendingPathComponent("src/catalog"), atomically: true, encoding: .utf8)
+
+  let address = [100, 70, 1, 20].map(String.init).joined(separator: ".")
+  let existing = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "http://\(address):8000/v1",
+                                  models: ["existing"], verifiedAt: Date(timeIntervalSince1970: 100),
+                                  contextWindows: ["existing": 4096], maxOutputTokens: ["existing": 512])
+  var loopback = existing
+  loopback.id = "local-server-" + UUID().uuidString.lowercased()
+  loopback.url = "http://localhost:8000/v1"
+  let store = FileSecretStore(file: root.appendingPathComponent("mini/secrets.json"))
+  try store.write("local-model-servers", JSONEncoder().encode([SavedModelServer(server: existing, key: "private-test-value"),
+                                                              SavedModelServer(server: loopback, key: "loopback-only")]))
+  func start(_ name: String, _ tailnet: StandInTailnet) async throws -> (WovenServer, Client) {
+    let folder = root.appendingPathComponent(name)
+    let socket = "/tmp/wvm-\(UUID().uuidString.prefix(8)).sock"
+    var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test",
+                                      machineName: name, tailnet: tailnet, runtimes: [PiDurableRuntime(dataFolder: folder, agent: agent)],
+                                      discoveryInterval: .seconds(3600))
+    options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+    let server = try await WovenServer.start(options)
+    let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+    _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+    return (server, client)
+  }
+
+  let miniNet = StandInTailnet(), airNet = StandInTailnet()
+  let (mini, a) = try await start("mini", miniNet)
+  let added = try await a.call(ConnectLocalModelServer(url: "https://studio.example.ts.net/v1", key: "another-private-value"))
+  let (air, b) = try await start("air", airNet)
+  #expect(try await b.call(ListLocalModelServers()).isEmpty)
+  miniNet.setMachines([TailnetMachine(name: "air", host: "127.0.0.1", port: air.port!)])
+  airNet.setMachines([TailnetMachine(name: "mini", host: "127.0.0.1", port: mini.port!)])
+  await mini.discoverMachines()
+  await air.discoverMachines()
+  #expect(try await eventually { try await b.call(ListLocalModelServers()).count == 2 })
+  let list = try await b.call(ListLocalModelServers())
+  #expect(list.contains(existing))
+  #expect(Set(list.map(\.id)) == [existing.id, added.id])
+  #expect(try await eventually {
+    let options = try await b.call(GetRuntimeConfiguration(runtime: .piDurable))
+    return Set(options?.models.map(\.id) ?? []) == ["\(existing.id)/existing", "\(added.id)/chat"]
+  })
+  #expect(await air.secretsForTests.piCredentials()[existing.id]?["key"] == .string("private-test-value"))
+  #expect(try await air.secretsForTests.apiKeys().isEmpty)
+  let page = try await mini.library.pull(after: 0)
+  for row in page.rows {
+    for value in row.values.values {
+      let data: Data
+      switch value {
+      case .blob(let bytes): data = bytes
+      case .text(let text): data = Data(text.utf8)
+      default: continue
+      }
+      for secret in ["private-test-value", "another-private-value", "loopback-only"] {
+        #expect(data.range(of: Data(secret.utf8)) == nil)
+      }
+    }
+  }
+
+  _ = try await b.call(SetLocalModelLimit(id: added.id, model: "chat", limit: .contextWindow, tokens: 8192))
+  _ = try await b.call(ConnectLocalModelServer(url: "", key: "replaced", replacing: added.id))
+  #expect(try await eventually {
+    let entries = try await mini.secretsForTests.localModelServers()
+    return entries.contains { $0.server.id == added.id && $0.key == "replaced" && $0.server.contextWindows == ["chat": 8192] }
+  })
+  _ = try await b.call(RemoveLocalModelServer(id: existing.id))
+  #expect(try await eventually { try await a.call(ListLocalModelServers()).count == 2 })
+  #expect(await mini.secretsForTests.piCredentials()[existing.id] == nil)
+  #expect(try await mini.library.rows("model_server_keys", where: "server_id", is: .text(existing.id)).isEmpty)
+  await air.stop()
+  await mini.stop()
+}
+
+@Test func onlyUnambiguousTailnetAddressesShareModelServerCredentials() async {
+  let address = [100, 100, 1, 5].map(String.init).joined(separator: ".")
+  let short = "http://workstation:8000/v1"
+  #expect(await modelServerAddress(short) { _ in [address] } == "http://\(address):8000/v1")
+  #expect(await modelServerAddress(short) { _ in [address, "127.0.0.1"] } == short)
+  #expect(tailnetModelURL("http://[fd7a:115c:a1e0::1]/v1") != nil)
+  for url in ["http://localhost/v1", "http://127.0.0.1/v1", "http://[::1]/v1", "http://workstation.local/v1",
+              "http://studio.example.ts.net.invalid/v1", "http://studio.example.ts.net/v1?key=test"] {
+    #expect(tailnetModelURL(url) == nil)
+  }
+}

@@ -1,6 +1,6 @@
-import Darwin
 import Foundation
 import WovenProtocol
+import WovenServerCore
 
 /// A manually entered Tailscale IPv4 address or MagicDNS name. Resolve names
 /// once and dial the checked numeric address, just like a scanned connection.
@@ -44,32 +44,5 @@ public struct MachineAddress: Sendable, Equatable {
       throw DeviceConnectionError.unresolved
     }
     return code
-  }
-
-  /// Use the system resolver so Tailscale can supply its search domain and
-  /// split DNS. Keep the blocking lookup off the cooperative executor.
-  private static func lookupIPv4(_ name: String) async -> [String] {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        var hints = addrinfo()
-        hints.ai_family = AF_INET
-        hints.ai_socktype = SOCK_STREAM
-        var head: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(name, nil, &hints, &head) == 0, let head else {
-          return continuation.resume(returning: [])
-        }
-        defer { freeaddrinfo(head) }
-        var addresses: [String] = []
-        var next: UnsafeMutablePointer<addrinfo>? = head
-        while let info = next?.pointee {
-          next = info.ai_next
-          var bytes = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-          if getnameinfo(info.ai_addr, info.ai_addrlen, &bytes, socklen_t(bytes.count), nil, 0, NI_NUMERICHOST) == 0 {
-            addresses.append(String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
-          }
-        }
-        continuation.resume(returning: addresses)
-      }
-    }
   }
 }

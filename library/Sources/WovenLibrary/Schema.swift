@@ -284,6 +284,20 @@ public enum Schema {
       // Why it failed.
       .text("error"),
     ], parents: [Parent(column: "schedule_id", table: "schedules")]),
+    // One stable provider id. Changing the key selects a new set of sealed
+    // copies. Catalog discovery and the person's overrides never write it.
+    Table("model_servers", .newestWins, [
+      .text("url", ""), .text("key_id", ""),
+    ]),
+    Table("model_server_keys", .newestWins, [
+      .text("server_id", ""), .text("machine_id", ""), .blob("sealed"),
+    ], parents: [Parent(column: "server_id", table: "model_servers"), Parent(column: "machine_id", table: "machines")]),
+    Table("model_catalogs", .newestWins, [
+      .text("server_id", ""), .blob("catalog"),
+    ], parents: [Parent(column: "server_id", table: "model_servers")]),
+    Table("model_limits", .newestWins, [
+      .text("server_id", ""), .blob("overrides"),
+    ], parents: [Parent(column: "server_id", table: "model_servers")]),
     // One API key sealed for one machine. `id` is `name:machine_id`, so
     // sealing the same key twice for a machine writes one row.
     Table("sealed_secrets", .newestWins, [

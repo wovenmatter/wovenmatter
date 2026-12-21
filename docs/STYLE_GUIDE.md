@@ -99,7 +99,7 @@ when an intentional design change is accepted.
   wherever it is begun; a chat not started yet already offers its model and
   thinking level. On-device Pi Durable uses only the Apple device's own sign-ins, in
   Settings → Subscriptions & API Keys: model providers, web search
-  keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
+  keys (Exa, Brave Search, Firecrawl) and shared tailnet model servers. Do not add data-sharing
   prompts: connecting a provider is the user's choice to use it. Its composer
   notice reads "Sign in to a model provider to use Pi Durable", then "Add a web
   search key for answers from the web" until a key is saved. With no Mac the app
@@ -229,6 +229,8 @@ when an intentional design change is accepted.
   Code and Grok Build sign-ins on that machine, so their rows and those agent
   pages show and change the same sign-in; Remove confirms that it signs the
   harness out too. Other harness sign-ins live on their own agent pages.
+  Local model servers show which addresses sync. Removal confirms whether
+  it applies to all devices or just the selected device.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in

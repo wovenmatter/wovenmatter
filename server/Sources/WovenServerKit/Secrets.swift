@@ -108,28 +108,6 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins,
-/// the browser's cookies) is sealed separately
-/// for every machine with that machine's public key (HPKE, X25519 with
-/// ChaCha20-Poly1305), so only that machine can open its copy.
-enum Sealing {
-  static let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-  static let info = Data("Woven Matter sealed secret".utf8)
-
-  static func seal(_ plaintext: Data, name: String, for publicKey: Curve25519.KeyAgreement.PublicKey) throws -> Data {
-    var sender = try HPKE.Sender(recipientKey: publicKey, ciphersuite: suite, info: info)
-    let sealed = try sender.seal(plaintext, authenticating: Data(name.utf8))
-    return sender.encapsulatedKey + sealed
-  }
-
-  static func open(_ sealed: Data, name: String, with privateKey: Curve25519.KeyAgreement.PrivateKey) throws -> Data {
-    guard sealed.count > 32 else { throw RuntimeError.failed("A sealed secret is too short.") }
-    var recipient = try HPKE.Recipient(privateKey: privateKey, ciphersuite: suite, info: info,
-                                       encapsulatedKey: sealed.prefix(32))
-    return try recipient.open(sealed.dropFirst(32), authenticating: Data(name.utf8))
-  }
-}
-
 /// Signals that something kept in `Secrets` changed, to each listener: one
 /// signal waits for a listener that is busy, however many changes came meanwhile.
 final class SecretChanges: Sendable {
@@ -153,6 +131,7 @@ final class SecretChanges: Sendable {
 actor Secrets {
   private let library: Library
   private let store: any SecretStore
+  private let sharedServers: SharedModelServers
   private let privateKey: Curve25519.KeyAgreement.PrivateKey
   /// The ChatGPT and Grok subscriptions: the Codex and Grok Build sign-ins on this machine.
   nonisolated let harness: HarnessCredentials
@@ -160,9 +139,10 @@ actor Secrets {
   nonisolated let localModelServersChanged = SecretChanges()
 
   private init(library: Library, store: any SecretStore, privateKey: Curve25519.KeyAgreement.PrivateKey,
-               harness: HarnessCredentials) {
+               sharedServers: SharedModelServers, harness: HarnessCredentials) {
     self.library = library
     self.store = store
+    self.sharedServers = sharedServers
     self.privateKey = privateKey
     self.harness = harness
   }
@@ -185,12 +165,10 @@ actor Secrets {
     for name in formerSignIns where (try? store.read(name)) ?? nil != nil {
       try? store.write(name, nil)
     }
-    let published = key.publicKey.rawRepresentation.base64EncodedString()
-    let row = try await library.row("machines", id: library.machineID)
-    if row?.values["public_key"] != .text(published) {
-      try await library.put("machines", id: library.machineID, ["public_key": .text(published)])
-    }
-    return Secrets(library: library, store: store, privateKey: key, harness: harness)
+    let shared = try await SharedModelServers.open(library: library, privateKey: key)
+    let secrets = Secrets(library: library, store: store, privateKey: key, sharedServers: shared, harness: harness)
+    try await secrets.shareModelServers()
+    return secrets
   }
 
   /// The key this Mac's own window shows to get the browser's sign-ins,
@@ -317,32 +295,55 @@ actor Secrets {
     try store.write("sign-in/" + provider, try credential.map { try JSONEncoder().encode($0) })
   }
 
-  // MARK: Local model servers (this machine only)
+  // MARK: Local model servers
 
-  struct SavedModelServer: Codable, Equatable {
-    var server: LocalModelServer
-    var key: String
-  }
+  typealias SavedModelServer = WovenLibrary.SavedModelServer
 
-  func localModelServers() throws -> [SavedModelServer] {
+  private static func privateServers(in store: any SecretStore) throws -> [SavedModelServer] {
     guard let data = try store.read("local-model-servers") else { return [] }
     return try JSONDecoder().decode([SavedModelServer].self, from: data)
   }
 
-  /// Merge changes on the secrets actor so a slow catalog check cannot undo an override.
-  func updateLocalModelServers<T: Sendable>(_ change: @Sendable (inout [SavedModelServer]) throws -> T) throws -> T {
-    let original = try localModelServers()
-    var servers = original
-    let result = try change(&servers)
-    guard servers != original else { return result }
+  private static func savePrivate(_ servers: [SavedModelServer], in store: any SecretStore) throws {
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
-    localModelServersChanged.send()
+  }
+
+  /// Keep loopback and other machine-specific addresses in the private store.
+  /// Publish any tailnet servers already set up here under their original ids.
+  private func shareModelServers() async throws {
+    var servers = try Self.privateServers(in: store)
+    for index in servers.indices {
+      servers[index].server.url = await modelServerAddress(servers[index].server.url)
+    }
+    let shared = servers.filter(\.server.isShared)
+    if !shared.isEmpty {
+      try await sharedServers.publish(shared)
+      try Self.savePrivate(servers.filter { !$0.server.isShared }, in: store)
+    }
+    sharedServers.watch { [localModelServersChanged] in localModelServersChanged.send() }
+  }
+
+  func localModelServers() async throws -> [SavedModelServer] {
+    try await sharedServers.list() + Self.privateServers(in: store)
+  }
+
+  func updateLocalModelServers<T: Sendable>(_ change: @escaping @Sendable (inout [SavedModelServer]) throws -> T) async throws -> T {
+    let (result, privateChanged) = try await sharedServers.update { [store] shared in
+      let original = try Self.privateServers(in: store)
+      var servers = shared + original
+      let result = try change(&servers)
+      shared = servers.filter(\.server.isShared)
+      let local = servers.filter { !$0.server.isShared }
+      if local != original { try Self.savePrivate(local, in: store) }
+      return (result, local != original)
+    }
+    if privateChanged { localModelServersChanged.send() }
     return result
   }
 
   /// Pi Durable gets the same limits as Settings. Keep incomplete models discoverable.
-  func piLocalServers() -> JSONValue {
-    .array(((try? localModelServers()) ?? []).map { saved in
+  func piLocalServers() async -> JSONValue {
+    .array(((try? await localModelServers()) ?? []).map { saved in
       let server = saved.server
       func limits(_ kind: LocalModelServer.Limit) -> JSONValue {
         var values: [String: JSONValue] = [:]
@@ -372,7 +373,7 @@ actor Secrets {
   /// (`agentDefaults.piDurable[.<machineID>]`) and this machine's model servers.
   func piSettings() async -> JSONValue {
     guard var fields = await library.piDurableSettings() else { return .object([:]) }
-    fields["localServers"] = piLocalServers()
+    fields["localServers"] = await piLocalServers()
     return .object(fields)
   }
 
@@ -402,7 +403,7 @@ actor Secrets {
     for (provider, token) in [(HarnessCredentials.Provider.chatGPT, await chatGPT), (.grok, await grok)] {
       if let token { credentials[provider.rawValue] = token.piCredential }
     }
-    for saved in (try? localModelServers()) ?? [] {
+    for saved in (try? await localModelServers()) ?? [] {
       credentials[saved.server.id] = .object(["type": .string("apiKey"), "key": .string(saved.key)])
     }
     return .object(credentials)

@@ -69,10 +69,12 @@ struct ProvidersPage: View {
                     SettingsLinkRow(title: server.name, value: server.models.count == 1 ? "1 model" : "\(server.models.count) models",
                                     page: .modelServer(server.id))
                 }
-                SettingsLinkRow(title: "Add a model server", page: .modelServer(nil))
-                    .accessibilityIdentifier("add-model-server")
+                if connections.localServers.count < LocalModelServer.maximumServers {
+                    SettingsLinkRow(title: "Add a model server", page: .modelServer(nil))
+                        .accessibilityIdentifier("add-model-server")
+                }
             } header: {
-                SettingsHeader(title: "Model servers", detail: "An OpenAI-compatible server on your tailnet.")
+                SettingsHeader(title: "Model servers", detail: "OpenAI-compatible servers on your tailnet sync across your devices.")
             }
             if let error = agent.error, agent.signInProvider == nil {
                 SettingsCaption(error, isError: true)
@@ -311,6 +313,7 @@ struct ModelServerPage: View {
     let deviceID: String
     let serverID: String?
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmsRemoval = false
     @State private var address = ""
     @State private var key = ""
     @State private var working = false
@@ -348,16 +351,20 @@ struct ModelServerPage: View {
             }
             if let server {
                 Section {
-                    SettingsActionRow(title: "Remove", destructive: true) {
-                        Task {
-                            do {
-                                try await agent.removeLocalServer(server, on: deviceID)
-                                dismiss()
-                            } catch {
-                                self.error = error.localizedDescription
+                    SettingsActionRow(title: "Remove…", destructive: true) { confirmsRemoval = true }
+                        .confirmationDialog("Remove this server from all your devices?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+                            Button("Remove server", role: .destructive) {
+                                Task {
+                                    do {
+                                        try await agent.removeLocalServer(server, on: deviceID)
+                                        dismiss()
+                                    } catch {
+                                        self.error = error.localizedDescription
+                                    }
+                                }
                             }
+                            Button("Cancel", role: .cancel) {}
                         }
-                    }
                 }
             }
         }

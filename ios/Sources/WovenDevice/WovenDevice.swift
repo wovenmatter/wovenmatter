@@ -126,11 +126,14 @@ public final class WovenDevice: Sendable {
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
       }
     }
+    let credentials = options.credentials ?? InferenceCredentialStore()
+    let servers = ModelServers(library: library, credentials: credentials)
+    _ = try? await servers.open()
     let providers = Providers(
-      credentials: options.credentials ?? InferenceCredentialStore(),
+      credentials: credentials,
       catalog: ProviderModelCatalog(directory: folder.appendingPathComponent("provider-models", isDirectory: true),
                                     transport: options.catalogTransport),
-      servers: ModelServers(file: folder.appendingPathComponent("model-servers.json")),
+      servers: servers,
       inference: options.inference)
     let piDurable = DeviceChatRuntime(directory: folder.appendingPathComponent("pi-durable", isDirectory: true),
                                      library: library, providers: providers)

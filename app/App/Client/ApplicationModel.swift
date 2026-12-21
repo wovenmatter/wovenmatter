@@ -238,6 +238,9 @@ final class ApplicationModel {
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
+        if any("model_servers", "model_server_keys", "model_catalogs", "model_limits") {
+            connections.modelServersChanged()
+        }
         #if os(macOS)
         if any("browser_tabs", "machines") { await workspaceAssets.reloadTabs() }
         // After the settings, which say whether sign-ins are shared.

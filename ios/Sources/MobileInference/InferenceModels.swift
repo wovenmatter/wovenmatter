@@ -1,5 +1,5 @@
 import Foundation
-import Darwin
+import WovenProtocol
 
 public struct InferenceProvider: Identifiable, Sendable {
   public let id: String
@@ -209,15 +209,7 @@ public enum InferenceError: Error, LocalizedError, Sendable, Equatable {
 
 public enum InferenceURLPolicy {
   public static func tailnet(_ string: String) throws -> URL {
-    guard let url = URL(string: string), let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme),
-      url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { throw InferenceError.invalidEndpoint }
-    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-    let parts = labels.compactMap { Int($0) }
-    var v4 = in_addr(), v6 = in6_addr()
-    let ipv4 = labels.count == 4 && inet_pton(AF_INET, host, &v4) == 1 && parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1]) && parts.allSatisfy { (0...255).contains($0) }
-    let v6Host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    let ipv6 = inet_pton(AF_INET6, v6Host, &v6) == 1 && v6Host.hasPrefix("fd7a:115c:a1e0:")
-    guard ipv4 || ipv6 || (host.hasSuffix(".ts.net") && host.count > 7) else { throw InferenceError.invalidEndpoint }
+    guard let url = tailnetModelURL(string) else { throw InferenceError.invalidEndpoint }
     return url
   }
 }

@@ -18,10 +18,10 @@ extension PiDurableRuntime {
 }
 
 extension Secrets {
-  /// Read and write on the secrets actor without suspension. Never resurrect a
+  /// Read and write on the library write lane. Never resurrect a
   /// removed server or overwrite edits made while the network request was running.
-  func applyLocalCatalogs(_ catalogs: [JSONValue], for original: [SavedModelServer]) throws {
-    let failed = try updateLocalModelServers { saved in
+  func applyLocalCatalogs(_ catalogs: [JSONValue], for original: [SavedModelServer]) async throws {
+    let failed = try await updateLocalModelServers { saved in
       var failed = false
       for (before, result) in zip(original, catalogs) {
         guard let index = saved.firstIndex(where: { $0.server.id == before.server.id }),

@@ -1,55 +1,118 @@
+import CryptoKit
 import Foundation
 import MobileInference
+import WovenLibrary
 import WovenProtocol
+import WovenServerCore
 
-/// OpenAI Responses-compatible model servers on the tailnet that Pi Durable
-/// on this device uses. They are listed in a file in the data folder; each
-/// key is a device-only Keychain item named by the server's id.
-actor ModelServers {
+/// The device shares model servers with the machines it syncs with. Only its
+/// private key lives in the Keychain. Other provider sign-ins remain local.
+actor ModelServers: InferenceCredentialReading {
   static let prefix = "local-server-"
+  private let library: Library
+  private let credentials: any InferenceCredentialWriting
+  private var opening: Task<SharedModelServers, any Error>?
 
-  private let file: URL
-
-  init(file: URL) {
-    self.file = file
+  init(library: Library, credentials: any InferenceCredentialWriting) {
+    self.library = library
+    self.credentials = credentials
   }
 
-  func list() -> [LocalModelServer] {
-    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([LocalModelServer].self, from: $0) } ?? []
+  /// A locked or unavailable Keychain must not prevent the library opening.
+  /// Share a single attempt between readers and retry after a failure.
+  func open() async throws -> SharedModelServers {
+    if let opening { return try await opening.value }
+    let task = Task { try await prepare() }
+    opening = task
+    do { return try await task.value }
+    catch {
+      opening = nil
+      throw ProtocolError(.failed, "Couldn’t open the model server keys. Unlock this device and try again.")
+    }
   }
 
-  private func save(_ servers: [LocalModelServer]) throws {
-    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(servers).write(to: file, options: .atomic)
+  private func prepare() async throws -> SharedModelServers {
+    let account = "model-servers/" + library.machineID
+    let key: Curve25519.KeyAgreement.PrivateKey
+    if let stored = try await credentials.read(connectionID: account), let bytes = Data(base64Encoded: stored) {
+      key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: bytes)
+    } else {
+      key = Curve25519.KeyAgreement.PrivateKey()
+      try await credentials.save(key.rawRepresentation.base64EncodedString(), connectionID: account)
+    }
+    let shared = try await SharedModelServers.open(library: library, privateKey: key)
+    let file = library.folder.appendingPathComponent("model-servers.json")
+    if FileManager.default.fileExists(atPath: file.path) {
+      let saved = try JSONDecoder().decode([LocalModelServer].self, from: Data(contentsOf: file))
+      for server in saved where server.id.hasPrefix(Self.prefix) && server.isShared {
+        guard let secret = try await credentials.read(connectionID: server.id) else { continue }
+        try await shared.publish([SavedModelServer(server: server, key: secret)])
+        try await credentials.remove(connectionID: server.id)
+      }
+      try FileManager.default.removeItem(at: file)
+    }
+    shared.watch()
+    return shared
   }
 
-  /// Checks a server's model list with its key and saves it. With
-  /// `replacing`, that server is checked again; an empty key keeps its own.
-  func connect(url address: String, key: String, replacing: String?, credentials: any InferenceCredentialWriting,
+  func list() async -> [LocalModelServer] {
+    (try? await open().list().map(\.server)) ?? []
+  }
+
+  func read(connectionID: String) async throws -> String? {
+    try await open().list().first { $0.server.id == connectionID }?.key
+  }
+
+  func connect(url address: String, key: String, replacing: String?,
                transport: any InferenceHTTPTransport) async throws -> LocalModelServer {
-    var trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    let shared = try await open()
+    let saved = try await shared.list()
+    @Sendable func previous(in servers: [SavedModelServer]) throws -> SavedModelServer? {
+      if let replacing {
+        guard let entry = servers.first(where: { $0.server.id == replacing }) else {
+          throw ProtocolError(.notFound, "That model server is no longer connected.")
+        }
+        return entry
+      }
+      guard servers.count < LocalModelServer.maximumServers else {
+        throw ProtocolError(.badRequest, "You can connect up to \(LocalModelServer.maximumServers) local model servers.")
+      }
+      return nil
+    }
+    let original = try previous(in: saved)
+    var trimmed = original?.server.url ?? address.trimmingCharacters(in: .whitespacesAndNewlines)
     while trimmed.hasSuffix("/") { trimmed.removeLast() }
-    guard (try? InferenceURLPolicy.tailnet(trimmed)) != nil else {
+    if original == nil { trimmed = await modelServerAddress(trimmed) }
+    guard tailnetModelURL(trimmed) != nil else {
       throw ProtocolError(.badRequest, "Use the model server's Tailscale address and port, with a path ending in /v1.")
     }
+    let entered = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    let secret = entered.isEmpty ? original?.key ?? "" : entered
+    guard !secret.isEmpty, secret.utf8.count < 65536, !secret.contains("\r"), !secret.contains("\n") else {
+      throw ProtocolError(.badRequest, "Enter the server API key.")
+    }
     let id = replacing ?? Self.prefix + UUID().uuidString.lowercased()
-    var secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    if secret.isEmpty, replacing != nil { secret = (try await credentials.read(connectionID: id)) ?? "" }
-    guard !secret.isEmpty else { throw ProtocolError(.badRequest, "Enter the server API key.") }
-    let models = try await Self.models(at: trimmed, key: secret, transport: transport)
-    try await credentials.save(secret, connectionID: id)
-    let server = LocalModelServer(id: id, url: trimmed, models: models, verifiedAt: Date())
-    try save(list().filter { $0.id != id } + [server])
-    return server
+    let checked = try await Self.models(at: trimmed, id: id, key: secret, transport: transport)
+    return try await shared.update { servers in
+      let current = try previous(in: servers)
+      guard current?.key == original?.key else {
+        throw ProtocolError(.badRequest, "The server key changed during the check. Check again.")
+      }
+      var server = checked
+      server.contextWindows = current?.server.contextWindows
+      server.maxOutputTokens = current?.server.maxOutputTokens
+      servers.removeAll { $0.server.id == id }
+      servers.append(SavedModelServer(server: server, key: secret))
+      return server
+    }
   }
 
-  func remove(_ id: String, credentials: any InferenceCredentialWriting) async throws {
-    try save(list().filter { $0.id != id })
-    try await credentials.remove(connectionID: id)
+  func remove(_ id: String) async throws {
+    try await open().update { $0.removeAll { $0.server.id == id } }
   }
 
-  /// The ids `GET /models` lists.
-  private static func models(at base: String, key: String, transport: any InferenceHTTPTransport) async throws -> [String] {
+  /// Read the same catalog fields as Pi Durable's desktop probe.
+  private static func models(at base: String, id: String, key: String, transport: any InferenceHTTPTransport) async throws -> LocalModelServer {
     guard let url = URL(string: base + "/models") else { throw ProtocolError(.badRequest, "That is not a server address.") }
     var request = URLRequest(url: url)
     request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -68,10 +131,31 @@ actor ModelServers {
     }
     if [401, 403].contains(status) { throw ProtocolError(.failed, "The server rejected this API key.") }
     guard (200..<300).contains(status) else { throw ProtocolError(.failed, "The server answered HTTP \(status) for /models.") }
-    let listed = ((try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any])?["data"] as? [[String: Any]] ?? []
-    var seen = Set<String>()
-    let ids = listed.compactMap { $0["id"] as? String }.filter { !$0.isEmpty && $0.count <= 256 && seen.insert($0).inserted }
+    let listed = (try? JSONDecoder().decode(JSONValue.self, from: Data(body.utf8)))?["data"]?.array ?? []
+    var ids: [String] = [], seen = Set<String>()
+    var windows: [String: JSONValue] = [:], outputs: [String: JSONValue] = [:]
+    var names: [String: JSONValue] = [:], reasoning: [String: JSONValue] = [:]
+    func smallest(_ values: [JSONValue?]) -> JSONValue? {
+      values.compactMap { $0?.int }.filter(LocalModelServer.Limit.range.contains).min().map { .integer(Int64($0)) }
+    }
+    for entry in listed {
+      guard let model = entry["id"]?.string, !model.isEmpty, model.utf16.count <= 256, seen.insert(model).inserted else { continue }
+      ids.append(model)
+      let top = entry["top_provider"], meta = entry["meta"]
+      windows[model] = smallest([entry["loaded_context_length"], entry["max_model_len"], entry["context_length"],
+                                 entry["context_window"], top?["context_length"], meta?["n_ctx"]])
+      outputs[model] = smallest([entry, top, meta].flatMap { [$0?["max_output_tokens"], $0?["max_completion_tokens"], $0?["max_new_tokens"]] })
+      names[model] = entry["name"]
+      if let info = entry["reasoning"] {
+        reasoning[model] = .object(["efforts": info["supported_efforts"] ?? .null, "defaultEffort": info["default_effort"] ?? .null,
+                                    "defaultEnabled": info["default_enabled"] ?? .null, "mandatory": info["mandatory"] ?? .null])
+      }
+    }
     guard !ids.isEmpty, ids.count <= 1000 else { throw ProtocolError(.failed, "The server did not list a usable model.") }
-    return ids
+    return LocalModelServer(id: id, url: base, models: ids, verifiedAt: Date(),
+                            reportedContextWindows: reportedLimits(.object(windows), models: ids),
+                            reportedMaxOutputTokens: reportedLimits(.object(outputs), models: ids),
+                            reportedNames: reportedNames(.object(names), models: ids),
+                            reportedReasoning: reportedReasoning(.object(reasoning), models: ids))
   }
 }

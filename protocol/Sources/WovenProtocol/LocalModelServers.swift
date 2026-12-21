@@ -1,13 +1,13 @@
 import Foundation
 
-/// An OpenAI Responses-compatible model server that Pi Durable on one machine
-/// uses. It belongs to that machine and its key stays there; it never syncs.
+/// An OpenAI Responses-compatible model server. Only the server core
+/// handles its key, sealed separately for each device on the tailnet.
 public struct LocalModelServer: Codable, Sendable, Hashable {
   /// `local-server-<uuid>`, the provider Pi Durable's settings name it by.
   public var id: String
   public var url: String
   public var models: [String]
-  /// When the machine last checked it.
+  /// When the server was last checked.
   public var verifiedAt: Date
   /// The context window in tokens of each model whose catalog entry reported
   /// one when the server was last checked. OpenAI's catalog has no such field,
@@ -27,6 +27,12 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   /// last checked, by model. OpenAI's catalog has no such field, so a model
   /// without one is used without naming an effort.
   public var reportedReasoning: [String: LocalModelReasoning]?
+
+  public static let maximumServers = 12
+
+  /// Share only addresses that mean the same thing on another device.
+  /// A loopback or LAN address there could send a key to another server.
+  public var isShared: Bool { tailnetModelURL(url) != nil }
 
   public enum Limit: String, Codable, Sendable, CaseIterable {
     case contextWindow, maxOutputTokens
@@ -167,10 +173,22 @@ public struct SetLocalModelLimit: Request {
   }
 }
 
-/// Removes a model server from the machine asked.
+/// Removes a shared model server everywhere, or a private one here.
 public struct RemoveLocalModelServer: Request {
   public static let method = "localModelServers.remove"
   public typealias Reply = Done
   public var id: String
   public init(id: String) { self.id = id }
+}
+
+/// The addresses accepted for shared model servers, including on iPhone and iPad.
+public func tailnetModelURL(_ string: String) -> URL? {
+  guard let url = URL(string: string), let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme),
+        url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+  var v4 = in_addr(), v6 = in6_addr()
+  let ipv4 = inet_pton(AF_INET, host, &v4) == 1 && ConnectionCode(address: host) != nil
+  let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+  let ipv6 = inet_pton(AF_INET6, bare, &v6) == 1 && bare.hasPrefix("fd7a:115c:a1e0:")
+  let dns = host.hasSuffix(".") ? String(host.dropLast()) : host
+  return ipv4 || ipv6 || (dns.hasSuffix(".ts.net") && dns.count > 7) ? url : nil
 }

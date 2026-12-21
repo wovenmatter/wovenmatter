@@ -413,6 +413,13 @@ final class AgentSettingsStore {
 
     // MARK: Commands: local model servers
 
+    /// Refresh loaded lists when the library receives a server or its key.
+    func modelServersChanged() {
+        for id in machineConnections.keys where connectedServer(for: id) != nil {
+            Task { try? await reloadLocalServers(on: id) }
+        }
+    }
+
     /// Reads the model servers Pi Durable uses on that machine.
     func reloadLocalServers(on machineID: String?) async throws {
         guard let machineID = machineID ?? machines?.thisMachine?.id else { return }
@@ -420,7 +427,7 @@ final class AgentSettingsStore {
             try await requireServer(for: machineID).call(ListLocalModelServers())
     }
 
-    /// Checks a model server from that machine and saves it there. Reconnecting a
+    /// Checks a model server from that machine and saves it. Reconnecting a
     /// saved one keeps its URL, and its key when `key` is empty.
     func connectLocalServer(url: String, key: String, replacing server: LocalModelServer?, on machineID: String?) async throws {
         _ = try await requireServer(for: machineID).call(ConnectLocalModelServer(url: url, key: key, replacing: server?.id))

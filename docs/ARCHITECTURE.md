@@ -176,7 +176,8 @@ machine.
   device of a project. Its core creates a managed directory in the app
   container. The device runs Pi Durable through the one adapter interface
   with the Pi Durable SDK in the app and
-  the device's own provider sign-ins from its Keychain, and saves each
+  the device's own provider sign-ins from its Keychain and the shared
+  tailnet model servers, and saves each
   finished item once, as on a machine. Its model menu follows the device's
   current composer list, in the order set in Settings. Editing the list
   leaves an open chat's active model and thinking level alone.
@@ -332,7 +333,8 @@ fetched by digest when needed.
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
   project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, database descriptions, usage hours, pull request
+  task runs, sealed secrets, model servers and their sealed keys, catalogs
+  and token limits, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -1651,6 +1653,20 @@ keeps it for all its channels.
 - API keys for Pi Durable and channels, and the GitHub SSH key and access token,
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.
+- Local model servers with a Tailscale IP address or a full `.ts.net` name
+  sync across Macs, Linux machines, iPhones and iPads. A short HTTP name
+  that resolves to a single Tailscale address is saved by that address.
+  Other addresses, including loopback, stay in the machine's private store.
+  At startup each host publishes its saved tailnet servers under their
+  existing provider identifiers. Each server has its own row. A background
+  catalog check writes only the catalog, so it cannot change the key or
+  the person's token limit overrides. Removing the server removes all three.
+- Each model server key is sealed for every device and bound to the server
+  and its URL. Replacing a key selects a fresh set of sealed copies. When
+  another device joins, any holder of the current key can seal a copy for
+  it. An iPhone or iPad keeps its private key in its Keychain and publishes
+  the public key in its device row. Only model servers use it. The other
+  shared secrets still go only to Macs and Linux machines.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file.
 - Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`
