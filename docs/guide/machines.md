@@ -56,6 +56,60 @@ keeps running after logout, even with your Macs off. Agents and channels
 run with the SSH account’s full permissions. Once the server connects,
 Woven Matter offers to set up its harnesses.
 
+## Open Woven Matter in a browser
+
+With the server running, open a terminal on your Linux desktop and run
+
+```sh
+~/.local/share/woven-server/release/woven-server --web
+```
+
+On a Mac with the app in Applications, run
+
+```sh
+"/Applications/Woven Matter.app/Contents/MacOS/Woven Matter" --web
+```
+
+Open the entire link it prints in a browser on that computer. Keep the
+terminal open while you use the interface. The link gives access to your
+library and lets you run agents as your user. Keep it private. The browser
+removes the key from the address bar and keeps it in the tab so you can
+reload. To open another tab, use the original link.
+
+Press **Ctrl+C** in the terminal to close browser access and invalidate
+the link. Your server and agents keep running. The command chooses a free
+port each time. Add `--port 47339` to use the same browser address and keep
+your theme and sidebar preferences there.
+
+### From another computer
+
+You can use any of your updated machines as the starting point. Choose
+the machine for a chat in the composer. For a Linux machine without a
+desktop, run this from the computer with your browser, replacing
+`my-linux-machine` with the SSH host you use for that machine.
+
+```sh
+ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:47339:127.0.0.1:47339 my-linux-machine \
+  '~/.local/share/woven-server/release/woven-server --web --port 47339'
+```
+
+Use the printed link as it is, including `127.0.0.1`. If the port is busy,
+choose another unused port in all three places. Keep the listener private
+to your computer. Do not expose it through a public proxy.
+
+### Which features are available
+
+Use the browser for chats, Inbox, projects, channels and threads, notes,
+apps, Library, scheduled tasks, databases, Usage and agent preferences.
+Use the Mac app for installing and signing in to agents, entering secrets,
+managing servers, the built-in browser and Mac features such as dictation
+and Computer Use. Apps and visual replies run in isolation and must include
+the resources they need.
+
+The launcher and every machine you open live need a release that includes
+the browser interface. Use **Update server** on a Mac to update an existing
+Linux machine. After an update, stop the old web command and run it again.
+
 ## Manage a machine
 
 Open a machine in **Settings → Devices** to see its status and agents.

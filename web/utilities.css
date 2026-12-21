@@ -1,0 +1,183 @@
+/* Scheduled tasks (sch-) and Databases (db-) pages. */
+
+/* Shared page pieces */
+.sch-page, .db-page { overflow: hidden }
+.sch-tile, .db-tile {
+  width: 36px; height: 36px; border-radius: 9px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--input); color: var(--primary);
+}
+:is([data-theme="dark"], [data-theme="neutralDark"], [data-theme="darkCognac"]) :is(.sch-tile, .db-tile) { color: var(--accent) }
+.sch-title, .db-title { font-size: 22px; font-weight: 600; letter-spacing: -.3px }
+.sch-small, .db-small { font-size: 12px }
+.db-caption { font-size: 11px }
+.sch-error, .db-error { color: var(--danger); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap }
+.sch-error:empty, .db-error:empty { display: none }
+.sch-failed, .db-warning { color: var(--warning) }
+.db-success { color: var(--success); font-size: 12px }
+.sch-ellipsis, .db-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.sch-divider { margin: 2px 0; width: 100% }
+
+/* Scheduled tasks list */
+.sch-header { display: flex; flex-direction: column; gap: 16px; padding: 48px 32px 20px; flex: none }
+.sch-header-sessions { gap: 8px; padding-top: 40px }
+.sch-title-row { gap: 12px }
+.sch-sub-row { align-items: flex-start }
+.sch-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.sch-scroll { flex: 1 }
+.sch-list { display: flex; flex-direction: column; gap: 20px; padding: 0 32px 32px; max-width: 880px }
+.sch-task { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; align-items: flex-start }
+.sch-task > .row > button { padding: 5px 10px; background: var(--input) }
+.sch-task-main {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%;
+  padding: 0; text-align: left; font-weight: 400; border-radius: 6px;
+}
+.sch-task-main:hover:enabled { background: transparent }
+.sch-task-main:hover .sch-task-title { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line) }
+.sch-task-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere }
+.sch-meta { gap: 12px; flex-wrap: wrap }
+.sch-prompt {
+  font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.sch-back {
+  align-self: flex-start; padding: 4px 8px 4px 4px; margin-left: -4px; color: var(--muted); font-weight: 500;
+}
+.sch-sessions { display: flex; flex-direction: column; gap: 2px; padding: 0 24px 32px; max-width: 880px }
+.sch-pad { padding: 0 8px }
+.sch-session {
+  display: flex; justify-content: flex-start; gap: 12px; padding: 8px; width: 100%;
+  text-align: left; font-weight: 400; font-size: 13px;
+}
+.sch-session-text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0 }
+.sch-session-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sch-chevron { display: inline-flex }
+
+/* Scheduled task sheet */
+dialog.sch-dialog { width: min(560px, 95vw); padding: 0; display: flex; flex-direction: column; overflow: hidden }
+dialog.sch-dialog:not([open]) { display: none }
+dialog.sch-dialog > .dialog-heading {
+  font-size: 20px; padding: 20px 20px 16px 24px; margin: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.sch-sheet { display: flex; flex-direction: column; min-height: 0; flex: 1 }
+.sch-sheet-body { display: flex; flex-direction: column; gap: 16px; padding: 24px; flex: 1; max-height: calc(90dvh - 140px) }
+.sch-footer { padding: 14px 24px; border-top: 1px solid var(--line); flex: none }
+.sch-confirm .sch-footer { padding: 14px 0 0; border: 0 }
+.sch-confirm { display: flex; flex-direction: column; gap: 10px }
+.sch-form { display: flex; flex-direction: column; gap: 16px; font-size: 12.5px }
+.sch-field { display: flex; flex-direction: column; gap: 6px }
+.sch-field-label { font-size: 12px; font-weight: 500 }
+.sch-section-title { font-size: 14px; font-weight: 600 }
+.sch-strong { font-weight: 500 }
+.sch-input { width: 100%; font-size: 13px; min-height: 34px }
+select.sch-input { justify-content: flex-start; font-weight: 400 }
+.sch-textarea { resize: vertical; min-height: 64px }
+.sch-textarea-tall { resize: vertical; height: 120px }
+.sch-interval { width: 72px; flex: none }
+.row > select.sch-input { width: auto }
+.sch-toggle { gap: 10px; cursor: pointer; align-self: flex-start }
+.sch-switch {
+  appearance: none; width: 30px; height: 18px; border-radius: 9px; margin: 0; flex: none; cursor: pointer;
+  background: var(--selected); position: relative; transition: background .15s;
+}
+.sch-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 2px #0003; transition: transform .15s;
+}
+.sch-switch:checked { background: var(--primary) }
+.sch-switch:checked::after { transform: translateX(12px) }
+.sch-segments { display: flex; padding: 2px; gap: 2px; border-radius: 10px; background: var(--input) }
+.sch-segment { flex: 1; font-weight: 500; border-radius: 8px; padding: 5px 10px }
+.sch-segment-on, .sch-segment-on:hover:enabled { background: var(--raised); box-shadow: 0 1px 3px #0002 }
+.sch-info-row { display: flex; gap: 16px; align-items: baseline; font-size: 13px }
+.sch-info-label { width: 110px; flex: none; font-size: 12.5px }
+.sch-info-value { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text }
+.sch-pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 13px }
+.sch-attribution { font-size: 11.5px; display: flex; flex-direction: column; gap: 4px }
+
+/* Databases */
+.db-header { display: flex; align-items: center; gap: 12px; padding: 56px 32px 18px; flex: none }
+.db-body { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line) }
+.db-sources {
+  flex: 0 0 220px; display: flex; flex-direction: column; gap: 4px; padding: 12px;
+  border-right: 1px solid var(--line);
+}
+.db-source {
+  display: flex; justify-content: flex-start; gap: 10px; min-height: 48px; padding: 0 12px; width: 100%;
+  text-align: left; font-weight: 400; font-size: 13px; flex: none;
+}
+.db-source-on, .db-source-on:hover:enabled { background: var(--selected) }
+.db-source-icon { display: inline-flex; width: 16px; justify-content: center }
+.db-source-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 }
+.db-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0 }
+.db-source-header {
+  display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 0 24px; flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.db-source-heading { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+.db-source-name { font-size: 16px; font-weight: 600 }
+.db-badge { font-size: 10.5px; font-weight: 500; padding: 5px 9px; border-radius: 99px; background: var(--input); flex: none }
+.db-banner {
+  display: flex; align-items: center; gap: 8px; padding: 10px 24px; font-size: 11px;
+  color: var(--warning); flex: none;
+}
+.db-list { flex: 1; min-height: 0 }
+.db-list.db-list-short { flex: 0 1 auto; max-height: 34% }
+.db-rows-list { display: flex; flex-direction: column; gap: 8px; padding: 20px }
+.db-row {
+  display: flex; justify-content: flex-start; gap: 12px; min-height: 62px; padding: 8px 14px; width: 100%;
+  text-align: left; font-weight: 400; border-radius: 10px; border: 1px solid var(--line); background: var(--input);
+}
+.db-row-on, .db-row-on:hover:enabled { background: var(--selected) }
+.db-row-icon {
+  width: 34px; height: 34px; border-radius: 8px; flex: none; display: inline-flex; align-items: center;
+  justify-content: center; color: var(--primary); background: var(--hover);
+}
+:is([data-theme="dark"], [data-theme="neutralDark"], [data-theme="darkCognac"]) :is(.db-row-icon, .db-check) { color: var(--accent) }
+.db-row-text { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+.db-row-name { font-size: 13.5px; font-weight: 600 }
+.db-check { display: inline-flex; color: var(--primary) }
+.db-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 220px }
+.db-empty-title { font-size: 15px; font-weight: 600; color: var(--ink) }
+.db-pad { padding: 20px 24px }
+.db-detail { display: flex; flex-direction: column; flex: 1; min-height: 0; border-top: 1px solid var(--line) }
+.db-bar { display: flex; align-items: center; gap: 10px; min-height: 72px; padding: 0 24px; background: var(--hover); flex: none }
+.db-bar-text { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+.db-bar-name { font-size: 13px; font-weight: 600 }
+.db-bar > button { flex: none }
+.db-inspect { flex: 1; display: flex; flex-direction: column; gap: 22px; padding: 18px 24px 28px }
+.db-tables, .db-rows, .db-sql { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
+.db-rows:empty { display: none }
+.db-rows .row { flex-wrap: wrap }
+.db-section { font-size: 12px; font-weight: 600 }
+.db-chips { display: flex; flex-wrap: wrap; gap: 6px }
+.db-chip { border: 1px solid var(--line); font-weight: 500; gap: 8px; padding: 4px 10px }
+.db-chip-on, .db-chip-on:hover:enabled { background: var(--selected); border-color: transparent }
+.db-grid-wrap { overflow: auto; max-height: 420px; border: 1px solid var(--line); border-radius: 10px }
+.db-grid { border-collapse: collapse; font-size: 12px; min-width: 100%; font-variant-numeric: tabular-nums }
+.db-grid th, .db-grid td {
+  padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top;
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.db-grid td { user-select: text }
+.db-grid th { position: sticky; top: 0; background: var(--raised); font-weight: 600; z-index: 1 }
+.db-grid th > span { display: block }
+.db-type { font-size: 10.5px; font-weight: 400 }
+.db-grid tbody tr:last-child td { border-bottom: 0 }
+.db-grid tbody tr:hover td { background: var(--hover) }
+.db-input { width: 100%; font-size: 13px }
+.db-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; resize: vertical; min-height: 84px }
+.db-sql-result { display: flex; flex-direction: column; gap: 8px }
+.db-sql-result:empty { display: none }
+.db-sheet { display: flex; flex-direction: column; gap: 14px }
+.db-field { display: flex; flex-direction: column; gap: 6px }
+.db-spinning .glyph { animation: db-spin 1s linear infinite }
+@keyframes db-spin { to { transform: rotate(-360deg) } }
+
+@media (max-width: 720px) {
+  .sch-header, .db-header { padding: 24px 16px 14px }
+  .sch-list { padding: 0 16px 24px }
+  .db-body { flex-direction: column }
+  .db-sources { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line) }
+  .db-source { width: auto; min-width: 160px }
+}

@@ -8,6 +8,10 @@ import WovenProtocol
 ///     DATA-FOLDER [--socket PATH|none] [--listen HOST:PORT|auto|none] [--port PORT] [--tailnet none]
 ///                 [--name NAME] [--app-version VERSION] [--folders PATH] [--stand-in-runtime] [--instance NAME]
 ///                 [--peer-port PORT]... [--ssh-host HOST [--ssh-user USER]]
+///     --web [DATA-FOLDER] [--port PORT] [--assets PATH]
+///
+/// `--web` runs the browser UI for an already running server. It listens
+/// only on loopback and prints the private launch URL to the terminal.
 ///
 /// Opens the library in DATA-FOLDER, listens on a Unix socket for the UI on
 /// this machine (default `server.sock` in the data folder's `SocketFolder`) and on this machine's
@@ -43,6 +47,9 @@ public enum ServerCommand {
   public static func run(_ arguments: [String], bundleVersion: String? = nil,
                          installedVersion: (@Sendable () -> String?)? = nil) async throws -> Int32 {
     var arguments = arguments
+    if arguments.first == "--web" {
+      return try await web(Array(arguments.dropFirst()), bundleVersion: bundleVersion)
+    }
     if arguments.count == 2, arguments[0] == "--socket-folder" {
       print(SocketFolder.directory(for: URL(fileURLWithPath: arguments[1], isDirectory: true)).path)
       return 0
@@ -170,6 +177,46 @@ public enum ServerCommand {
       FileHandle.standardError.write(Data("woven-server: another machine removed this one; the next start begins afresh.\n".utf8))
       return removedStatus
     }
+    return 0
+  }
+
+  private static func web(_ arguments: [String], bundleVersion: String?) async throws -> Int32 {
+    let usage = UsageError(description: "usage: --web [DATA-FOLDER] [--port PORT] [--assets PATH]")
+    var port = 0
+    let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+    let release = executable.deletingLastPathComponent()
+    let resources = release.lastPathComponent == "release" ? release.appendingPathComponent("resources") : Resources.root
+    var folder = resources.appendingPathComponent("web")
+    let version = bundleVersion ?? (try? String(contentsOf: resources.appendingPathComponent("app-version"), encoding: .utf8))
+      ?? ProcessInfo.processInfo.environment["WOVEN_APP_VERSION"] ?? "dev"
+    var options = arguments[...]
+    let data: URL
+    if let path = options.first, !path.hasPrefix("--") {
+      options.removeFirst()
+      data = URL(fileURLWithPath: path, isDirectory: true)
+    } else {
+      // LinuxInstall puts this executable under release/, next to data/.
+      guard release.lastPathComponent == "release" else { throw usage }
+      data = release.deletingLastPathComponent().appendingPathComponent("data", isDirectory: true)
+    }
+    while let option = options.popFirst() {
+      guard let value = options.popFirst() else { throw usage }
+      switch option {
+      case "--port":
+        guard let number = Int(value), (0...65535).contains(number) else { throw usage }
+        port = number
+      case "--assets": folder = URL(fileURLWithPath: value, isDirectory: true)
+      default: throw usage
+      }
+    }
+    let web = try WebInterface(folder: folder)
+    let socket = try SocketFolder.path("server.sock", for: data)
+    let bridge = WebBridge(socket: socket, appVersion: version)
+    let listener = try await Listener.startWeb(web, port: port, accept: bridge.serve)
+    guard let bound = listener.port else { await listener.stop(); throw ConnectionClosed() }
+    FileHandle.standardOutput.write(Data("http://\(WebInterface.host(port: bound))/#\(web.key)\n".utf8))
+    await signalled([SIGINT, SIGTERM])
+    await listener.stop()
     return 0
   }
 

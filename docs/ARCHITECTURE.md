@@ -11,8 +11,8 @@ Woven Matter is three parts that are built and maintained separately.
 - **The Woven Matter UI**: a thin client. It draws what servers tell it and
   sends what the person does. It holds no database and runs no agents.
 
-A Mac has the server, the library and the UI. A Linux machine has the server
-and the library. An iPhone or iPad has the UI, the library and the server's
+Mac and Linux machines have the server, the library and an optional browser UI.
+The Mac also has the native UI. An iPhone or iPad has the UI, the library and the server's
 core, run in the app and listening on nothing. It runs chats with Pi Durable.
 
 Tailscale is the security boundary. Every machine on the person's own tailnet
@@ -59,6 +59,7 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `library/` | Schema, the writer, reads, sync. Swift, Mac, Linux and iOS. | `protocol/` |
 | `server/` | The background server. Swift. Its core (`WovenServerCore`: connections, the routes over the library, sessions behind the runtime interface) builds for Mac, Linux and iOS; the rest (`WovenServerKit`) for Mac and Linux. | `library/`, `protocol/` |
 | `app/` | The Mac UI, and the entry point that starts the server from the signed app. | `protocol/`; `server/` only at that entry point |
+| `web/` | Browser UI for Linux and Mac. Its native client runs separately with `--web`. | `protocol/` over a local WebSocket |
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `channels/` | The channel runtime, run by the server as a Node child process. | |
 | `harnesses/` | The harness catalog and adapters. | |
@@ -117,7 +118,7 @@ its **folder** too.
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
-the channel runtime and the harness files in one archive. The Mac bundles only its own
+the channel runtime, harness files and browser UI in one archive. The Mac bundles only its own
 Chromium. Linux downloads Node from nodejs.org and Chrome Headless Shell
 for its architecture from Playwright's CDN. It verifies both SHA-256 hashes
 against the Mac's records and downloads each again only when its version
@@ -215,14 +216,44 @@ machine.
   chat that reaches the device's core is sent on to the channel's machine, so
   it happens in the runtime and is never written only to the device's library.
 
+## Browser UI
+
+The person runs `--web` separately. It starts the native half of the browser
+UI, a client of the existing server. It never opens SQLite or starts another
+background server. No setting starts a listener on any other machine. The
+browser port exists only while the command runs.
+
+- Only this client listens for pages, on `127.0.0.1` and a separate port.
+  It serves bundled assets by exact name on GET and checks the exact Host,
+  including the port. WebSocket upgrades require the matching HTTP Origin
+  and a same-origin fetch when the browser supplies its fetch site.
+- Other accounts can reach loopback. A new random key for each launch is
+  printed in a URL fragment. The page removes the fragment and keeps the
+  key in tab session storage. Each socket must send it as its first frame
+  within the handshake deadline. The key never goes to a Woven server or
+  peer. Restarting the command invalidates every old link.
+- The native client opens a separate connection to each owner the page
+  needs. It resolves machine identifiers through the local server and checks
+  the owner's hello. The page cannot choose an address, supply a hello or
+  answer a reverse request. Only requests pass toward a server. If the
+  connection drops, the UI subscribes again without replaying writes.
+- The client identifies itself as `browser` on every connection. Both it and
+  each receiving server check `BrowserMethods`, which admits only named
+  requests from `protocol/`. A local browser has its own restricted origin.
+  A remote browser keeps the transport's tailnet identity. Neither gets
+  native UI privileges. The local app releases must match.
+- Agent HTML runs in a sandboxed frame with an opaque origin. Its content
+  policy blocks network requests. An app gets its own state channel and
+  linked data. It has no library socket or access to the parent's storage.
+
 ## Connections
 
 One protocol, JSON messages over WebSocket, serves both UI-to-server and
 server-to-server. It has requests with replies, and subscriptions that deliver
 events. Its types are defined once in `protocol/`.
 
-- On a Mac the UI reaches its own server over a Unix socket that only the
-  person can open.
+- On Mac and Linux the UI reaches its own server over a Unix socket that only
+  the person can open.
 - A server listens on its machine's Tailscale address, port 47337, for other
   machines, for UIs on other machines and for devices. It follows Tailscale, looking every
   5 seconds: it starts listening when Tailscale connects, also after the

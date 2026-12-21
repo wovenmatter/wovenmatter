@@ -1,0 +1,172 @@
+/* Settings: one centered column of sections, as on the Mac. */
+.set-root, .usage-root { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: var(--bg) }
+.set-scroll { flex: 1; scrollbar-width: none }
+.set-page { display: flex; flex-direction: column; gap: 28px; max-width: 720px; margin: 0 auto; padding: 28px 24px; box-sizing: border-box; width: 100% }
+.set-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px }
+.set-head h1 { font-size: 22px; font-weight: 600; letter-spacing: -.35px }
+.set-back { margin-left: -8px }
+.set-detail { color: var(--muted); font-size: 13px }
+.set-section { display: flex; flex-direction: column; gap: 10px }
+.set-section-head { display: flex; flex-direction: column; gap: 3px }
+.set-section-head h2 { font-size: 14px; font-weight: 600 }
+.set-section-head .set-detail { font-size: 12.5px }
+.set-rows { display: flex; flex-direction: column; gap: 6px }
+.set-list { display: flex; flex-direction: column; gap: 2px }
+.set-row { display: flex; align-items: center; gap: 16px; min-height: 40px }
+.set-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0 }
+.set-row-title { font-weight: 500 }
+.set-row-detail { color: var(--muted); font-size: 11.5px }
+.set-row-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; max-width: 60% }
+.set-value { color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right }
+.set-note, .set-empty { color: var(--muted); font-size: 12px }
+.set-empty { padding: 6px 0 }
+.set-error { color: var(--danger); font-size: 12px; overflow-wrap: anywhere }
+
+.set-dest { display: flex; justify-content: flex-start; text-align: left; gap: 12px; min-height: 40px; padding: 8px 12px; margin: 0 -12px; font-size: 13px; font-weight: 400; border-radius: 9px }
+.set-dest-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: var(--muted); flex: none }
+.set-dest-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0 }
+.set-chevron { display: inline-flex; color: var(--muted); opacity: .7 }
+
+.set-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap }
+.set-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .6 }
+.set-tone-good i { background: var(--success); opacity: 1 }
+.set-tone-warning { color: var(--warning) }
+.set-tone-warning i { background: var(--warning); opacity: 1 }
+
+.set-quiet { background: var(--input); font-size: 12.5px }
+.set-select { max-width: 300px; min-width: 140px; cursor: pointer }
+.set-input { width: 220px }
+.set-links { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12.5px; font-weight: 500 }
+
+.set-switch { appearance: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 9px; background: color-mix(in srgb, var(--muted) 35%, transparent); cursor: pointer; flex: none; transition: background .15s }
+.set-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #0003; transition: transform .15s }
+.set-switch:checked { background: var(--primary) }
+.set-switch:checked::after { transform: translateX(14px) }
+.set-switch:disabled { cursor: default }
+
+.set-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--input); flex: none }
+.set-seg[aria-label="Sidebar layout"] { width: min(300px, 80vw) }
+.set-seg button { white-space: nowrap; padding: 4px 10px; border-radius: 7px; font-size: 12px; color: var(--muted); flex: 1 }
+.set-seg button.selected { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px #0002 }
+
+.set-summary > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; list-style: none }
+.set-summary > summary::-webkit-details-marker { display: none }
+.set-summary > summary .glyph, .usage-coverage > summary .glyph { color: var(--muted); transform: rotate(-90deg); transition: transform .15s }
+.set-summary[open] > summary .glyph, .usage-coverage[open] > summary .glyph { transform: none }
+.set-summary > .set-rows { padding: 4px 0 4px 20px }
+
+.set-themes { display: flex; flex-direction: column; gap: 10px; align-self: flex-end; width: 300px; padding: 6px 0 }
+.set-theme-row { display: flex; gap: 9px }
+.set-theme { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 0; font-size: 11.5px; font-weight: 400 }
+.set-theme:hover:enabled, .set-theme:active:enabled { background: transparent }
+.set-theme.selected { font-weight: 600; background: transparent }
+.set-theme-preview { position: relative; display: flex; align-items: center; width: 100%; height: 44px; border-radius: 8px; overflow: hidden; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent) }
+.set-theme.selected .set-theme-preview { box-shadow: inset 0 0 0 2px var(--primary) }
+.set-theme-rail { align-self: stretch; width: 25px; flex: none }
+.set-theme-lines { display: flex; flex-direction: column; gap: 4px; padding-left: 8px }
+.set-theme-lines i { display: block; height: 3px; border-radius: 2px }
+.set-theme-check { position: absolute; top: 5px; right: 5px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--primary); color: white; box-shadow: 0 0 0 1px white }
+
+.set-dictation { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--input) }
+.set-dictation-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; justify-content: flex-start; text-align: left; padding: 0; font-weight: 400; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere }
+.set-dictation-text:hover:enabled { background: transparent }
+.set-dictation-text.open { display: block }
+.set-dictation .icon-button { width: 26px; height: 26px }
+.set-pager { justify-content: center; font-variant-numeric: tabular-nums }
+
+/* Usage: a filter column beside the scrolling report, or the limits list. */
+.usage-toolbar { gap: 14px; min-height: 54px; padding: 0 20px }
+.usage-title { font-size: 16px; font-weight: 600; letter-spacing: -.2px }
+.usage-updated { color: var(--muted); font-size: 11px; white-space: nowrap }
+.usage-spinning .glyph { animation: usage-spin 1s linear infinite }
+@keyframes usage-spin { to { transform: rotate(360deg) } }
+.usage-banner-slot:empty { display: none }
+.usage-banner-slot { padding: 12px 20px 0 }
+.usage-banner { align-items: flex-start; padding: 12px; border-radius: 9px; color: var(--danger); background: color-mix(in srgb, var(--danger) 7%, transparent); font-size: 11.5px }
+.usage-body { display: flex; flex: 1; min-height: 0 }
+.usage-split { display: flex; flex: 1; min-height: 0; min-width: 0 }
+.usage-aside { flex: 0 0 172px; display: flex; flex-direction: column; gap: 16px; padding: 12px; box-sizing: border-box; scrollbar-width: none }
+.usage-aside-body, .usage-aside-groups { display: flex; flex-direction: column; gap: 16px }
+.usage-search { width: 100%; box-sizing: border-box; padding: 6px 10px !important }
+.usage-group { display: flex; flex-direction: column; gap: 4px }
+.usage-group h3, .usage-section h3 { font-size: 11px; font-weight: 600; color: var(--muted) }
+.usage-group .set-seg { display: flex; width: 100% }
+.usage-group .set-seg button { padding: 3px 4px; font-size: 11px }
+.usage-filter { justify-content: flex-start; gap: 8px; min-height: 25px; padding: 2px 6px; font-weight: 400; font-size: 12px; text-align: left; border-radius: 7px }
+.usage-filter.off { color: var(--muted) }
+.usage-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2.5px; flex: none; box-sizing: border-box }
+.usage-filter .usage-swatch { width: 10px; height: 10px; border-radius: 3px }
+.usage-filter.off .usage-swatch { border: 1px solid; background: transparent }
+.usage-filter-text { display: flex; flex-direction: column; flex: 1; min-width: 0 }
+.usage-filter-text > *, .usage-line-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.usage-filter-text small { font-size: 10px; color: var(--muted) }
+.usage-filter-value { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none }
+.usage-choose { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted) }
+.usage-choose .set-select { min-width: 0; max-width: none; width: 100%; padding: 5px 8px; font-size: 12px; color: var(--ink) }
+.usage-link { padding: 0; font-size: 11.5px; font-weight: 500; color: var(--success); align-self: flex-start; background: transparent }
+.usage-link:hover:enabled { background: transparent; text-decoration: underline }
+.usage-main { flex: 1; scrollbar-width: none }
+.usage-report { display: flex; flex-direction: column; gap: 26px; max-width: 1000px; margin: 0 auto; padding: 18px 20px; box-sizing: border-box }
+.usage-top { display: flex; flex-direction: column; gap: 12px }
+.usage-hero { flex-wrap: wrap; gap: 12px }
+.usage-figure { display: inline-flex; align-items: baseline; gap: 6px; font-size: 28px; font-weight: 600; letter-spacing: -.4px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.usage-figure small { font-size: 12.5px; font-weight: 400; color: var(--muted); letter-spacing: 0 }
+.usage-controls { flex-wrap: wrap }
+.usage-hero-detail { color: var(--muted); font-size: 11.5px; margin-top: -9px }
+.usage-chart svg { display: block; overflow: visible }
+.usage-grid { stroke: var(--line); stroke-width: 1 }
+.usage-axis { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums }
+.usage-hover { fill: transparent }
+.usage-hover:hover { fill: color-mix(in srgb, var(--ink) 5%, transparent) }
+.usage-chart-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 200px; color: var(--muted); font-size: 11.5px; text-align: center }
+.usage-chart-empty strong { color: var(--ink); font-size: 13px }
+.usage-section { display: flex; flex-direction: column; gap: 6px }
+.usage-composition { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 6px }
+.usage-composition i { display: block; background: var(--primary); min-width: 2px }
+.usage-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 18px }
+.usage-number { display: flex; flex-direction: column; gap: 2px }
+.usage-number-title { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px }
+.usage-number-title i { width: 8px; height: 8px; border-radius: 2px; background: var(--primary) }
+.usage-number strong { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums }
+.usage-number small { color: var(--muted); font-size: 11px }
+.usage-line { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; margin: 0 -8px; border-radius: 8px; font-weight: 400; font-size: 12.5px; text-align: left; justify-content: flex-start }
+.usage-line + .usage-line { border-top: 1px solid var(--line); border-radius: 0 }
+.usage-session:hover:enabled { border-radius: 8px }
+.usage-line-text { display: flex; flex-direction: column; flex: 1; min-width: 0 }
+.usage-line-text small, .usage-when { color: var(--muted); font-size: 11px }
+.usage-when { flex: none; white-space: nowrap }
+.usage-dots { display: inline-flex; gap: 2px; flex: none }
+.usage-share { flex: 0 1 140px; height: 4px; border-radius: 2px; background: var(--input); overflow: hidden }
+.usage-share i { display: block; height: 100% }
+.usage-amount { display: flex; flex-direction: column; align-items: flex-end; flex: none; min-width: 72px; font-weight: 600; font-variant-numeric: tabular-nums }
+.usage-amount small { color: var(--muted); font-weight: 400; font-size: 10.5px }
+.usage-coverage > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none }
+.usage-coverage > summary::-webkit-details-marker { display: none }
+.usage-footer { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 10.5px }
+
+.usage-limits { flex: 1; scrollbar-width: none }
+.usage-limits-page { display: flex; flex-direction: column; gap: 28px; max-width: 880px; margin: 0 auto; padding: 20px 24px; box-sizing: border-box }
+.usage-account { display: flex; flex-direction: column; gap: 10px }
+.usage-account-head { gap: 8px; flex-wrap: wrap }
+.usage-account-head strong { font-size: 13px }
+.usage-account-parts { color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.usage-account-detail { font-size: 11.5px; padding-left: 16px }
+.usage-windows { display: grid; grid-template-columns: 128px minmax(60px, 1fr) 78px 118px; gap: 10px 12px; align-items: center; padding-left: 16px }
+.usage-window { display: contents }
+.usage-window-label { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.usage-window strong { font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
+.usage-window small { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.usage-spend { grid-column: span 3; text-align: left !important }
+.usage-bar { position: relative; height: 6px; border-radius: 3px; background: var(--input) }
+.usage-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; max-width: 100% }
+.usage-bar b { position: absolute; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--bg) }
+.usage-warning { color: var(--warning); font-size: 10.5px; grid-column: 1 / -1; align-items: flex-start }
+.usage-unreached { color: var(--muted); font-size: 11.5px }
+@media (max-width: 640px) {
+  .usage-split { flex-direction: column }
+  .usage-aside { flex: none; max-height: 40% }
+  .usage-windows { grid-template-columns: 96px 1fr 70px }
+  .usage-window small { display: none }
+  .set-row { flex-wrap: wrap }
+  .set-row-control { max-width: 100% }
+}

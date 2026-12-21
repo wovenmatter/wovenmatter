@@ -42,6 +42,9 @@ extension FocusedValues {
 @main
 enum WovenMatterEntryPoint {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--web" {
+            ServerEntry.run(["--web", AppDataFolder.url.path] + CommandLine.arguments.dropFirst(2))
+        }
         // Run with --server, the program is this Mac's background server and nothing of the UI.
         if let index = CommandLine.arguments.firstIndex(of: ServerEntry.argument) {
             ServerEntry.run(Array(CommandLine.arguments[(index + 1)...]))

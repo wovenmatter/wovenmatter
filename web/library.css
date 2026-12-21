@@ -1,0 +1,102 @@
+/* LibrarySurface */
+.library-page, .note-page { container-type: inline-size }
+.library-page header { padding: 44px 32px 12px; display: grid; gap: 14px; flex: none }
+.library-page h1 { font-size: 22px; font-weight: 600; letter-spacing: -.3px }
+.library-page header > :first-child .glyph { color: var(--accent); margin: 9px }
+.library-page select, .library-filters button { font-size: 12px; padding: 4px; background: transparent; max-width: 170px }
+.library-page select:hover, .library-actions button { background: var(--hover) }
+.library-search { border-radius: 10px; padding: 0 10px; color: var(--muted); background: var(--input) }
+.library-search input[type=search] { background: transparent; padding-left: 0; flex: 1; color: var(--ink); outline: none }
+.library-search:focus-within { box-shadow: inset 0 0 0 1px var(--muted) }
+.library-filters { flex-wrap: wrap; gap: 8px 16px }
+.library-count { height: 28px; font-size: 12px }
+.library-results { flex: 1; padding: 4px 32px 32px }
+.library-row { gap: 14px; padding: 14px; border-radius: 12px; margin-bottom: 8px; background: var(--hover) }
+.library-row > .glyph { align-self: start; margin: 10px 6px; color: var(--accent) }
+.library-description { display: grid; justify-items: start; gap: 4px; min-width: 0; flex: 1; color: var(--muted); font-size: 11px }
+.library-description > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.library-description button {
+  padding: 0; text-align: start; font-weight: 600; font-size: 13px; color: var(--ink);
+  border-radius: 2px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow-wrap: anywhere;
+}
+.library-description button.library-link { color: var(--success) }
+.library-actions { flex-wrap: wrap }
+.library-pager { justify-content: center; font-variant-numeric: tabular-nums; padding-top: 8px }
+.library-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  width: min(100%, 420px); min-height: 100%; margin: auto; text-align: center;
+  color: var(--muted); font-size: 12.5px; padding: 24px;
+}
+.library-empty strong { font-size: 17px; font-weight: 600; color: var(--ink) }
+.library-preview img { display: block; object-fit: contain; width: 100%; max-height: 60dvh }
+.library-preview pre, .note-version-preview pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.library-preview pre { max-height: 60dvh; overflow: auto }
+dialog:has(.library-preview) { width: min(780px, 95vw) }
+
+/* DesktopNotePane */
+.note-header { padding-inline: 12px; min-height: 56px; flex: none }
+.note-header input.note-title { font-size: 20px; font-weight: 600; background: transparent; outline: none; flex: 1 }
+.note-header button { min-width: 32px; padding: 6px }
+.note-panel { min-height: 0; flex: 1; display: flex; flex-direction: column; padding-inline: 32px }
+.note-formats { gap: 4px; padding-block: 6px; flex-wrap: wrap }
+.note-formats button { font-size: 12px; padding-inline: 8px }
+.note-formats :nth-child(2) { font-weight: bold }
+.note-formats :nth-child(3) { font-style: italic }
+.note-formats :nth-child(4) { text-decoration: underline }
+.note-editor {
+  flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 14px; line-height: 1.55; max-width: 768px; padding-bottom: 60px; outline: none;
+  counter-reset: item;
+}
+.note-editor a { cursor: pointer }
+.note-editor > div { min-height: 1.55em; margin-bottom: 4px }
+.note-editor [data-style^=heading] { font-weight: 600; margin: 10px 0 4px; line-height: 1.3 }
+.note-editor [data-style=heading1] { font-size: 30px }
+.note-editor [data-style=heading2] { font-size: 25px }
+.note-editor [data-style=heading3] { font-size: 21px }
+.note-editor [data-style=heading4] { font-size: 18px }
+.note-editor [data-style=heading5] { font-size: 16px }
+.note-editor [data-style$=List], .note-editor [data-style=checklist] { padding-left: 24px; position: relative }
+.note-editor [data-style$=List]::before, .note-editor input[type=checkbox] { position: absolute; left: 0 }
+.note-editor [data-style=bulletedList]::before { content: '•'; left: 6px }
+.note-editor :not([data-style=numberedList]) + [data-style=numberedList] { counter-reset: item }
+.note-editor [data-style=numberedList]::before { counter-increment: item; content: counter(item) '.' }
+.note-editor input[type=checkbox] { top: 2px; cursor: pointer }
+.note-editor [data-style=checklist]:has(:checked) { color: var(--muted); text-decoration: line-through }
+.note-grid { overflow: auto; margin-block: 12px }
+.note-grid table { border-collapse: collapse; width: 100%; text-align: start }
+.note-grid :is(th, td) { min-width: 80px; border: 1px solid var(--line); padding: 6px 8px; height: 32px; text-align: start }
+.note-footer { padding: 0 12px; font-size: 11px; font-variant-numeric: tabular-nums }
+.note-footer > button { font-size: 11px; font-weight: 400; padding: 4px 8px }
+.note-status { flex: 1; overflow-wrap: anywhere }
+.app-panel { padding-bottom: 24px }
+.app-panel iframe, .app-panel textarea { flex: 1; width: 100%; min-height: 0; border: 0 }
+.app-panel textarea { font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: none }
+dialog:has(.note-history) { width: min(710px, 95vw); padding: 24px }
+.note-history { display: grid; grid-template-columns: min(190px, 35%) minmax(0, 1fr); gap: 16px }
+.note-history > .row { grid-column: 1 / -1 }
+.note-versions, .note-version-preview { height: min(330px, 55dvh); overflow: auto; overflow-wrap: anywhere }
+.note-version-preview { border-left: 1px solid var(--line); padding-left: 16px }
+.note-version-preview pre { font: inherit }
+.note-versions button { width: 100%; text-align: start; justify-content: start; padding: 9px; margin-bottom: 6px }
+.note-versions small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px }
+
+@container (max-width: 670px) {
+  .library-page header { padding: 16px 14px 8px; gap: 8px }
+  .library-results { padding: 4px 14px 14px }
+  .library-filters { gap: 4px }
+  .library-row { flex-wrap: wrap; gap: 8px }
+  .library-actions { width: 100% }
+  .library-actions button { font-size: 12px; padding: 6px }
+  .note-panel { padding-inline: 14px }
+  .note-header { padding-inline: 4px; gap: 2px }
+  .note-header input.note-title { font-size: 17px }
+}
+.note-data { display: grid; gap: 12px }
+.note-data small { font-size: 11.5px }
+.note-data textarea { font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical }
+@container (max-width: 420px) {
+  .note-header > button { width: auto; min-width: 25px; padding-inline: 3px }
+  .note-header input.note-title { padding-inline: 4px }
+}

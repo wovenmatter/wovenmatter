@@ -18,7 +18,9 @@ enum ServerEntry {
         // The harness catalog, Pi Durable and the channels runtime ship inside the
         // app, with the Node that runs them.
         if let resources = Bundle.main.resourcePath {
-            setenv("WOVEN_RESOURCES", resources, 0)
+            // A terminal opened by another instance may inherit its resource path.
+            // The web client needs the assets of the bundle that launched it.
+            setenv("WOVEN_RESOURCES", resources, arguments.first == "--web" ? 1 : 0)
             setenv("WOVEN_NODE", resources + "/default-agent/bin/node", 0)
         }
         // A launch agent can outlive several app updates.

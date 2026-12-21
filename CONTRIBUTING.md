@@ -14,6 +14,7 @@ Read the [architecture](docs/ARCHITECTURE.md) first.
 | `library/` | The library: schema, writer, reads and sync |
 | `server/` | The background server, for macOS and Linux |
 | `app/` | The Mac app (`app/WovenMatter.xcodeproj`) |
+| `web/` | The browser UI for Linux and Mac |
 | `ios/` | [iPhone and iPad app](ios/README.md) |
 | `default-agent/` | Pi Durable, a Node child of the server |
 | `channels/` | Channel runtime, a Node child of the server |
@@ -65,6 +66,27 @@ parallel on separate runners. The CI gate requires every selected job to
 pass. Run `scripts/test-changes.sh --ci` for all portable checks on Linux.
 Run the full local checks for Mac changes and describe any platform limitation
 in the pull request.
+
+### Browser UI
+
+`scripts/test-changes.sh` checks the packaged web assets, browser calls
+against the protocol and the server's allowed methods, chat state and
+the loopback transport. For an end-to-end test with a local Chrome or
+Chromium executable, run the following after installing the test dependencies
+with `scripts/test-changes.sh --node`.
+
+```sh
+swift build --package-path server --force-resolved-versions --product woven-server
+bin=$(swift build --package-path server --force-resolved-versions --show-bin-path)
+scripts/with-pinned-node.sh node scripts/test-web.mjs "$bin/woven-server" /path/to/chromium
+```
+
+The test creates a temporary Linux release layout, runs an isolated server
+with its stand-in runtime and tailnet disabled, and starts the web command.
+Set `WOVEN_WEB_SCREENSHOTS` to a folder outside the checkout to save views.
+To try edits against a running development instance, stage the files with
+`scripts/prepare-web.py OUTPUT` and pass `--assets OUTPUT` to that instance's
+`--web` command. Restart the command to pick up the staged files.
 
 ## Pull requests
 

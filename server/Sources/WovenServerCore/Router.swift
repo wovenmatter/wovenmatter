@@ -8,6 +8,15 @@ public struct Caller: Sendable {
     /// The UI on this host: over the Unix socket, or on a device over the
     /// in-memory connection.
     case local
+    /// A local web client has no access to native-only routes.
+    case browser
+
+    package var isOnThisMachine: Bool {
+      switch self {
+      case .local, .browser: true
+      case .tailnet: false
+      }
+    }
     /// A machine of the tailnet, by its tailnet name.
     case tailnet(name: String)
   }
@@ -66,6 +75,9 @@ public struct Router: Sendable {
   }
 
   package func handle(_ method: String, _ params: JSONValue, _ caller: Caller) async throws -> Outcome {
+    if caller.hello.role == .browser, !BrowserMethods.allowed.contains(method) {
+      throw ProtocolError(.refused, "This action is unavailable in the browser.")
+    }
     guard let handler = handlers[method] else { throw ProtocolError(.unknownMethod, "No method \(method).") }
     return try await handler(params, caller)
   }
@@ -155,7 +167,8 @@ package actor ServerConnection {
         guard let caller else {
           guard case .hello(let remote) = message else { break }
           timer.cancel()
-          caller = Caller(origin: origin, hello: remote)
+          let browser = origin.isOnThisMachine && remote.role == .browser
+          caller = Caller(origin: browser ? .browser : origin, hello: remote)
           if remote.role == .device { caller?.reverse = reverse }
           try transport.send(Message.hello(hello).text())
           continue

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<script>
+// Served with its own restrictive CSP and sandbox. This page never has the
+// workspace origin, a socket, a launch key or access to the parent's storage.
+window.addEventListener('message', event => {
+  if (parent === window || event.source !== parent || event.origin !== location.origin) return
+  const {html, config, bootstrap, data} = event.data
+  const [port] = event.ports
+  document.open()
+  document.write('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>:root{font-family:system-ui,sans-serif;color-scheme:light dark}body{margin:0;box-sizing:border-box}' +
+    (config ? 'body{padding:24px}' : 'body{display:flow-root}') + '</style>')
+  window.wovenMatterData = data
+  if (config) {
+    window.__wovenArtifactConfiguration = config
+    window.webkit = {messageHandlers: {wovenArtifactState: {
+      postMessage(message) {
+        const encoded = JSON.stringify(message)
+        // Keep the request identity when rejecting an oversized input so
+        // its promise can settle and the App can retry a smaller value.
+        port.postMessage(encoded.length <= 80 * 1024 ? encoded : JSON.stringify({
+          token: config.token, requestID: message.requestID, edit: {key: message.edit.key}, tooLarge: true
+        }))
+      }
+    }}}
+    port.onmessage = ({data}) => {
+      if (data.retry) window.__wovenArtifactRetry().catch(() => {})
+      else if (data.requestID) window.__wovenArtifactStateReply(config.token, data.requestID, data)
+      else window.__wovenArtifactUpdate(config.token, data.state, data.data, data.dataChanged)
+    }
+    const script = document.createElement('script')
+    script.textContent = bootstrap
+    document.head.append(script)
+  }
+  // Authored markup is parsed only here, inside the opaque sandbox.
+  document.write('<body>' + html)
+  document.close()
+  if (!config) {
+    const size = new ResizeObserver(() => {
+      parent.postMessage({height: document.body.getBoundingClientRect().height}, event.origin)
+    })
+    size.observe(document.body)
+  }
+}, {once: true})
+</script>
