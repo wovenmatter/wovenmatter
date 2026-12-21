@@ -1031,7 +1031,7 @@ private struct ConversationLiveTools<Rows: View>: View {
                 rows()
             } else {
                 ConversationToolSpace(count: tools.count) {
-                    Text("X").font(.system(size: 13.5)).hidden()
+                    ConversationToolLine()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityHidden(true)
@@ -1055,7 +1055,13 @@ private struct ConversationLiveTools<Rows: View>: View {
     }
 }
 
-/// Measure the same line as a tool label on this platform.
+/// A single label line, shared by a drawn row and its reserved space.
+private struct ConversationToolLine: View {
+    var body: some View {
+        Text("X").font(.system(size: 13.5)).hidden().accessibilityHidden(true)
+    }
+}
+
 private struct ConversationToolSpace: Layout {
     let count: Int
 
@@ -1440,7 +1446,17 @@ private struct ConversationActivityContent: View {
             }
         } else {
             HStack(alignment: .firstTextBaseline, spacing: ConversationMetrics.iconGap) {
-                activityIcon
+                if activity.kind == .tool {
+                    // A tall symbol (such as the wrench) mustn't make the
+                    // row taller than its reserved line when it scrolls in.
+                    ConversationToolLine()
+                        .frame(width: ConversationMetrics.iconColumn)
+                        .overlay(alignment: Alignment(horizontal: .center, vertical: .firstTextBaseline)) {
+                            activityIcon
+                        }
+                } else {
+                    activityIcon
+                }
                 VStack(alignment: .leading, spacing: ConversationMetrics.hair) {
                     // One line across the row, cut at its end, with the chevron
                     // right after it; the full text is in the details.
@@ -1451,8 +1467,7 @@ private struct ConversationActivityContent: View {
                         // the row keeps a label's height.
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             if toolLabel?.isCommand == true {
-                                Text("X").font(.system(size: 13.5)).fixedSize().frame(width: 0, alignment: .leading).hidden()
-                                    .accessibilityHidden(true)
+                                ConversationToolLine().fixedSize().frame(width: 0, alignment: .leading)
                             }
                             Text(primaryLabel)
                                 .font(toolLabel?.isCommand == true ? .system(size: 12.5, design: .monospaced) : .system(size: 13.5))

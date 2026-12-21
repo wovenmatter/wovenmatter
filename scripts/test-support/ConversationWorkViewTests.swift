@@ -75,9 +75,12 @@ private struct WorkScroll: View {
     let model = WorkWindow()
     model.show("turn:running", true)
     let output = String(repeating: "line\n", count: 20)
+    // Mix symbols with different heights, command text and ordinary labels.
+    let calls = [("other", "Check"), ("execute", "cat file"), ("execute", "echo 日本語"), ("other", "👀")]
     let rows = (0..<192).map { i in
-        let tool = AgentRunActivity(id: "call\(i)", kind: .tool, title: "cat file", status: "completed",
-                                    toolName: "execute", rawInputJSON: "{}", rawOutputJSON: output)
+        let (name, title) = calls[i % calls.count]
+        let tool = AgentRunActivity(id: "call\(i)", kind: .tool, title: title, status: "completed",
+                                    toolName: name, rawInputJSON: "{}", rawOutputJSON: output)
         return WorkspaceRunActivityRecord(id: tool.id, runID: "run", conversationID: "chat", activity: tool,
                                           createdAt: "", sequence: Int64(i))
     }
