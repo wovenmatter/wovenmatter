@@ -258,7 +258,7 @@ struct LinuxInstall: Sendable {
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's
   /// resources: `woven-server` for `arch` and, from `resources`, Pi Durable
-  /// without this Mac's Node, npm and Chromium, the channels runtime and the harness files.
+  /// without this Mac's Node, npm and Chromium, the channels runtime, harness files and web interface.
   /// No Claude engine package and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
     let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
@@ -266,12 +266,15 @@ struct LinuxInstall: Sendable {
       throw Failure(description: "This Mac does not carry the Linux server for \(arch).")
     }
     let upload = staging.appendingPathComponent("release.tar.gz")
+    // A separately launched web UI needs to identify the same app release as the unit.
+    try Data(appVersion.utf8).write(to: staging.appendingPathComponent("app-version"))
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
     let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^channels/test",
                     "@anthropic-ai/claude-agent-sdk-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }
-                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "channels", "harnesses"],
+                                          + ["-C", server.path, "woven-server", "-C", staging.path, "app-version",
+                                             "-C", resources.path, "default-agent", "channels", "harnesses", "web"],
                                         timeout: .seconds(600))
     guard packed.status == 0 else { throw Failure(description: "Could not pack the Linux server: \(packed.output)") }
     return upload

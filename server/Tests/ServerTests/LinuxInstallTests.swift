@@ -92,7 +92,7 @@ func installSendsTheServerWithThisMacsResources() async throws {
                "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js", "default-agent/node_modules/.bin/a",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
-               "channels/src/cli.ts", "channels/test/a.ts", "harnesses/catalog.json"]
+               "channels/src/cli.ts", "channels/test/a.ts", "harnesses/catalog.json", "web/index.html"]
   for file in files {
     let url = (file == "woven-server" ? folder : resources).appendingPathComponent(file)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -111,7 +111,7 @@ func installSendsTheServerWithThisMacsResources() async throws {
   let sent = Set(listed.output.split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/") })
   #expect(sent == ["woven-server", "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js",
                    "default-agent/node_modules/.bin/a", "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
-                   "channels/src/cli.ts", "harnesses/catalog.json"])
+                   "channels/src/cli.ts", "harnesses/catalog.json", "web/index.html", "app-version"])
 }
 #endif
 

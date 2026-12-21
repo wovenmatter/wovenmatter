@@ -106,6 +106,9 @@ test ! -e "$channels/node_modules/@earendil-works"
 packages="$(find "$resources" -mindepth 2 -maxdepth 2 -name package.json \
   -not -path "${resources}/default-agent/*" -not -path "${channels}/*")"
 test -z "$packages" || { printf 'Node packages outside the two runtimes:\n%s\n' "$packages" >&2; exit 1; }
+for asset in index.html sandbox.html app.js artifact-state.js ui.js client.js style.css Inter.ttf; do
+  test -s "${resources}/web/$asset"
+done
 test -f "${resources}/harnesses/catalog.json"
 test -x "${resources}/harnesses/codex-app-server.sh"
 test -f "${resources}/harnesses/codex-app-server.mjs"

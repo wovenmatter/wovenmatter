@@ -148,6 +148,7 @@ run_node_tests() {
 run_children() {
   run_node_tests default-agent
   run_node_tests channels
+  scripts/with-pinned-node.sh node --test scripts/test-support/web-*.test.mjs
 }
 
 case "${1:---all}" in

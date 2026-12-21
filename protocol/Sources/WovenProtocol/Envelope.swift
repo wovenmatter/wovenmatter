@@ -22,6 +22,8 @@ public struct Done: Codable, Sendable, Hashable {
 public struct Hello: Codable, Sendable, Hashable {
   public enum Role: String, Codable, Sendable {
     case ui
+    /// The browser client, through its own local launcher.
+    case browser
     case server
     /// An iPhone or iPad: the UI and the device's library, which syncs over
     /// the connections the device opens.

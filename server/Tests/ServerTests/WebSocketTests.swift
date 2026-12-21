@@ -471,3 +471,56 @@ func anIdentificationKeepsItsSlotAfterItsConnectionCloses() async throws {
   #expect(after.hasPrefix("HTTP/1.1 101 "))
   await listener.stop()
 }
+
+/// Only the separate loopback port serves assets or upgrades a browser, and
+/// neither a different Host nor a different Origin may open the socket there.
+@Test(.timeLimit(.minutes(1)))
+func browserHandshakeAndAssetsAreConfinedToLoopback() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  #expect(throws: ServerCommand.UsageError.self) { try WebInterface(folder: folder) }
+  for file in ["index.html", "app.js", "artifact-state.js", "sandbox.html", "code.js", "private.txt"] {
+    try Data(file.utf8).write(to: folder.appendingPathComponent(file))
+  }
+  try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("alias.js"),
+                                            withDestinationURL: folder.appendingPathComponent("private.txt"))
+  let web = try WebInterface(folder: folder)
+  let accepted = Accepted()
+  let listener = try await Listener.startWeb(web, port: 0) { transport, _ in
+    accepted.add()
+    transport.close()
+  }
+  let port = try #require(listener.port)
+  let host = "127.0.0.1:\(port)"
+  let origin = "Origin: http://" + host
+  let requests = [
+    handshake(), handshake(["Origin: null"]), handshake(["Origin: https://example.org"]),
+    handshake([origin, origin]), handshake([origin, "Sec-WebSocket-Origin: http://" + host]),
+    handshake([origin, "Sec-Fetch-Site: cross-site"]), handshake([origin, "Host: " + host]),
+    handshake([origin, "Content-Length: 1"]), handshake(upgrade: "websocket,h2c", [origin]),
+    handshake([origin]).replacingOccurrences(of: "Host: woven", with: "Host: localhost"),
+    handshake([origin]).replacingOccurrences(of: "GET / ", with: "GET /socket/127.0.0.1:5555 "),
+  ]
+  for request in requests {
+    let http = request.replacingOccurrences(of: "Host: woven", with: "Host: \(host)")
+      .replacingOccurrences(of: "GET / ", with: "GET /socket ")
+    let result = await onThread { exchange(connectTCP(port), http) }
+    #expect(result.closed)
+    #expect(result.reply.hasPrefix("HTTP/1.1 403 ") || result.reply.hasPrefix("HTTP/1.1 400 "))
+  }
+  for path in ["/", "/code.js", "/sandbox.html", "/private.txt", "/alias.js", "/../code.js", "/%2e%2e/code.js"] {
+    let result = await onThread { exchange(connectTCP(port), "GET \(path) HTTP/1.1\r\nHost: \(host)\r\n\r\n") }
+    #expect(result.closed)
+    #expect(!result.reply.contains(web.key))
+    if ["/", "/code.js", "/sandbox.html"].contains(path) {
+      #expect(result.reply.hasPrefix("HTTP/1.1 200 "))
+      #expect(result.reply.contains(path == "/sandbox.html" ? "sandbox allow-scripts" : "frame-ancestors 'none'"))
+      #expect(result.reply.hasSuffix(path == "/" ? "index.html" : String(path.dropFirst())))
+    } else {
+      #expect(result.reply.hasPrefix("HTTP/1.1 403 "))
+    }
+  }
+  #expect(accepted.now == 0)
+  await listener.stop()
+}

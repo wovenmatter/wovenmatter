@@ -1,0 +1,224 @@
+/* Channels: the sidebar page and a channel's chat, after the Mac app's. */
+
+/* MARK: Sidebar */
+
+.ch-sidebar { overflow: hidden }
+.ch-list { flex: 1; padding: 0 8px 24px; scrollbar-width: none }
+.ch-new, .ch-item, .ch-thread, .ch-group-head {
+  display: flex; width: 100%; justify-content: start; text-align: left; font-size: 13px; font-weight: 400;
+  border-radius: 10px; min-width: 0;
+}
+.ch-new { height: 28px; padding: 0 12px; gap: 9px }
+.ch-state { padding: 4px 12px; font-size: 11px; line-height: 1.35; min-height: 28px; display: flex; align-items: center }
+.ch-icon { display: inline-grid; place-items: center; width: 15px; height: 15px; flex: none }
+.ch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ch-unread { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--success) }
+
+.ch-row { position: relative; border-radius: 10px }
+.ch-row:hover, .ch-row:focus-within { background: var(--hover) }
+.ch-row.selected { background: var(--selected) }
+.ch-row .ch-item:hover:enabled, .ch-row .ch-item:active:enabled { background: transparent }
+.ch-item { flex-direction: column; align-items: stretch; gap: 4px; padding: 7px 28px 7px 12px }
+.ch-line { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.ch-item .ch-name { font-weight: 500 }
+.ch-row.selected .ch-name { font-weight: 600 }
+.ch-status, .ch-time { flex: none; font-size: 10px; color: var(--muted); white-space: nowrap }
+.ch-time { font-size: 11px; font-variant-numeric: tabular-nums }
+.ch-last {
+  font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-left: 21px;
+}
+.ch-row.running .ch-icon, .ch-thread.running .ch-icon { color: var(--success); animation: ch-pulse 1.1s ease-in-out infinite alternate }
+@keyframes ch-pulse { to { opacity: .35 } }
+
+.ch-chevron, .ch-more {
+  position: absolute; top: 4px; width: 24px; height: 24px; padding: 0; border-radius: 7px; color: var(--muted);
+}
+.ch-chevron { right: 4px }
+.ch-chevron .glyph { transform: rotate(-90deg); transition: transform .12s }
+.ch-chevron.open .glyph { transform: none }
+.ch-more { right: 28px; font-size: 15px; line-height: 1; opacity: 0; background: var(--rail) }
+.ch-row:hover .ch-more, .ch-more:focus-visible, .ch-group-row:hover .ch-more { opacity: 1 }
+.ch-row.selected .ch-more { background: color-mix(in srgb, var(--rail) 80%, var(--tint) 12%) }
+.ch-row:hover .ch-time { visibility: hidden }
+.ch-chevron:hover:enabled, .ch-more:hover:enabled { color: var(--ink) }
+
+.ch-threads { padding-left: 8px }
+.ch-thread { height: 28px; padding: 0 12px; gap: 6px; align-items: center }
+.ch-thread.selected { background: var(--selected); font-weight: 500 }
+.ch-pin { color: var(--muted); display: inline-flex; flex: none }
+
+.ch-groups { padding-top: 8px }
+.ch-group-row { position: relative }
+.ch-group-row .ch-more { top: 1px; right: 4px; background: transparent }
+.ch-group-head { height: 26px; padding: 0 12px; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); margin-top: 3px }
+.ch-group-head .glyph { opacity: 0; transform: rotate(-90deg) }
+.ch-group-head.open .glyph { transform: none }
+.ch-group-head:hover .glyph, .ch-group-head:focus-visible .glyph, .ch-group-head:not(.open) .glyph { opacity: 1 }
+.ch-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+/* MARK: Dialogs */
+
+.ch-form { display: grid; gap: 12px }
+.ch-field { width: 100% }
+.ch-runs-on { font-size: 12.5px }
+.ch-runs-on select { width: auto; max-width: 60% }
+.ch-form-actions { margin-top: 4px }
+
+/* MARK: Conversation */
+
+.ch-view {
+  --ch-inset: 32px; --ch-margin: 32px; --ch-stack: 120px;
+  position: relative; overflow: hidden; background: var(--bg); container-type: inline-size;
+}
+/* The transcript takes the pane's whole height: rows scroll up to the top edge,
+   fading over its last 6 points, and down behind the glass composer. */
+.ch-scroll {
+  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none;
+  padding: 60px var(--ch-inset) calc(var(--ch-stack) + 44px);
+  mask-image: linear-gradient(to bottom, transparent, #000 6px);
+}
+.ch-scroll::-webkit-scrollbar { display: none }
+@media (prefers-reduced-transparency: reduce) { .ch-scroll { mask-image: none } }
+.ch-column { width: 100%; max-width: 720px; margin-inline: auto; min-width: 0 }
+.ch-transcript { display: flex; flex-direction: column; gap: 10px; min-height: 100% }
+.ch-transcript > * { min-width: 0 }
+.ch-transcript > .ch-turn-start:not(:first-child) { margin-top: 18px }
+
+/* The title in the left margin, or scrolling with the first message when the margin is narrow. */
+.ch-title-bar {
+  position: absolute; top: 12px; height: 36px; display: flex; align-items: center; gap: 8px;
+  padding-left: 16px; min-width: 0; pointer-events: none; white-space: nowrap; overflow: hidden;
+}
+.ch-float-title { left: 0; width: var(--ch-margin); padding-right: 8px }
+.ch-scroll-title { left: 0; right: var(--ch-margin) }
+.ch-view[data-title=float] .ch-scroll-title, .ch-view:not([data-title=float]) .ch-float-title { display: none }
+.ch-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto }
+.ch-subtitle { font-size: 12px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto }
+
+/* The profile and thread buttons in the right margin: a row while it fits, else stacked. */
+.ch-controls {
+  position: absolute; top: 12px; right: 0; display: flex; align-items: center; justify-content: flex-end;
+  gap: 8px; padding-right: 10px; max-width: var(--ch-margin); z-index: 1;
+}
+.ch-controls:empty { display: none }
+.ch-view[data-controls=measure] .ch-controls { max-width: none }
+.ch-control { height: 28px; padding: 0 8px; gap: 3px; font-size: 12px; font-weight: 400; color: var(--muted); border-radius: 8px; flex: none }
+.ch-control:hover:enabled { color: var(--ink) }
+.ch-controls > .ch-control { margin-block: 4px }
+.ch-control-icon { width: 28px; padding: 0 }
+.ch-profile .glyph-brain { display: none }
+.ch-profile-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ch-view[data-controls=stack] .ch-controls {
+  flex-direction: column; gap: 8px; padding-right: 0; width: var(--ch-inset); max-width: none; align-items: center;
+}
+.ch-view[data-controls=stack] .ch-profile { width: 28px; padding: 0 }
+.ch-view[data-controls=stack] .ch-profile .glyph-brain { display: inline-block }
+.ch-view[data-controls=stack] .ch-profile :is(.ch-profile-name, .glyph-chevron-down) { display: none }
+
+/* Model status, an error and the composer, as wide as the messages' column. */
+.ch-stack {
+  position: absolute; bottom: 24px; left: var(--ch-inset); right: var(--ch-inset);
+  max-width: 720px; margin-inline: auto; display: flex; flex-direction: column; gap: 8px; z-index: 1;
+}
+.ch-stack > :empty { display: none }
+.ch-jump {
+  position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  width: 30px; height: 30px; padding: 0; border-radius: 50%; color: var(--ink);
+  background: var(--bg); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: 0 1px 4px #00000014;
+}
+.ch-jump:hover:enabled { background: var(--bg) }
+
+.ch-banner {
+  display: flex; align-items: flex-start; gap: 9px; padding: 9px 12px; border-radius: 9px;
+  background: color-mix(in srgb, var(--bg) 70%, color-mix(in srgb, var(--warning) 25%, transparent));
+  backdrop-filter: blur(22px);
+}
+.ch-banner > .glyph { margin-top: 1px; color: var(--warning) }
+.ch-tone-error { background: color-mix(in srgb, var(--bg) 70%, color-mix(in srgb, var(--danger) 25%, transparent)) }
+.ch-tone-error > .glyph { color: var(--danger) }
+.ch-tone-success { background: color-mix(in srgb, var(--bg) 70%, color-mix(in srgb, var(--success) 25%, transparent)) }
+.ch-tone-success > .glyph { color: var(--success) }
+.ch-banner-text { flex: 1; display: grid; gap: 2px; font-size: 12px; min-width: 0; overflow-wrap: anywhere }
+.ch-banner-title { font-size: 12.5px; font-weight: 500 }
+.ch-quiet { flex: none; color: var(--muted); font-size: 12px }
+.ch-quiet:hover:enabled { color: var(--ink) }
+
+.ch-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 72px 0 24px; font-size: 12.5px }
+.ch-empty-title { color: var(--ink); font-size: 15px; font-weight: 600 }
+.ch-empty .muted { max-width: 430px }
+.ch-saved-note { font-size: 12px; text-align: center; padding: 4px 0 8px }
+.ch-earlier { display: flex; justify-content: center; min-height: 32px; align-items: center }
+
+.ch-origin { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--hover); margin-bottom: 10px }
+.ch-origin-label { font-size: 11.5px; font-weight: 500 }
+
+.ch-msg { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.ch-user { align-items: stretch }
+.ch-note { padding-left: 14px; opacity: .85 }
+.ch-pending { opacity: .6 }
+.ch-inline-error { display: flex; align-items: flex-start; gap: 6px; color: var(--danger); font-size: 12.5px; overflow-wrap: anywhere }
+.ch-inline-error > .glyph { margin-top: 2px }
+.ch-issue { font-size: 12px }
+.ch-replies { display: grid; justify-items: start; gap: 2px }
+.ch-reply { height: 24px; padding: 0 6px; font-size: 12px; color: var(--success); max-width: 100% }
+.ch-reply > span:not(.glyph) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ch-actions { display: flex; gap: 4px; height: 24px; opacity: 0; transition: opacity .12s; margin-left: -5px }
+.ch-user > .ch-actions { justify-content: flex-end; margin: 0 -5px 0 0 }
+.ch-msg:hover > .ch-actions, .ch-actions:focus-within { opacity: 1 }
+.ch-action { height: 24px; padding: 0 6px; font-size: 12px; color: var(--muted) }
+.ch-action:hover:enabled { color: var(--ink) }
+
+.ch-work { display: flex; align-items: center; gap: 7px; min-height: 24px; color: var(--muted); font-size: 12.5px }
+.ch-work-failed > .glyph { color: var(--danger) }
+.ch-work-done > .glyph { color: var(--success) }
+.ch-work-toggle { height: 24px; padding: 0 6px; margin-left: -6px; color: var(--muted); font-weight: 400; font-size: 12.5px }
+.ch-work-toggle:hover:enabled { color: var(--ink) }
+.ch-work-toggle .glyph { transform: rotate(-90deg); transition: transform .12s }
+.ch-work-toggle.open .glyph { transform: none }
+.ch-work-label { font-variant-numeric: tabular-nums }
+.ch-live { display: flex; flex-direction: column; gap: 8px }
+.ch-dots { display: inline-flex; gap: 4px; padding: 6px 0 2px }
+.ch-dots > span { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: ch-dot 1s ease-in-out infinite alternate }
+.ch-dots > span:nth-child(2) { animation-delay: .2s }
+.ch-dots > span:nth-child(3) { animation-delay: .4s }
+@keyframes ch-dot { from { opacity: .25 } to { opacity: 1 } }
+.ch-spinner {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent); border-top-color: var(--muted);
+  animation: ch-spin .8s linear infinite;
+}
+@keyframes ch-spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) {
+  .ch-spinner, .ch-dots > span, .ch-row.running .ch-icon, .ch-thread.running .ch-icon { animation: none }
+}
+
+.ch-error {
+  display: flex; align-items: center; gap: 9px; padding: 4px 6px 4px 12px; border-radius: 9px; font-size: 12px;
+  color: var(--danger); background: color-mix(in srgb, var(--bg) 85%, var(--danger) 10%); overflow-wrap: anywhere;
+}
+.ch-error .icon-button { width: 24px; height: 24px }
+
+.ch-composer {
+  display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px;
+  background: color-mix(in srgb, var(--raised) 87%, transparent); box-shadow: 0 1px 4px #0000000a;
+  backdrop-filter: blur(22px);
+}
+@media (prefers-reduced-transparency: reduce) { .ch-composer, .ch-banner { backdrop-filter: none; background: var(--raised) } }
+.ch-composer:focus-within { box-shadow: 0 8px 24px color-mix(in srgb, var(--primary) 16%, transparent) }
+.ch-input {
+  width: 100%; min-height: 32px; max-height: 240px; padding: 2px 4px; resize: none; outline: none;
+  background: transparent; border-radius: 0; font-size: 14px; line-height: 21px;
+}
+.ch-input:focus-visible { outline: none }
+.ch-composer-row .icon-button { width: 32px; height: 32px; border-radius: 50% }
+.ch-send { width: 32px; height: 32px; padding: 0; border-radius: 50%; flex: none }
+.ch-send:disabled { opacity: .4 }
+.ch-stop { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--line) }
+.ch-chips { display: flex; gap: 4px; overflow-x: auto }
+.ch-chip {
+  display: inline-flex; align-items: center; flex: none; gap: 6px; padding-left: 8px; max-width: 220px;
+  font-size: 12px; background: var(--hover); border-radius: 9px;
+}
+.ch-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ch-chip .icon-button { width: 26px; height: 26px }

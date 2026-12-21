@@ -1,10 +1,10 @@
 # Woven Matter
 
 Woven Matter is one place for all of your coding agents. Run Pi Durable,
-Codex, Claude Code, Grok Build, and OpenCode side by side in a single Mac app.
+Codex, Claude Code, Grok Build, and OpenCode in the Mac app or [in a browser on Linux or Mac](docs/guide/machines.md#open-woven-matter-in-a-browser).
 
 Run agents and channels on any Mac or Linux machine on your Tailscale
-network (tailnet). Manage them from your Mac. They share one synced library
+network (tailnet). They share one synced library
 without a Woven Matter account or hosted service.
 
 [Download for Mac](https://github.com/wovenmatter/wovenmatter/releases/latest) ·
@@ -13,7 +13,7 @@ without a Woven Matter account or hosted service.
 
 ## What you can do
 
-- **Run every harness from your Mac.** Pi Durable is built in. Codex, Claude
+- **Run your harnesses.** Pi Durable is built in. Codex, Claude
   Code, Grok Build, and OpenCode use the installations and provider accounts
   you already have, or Settings installs them. Run as many sessions at once as you like,
   across harnesses, and choose the model for each one.
@@ -52,7 +52,7 @@ without a Woven Matter account or hosted service.
   itself.
 - **Linux machines (optional):** x86_64 or arm64 machines on your tailnet with
   systemd that this Mac can reach over SSH. The Mac app installs Woven Matter
-  on them.
+  on them, including the browser interface.
 - **Tailscale** to connect machines and mobile devices. A single Mac works
   on its own.
 - **Provider access** for the harnesses you use: a subscription account or an
@@ -62,8 +62,8 @@ without a Woven Matter account or hosted service.
 
 | Machine | Role |
 | --- | --- |
-| Mac | The full interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs the channels you choose this Mac for. Closing the window leaves that server running. |
-| Linux machine | Headless. One Woven server runs agents, your channels, or both, along with a library copy and Woven MCP. The Mac app installs and updates it over SSH. |
+| Mac | The native app and an optional browser interface. A background server holds a library copy, runs agents, serves Woven MCP, and runs the channels you choose this Mac for. Closing the window leaves that server running. |
+| Linux machine | Run headless or open the browser interface. One Woven server runs agents, your channels, or both, along with a library copy and Woven MCP. The Mac app installs and updates it over SSH. |
 
 You can have as many Macs and Linux machines as you want, and they all work in
 parallel. Every machine keeps a complete library: any of them can be offline, and

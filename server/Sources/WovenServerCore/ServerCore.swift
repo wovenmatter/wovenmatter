@@ -599,7 +599,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       return chunk
     }
     // The local UI may ask for content another machine holds.
-    if case .local = caller.origin, await peers.fetchContent(request.digest),
+    if caller.origin.isOnThisMachine, await peers.fetchContent(request.digest),
        let chunk = try await library.content(request.digest, offset: request.offset, length: min(request.length, 16 << 20)) {
       return chunk
     }
