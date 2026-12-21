@@ -75,6 +75,8 @@ struct MessageRow: View, Equatable {
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
 
+    @State private var visibleTurn = AssistantTurnDisplays.VisibleTurn()
+
     /// The same data draws the same row: a pass of the transcript for its
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -161,7 +163,7 @@ struct MessageRow: View, Equatable {
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
-                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities))
+                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities, visible: visibleTurn))
         }
     }
 

@@ -112,6 +112,11 @@ run_swift_tests() (
         app/App/Views/{ConversationHistory,ConversationRowBand}.swift \
         scripts/test-support/ConversationTranscriptTests.swift -o "$products/check-transcript"
       "$products/check-transcript"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{AgentRunActivity,AssistantStreamingText,AssistantTranscriptProjection,AssistantTurnDisplay}.swift \
+        app/App/Client/Types/{ConversationHTMLRender,ConversationPresentation,ConversationShellOperation,ConversationWorkTimeline}.swift \
+        scripts/test-support/ConversationWorkTimelineTests.swift -o "$products/check-work-timeline"
+      "$products/check-work-timeline"
     fi
   fi
 )

@@ -130,6 +130,9 @@ struct ConversationWorkTranscript: View {
     /// Why the run's whole tool calls did not come, and the reader's retries.
     @State private var detailsError: String?
     @State private var detailsAttempt = 0
+    @State private var headings = ConversationWorkHeadings()
+    @State private var pathless: ConversationWorkAnchor?
+    @State private var anchor: (runID: String, folder: String?)?
 
     init(
         run: ConversationWorkRun,
@@ -209,6 +212,9 @@ struct ConversationWorkTranscript: View {
         // The rule sits over work the header folds; what stays outside the
         // fold (a visual reply, a plan) needs none.
         let showsRule = foldable && !folded
+        let known = anchor?.runID == run.id ? anchor : nil
+        let search = folded || folder != nil || known != nil ? nil : ConversationWorkAnchor(
+            orderedActivities ?? records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity))
         // Thought rows that are all that stands between a visual reply and the
         // reply text keep a section from each: never close enough to the card
         // to read as its caption.
@@ -290,10 +296,23 @@ struct ConversationWorkTranscript: View {
             : thoughtsCloseVisual ? ConversationMetrics.sectionGap
             : ConversationMetrics.workEndGap)
         .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
-        // Without a session folder, the folder of the turn's first path, so
-        // its rows shorten paths the same way and never change once shown.
-        .environment(\.conversationFolder, folder ?? AgentRunActivity.workTimelineAnchorFolder(
-            orderedActivities ?? records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity)))
+        .environment(\.conversationFolder, folder ?? known?.folder ?? search?.decided?.folder)
+        .onChange(of: timeline.entries.map(\.id)) { _, ids in headings.retain(ids) }
+        .task(id: search) {
+            guard let search, !Task.isCancelled else { return }
+            do {
+                let result = try await search.resolve(after: pathless)
+                guard !Task.isCancelled else { return }
+                if let result {
+                    anchor = (run.id, result.folder)
+                    pathless = nil
+                } else {
+                    pathless = search
+                }
+            } catch {
+                // This snapshot has been superseded.
+            }
+        }
     }
 
     /// Entries sit an entry apart. A visual reply keeps a section's space on
@@ -433,20 +452,15 @@ struct ConversationWorkTranscript: View {
                 )
                 .padding(.leading, ConversationMetrics.textInset)
             }
-        case .group(let group) where !(isRunning && entry.id == tailID && !hasFollowingResponse)
-            && group.activities.contains { $0.detailsAvailable == true }:
+        case .group(let group) where isRunning && entry.id == tailID && !hasFollowingResponse:
+            ConversationLiveWorkGroup(group: group, runID: run.id, detailsError: detailsError, retryDetails: retryDetails)
+        case .group(let group) where group.activities.contains(where: { $0.detailsAvailable == true }):
             // Its row's words come from the calls whole: until then, a line in
             // its place. The live list draws a line for each such call instead.
             ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
         case .group(let group):
-            ConversationWorkGroupRow(
-                group: group,
-                runID: run.id,
-                runStatus: run.status,
-                isTail: entry.id == tailID && !hasFollowingResponse,
-                detailsError: detailsError,
-                retryDetails: retryDetails
-            )
+            ConversationWorkGroupRow(group: group, headings: headings, runID: run.id, runStatus: run.status)
+                .equatable()
         case .activity(let activity):
             if activity.kind == .thought, !activity.workTimelineThoughtHasText {
                 ConversationThinkingLabel(text: isRunning && activity.workTimelineShowsProgress ? "Thinking" : "Thought",
@@ -959,39 +973,119 @@ private struct ConversationReasonedCommentary: View {
     }
 }
 
+/// A long script can cost more to interpret than a screenful of work.
+/// Use the same one-line placeholder as the detail fetch while preparing
+/// it. Keep the result for this row through appends and other redraws.
+/// A correction, even to a call with the same ID, needs its own result.
+private struct ConversationPreparedWork<Input: Equatable & Sendable, Value: Sendable, Content: View>: View {
+    let input: Input
+    var cached: Value? = nil
+    var keep: ((Value) -> Void)? = nil
+    let prepare: @Sendable (Input) throws -> Value
+    @ViewBuilder let content: (Value) -> Content
+    @State private var prepared: (input: Input, value: Value)?
+
+    var body: some View {
+        if let value = cached ?? (prepared?.input == input ? prepared?.value : nil) {
+            content(value)
+        } else {
+            ConversationWorkDetailsPlaceholder(error: nil, retry: {})
+                .task(id: input) {
+                    guard let value = try? await prepareWork(input, prepare), !Task.isCancelled else { return }
+                    keep?(value)
+                    prepared = (input, value)
+                }
+        }
+    }
+}
+
+@concurrent
+private func prepareWork<Input: Sendable, Value: Sendable>(
+    _ input: Input, _ prepare: @Sendable (Input) throws -> Value
+) async throws -> Value {
+    try Task.checkCancellation()
+    return try prepare(input)
+}
+
+private extension AgentRunActivity {
+    /// Short, ordinary tool labels are ready in the same layout pass.
+    var toolLabelBytes: Int {
+        (title?.utf8.count ?? 0) + (rawInputJSON?.utf8.count ?? 0) + (toolName?.utf8.count ?? 0)
+    }
+}
+
 /// Live tools append as separate rows in the outer conversation. Once another
 /// event arrives (or the run ends), only this tool list becomes a disclosure.
-private struct ConversationWorkGroupRow: View {
+private struct ConversationLiveWorkGroup: View {
     let group: ConversationWorkGroup
     let runID: String
+    let detailsError: String?
+    let retryDetails: () -> Void
+
+    var body: some View {
+        // Keep every live call in the outer scroll, but only draw the
+        // ones near the viewport when a list has grown long.
+        Group {
+            if group.activities.count > 32 {
+                LazyVStack(alignment: .leading, spacing: ConversationMetrics.rowGap) { liveRows }
+            } else {
+                VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) { liveRows }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work-live-group:" + group.id)
+    }
+
+    private var liveRows: some View {
+        ForEach(group.activities) { activity in
+            VStack(alignment: .leading, spacing: 0) {
+                if activity.detailsAvailable == true {
+                    ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
+                } else {
+                    ConversationActivityRow(activity: activity, runID: runID, runStatus: .running,
+                        showsProgress: group.showsProgress(activity))
+                }
+            }
+        }
+    }
+}
+
+/// A live append elsewhere in the turn leaves this whole group alone.
+/// Its disclosure and scroll state remain local to this view.
+private struct ConversationWorkGroupRow: View, Equatable {
+    let group: ConversationWorkGroup
+    let headings: ConversationWorkHeadings
+    let runID: String
     let runStatus: RunStatus
-    let isTail: Bool
-    /// Why the run's whole calls did not come, for a live list's abridged calls.
-    var detailsError: String? = nil
-    var retryDetails: () -> Void = {}
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @State private var localExpanded = false
     @State private var localScrollSnapshot = ConversationWorkScrollSnapshot()
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.headings === rhs.headings && lhs.runID == rhs.runID && lhs.runStatus == rhs.runStatus && lhs.group == rhs.group
+    }
+
     var body: some View {
+        let tools = group.activities.map(\.workTimelineLabelInput)
+        if tools.count > 12 || tools.reduce(0, { $0 + $1.toolLabelBytes }) > 4096 {
+            ConversationPreparedWork(input: tools, cached: headings.heading(group.id, tools: tools),
+                keep: { headings.keep($0, for: group.id, tools: tools) },
+                prepare: { try ConversationWorkGroup.heading(for: $0, checkCancellation: Task.checkCancellation) }
+            ) { heading in
+                settled(heading)
+            }
+        } else {
+            settled(ConversationWorkGroup.heading(for: tools, checkCancellation: {}))
+        }
+    }
+
+    @ViewBuilder
+    private func settled(_ heading: ConversationWorkGroup.Heading) -> some View {
         let runIsActive = runStatus == .running
         let wasExpanded = transcriptState?.isExpanded(scrollKey) ?? localExpanded
-        if runIsActive && isTail {
-            VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
-                ForEach(group.activities) { activity in
-                    // A call that came abridged holds its row's place until it comes whole.
-                    if activity.detailsAvailable == true {
-                        ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
-                    } else {
-                        ConversationActivityRow(activity: activity, runID: runID, runStatus: runStatus,
-                            showsProgress: group.showsProgress(activity))
-                    }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("work-live-group:" + group.id)
-        } else if !wasExpanded, let single = group.singleActivity {
+        // A lone edit keeps its file summary.
+        if !wasExpanded, group.activities.count == 1, let single = group.activities.first, heading.action != .edit {
             ConversationActivityRow(activity: single, runID: runID, runStatus: runStatus,
                 showsProgress: group.showsProgress(single))
         } else {
@@ -1011,15 +1105,15 @@ private struct ConversationWorkGroupRow: View {
                     HStack(spacing: ConversationMetrics.iconGap) {
                         // A failure marks the icon, as on a single row; the label keeps its ink.
                         Image(systemName: group.hasFailure ? "exclamationmark.triangle"
-                            : group.action?.systemImage ?? "wrench.and.screwdriver")
+                            : heading.action?.systemImage ?? "wrench.and.screwdriver")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(group.hasFailure ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.foreground))
                             .frame(width: ConversationMetrics.iconColumn)
                         // The sentence when it fits on one line, else the
                         // compact form; never a sentence cut short.
                         ViewThatFits(in: .horizontal) {
-                            Text(group.summary).fixedSize(horizontal: true, vertical: false)
-                            Text(group.compactSummary).lineLimit(1).truncationMode(.tail)
+                            Text(heading.summary).fixedSize(horizontal: true, vertical: false)
+                            Text(heading.compactSummary).lineLimit(1).truncationMode(.tail)
                         }
                         .font(.system(size: 13.5, weight: .medium))
                         Image(systemName: "chevron.right")
@@ -1226,6 +1320,46 @@ private struct ConversationActivityRow: View {
     let runStatus: RunStatus
     /// The activity is unsettled, as its timeline decides; the run gates it.
     let showsProgress: Bool
+    @Environment(\.conversationFolder) private var folder
+
+    private struct Input: Equatable, Sendable {
+        let tool: AgentRunActivity
+        let active: Bool
+        let folder: String?
+
+        func label() -> ConversationToolLabel {
+            ConversationToolLabel(tool, active: active, folder: folder)
+        }
+    }
+
+    var body: some View {
+        if activity.kind == .tool {
+            let input = Input(tool: activity.workTimelineLabelInput, active: showsProgress && runStatus == .running,
+                              folder: folder)
+            if activity.toolLabelBytes > 4096 {
+                ConversationPreparedWork(input: input, prepare: { $0.label() }) { label in
+                    row(label)
+                }
+            } else {
+                row(input.label())
+            }
+        } else {
+            row(nil)
+        }
+    }
+
+    private func row(_ label: ConversationToolLabel?) -> some View {
+        ConversationActivityContent(activity: activity, runID: runID, runStatus: runStatus,
+                                    showsProgress: showsProgress, toolLabel: label)
+    }
+}
+
+private struct ConversationActivityContent: View {
+    let activity: AgentRunActivity
+    let runID: String
+    let runStatus: RunStatus
+    let showsProgress: Bool
+    let toolLabel: ConversationToolLabel?
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.conversationFolder) private var folder
@@ -1295,12 +1429,12 @@ private struct ConversationActivityRow: View {
                         // code font, on the line a label's baseline sets, so
                         // the row keeps a label's height.
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
-                            if activity.workTimelineLabelIsCommand {
+                            if toolLabel?.isCommand == true {
                                 Text("X").font(.system(size: 13.5)).fixedSize().frame(width: 0, alignment: .leading).hidden()
                                     .accessibilityHidden(true)
                             }
                             Text(primaryLabel)
-                                .font(activity.workTimelineLabelIsCommand ? .system(size: 12.5, design: .monospaced) : .system(size: 13.5))
+                                .font(toolLabel?.isCommand == true ? .system(size: 12.5, design: .monospaced) : .system(size: 13.5))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1345,8 +1479,8 @@ private struct ConversationActivityRow: View {
 
     private var primaryLabel: String {
         switch activity.kind {
-        case .thought, .tool:
-            return activity.workTimelineLabel(active: isLive, folder: folder)
+        case .tool: return toolLabel?.text ?? ""
+        case .thought: return activity.workTimelineLabel(active: isLive, folder: folder)
         case .assistant: return activity.title?.nonempty ?? "Commentary"
         case .plan: return activity.title?.nonempty ?? "Updated the plan"
         case .fileChange: return activity.title?.nonempty ?? "Changed files"
@@ -1357,7 +1491,7 @@ private struct ConversationActivityRow: View {
 
     private var secondaryLabel: String? {
         // A script that only showed visual replies says so in its label.
-        if activity.kind == .tool, [.visual, .preview].contains(ConversationToolAction(activity)) { return nil }
+        if let toolLabel, [.visual, .preview].contains(toolLabel.action) { return nil }
         if let detail = activity.detail?.nonempty { return detail }
         guard activity.kind != .activity,
               let content = activity.content?.nonempty else { return nil }
@@ -1388,7 +1522,7 @@ private struct ConversationActivityRow: View {
         return switch activity.kind {
         case .assistant: "text.bubble"
         case .thought: "brain"
-        case .tool: ConversationToolAction(activity).systemImage
+        case .tool: toolLabel?.action.systemImage ?? "wrench.and.screwdriver"
         case .plan: "list.bullet.clipboard"
         case .fileChange: "pencil.and.outline"
         case .progress: activity.status?.lowercased() == "completed"
