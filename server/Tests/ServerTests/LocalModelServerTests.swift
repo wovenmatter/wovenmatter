@@ -370,3 +370,41 @@ func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async 
     #expect(tailnetModelURL(url) == nil)
   }
 }
+
+@Test func offlineCatalogChangesCannotUndoModelServerEditsOrReviveADeletedServer() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-sync-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let a = try await Library.open(folder: root.appendingPathComponent("a"), machineName: "A")
+  let b = try await Library.open(folder: root.appendingPathComponent("b"), machineName: "B")
+  let first = try await Secrets.open(library: a, store: FileSecretStore(file: a.folder.appendingPathComponent("secrets.json")))
+  let second = try await Secrets.open(library: b, store: FileSecretStore(file: b.folder.appendingPathComponent("secrets.json")))
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "https://models.example.ts.net/v1",
+                                models: ["chat"], verifiedAt: Date())
+  let entry = SavedModelServer(server: server, key: "original")
+  try await first.updateLocalModelServers { $0.append(entry) }
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+
+  // B sees a different catalog while A has replaced the key and set an override.
+  try await first.updateLocalModelServers {
+    $0[0].server.contextWindows = ["chat": 8192]
+    $0[0].key = "replacement"
+  }
+  try await second.updateLocalModelServers { $0[0].server.models.append("other") }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  let after = try #require(try await second.localModelServers().first)
+  #expect(after.server.contextWindows == ["chat": 8192] && after.key == "replacement")
+  #expect(after.server.models == ["chat", "other"])
+  #expect(try await first.localModelServers() == [after])
+
+  try await first.updateLocalModelServers { $0.removeAll() }
+  try await second.updateLocalModelServers { $0[0].key = "late" }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  #expect(try await first.localModelServers().isEmpty)
+  #expect(try await second.localModelServers().isEmpty)
+  #expect(try await b.rows("model_server_keys").isEmpty)
+  await a.close()
+  await b.close()
+}
