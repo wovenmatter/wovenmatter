@@ -358,6 +358,43 @@ private final class Barrier: Sendable {
   }
 }
 
+/// On wake the upgrade reply can be ready at the same time as the timer.
+/// Even if the reply wins the race, it cannot revive an expired attempt.
+@Test
+func anExpiredHandshakeRejectsAnImmediateReply() async throws {
+  let closed = Accepted()
+  await #expect(throws: ConnectionClosed.self) {
+    try await withHandshakeDeadline(.now - .seconds(1), close: { closed.add() }) { "late reply" }
+  }
+  #expect(closed.now == 1)
+  let reply = try await withHandshakeDeadline(.now + .seconds(5), close: { closed.add() }) { "new reply" }
+  #expect(reply == "new reply")
+  #expect(closed.now == 1)
+}
+
+/// A suspended receive does not observe task cancellation. Closing the
+/// socket must release it before the task group can finish.
+@Test(.timeLimit(.minutes(1)))
+func aCancelledUpgradeClosesThePendingSocketOnce() async {
+  let reading = Accepted(), closed = Accepted()
+  let receive = Barrier()
+  let attempt = Task {
+    try await withHandshakeDeadline(.now + .seconds(30), close: {
+      closed.add()
+      receive.open()
+    }) {
+      reading.add()
+      await receive.wait()
+    }
+  }
+  #expect(await reading.reaching(1) == 1)
+  attempt.cancel()
+  #expect(await closed.reaching(1) == 1)
+  receive.open() // Let the test finish even if the close never came.
+  await #expect(throws: CancellationError.self) { try await attempt.value }
+  #expect(closed.now == 1)
+}
+
 /// Hold the first upgrade after its request arrives. TCP is connected, but
 /// the client has no WebSocket yet, so its usual pings cannot detect a loss.
 private func checkUnansweredUpgrade(_ connect: @Sendable (Int) async throws -> any MessageTransport) async throws {
