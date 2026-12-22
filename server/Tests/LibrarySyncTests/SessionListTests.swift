@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import WovenLibrary
+@testable import WovenLibrary
 import WovenProtocol
 
 @Test func sessionListShowsTheLastMessageAndIsUnreadOnlyAfterSomethingNotThePersonsOwn() async throws {
@@ -198,6 +198,21 @@ import WovenProtocol
   #expect(try await library.sessionsChanged(after: read, limit: 8) == [second.id])
   _ = try await library.updateSession(first.id, title: "Renamed")
   #expect(try await library.sessionsChanged(after: read, limit: 8).map(Set.init) == [first.id, second.id])
+  #expect(try await library.sessionsChanged(after: read, limit: 2)?.count == 2)
   // More than were asked for: none are named.
   #expect(try await library.sessionsChanged(after: read, limit: 1) == nil)
+
+  let linked = library.changed
+  _ = try await library.linkPullRequest(sessionID: first.id, kind: .pullRequest, repository: "example/project", number: 1,
+                                        url: "https://github.com/example/project/pull/1", watching: false)
+  #expect(try await library.sessionsChanged(after: linked, limit: 8) == [first.id])
+
+  // Asked as they change, so it reads what changed and never a whole table.
+  let plan = try await library.read { db in
+    try db.query("EXPLAIN QUERY PLAN " + Library.changedSessions, [.integer(0), .integer(9)]).compactMap { $0.text("detail") }
+  }
+  for table in ["session_items", "sessions", "pull_requests"] {
+    #expect(plan.contains { $0.hasPrefix("SEARCH \(table) USING") && $0.contains("\(table)_changed") }, "\(plan)")
+    #expect(!plan.contains { $0.hasPrefix("SCAN \(table) ") }, "\(plan)")
+  }
 }
