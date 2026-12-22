@@ -65,6 +65,7 @@
 		5734782CA553E501F93101E1 /* DevicesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E718B3372979AF90799E14A /* DevicesStore.swift */; };
 		57D4A673B3CFF1BA5BF9A7BE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 323AEC71007E4F93D3FF9A6A /* PrivacyInfo.xcprivacy */; };
 		5CA0D6C04381B51FFB009098 /* AgentToolsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52BF5C4BDAE76249275EF4D3 /* AgentToolsStore.swift */; };
+		5CA0FE39F73ADEE1F8823B23 /* ArtifactInputQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B44F5F8DEB1A9E5D437F9C0 /* ArtifactInputQueue.swift */; };
 		5EF675B99F0C5BF04C7AE910 /* ChatPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D4A13091A1B5E052044C43 /* ChatPanelLayout.swift */; };
 		5F6A9893F84501F6B85A0D07 /* RowPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADDA01DEF1956C93BCE1EE5 /* RowPin.swift */; };
 		5FBDA70B15D8747A22A83FDA /* ConversationMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 677BC3F54E3F750077248FC3 /* ConversationMetrics.swift */; };
@@ -299,6 +300,7 @@
 		9705F868819418AC8C38B03A /* Usage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Usage.swift; sourceTree = "<group>"; };
 		98969FF7C99A9C73975D4AF3 /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		98AC887D9F26FC85D2EFBA07 /* DatabasesTablesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasesTablesPage.swift; sourceTree = "<group>"; };
+		9B44F5F8DEB1A9E5D437F9C0 /* ArtifactInputQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactInputQueue.swift; sourceTree = "<group>"; };
 		9BC47829107187CC29B0922A /* AssistantStreamingText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantStreamingText.swift; sourceTree = "<group>"; };
 		9E718B3372979AF90799E14A /* DevicesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesStore.swift; sourceTree = "<group>"; };
 		A287FC64F5E3188933970332 /* WorkspaceSessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSessionActivity.swift; sourceTree = "<group>"; };
@@ -427,6 +429,7 @@
 				1B0F00E42912818173056070 /* AgentSettingsStore.swift */,
 				52BF5C4BDAE76249275EF4D3 /* AgentToolsStore.swift */,
 				2C729858EEA96A9E2CACC66B /* ApplicationModel.swift */,
+				9B44F5F8DEB1A9E5D437F9C0 /* ArtifactInputQueue.swift */,
 				8FD401906D76A8AD967217FF /* ChannelChatStore.swift */,
 				1C1A5B2F52CA6BCD0EC144AD /* ChannelsStore.swift */,
 				DF280053CFA9FC52BF624FB4 /* ChannelsStore+Settings.swift */,
@@ -875,6 +878,7 @@
 				62741AC564E60F076F4FDB9D /* ApplicationModel.swift in Sources */,
 				7B2A02D8DB59A78B2A5EF723 /* ArtifactEditor.swift in Sources */,
 				F3C37727791C3DC78183A0D5 /* ArtifactEditorModels.swift in Sources */,
+				5CA0FE39F73ADEE1F8823B23 /* ArtifactInputQueue.swift in Sources */,
 				8E7FFD2A2784F3FFB82923E3 /* ArtifactKinds.swift in Sources */,
 				92F34B02C53BC17EC5D1D031 /* ArtifactScreen.swift in Sources */,
 				14284C0941AE5BAE414C07EC /* ArtifactStateJavaScript.swift in Sources */,

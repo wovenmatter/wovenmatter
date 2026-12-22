@@ -119,6 +119,10 @@ run_swift_tests() (
         app/App/Views/{ConversationMetrics,ConversationWorkTranscript,WovenColors,WovenStyle}.swift \
         scripts/test-support/{ConversationWorkTimelineTests,ConversationWorkViewTests}.swift -o "$products/check-work-timeline"
       "$products/check-work-timeline"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/ArtifactInputQueue.swift scripts/test-support/ArtifactInputQueueTests.swift \
+        -o "$products/check-app-inputs"
+      "$products/check-app-inputs"
     fi
   fi
 )

@@ -25,6 +25,7 @@ final class DocumentsStore {
     /// App state as the server last reported it, so a code edit never rewinds saved input.
     @ObservationIgnored private var serverAppState: [String: [String: ArtifactStateEntry]] = [:]
     @ObservationIgnored private var flushes: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let artifactInputs = ArtifactInputQueue()
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machines: MachinesStore?
     @ObservationIgnored private weak var devices: DevicesStore?
@@ -198,22 +199,23 @@ final class DocumentsStore {
     func enqueueArtifactInput(noteID: String, edit: ArtifactStateEdit,
                               after previous: Task<ArtifactStateWriteResult, any Error>? = nil)
         -> Task<ArtifactStateWriteResult, any Error> {
-        Task {
-            if let previous { _ = try? await previous.value }
-            let server = try connected()
-            do {
-                let result = try await server.call(EditAppState(artifactID: noteID, edits: [edit]))
-                await load(noteID)
-                return result
-            } catch let error as ProtocolError where error.code == .conflict {
-                let current = try? await server.call(ReadArtifact(artifactID: noteID))
-                if let current, pending[noteID] == nil, !writing.contains(noteID) { adopt(current) }
-                throw ArtifactInputFailure(
-                    message: error.message,
-                    snapshot: current.flatMap { try? NoteDocument.editableDocument(from: $0.body) }?.artifactStateSnapshot)
-            } catch let error as ProtocolError {
-                throw ArtifactInputFailure(message: error.message, snapshot: nil)
-            }
+        artifactInputs.enqueue(edit, after: previous) { try await self.writeArtifactInput(noteID: noteID, edit: $0) }
+    }
+
+    private func writeArtifactInput(noteID: String, edit: ArtifactStateEdit) async throws -> ArtifactStateWriteResult {
+        let server = try connected()
+        do {
+            let result = try await server.call(EditAppState(artifactID: noteID, edits: [edit]))
+            await load(noteID)
+            return result
+        } catch let error as ProtocolError where error.code == .conflict {
+            let current = try? await server.call(ReadArtifact(artifactID: noteID))
+            if let current, pending[noteID] == nil, !writing.contains(noteID) { adopt(current) }
+            throw ArtifactInputFailure(
+                message: error.message,
+                snapshot: current.flatMap { try? NoteDocument.editableDocument(from: $0.body) }?.artifactStateSnapshot)
+        } catch let error as ProtocolError {
+            throw ArtifactInputFailure(message: error.message, snapshot: nil)
         }
     }
 
