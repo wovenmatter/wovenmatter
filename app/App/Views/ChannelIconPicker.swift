@@ -40,7 +40,10 @@ struct ChannelIconPicker: View {
                     }
                 }
             }
-            .frame(height: 260)
+            // A visible scroll bar takes width from the grid and shifts the picker when a search
+            // needs none. Half of the next row shows there is more instead.
+            .scrollIndicators(.never)
+            .frame(height: 7.5 * Self.cell + 7 * Self.spacing)
         }
         .padding(16)
         .frame(width: CGFloat(Self.columns) * (Self.cell + Self.spacing) - Self.spacing + 32)
