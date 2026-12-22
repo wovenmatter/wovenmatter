@@ -619,6 +619,8 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+  While a long command or group summary is being prepared, the same line takes
+  the label's place. Keep any open list or result below it in view.
 - **Chat dividers:** what happened to a chat rather than in it is one
   `ConversationSystemDivider`: a hairline across the column with a label in
   its middle, one size below the reply in muted ink, and danger's ink when it
@@ -708,8 +710,10 @@ when an intentional design change is accepted.
   rather than scroll sideways. Every harness's tool rows use one grammar: a
   verb and a short object (Read docs/README.md, Listed sample, Searched for
   “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
-  turn's first path (fixed, so a shown row never changes), or else their last
-  two components, and commands without the folder plumbing in front of them. A
+  turn's first path, or else their last two components, and commands without
+  the folder plumbing in front of them. While a long turn's first path is
+  being found, paths may show their last two components. Once its folder is
+  known, use it for the rest of the turn. A
   command shows as written only when its runtime titled the row with it;
   under a tool's name ("Bash") the row names only the program. A
   plain read-only shell search, listing or file read takes the same words as the
