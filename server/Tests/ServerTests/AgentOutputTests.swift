@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import WovenLibrary
+import WovenProtocol
 @testable import WovenServerCore
 @testable import WovenServerKit
 
@@ -39,6 +41,61 @@ import Testing
     for start in stride(from: first, to: scalars.count, by: size) { kept.append(text(start..<min(start + size, scalars.count))) }
     #expect(kept.text == expected, "\(size) at a time")
   }
+}
+
+/// What is saved says how much the command wrote past what is kept.
+@Test(.timeLimit(.minutes(1))) func aSavedOutputSaysHowMuchWasLeftOut() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-output-\(UUID().uuidString)")
+  let socket = "/tmp/wvo-\(UUID().uuidString.prefix(8)).sock"
+  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
+                                    tailnet: StandInTailnet(), runtimes: [PrintingRuntime()], discoveryInterval: .seconds(3600))
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = try await WovenServer.start(options)
+  defer { server.stopLater() }
+  let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+  let session = try await client.call(CreateSession(runtime: PrintingRuntime.kind, title: "Chat"))
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "print"))
+  for try await event in subscription.events where event == .runState(.idle) { break }
+
+  let outputs = try await server.library.items(sessionID: session.id, limit: 10).compactMap { item -> String? in
+    if case .toolCall(let call) = item.content { call.output } else { nil }
+  }
+  let left = PrintingRuntime.pieces * PrintingRuntime.piece.count - 2 * ToolOutput.Kept.keep
+  #expect(outputs.count == 1)
+  #expect(outputs.first?.contains("\n\n[\(left) characters left out]\n\n") == true)
+}
+
+/// Runs one command each turn, which prints three times what is kept.
+private final class PrintingRuntime: Runtime {
+  static let kind = RuntimeKind(rawValue: "printer")
+  static let piece = String(repeating: "x", count: 1024)
+  static let pieces = 3 * ToolOutput.limit / 1024
+  var kind: RuntimeKind { Self.kind }
+  func open(_ start: RuntimeStart) async throws -> any RuntimeSession { PrintingSession() }
+}
+
+private final class PrintingSession: RuntimeSession {
+  let nativeHandle = "printer"
+  let events: AsyncStream<RuntimeEvent>
+  private let emit: AsyncStream<RuntimeEvent>.Continuation
+
+  init() { (events, emit) = AsyncStream<RuntimeEvent>.makeStream() }
+
+  var configuration: SessionConfiguration { SessionConfiguration() }
+  func send(_ turn: Turn) async throws {
+    let call = ToolCall(name: "bash", input: "print", kind: .execute)
+    emit.yield(.tool(callID: "1", call: call, finished: false))
+    for _ in 0..<PrintingRuntime.pieces { emit.yield(.toolOutput(callID: "1", delta: PrintingRuntime.piece)) }
+    emit.yield(.tool(callID: "1", call: call, finished: true))
+    emit.yield(.turnFinished(failure: nil))
+  }
+  func steer(_ turn: Turn) async throws -> Bool { false }
+  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration { configuration }
+  func answer(promptID: String, with answer: PromptAnswer) async throws {}
+  func interrupt() async throws {}
+  func stop() async { emit.finish() }
 }
 
 /// A message of several megabytes, as an agent's image is, is read in time
