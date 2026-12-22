@@ -283,10 +283,12 @@ final class ACPSession: UpdatableSession, @unchecked Sendable {
       }
       // Claude Code's thinking often streams no text. Its adapter passes on
       // the frames that count the thinking as it goes, so the turn shows it.
+      // Its question tool is off; an MCP server's forms still reach the chat.
       if profile.kind == .claudeCode {
-        sessionParams["_meta"] = .object(["claudeCode": .object(["emitRawSDKMessages": .array([
-          .object(["type": .string("system"), "subtype": .string("thinking_tokens")]),
-        ])])])
+        sessionParams["_meta"] = .object(["claudeCode": .object([
+          "emitRawSDKMessages": .array([.object(["type": .string("system"), "subtype": .string("thinking_tokens")])]),
+          "options": .object(["disallowedTools": .array([.string("AskUserQuestion")])]),
+        ])])
       }
       let handle: String
       if let existing = start.nativeHandle {

@@ -277,12 +277,46 @@ func codexResumesOnTheChatsModel() async throws {
   catalog.replace(.codex, offered)
   catalog.prepare(&start, for: .codex)
   let config = try #require(codexEnvironment(start)["CODEX_CONFIG"])
-  #expect(try JSONDecoder().decode([String: String].self, from: Data(config.utf8)) == ["model": "large", "model_reasoning_effort": "high"])
+  #expect(try JSONDecoder().decode([String: JSONValue].self, from: Data(config.utf8)) == [
+    "model": .string("large"), "model_reasoning_effort": .string("high"),
+    "tools.experimental_request_user_input.enabled": .bool(false),
+  ])
   catalog.replace(.grokBuild, offered)
   catalog.prepare(&start, for: .grokBuild)
   #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large", "--reasoning-effort", "high"])
   start.choices.thinking = "unknown"
   #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large"])
+}
+
+/// Each harness's own question tool is off, in new and resumed chats alike.
+@Test(.timeLimit(.minutes(1)))
+func harnessQuestionToolsAreOff() async throws {
+  let start = RuntimeStart(sessionID: "chat", directory: "/", nativeHandle: nil)
+  let codex = try #require(codexEnvironment(start)["CODEX_CONFIG"])
+  #expect(try JSONDecoder().decode([String: JSONValue].self, from: Data(codex.utf8))
+    == ["tools.experimental_request_user_input.enabled": .bool(false)])
+
+  let tools = ToolKeys(socketPath: "").access(.session("chat"))
+  for access in [nil, tools] {
+    let config = OpenCodeHost.config(access)
+    #expect(config["plugins"] == .array([.string("-opencode.tool.question")]))
+    #expect((config["mcp"]?["woven"] != nil) == (access != nil))
+  }
+
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, kind: .claudeCode, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] })
+  var handle: String?
+  for _ in ["new", "resumed"] {
+    let opened = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: handle))
+    await opened.stop()
+    handle = opened.nativeHandle
+    let file = store.appendingPathComponent(opened.nativeHandle).appendingPathExtension("meta")
+    let meta = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+    #expect(meta["claudeCode"]?["options"]?["disallowedTools"] == .array([.string("AskUserQuestion")]))
+    #expect(meta["claudeCode"]?["emitRawSDKMessages"]?.array?.count == 1)
+    try FileManager.default.removeItem(at: file)
+  }
 }
 
 /// A resumed adapter gets the choices in the load request, before any live change.
