@@ -108,7 +108,7 @@ run_swift_tests() (
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/VaultInbox.swift app/VaultShare/ShareViewController.swift \
+        app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
       "$products/check-vault"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \

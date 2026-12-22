@@ -1158,23 +1158,32 @@ usual marker.
 On Mac a Vault item opens inside the current Vault view. Files use Quick
 Look. Opening a link creates a temporary page in the Mac's Woven browser
 profile. The page belongs to the item view and stays out of the workspace
-and synced tab list. Only Ask agent prepares a chat draft.
+and synced tab list. Web links the person opens in a new window load in
+the same preview. Unsolicited popups stay blocked. Only Ask agent prepares
+a chat draft.
 
 The Mac and iOS share extensions accept a web URL, text containing one,
 or a file. They publish a link request or a directory containing the file
 atomically to the app group's inbox. No extension has the library or a server connection.
 The app watches that directory and checks it when connected, on return to
 the foreground on iOS and when Vault opens. It hands each request to its
-own server and removes the file only after success. The capture identifier
-stays with a request across retries. Debug and distribution apps have
-separate groups, as does each Mac development instance.
+own server and removes the file after success. Failed uploads stay queued.
+The person can discard a share the app cannot read. Only the app reads
+file dates and removes abandoned staging directories older than a day.
+The capture identifier stays with a request across retries. When a save matches an existing item,
+the receiving library keeps just the duplicate capture ID locally in
+`vault_receipts`. A retry after deletion cannot restore the item. Debug
+and distribution apps have separate groups, as does each Mac development
+instance.
 
 The Vault tool group offers `search_vault` and `read_vault_file` in the core
 catalog, including chats on iPhone and iPad. Search covers saved metadata.
 Reading a file requires its live Vault item ID. It returns a supported
-image, UTF-8 text or chunks of the original bytes. Saving a link does no
-network lookup. An agent needs access to the original site to read anything
-beyond the saved context.
+image up to 3 MiB, UTF-8 text or chunks of the original bytes. On Mac,
+iPhone and iPad, ImageIO can also make a PNG preview of larger images
+and formats such as HEIC. Raw reads always return the original bytes.
+Saving a link does no network lookup. An agent needs access to the
+original site to read anything beyond the saved context.
 
 ## Projects and the sidebar
 

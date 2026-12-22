@@ -659,6 +659,9 @@ public enum Schema {
       .text("attachment"),
       .integer("sent_at", 0),
     ], indexes: [["session_item_id"], ["session_id"], ["sent_at"]], build: LibraryIndex.build),
+    // Local captures merged into an existing Vault item have no row of
+    // their own. Keep only their IDs so a retried delivery stays a no-op.
+    Table("vault_receipts", .local, [.key("id")]),
     // The content store's index: files this machine holds, by digest.
     Table("files", .local, [
       .key("digest"),

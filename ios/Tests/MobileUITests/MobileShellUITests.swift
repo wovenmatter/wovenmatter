@@ -98,6 +98,8 @@ final class MobileShellUITests: XCTestCase {
         app.buttons["Ask agent"].tap()
         XCTAssertTrue(any["chat-composer"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["chat-empty-state"].exists)
+        app.buttons["chat-tools"].tap()
+        XCTAssertTrue(app.switches["Vault"].waitForExistence(timeout: 5))
     }
 
     func testLibraryTypesShareTheFilterMenu() {

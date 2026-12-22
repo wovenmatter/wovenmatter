@@ -71,7 +71,24 @@ enum VaultCapture: Sendable {
     static func beginLoading(_ provider: NSItemProvider) -> @MainActor () async throws -> Self {
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             let pending = Task.immediate { try await fileURL(provider) }
-            return { .file(try await read(pending.value)) }
+            return {
+                var name = provider.suggestedName
+                do {
+                    let url = try await pending.value
+                    name = url.lastPathComponent
+                    return .file(try await read(url))
+                } catch let failure as VaultFile.Failure {
+                    // A different representation must not bypass file limits.
+                    throw failure
+                } catch {
+                    // A sandboxed extension may receive a URL without access
+                    // to its path. Ask for the provider's temporary copy.
+                    guard let type = provider.registeredContentTypes.first(where: {
+                        $0.conforms(to: .data) && !$0.conforms(to: .url)
+                    }) else { throw error }
+                    return try await loadFile(provider, type: type, name: name)
+                }
+            }
         }
         let pending = Task.immediate { try await loadItem(provider) }
         return { try await pending.value }
@@ -116,6 +133,11 @@ enum VaultCapture: Sendable {
             throw VaultFile.Failure(message: "Drop a file, an image or a web link.")
         }
         let name = provider.suggestedName ?? (type.conforms(to: .image) ? "Image" : nil)
+        return try await loadFile(provider, type: type, name: name)
+    }
+
+    @MainActor
+    private static func loadFile(_ provider: NSItemProvider, type: UTType, name: String?) async throws -> Self {
         let file: VaultFile = try await withCheckedThrowingContinuation { continuation in
             provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
                 guard let url else {
@@ -164,35 +186,6 @@ struct VaultInbox: Sendable {
         defer { try? FileManager.default.removeItem(at: staging) }
         try file.data.write(to: staging.appending(path: file.name))
         try FileManager.default.moveItem(at: staging, to: destination)
-    }
-
-    /// Leave a failed delivery where it is and continue with other
-    /// shares. A retry carries the very same id back to the server.
-    @MainActor
-    func deliver(_ save: (VaultCapture) async throws -> Void) async throws {
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
-                                                                 options: .skipsHiddenFiles)
-        var failure: Error?
-        for file in files {
-            do {
-                if file.pathExtension == "json" {
-                    let link = try JSONDecoder().decode(SaveToVault.self, from: Data(contentsOf: file))
-                    try await save(.link(link))
-                } else if let id = UUID(uuidString: file.lastPathComponent) {
-                    let attachment = try await Task.detached {
-                        let contents = try FileManager.default.contentsOfDirectory(at: file, includingPropertiesForKeys: [.creationDateKey])
-                        guard let url = contents.first, contents.count == 1 else { throw CocoaError(.fileReadCorruptFile) }
-                        let date = try url.resourceValues(forKeys: [.creationDateKey]).creationDate ?? Date()
-                        return try VaultFile(reading: url, id: id, savedAt: date)
-                    }.value
-                    try await save(.file(attachment))
-                } else { continue }
-                try FileManager.default.removeItem(at: file)
-            } catch {
-                failure = error
-            }
-        }
-        if let failure { throw failure }
     }
 
     /// Some apps share plain text containing the link, others supply a

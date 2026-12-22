@@ -8,9 +8,10 @@ import WovenProtocol
 final class VaultStore {
     var revision = 0
     private(set) var importError: String?
+    private(set) var unreadableShare: VaultInbox.Unreadable?
+    private(set) var importing = false
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private var watch: (any DispatchSourceFileSystemObject)?
-    @ObservationIgnored private var importing = false
     @ObservationIgnored private var needsImport = false
 
     func attach(_ server: ServerConnection) {
@@ -68,10 +69,24 @@ final class VaultStore {
                 do {
                     try await inbox.deliver { try await self.save($0) }
                     importError = nil
+                    unreadableShare = nil
                 } catch {
                     importError = DatabasesStore.message(error)
+                    unreadableShare = error as? VaultInbox.Unreadable
                 }
             } while needsImport
+        }
+    }
+
+    func discard(_ share: VaultInbox.Unreadable) {
+        guard !importing, unreadableShare?.id == share.id else { return }
+        do {
+            try VaultInbox().discard(share)
+            unreadableShare = nil
+            importError = nil
+            importShares()
+        } catch {
+            importError = DatabasesStore.message(error)
         }
     }
 }

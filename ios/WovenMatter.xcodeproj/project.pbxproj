@@ -10,6 +10,7 @@
 		00EAC9A26733164BB45B093A /* Machine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C330CE38131658A10218642E /* Machine.swift */; };
 		0237E4C47A5FEE2B2CC661FC /* MessageAttachmentStaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74107CD85A13D0BFE0D1510 /* MessageAttachmentStaging.swift */; };
 		02568840DEB4E3900275E601 /* DevicesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC588F184EC8A5636B956FD /* DevicesPage.swift */; };
+		02F742DF97674DC92ACEB73D /* VaultInboxDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26372002337D58C780F814B9 /* VaultInboxDelivery.swift */; };
 		04305C006614D3F99FDC8452 /* GeneralPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36037FE5B0F11F6E8AAB5ADF /* GeneralPages.swift */; };
 		049E0A19CECE0B26F0E9CA84 /* ConversationWorkTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D70A1F03552E86AF90CFFB9 /* ConversationWorkTimeline.swift */; };
 		04FAC8EBC213D156EE61B4ED /* MobileNoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F7CF371FEB880C866DEFAF /* MobileNoteEditor.swift */; };
@@ -242,6 +243,7 @@
 		2208A9B074A2E1AF51A1F0B7 /* ConversationRunningDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationRunningDots.swift; sourceTree = "<group>"; };
 		2214168375309DBB60254B89 /* ArtifactEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactEditor.swift; sourceTree = "<group>"; };
 		23972AFF9868A091F03AF7CF /* NoteArtifactViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteArtifactViews.swift; sourceTree = "<group>"; };
+		26372002337D58C780F814B9 /* VaultInboxDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultInboxDelivery.swift; sourceTree = "<group>"; };
 		27FC3E8AC37521DA8156D374 /* MachinesStore+Harnesses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachinesStore+Harnesses.swift"; sourceTree = "<group>"; };
 		2805D284F36F044A0EF10AD6 /* ConversationTranscriptState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTranscriptState.swift; sourceTree = "<group>"; };
 		280C50BDD06CCB1AC373A365 /* NavigationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationStore.swift; sourceTree = "<group>"; };
@@ -498,6 +500,7 @@
 				7ED777A3DAB862F80D4E8E61 /* SettingsStore+GitHub.swift */,
 				1DB3195FEA04118F0B2999EA /* UsageStore.swift */,
 				7F9A54308686FAAF83749767 /* VaultInbox.swift */,
+				26372002337D58C780F814B9 /* VaultInboxDelivery.swift */,
 				63F6295A01CA4FC396D07187 /* VaultStore.swift */,
 				67BFDB99E62AAA0EAA041780 /* WorkspaceStore.swift */,
 				DD7AA4377FECB1C2906777E0 /* Connection */,
@@ -1100,6 +1103,7 @@
 				8CCA62900951D42EE5D3A5C8 /* UsagePageParts.swift in Sources */,
 				C83F2CA6501ABE9CAC7F4876 /* UsageStore.swift in Sources */,
 				5826FE2A8AA06C1BAE5D73FF /* VaultInbox.swift in Sources */,
+				02F742DF97674DC92ACEB73D /* VaultInboxDelivery.swift in Sources */,
 				34B667178E203648DF6E1B2B /* VaultStore.swift in Sources */,
 				32BDF2E960DF0F0F7AB6141E /* VaultSurface.swift in Sources */,
 				B3002D0820DD6724AF641495 /* WebLinkDestination.swift in Sources */,

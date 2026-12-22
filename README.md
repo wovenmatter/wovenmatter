@@ -32,6 +32,7 @@ without a Woven Matter account or hosted service.
 - **Save links and files to Vault.** Open **Library → Vault**. Drop screenshots,
   documents and links, paste a link, or choose files with the paperclip. You can also
   choose **Save to Woven Matter** in the Share menu on Mac, iPhone or iPad.
+  If it’s hidden on Mac, open **Share → Edit Extensions** in Finder and turn it on.
   Vault keeps a copy of each file up to 25 MiB. Search by file name, type,
   site, address, title or note. On Mac, click an item to view it inside Vault.
   The back arrow returns to the same results. **Ask agent** opens a draft

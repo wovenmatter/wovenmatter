@@ -37,7 +37,9 @@ You can drop multiple files and links on the page. From another app, share
 a link, photo or file to **Save to Woven Matter**. Return to Woven Matter
 for the app to import and sync it. Vault keeps an original copy of each
 file up to 25 MiB. Tap a file to preview it or **Ask agent** to put it in
-a new draft. Search by file name, type, address, title or note.
+a new draft. Search by file name, type, address, title or note. Use the
+chat's Tools menu to turn Vault access on or off. If a share is unreadable,
+retry it or discard its queued copy in Vault. Failed uploads stay queued.
 
 The app and the embedded VaultShare extension require the same App Group
 in both provisioning profiles. For distribution the extension ID is

@@ -38,6 +38,7 @@ struct VaultItemPage<AskButton: View>: View {
                     try Task.checkCancellation()
                     file = url
                 } else if let link {
+                    try Task.checkCancellation()
                     page = try assets.previewVaultLink(link)
                 } else {
                     failure = "This link is invalid."

@@ -19,7 +19,7 @@ extension Library {
     try await write { writer in
       // Also recognize a tombstone, so retrying a share after removal
       // cannot bring it back. A fresh share has its own id.
-      guard try writer.row("vault", id) == nil else { return }
+      guard try writer.row("vault", id) == nil, try writer.row("vault_receipts", id) == nil else { return }
       var values = fields
       let saved = Self.millis(max(min(request.savedAt, Date()), Date(timeIntervalSince1970: 0)))
       values["saved_at"] = .integer(saved)
@@ -38,6 +38,9 @@ extension Library {
         "SELECT * FROM vault WHERE deleted = 0 AND \(match) = ? ORDER BY saved_at DESC, id DESC LIMIT 1",
         [.text(request.attachment?.digest ?? url)]
       ).first, let existing = row.text("id") {
+        // A duplicate keeps the earlier item's ID. Record this delivery in
+        // the same transaction, even if there is no newer date to apply.
+        try writer.db.run("INSERT INTO vault_receipts (id) VALUES (?)", [.text(id)])
         guard saved > (row.integer("saved_at") ?? 0) else { return }
         for key in ["title", "note"] where row.text(key)?.isEmpty == false { values[key] = nil }
         try writer.put("vault", id: existing, values)

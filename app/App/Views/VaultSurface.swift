@@ -29,6 +29,7 @@ struct VaultSurface: View {
     @State private var error: String?
     @State private var editing: VaultItem?
     @State private var removing: VaultItem?
+    @State private var discarding: VaultInbox.Unreadable?
     @State private var saving = false
     @State private var picking = false
     @State private var targeted = false
@@ -81,7 +82,17 @@ struct VaultSurface: View {
                 HStack {
                     Text("A share is waiting. \(failure)").foregroundStyle(WovenPalette.danger)
                     Button("Retry") { vault.importShares() }.buttonStyle(WovenQuietButtonStyle())
+                    if let share = vault.unreadableShare {
+                        Button("Discard…", role: .destructive) { discarding = share }
+                            .buttonStyle(WovenQuietButtonStyle())
+                    }
                 }
+                .disabled(vault.importing)
+                .confirmationDialog("Discard this unreadable share?", isPresented: Binding(
+                    get: { discarding != nil }, set: { if !$0 { discarding = nil } }
+                ), titleVisibility: .visible, presenting: discarding) { share in
+                    Button("Discard share", role: .destructive) { vault.discard(share) }
+                } message: { _ in Text("This removes the queued copy from this device. You can share it again from the original app.") }
                 #if os(macOS)
                 .padding(.horizontal, 20)
                 #endif

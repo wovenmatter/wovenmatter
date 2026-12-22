@@ -74,6 +74,22 @@ struct VaultInboxTests {
         share.attachments = [picture]
         guard case .file(let captured) = try await ShareViewController.capture([share]) else { fatalError("Expected image bytes") }
         precondition(captured.mimeType == "image/png" && captured.data == png)
+        // The sender's original path isn't readable in the extension, but
+        // the provider also offers a temporary file with the same bytes.
+        let pdf = Data("%PDF-1.7\n".utf8)
+        let inaccessible = root.appending(path: "Receipt.pdf")
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .fileURL, visibility: .all) { completion in
+            completion(inaccessible.dataRepresentation, nil)
+            return nil
+        }
+        provider.registerDataRepresentation(for: .pdf, visibility: .all) { completion in
+            completion(pdf, nil)
+            return nil
+        }
+        share.attachments = [provider]
+        guard case .file(let copy) = try await ShareViewController.capture([share]) else { fatalError("Expected a PDF") }
+        precondition(copy.name == "Receipt.pdf" && copy.mimeType == "application/pdf" && copy.data == pdf)
         let textFile = root.appending(path: "Notes.txt")
         try Data(address.utf8).write(to: textFile)
         let document = VaultCapture.beginLoading(NSItemProvider(object: textFile as NSURL))
@@ -93,5 +109,24 @@ struct VaultInboxTests {
             fatalError("An oversized file should fail before upload")
         } catch is VaultFile.Failure {}
         try await inbox.deliver { _ in fatalError("Already delivered") }
+
+        let staged = inbox.folder.appending(path: "." + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
+        let corrupt = inbox.folder.appending(path: UUID().uuidString + ".json")
+        try Data("incomplete".utf8).write(to: corrupt)
+        try inbox.enqueue(video)
+        var received = false
+        do {
+            try await inbox.deliver { _ in received = true }
+            fatalError("An unreadable share should be reported")
+        } catch let share as VaultInbox.Unreadable {
+            precondition(share.id.lastPathComponent == corrupt.lastPathComponent)
+            precondition(received)
+            try inbox.discard(share)
+        }
+        precondition(!FileManager.default.fileExists(atPath: corrupt.path))
+        precondition(FileManager.default.fileExists(atPath: staged.path))
+        try await inbox.deliver(now: Date().addingTimeInterval(2 * 86400)) { _ in fatalError("Already delivered") }
+        precondition(!FileManager.default.fileExists(atPath: staged.path))
     }
 }

@@ -603,6 +603,24 @@ func anOpenCodeScriptThatPublishesAVisualReplyIsSavedAsTheVisualReplyAndOneScrip
   #expect(try await read(image, raw: true)["structuredContent"]?["base64"]?.string == png)
   _ = try await ui.call(DeleteVaultItem(id: image))
   #expect(try await read(image)["isError"]?.bool == true)
+  // A 1024 × 1024 RGB bitmap is both larger than the inline limit and
+  // outside the set of formats the model accepts.
+  var bitmap = Data(base64Encoded: "Qk02ADAAAAAAADYAAAAoAAAAAAQAAAAEAAABABgAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAA")!
+  bitmap.append(Data(repeating: 127, count: 3 << 20))
+  let large = try await save(bitmap, "Large.bmp", "image/bmp")
+  let result = try await read(large)
+  #expect(result["structuredContent"]?["mimeType"]?.string == "image/bmp")
+  #if canImport(ImageIO)
+  let preview = try #require(result["content"]?.array?.last)
+  #expect(preview["mimeType"]?.string == "image/png")
+  let encoded = try #require(preview["data"]?.string)
+  #expect(encoded.hasPrefix("iVBOR") && encoded.utf8.count <= 4 << 20)
+  #else
+  #expect(result["structuredContent"]?["nextOffset"]?.int == 48 << 10)
+  #endif
+  let raw = try await read(large, raw: true)["structuredContent"]
+  #expect(raw?["base64"]?.string == bitmap.prefix(48 << 10).base64EncodedString())
+  #expect(raw?["nextOffset"]?.int == 48 << 10)
   let first = String(repeating: "a", count: (48 << 10) - 1)
   let id = try await save(Data((first + "🌱").utf8), "Garden.txt", "text/plain")
   let page = try await read(id)["structuredContent"]

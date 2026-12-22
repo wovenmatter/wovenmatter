@@ -180,6 +180,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         guard let page = try createPage(machine: nil) else {
             throw WorkspaceToolError.invalid("Reopen Woven Matter to browse again.")
         }
+        page.opensLinksInPlace = true
         page.loadURL(Self.reachable(url.absoluteString))
         return page
     }

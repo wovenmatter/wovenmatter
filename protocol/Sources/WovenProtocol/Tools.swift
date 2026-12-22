@@ -146,7 +146,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
   public static let standard: Set<ToolGroup> = Set(allCases).subtracting([.computer])
 
   /// Tool groups in the in-app core. A computer adds its own services.
-  public static let onDevice: Set<ToolGroup> = [.notes, .history, .sessions]
+  public static let onDevice: Set<ToolGroup> = [.notes, .history, .sessions, .vault]
 
   /// The groups a device's sessions are not given by default: a device
   /// reaches only its own sessions. A session, or that device's own defaults

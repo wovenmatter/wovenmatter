@@ -184,6 +184,16 @@ int main() {
     DrainUntil(^BOOL { return !interrupted.starting; });
     Check(!interrupted.running && initializations == 0);
 
+    WMBrowserPage *link = [WMBrowserPage new];
+    NSString *article = @"https://example.com/article";
+    Check(!FollowInPreview(link, article, true));
+    link.opensLinksInPlace = YES;
+    Check(!FollowInPreview(link, article, false));
+    Check(!FollowInPreview(link, @"about:blank", true));
+    Check(FollowInPreview(link, article, true));
+    DrainUntil(^BOOL { return [link.pendingURL isEqualToString:article]; });
+    [link discardPreview];
+
     // Leaving Vault before startup finishes discards just the preview.
     // A subsequent teardown after Back must not report a second close.
     WMBrowserRuntime *previews = Runtime(NO);
