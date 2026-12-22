@@ -10,7 +10,7 @@ import WovenProtocol
 @Observable
 final class MobileModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case settings, usage, home, library, inbox
+        case settings, usage, home, inbox
 
         var id: String { rawValue }
 
@@ -19,7 +19,6 @@ final class MobileModel {
             case .settings: "Settings"
             case .usage: "Usage"
             case .home: "Home"
-            case .library: "Library"
             case .inbox: "Inbox"
             }
         }
@@ -29,7 +28,6 @@ final class MobileModel {
             case .settings: .settings
             case .usage: .barChart
             case .home: .house
-            case .library: .libraryBig
             case .inbox: .inbox
             }
         }
@@ -121,6 +119,12 @@ final class MobileModel {
     /// Shows a chat on the showing tab's stack.
     func open(sessionID: String) {
         chat.open(sessionID)
+        showChat()
+    }
+
+    /// Opens the usual composer with this device and No project selected.
+    func newChatOnThisDevice() {
+        chat.startChatOnThisDevice()
         showChat()
     }
 

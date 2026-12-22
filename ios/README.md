@@ -32,7 +32,7 @@ you can switch harnesses on the computer.
 
 ## Vault
 
-Open **Library → Vault** to paste a link or tap the paperclip to pick files.
+Open **Home → Library → Vault** to paste a link or tap the paperclip to pick files.
 You can drop multiple files and links on the page. From another app, share
 a link, photo or file to **Save to Woven Matter**. Return to Woven Matter
 for the app to import and sync it. Vault keeps an original copy of each
@@ -81,8 +81,9 @@ right now". The development version defaults to
 
 - `Sources/MobileApp`: the SwiftUI app. `App/` (the entry point, `MobileModel`,
   which holds each tab's stack and opens every page, and `DeviceCore`, the one
-  place the UI touches the core), `Shell/` (the Settings, Usage, Home, Library and Inbox tabs, `MobileRoute`, the
-  bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
+  place the UI touches the core), `Shell/` (the Settings, Usage, Home and Inbox
+  tabs, `MobileRoute`, the bottom bar, the iPad rail, their New menu and the
+  shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
   `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
   Usage) and `Settings/`.

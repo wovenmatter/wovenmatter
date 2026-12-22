@@ -21,20 +21,26 @@ struct MobileTabBar: View {
         max(0, centreAboveBottom + capsule.height / 2 + contentGap - bottomSafeArea)
     }
 
-    let selection: MobileModel.Tab
+    let model: MobileModel
     /// The Inbox's unread threads, counted on its icon while there are any.
     var unread = 0
-    let select: (MobileModel.Tab) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var highlight
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(MobileModel.Tab.allCases) { tab in
-                MobileTabButton(tab: tab, selected: tab == selection, unread: tab == .inbox ? unread : 0,
+                MobileTabButton(tab: tab, selected: tab == model.tab, unread: tab == .inbox ? unread : 0,
                                 highlight: highlight) {
-                    if reduceMotion { select(tab) } else { withAnimation(.snappy(duration: 0.22)) { select(tab) } }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { model.select(tab) }
                 }
+            }
+            MobileNewMenu(model: model) {
+                LucideIcon(glyph: .plus, size: 21)
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .frame(minWidth: 44, maxWidth: .infinity)
+                    .frame(height: Self.touchHeight)
+                    .contentShape(Rectangle())
             }
         }
         .frame(maxWidth: Self.maximumWidth)
@@ -47,6 +53,41 @@ struct MobileTabBar: View {
     }
 
     fileprivate static let touchHeight: CGFloat = 44
+}
+
+/// New opens directly on the current stack. From a project page, a new
+/// chat or note belongs to that project, just as with its header button.
+struct MobileNewMenu<Content: View>: View {
+    let model: MobileModel
+    @ViewBuilder var label: () -> Content
+    @State private var actions = HomeItemActions()
+
+    private var projectID: String? {
+        guard case .project(let id) = model.paths[model.tab]?.last else { return nil }
+        return id
+    }
+
+    var body: some View {
+        Menu {
+            Button { model.newChatOnThisDevice() } label: {
+                Label { Text("New Quick Chat") } icon: { harnessImage(.defaultAgent) }
+            }
+            .accessibilityIdentifier("new-menu-quick-chat")
+            Button { model.newChat(in: model.app.workspace.project(id: projectID)) } label: {
+                Label("New Chat", glyph: .squarePen)
+            }
+            .accessibilityIdentifier("new-menu-chat")
+            Button { actions.create(.note, projectID: projectID, model: model) } label: {
+                Label("New Note", glyph: .filePenLine)
+            }
+            .accessibilityIdentifier("new-menu-note")
+        } label: { label() }
+        .buttonStyle(.plain)
+        .menuOrder(.fixed)
+        .accessibilityLabel("New")
+        .accessibilityIdentifier("new-menu")
+        .homeItemPrompts(actions, model: model)
+    }
 }
 
 private struct MobileTabButton: View {
