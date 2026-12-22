@@ -320,7 +320,7 @@ actor OpenCodeHost {
       DispatchQueue.global().async {
         var buffer = Data()
         while true {
-          let chunk = reader.availableData
+          let chunk = reader.nextData
           if chunk.isEmpty {
             continuation.resume(throwing: RuntimeError.failed("OpenCode's server stopped while starting."))
             return
@@ -331,7 +331,7 @@ actor OpenCodeHost {
             break
           }
         }
-        while !reader.availableData.isEmpty {}
+        while !reader.nextData.isEmpty {}
       }
     }
   }

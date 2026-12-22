@@ -6,6 +6,19 @@ import Darwin
 import Glibc
 #endif
 
+extension FileHandle {
+  /// `availableData`, keeping nothing of it once it is let go. On a Mac each
+  /// read otherwise stays in memory until its thread's autorelease pool ends,
+  /// which is when a loop that reads for a process's whole life does.
+  var nextData: Data {
+    #if canImport(Darwin)
+    autoreleasepool { availableData }
+    #else
+    availableData
+    #endif
+  }
+}
+
 /// A runtime's process, talking newline-delimited text over stdio. It leads
 /// its own process group, so stopping it also stops whatever it started.
 final class ChildProcess: Sendable {
@@ -53,7 +66,7 @@ final class ChildProcess: Sendable {
     Thread.detachNewThread {
       var buffer = Data()
       while true {
-        let chunk = output.availableData
+        let chunk = output.nextData
         if chunk.isEmpty { break }
         buffer.append(chunk)
         while let end = buffer.firstIndex(of: 10) {
