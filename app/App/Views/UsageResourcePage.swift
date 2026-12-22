@@ -100,21 +100,25 @@ private struct ResourceSection: View {
     }
 
     @ViewBuilder private func thermal(_ reading: MachineResources) -> some View {
-        if let degrees = reading.temperatureCelsius {
-            Label("\(degrees.formatted(.number.precision(.fractionLength(0)))) °C", systemImage: "thermometer.medium")
-                .monospacedDigit()
-                .help("Hottest reported CPU or system chip sensor")
-        } else if let state = reading.thermalState {
+        let temperature = reading.temperatureCelsius.map { "\($0.formatted(.number.precision(.fractionLength(0)))) °C" }
+        if let state = reading.thermalState {
             let description = switch state {
             case .nominal: "Normal"
             case .fair: "Warm"
             case .serious: "Serious"
             case .critical: "Critical"
             }
-            Label("Thermal state · \(description)", systemImage: "thermometer.medium")
+            let title = temperature.map { "CPU \($0)" } ?? "Thermal state"
+            Label("\(title) · \(description)", systemImage: "thermometer.medium")
+                .monospacedDigit()
                 .foregroundStyle(state == .critical ? WovenPalette.danger :
                                     state == .serious ? WovenPalette.usageOrange : WovenPalette.mutedForeground)
-                .help("System thermal state reported by \(machine.name)")
+                .help(temperature == nil ? "System thermal state reported by \(machine.name)"
+                      : "Hottest CPU sensor and system thermal state reported by \(machine.name)")
+        } else if let temperature {
+            Label(temperature, systemImage: "thermometer.medium")
+                .monospacedDigit()
+                .help("Hottest reported CPU or system chip sensor")
         } else {
             Text("Temperature unavailable").foregroundStyle(WovenPalette.mutedForeground)
         }

@@ -1004,14 +1004,15 @@ turn before saves a `modelChanged` notice first, with only what changed.
 
 ## System resources
 
-While Usage → Resource is open, the Mac asks each online machine directly for a
+While Usage → Resources is open, the Mac asks each online machine directly for a
 reading every five seconds (`ReadResources`). For a connected iPhone or iPad
 the local server makes that one request over the device's existing link
 (`OnDevice`). Each host measures its own CPU time and physical memory.
 A Mac or Linux server reports the same volume as Settings → Devices.
-An Apple device never sends disk space over the tailnet. Linux reads CPU
-and system chip temperatures when exposed, and Apple platforms report
-the system thermal state. Readings are never written to the library.
+An iPhone or iPad never sends disk space over the tailnet. The Mac server
+reads CPU temperatures from AppleSMC when available. Linux reads CPU and
+system chip temperatures from hwmon and thermal zones. Apple platforms
+also report the system thermal state. Readings are never written to the library.
 
 ## Usage
 

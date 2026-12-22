@@ -17,7 +17,7 @@ struct UsageView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if page != .resource, let error = model.usage.error {
+            if page != .resources, let error = model.usage.error {
                 UsageErrorBanner(text: error)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -37,10 +37,10 @@ struct UsageView: View {
                     isRefreshing: model.usage.isRefreshing || model.usage.analytics == nil,
                     retryPrices: { Task { await model.usage.loadPrices(force: true) } }
                 )
-            case .limits, .resource:
+            case .limits, .resources:
                 ScrollView {
                     Group {
-                        if page == .resource {
+                        if page == .resources {
                             UsageResourcePage(model: model, refresh: resourceRefresh)
                         } else if model.usage.analytics != nil {
                             UsageLimitsPage(
@@ -66,9 +66,9 @@ struct UsageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.palette.workspace)
-        // Opening Resource alone never reads usage history or provider accounts.
-        .task(id: page == .resource) {
-            if page != .resource { await model.usage.refresh(range: range) }
+        // Opening Resources alone never reads usage history or provider accounts.
+        .task(id: page == .resources) {
+            if page != .resources { await model.usage.refresh(range: range) }
         }
         .onChange(of: page) { previous, current in
             if previous == .limits, current == .analytics {
@@ -96,14 +96,14 @@ struct UsageView: View {
     }
 
     private func headerRow(inlineSelector: Bool) -> some View {
-        let isRefreshing = page != .resource && model.usage.isRefreshing
+        let isRefreshing = page != .resources && model.usage.isRefreshing
         return HStack(spacing: 14) {
             Text("Usage")
                 .font(.system(size: 16, weight: .semibold))
                 .tracking(-0.2)
             if inlineSelector { selector }
             Spacer(minLength: 8)
-            if page == .resource {
+            if page == .resources {
                 ViewThatFits {
                     Text("Refreshes every 5 seconds")
                     Text("Every 5s")
@@ -120,7 +120,7 @@ struct UsageView: View {
                     .lineLimit(1)
             }
             Button {
-                if page == .resource {
+                if page == .resources {
                     resourceRefresh += 1
                     return
                 }

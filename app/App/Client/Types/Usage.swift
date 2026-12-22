@@ -31,7 +31,7 @@ enum UsageSection: String, CaseIterable, Identifiable {
     case analytics
     case limits
     #if os(macOS)
-    case resource
+    case resources
     #endif
 
     var id: String { rawValue }
@@ -41,7 +41,7 @@ enum UsageSection: String, CaseIterable, Identifiable {
         case .analytics: "Analytics"
         case .limits: "Limits"
         #if os(macOS)
-        case .resource: "Resource"
+        case .resources: "Resources"
         #endif
         }
     }

@@ -3,7 +3,9 @@ import WovenProtocol
 
 /// Each server reads its own counters on demand. Only a computer supplies
 /// disk space. A device never sends its disk information over the tailnet.
-package func registerResources(_ router: inout Router, storage: @escaping @Sendable () -> MachineStorage? = { nil }) {
+package func registerResources(_ router: inout Router,
+                               storage: @escaping @Sendable () -> MachineStorage? = { nil },
+                               temperature: @escaping @Sendable () async -> Double? = { nil }) {
   let cpu = CPUUsage()
   router.on(ReadResources.self) { _, _ in
     let usage = try await cpu.read()
@@ -15,7 +17,7 @@ package func registerResources(_ router: inout Router, storage: @escaping @Senda
     #else
     return MachineResources(cpu: usage, logicalProcessors: processors,
                             memory: AppleResources.memory(), storage: storage(),
-                            thermalState: AppleResources.thermalState)
+                            temperatureCelsius: await temperature(), thermalState: AppleResources.thermalState)
     #endif
   }
 }

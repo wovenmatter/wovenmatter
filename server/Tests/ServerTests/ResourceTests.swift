@@ -49,3 +49,63 @@ import Testing
   try sensor("hwmon/hwmon2/temp2_input", "64000")
   #expect(LinuxResources.temperature(root: root.path) == 64)
 }
+
+#if os(macOS)
+@testable import WovenServerKit
+
+@Test func macReadsOnlyCPUSensorsAndReusesDiscoveredKeys() {
+  var sensors = SMCSensors()
+  let names = ["Tp05", "Te07", "Tg01", "Tp10", "Te11", "Tp12", "Tp13", "Tp14"]
+  var temperatures: [String: Float] = ["Tp05": 71.25, "Te07": 76, "Tg01": 109, "Tp10": 105,
+                                       "Te11": .nan, "Tp12": 0, "Tp13": 255, "Tp14": 97]
+  var scans = 0
+  var reads: [String] = []
+
+  func reply(_ request: Data) -> Data? {
+    var data = Data(count: 80)
+    func put(_ value: UInt32, at offset: Int) {
+      data.withUnsafeMutableBytes { $0.storeBytes(of: value, toByteOffset: offset, as: UInt32.self) }
+    }
+    let key = String(decoding: request.prefix(4).reversed(), as: UTF8.self)
+    switch request[42] {
+    case 8:
+      let index = Int(request[44])
+      guard index < names.count else { return nil }
+      data.replaceSubrange(0..<4, with: names[index].utf8.reversed())
+    case 9:
+      put(4, at: 28)
+      let type = key == "Tp10" ? "ui32" : "flt "
+      data.replaceSubrange(32..<36, with: type.utf8.reversed())
+    case 5:
+      #expect(request[28] == 4)
+      if key == "#KEY" {
+        scans += 1
+        put(UInt32(names.count).bigEndian, at: 48)
+      } else {
+        reads.append(key)
+        guard let degrees = temperatures[key] else { return nil }
+        put(degrees.bitPattern, at: 48)
+        if key == "Tp14" { data[40] = 1 }
+      }
+    default:
+      Issue.record("Unexpected SMC command")
+    }
+    return data
+  }
+
+  let first = sensors.read(using: reply)
+  #expect(first == 76)
+  #expect(reads == ["Tp05", "Te07", "Te11", "Tp12", "Tp13", "Tp14"])
+  temperatures.removeValue(forKey: "Te07")
+  let second = sensors.read(using: reply)
+  #expect(second == 71.25)
+  #expect(scans == 1)
+  let missing = sensors.read { _ in nil }
+  #expect(missing == nil)
+  let truncated = sensors.read { _ in Data(count: 10) }
+  #expect(truncated == nil)
+  let recovered = sensors.read(using: reply)
+  #expect(recovered == 71.25)
+  #expect(scans == 2)
+}
+#endif

@@ -41,7 +41,7 @@ with the chats that set them.
 ## Usage
 
 On Mac, open **Usage** at the bottom of the sidebar and choose **Analytics**,
-**Limits** or **Resource**. On iPhone and iPad, **Usage** has **Analytics** and
+**Limits** or **Resources**. On iPhone and iPad, **Usage** has **Analytics** and
 **Limits**.
 
 **Analytics** shows the tokens used on your machines, by provider, model,
@@ -67,15 +67,17 @@ Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 
-### Resource
+### Resources
 
-On Mac, choose **Resource** to compare CPU, memory and storage use across
+On Mac, choose **Resources** to compare CPU, memory and storage use across
 your machines. The readings refresh every five seconds while this tab is open. A
 warning appears at 85% used and turns red at 95%.
 
 Memory excludes reclaimable cache. Storage covers the volume holding Woven
-Matter's data. Linux shows the hottest CPU or system chip sensor it can read.
-Macs show the thermal state reported by macOS.
+Matter's data. Macs show the hottest CPU sensor they can read in °C alongside
+the thermal state reported by macOS. If the sensors are unavailable, you’ll
+still see the thermal state. Linux shows the hottest CPU or system chip
+sensor it can read.
 
 Open Woven Matter on an iPhone or iPad to see its CPU, memory and thermal
 state while connected. These devices keep their storage readings private.
