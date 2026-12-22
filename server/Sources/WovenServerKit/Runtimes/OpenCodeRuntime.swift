@@ -256,7 +256,7 @@ actor OpenCodeHost {
     process.arguments = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]
     process.currentDirectoryURL = folder
     var environment = environment(password: password)
-    environment["OPENCODE_CONFIG_CONTENT"] = String(decoding: try JSONEncoder().encode(Self.config(tools)), as: UTF8.self)
+    environment["OPENCODE_CONFIG_CONTENT"] = String(decoding: try JSONEncoder().encode(Self.config(tools, inherited: environment["OPENCODE_CONFIG_CONTENT"])), as: UTF8.self)
     process.environment = environment
     let input = Pipe()
     let output = Pipe()
@@ -296,11 +296,19 @@ actor OpenCodeHost {
     return server
   }
 
-  /// What Woven adds to the person's OpenCode configuration.
-  static func config(_ tools: ToolAccess?) -> JSONValue {
-    // The question tool's plugin is off, so no agent has the tool, even one
-    // whose own permissions allow it.
-    var config: [String: JSONValue] = ["plugins": .array([.string("-opencode.tool.question")])]
+  /// What Woven adds to the person's OpenCode configuration. `inherited` is
+  /// what the server was started with, which a start without tools keeps.
+  static func config(_ tools: ToolAccess?, inherited: String? = nil) -> JSONValue {
+    var config: [String: JSONValue] = [:]
+    if tools == nil, let inherited {
+      // OpenCode takes comments and trailing commas.
+      let decoder = JSONDecoder()
+      decoder.allowsJSON5 = true
+      config = (try? decoder.decode([String: JSONValue].self, from: Data(inherited.utf8))) ?? [:]
+    }
+    // The question tool's plugin is off. Denying its permission would not do:
+    // an agent's own permissions can allow it again.
+    config["plugins"] = .array((config["plugins"]?.array ?? []) + [.string("-opencode.tool.question")])
     if let tools {
       // Under the name `woven`, so scripts call `tools.woven.<tool>(…)` in
       // OpenCode's Code Mode, as Woven's instructions for it say.

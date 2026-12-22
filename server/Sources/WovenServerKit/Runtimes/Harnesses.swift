@@ -44,11 +44,26 @@ public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
 /// The one tool setting turns off both of its question tools,
 /// `request_user_input` and `request_user_input_async`.
 func codexEnvironment(_ start: RuntimeStart) -> [String: String] {
+  codexEnvironment(start, inherited: ProcessInfo.processInfo.environment["CODEX_CONFIG"])
+}
+
+/// `inherited` is the settings the server was started with, which a launch
+/// with no model to set keeps.
+func codexEnvironment(_ start: RuntimeStart, inherited: String?) -> [String: String] {
   var environment = ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE": ACPProfile.clientName]
-  var config: [String: JSONValue] = ["tools.experimental_request_user_input.enabled": .bool(false)]
+  var config: [String: JSONValue] = [:]
   if let model = start.launchModel {
     config["model"] = .string(model)
     config["model_reasoning_effort"] = start.launchThinking.map(JSONValue.string)
+  } else if let inherited {
+    config = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(inherited.utf8))) ?? [:]
+  }
+  if case .object(var tools)? = config["tools"] {
+    // Codex would set this table over the one key, or the key over the table.
+    tools["experimental_request_user_input"] = .object(["enabled": .bool(false)])
+    config["tools"] = .object(tools)
+  } else {
+    config["tools.experimental_request_user_input.enabled"] = .bool(false)
   }
   if let data = try? JSONEncoder().encode(config) { environment["CODEX_CONFIG"] = String(decoding: data, as: UTF8.self) }
   return environment
