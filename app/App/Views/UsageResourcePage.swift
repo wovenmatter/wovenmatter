@@ -3,66 +3,27 @@ import WovenProtocol
 
 /// Live, whole-system readings. Each row follows its own connection only
 /// while the page is open, so a slow host never holds up the others.
-struct ResourcesView: View {
-    @Environment(\.wovenTheme) private var theme
+struct UsageResourcePage: View {
     let model: ApplicationModel
-    let reservesRailControlSpace: Bool
-    @State private var refresh = 0
+    let refresh: Int
 
     var body: some View {
         let devices = model.projectDevices
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(devices) { machine in
-                        if machine.id != devices.first?.id {
-                            Divider().padding(.vertical, 22)
-                        }
-                        let server = model.machines.connection(for: machine.platform.isDevice ? nil : machine.id)
-                        ResourceSection(machine: machine, connection: server, refresh: refresh)
-                            .id(server.map(ObjectIdentifier.init))
-                            .id(machine.connection)
-                    }
-                    if devices.isEmpty {
-                        Text(model.machines.listError ?? "Waiting for machines…")
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(devices) { machine in
+                if machine.id != devices.first?.id {
+                    Divider().padding(.vertical, 22)
                 }
-                .frame(maxWidth: 880, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
-                .frame(maxWidth: .infinity)
+                let server = model.machines.connection(for: machine.platform.isDevice ? nil : machine.id)
+                ResourceSection(machine: machine, connection: server, refresh: refresh)
+                    .id(server.map(ObjectIdentifier.init))
+                    .id(machine.connection)
             }
-            .scrollIndicators(.never)
+            if devices.isEmpty {
+                Text(model.machines.listError ?? "Waiting for machines…")
+                    .foregroundStyle(WovenPalette.mutedForeground)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(theme.palette.workspace)
-    }
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            Text("Resources")
-                .font(.system(size: 16, weight: .semibold))
-                .tracking(-0.2)
-            Spacer(minLength: 8)
-            ViewThatFits {
-                Text("Refreshes every 5 seconds")
-                Text("Every 5s")
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(WovenPalette.mutedForeground)
-            Button { refresh += 1 } label: {
-                LucideIcon(glyph: .rotate, size: 14)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help("Refresh")
-            .accessibilityLabel("Refresh")
-        }
-        .padding(.horizontal, reservesRailControlSpace ? 60 : 20)
-        .frame(minHeight: reservesRailControlSpace ? 60 : 54)
     }
 }
 

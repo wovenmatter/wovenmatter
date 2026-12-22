@@ -757,8 +757,6 @@ struct WorkspaceView: View {
                     LibrarySurface(library: model.library, onShowInConversation: showInConversation)
                 case .databases:
                     DatabasesView(model: model)
-                case .resources:
-                    ResourcesView(model: model, reservesRailControlSpace: showLeftRailButton || showRightRailButton)
                 case .usage:
                     UsageView(
                         model: model,
@@ -1691,7 +1689,6 @@ enum WindowDestination: String, Equatable {
     case library
     case databases
     case usage
-    case resources
     case settings
 }
 

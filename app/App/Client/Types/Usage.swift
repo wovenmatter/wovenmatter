@@ -30,6 +30,9 @@ enum ProviderKind: String, CaseIterable, Identifiable, Hashable, Sendable {
 enum UsageSection: String, CaseIterable, Identifiable {
     case analytics
     case limits
+    #if os(macOS)
+    case resource
+    #endif
 
     var id: String { rawValue }
 
@@ -37,6 +40,9 @@ enum UsageSection: String, CaseIterable, Identifiable {
         switch self {
         case .analytics: "Analytics"
         case .limits: "Limits"
+        #if os(macOS)
+        case .resource: "Resource"
+        #endif
         }
     }
 }

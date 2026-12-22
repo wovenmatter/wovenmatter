@@ -1002,9 +1002,9 @@ thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
 
-## Resources
+## System resources
 
-While Resources is open, the Mac asks each online machine directly for a
+While Usage → Resource is open, the Mac asks each online machine directly for a
 reading every five seconds (`ReadResources`). For a connected iPhone or iPad
 the local server makes that one request over the device's existing link
 (`OnDevice`). Each host measures its own CPU time and physical memory.

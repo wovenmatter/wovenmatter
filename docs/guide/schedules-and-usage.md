@@ -40,7 +40,9 @@ with the chats that set them.
 
 ## Usage
 
-**Usage** has two pages.
+On Mac, open **Usage** at the bottom of the sidebar and choose **Analytics**,
+**Limits** or **Resource**. On iPhone and iPad, **Usage** has **Analytics** and
+**Limits**.
 
 **Analytics** shows the tokens used on your machines, by provider, model,
 harness and reasoning level, over a range you choose. It counts everything
@@ -65,11 +67,10 @@ Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 
-## Resources
+### Resource
 
-On Mac, click **Resources** between **Usage** and the globe at the bottom
-of the sidebar. Each row shows the whole machine's CPU, memory and storage
-use. The readings refresh every five seconds while the page is open. A
+On Mac, choose **Resource** to compare CPU, memory and storage use across
+your machines. The readings refresh every five seconds while this tab is open. A
 warning appears at 85% used and turns red at 95%.
 
 Memory excludes reclaimable cache. Storage covers the volume holding Woven
