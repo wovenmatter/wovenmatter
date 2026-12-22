@@ -47,6 +47,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)dismissPasswordOffer;
 - (void)fillPasswordForUsername:(NSString *)username;
 - (void)close;
+// For a temporary preview whose owning view is already gone.
+- (void)discardPreview;
 // App-owned Playwright bridge. This never exposes a debugging listener.
 @property(nonatomic, copy, nullable) void (^automationMessageHandler)(NSString *message);
 @property(nonatomic, readonly) NSArray<NSDictionary *> *automationDownloads;

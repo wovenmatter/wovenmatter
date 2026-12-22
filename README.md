@@ -33,8 +33,10 @@ without a Woven Matter account or hosted service.
   into Vault, paste a link, or choose files with the paperclip. You can also
   choose **Save to Woven Matter** in the Share menu on Mac, iPhone or iPad.
   Vault keeps a copy of each file up to 25 MiB. Search by file name, type,
-  site, address, title or note. **Ask agent** opens a draft with the link or
-  attachment. Agents with Vault enabled can find and read your saves from a chat.
+  site, address, title or note. On Mac, click an item to view it inside Vault.
+  **Back to Vault** returns to the same results. **Ask agent** opens a draft
+  with the link or attachment. Agents with Vault enabled can find and read
+  your saves from a chat.
 - **Use Woven MCP.** Choose which tools agents can use to manage sessions,
   edit notes, search history and Library, schedule work, query databases
   and browse the web.

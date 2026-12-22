@@ -184,6 +184,23 @@ int main() {
     DrainUntil(^BOOL { return !interrupted.starting; });
     Check(!interrupted.running && initializations == 0);
 
+    // Leaving Vault before startup finishes discards just the preview.
+    // A subsequent teardown after Back must not report a second close.
+    WMBrowserRuntime *previews = Runtime(NO);
+    [previews useLoadedFramework];
+    Check([previews startWithProfilePath:nil error:&error]);
+    WMBrowserPage *tab = [previews createPage];
+    WMBrowserPage *preview = [previews createPage];
+    PageProbe *observer = [PageProbe new];
+    preview.delegate = observer;
+    [preview loadURL:@"https://example.com/"];
+    [preview discardPreview];
+    [preview discardPreview];
+    Check(preview.closed && observer.closes == 1 && !tab.closed && previews.pages.count == 1);
+    [tab close];
+    DrainUntil(^BOOL { return !previews.starting; });
+    Check(!previews.running && initializations == 0);
+
     // A failed CefInitialize is final: tabs close saying to restart, and no
     // later start initializes again.
     WMBrowserRuntime *unstartable = Runtime(NO);

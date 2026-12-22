@@ -1056,13 +1056,16 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   _passwordOfferOrigin = nil; _passwordOfferTitle = nil;
   [self changed];
 }
-- (void)close {
+- (void)close { [self closeForcing:NO]; }
+- (void)discardPreview { [self closeForcing:YES]; }
+- (void)closeForcing:(BOOL)force {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   if (_closed || _closing) return;
   // Retain the owner until OnBeforeClose, including unload confirmation.
   _closing = YES;
   [self dismissPasswordOffer];
-  if (browser_) { browser_->GetHost()->CloseBrowser(false); return; }
+  // A detached preview has no view to return to if the person chooses Stay.
+  if (browser_) { browser_->GetHost()->CloseBrowser(force); return; }
   if (!_started) {
     _closed = YES; client_ = nullptr;
     [_delegate browserPageDidClose:self];

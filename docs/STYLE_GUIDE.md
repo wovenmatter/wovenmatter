@@ -570,8 +570,11 @@ when an intentional design change is accepted.
 - **Vault:** drop files and links anywhere on the page. Above Search Vault
   the paperclip opens a file picker alongside the link field. Both apps
   list the newest saves first. Each row opens a file preview or a link and
-  has an Ask agent button for a new draft and a menu to edit the title
-  and note, copy a link or remove the item.
+  has a menu to edit the title and note, copy a link or remove the item.
+  On Mac the item opens on its own page in Vault. The back arrow beside
+  Vault (⌘[) returns to the same search, page and scroll position. The
+  Ask agent button on the row and the item page opens an unsent draft
+  with the file or link.
 - **Library:** one stream of the links, images and files exchanged with agents,
   with no collection switch. Under the title and **Search Library**, one row of
   filter menus in one style: Sender, Project, Agent type, Type (Links, Images,

@@ -1154,6 +1154,11 @@ keeps the existing title and note and brings the item to the top. Two hosts
 saving a new item while apart can each add a row. Deletion spreads by the
 usual marker.
 
+On Mac a Vault item opens inside the current Vault view. Files use Quick
+Look. Opening a link creates a temporary page in the Mac's Woven browser
+profile. The page belongs to the item view and stays out of the workspace
+and synced tab list. Only Ask agent prepares a chat draft.
+
 The Mac and iOS share extensions accept a web URL, text containing one,
 or a file. They publish a link request or a directory containing the file
 atomically to the app group's inbox. No extension has the library or a server connection.

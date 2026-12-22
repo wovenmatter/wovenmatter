@@ -754,7 +754,7 @@ struct WorkspaceView: View {
                         }
                     )
                 case .vault:
-                    VaultSurface(vault: model.vault) { prompt, attachment in
+                    VaultSurface(vault: model.vault, assets: assets) { prompt, attachment in
                         let key = NewChatDraft.draftKey(chatPanels.activePanelID)
                         if let attachment { appendAttachment(attachment, conversationID: key) }
                         let existing = draftsByConversationID[key] ?? ""

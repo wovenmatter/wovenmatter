@@ -8,12 +8,13 @@ import QuickLook
 /// The same saved links and original files on both platforms.
 struct VaultSurface: View {
     let vault: VaultStore
-    let ask: (String, AgentMessageAttachmentDraft?) -> Void
     #if os(macOS)
-    @Environment(\.openDocumentPreview) private var openPreview
+    let assets: WorkspaceAssetSession
+    @State private var selected: VaultItem?
     #else
     @State private var preview: URL?
     #endif
+    let ask: (String, AgentMessageAttachmentDraft?) -> Void
     @Environment(\.wovenTheme) private var theme
     @State private var address = ""
     @State private var query = ""
@@ -39,6 +40,29 @@ struct VaultSurface: View {
     private var loadKey: LoadKey { LoadKey(query: query, page: page, revision: vault.revision) }
 
     var body: some View {
+        collection
+            #if os(macOS)
+            // Keep this window's search, page and exact scroll position on Back.
+            .opacity(selected == nil ? 1 : 0)
+            .disabled(selected != nil)
+            .allowsHitTesting(selected == nil)
+            .accessibilityHidden(selected != nil)
+            .overlay {
+                if let selected {
+                    let item = result?.items.first { $0.id == selected.id } ?? selected
+                    VaultItemPage(item: item, vault: vault, assets: assets, back: { self.selected = nil }) {
+                        askButton(item)
+                    }
+                    .id(item.id)
+                }
+            }
+            #endif
+            .alert("Vault", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
+    }
+
+    private var collection: some View {
         VStack(spacing: 0) {
             #if os(macOS)
             HStack(spacing: 10) {
@@ -125,9 +149,6 @@ struct VaultSurface: View {
         }
         .onChange(of: query) { page = 0 }
         .onAppear { vault.importShares() }
-        .alert("Vault", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK") { error = nil }
-        } message: { Text(error ?? "") }
         .confirmationDialog("Remove this item from Vault on all devices?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in
@@ -218,36 +239,46 @@ struct VaultSurface: View {
         .frame(maxWidth: .infinity).padding(.top, 48)
     }
 
-    private func open(_ item: VaultItem, inChat: Bool = false) {
+    private func open(_ item: VaultItem) {
+        #if os(macOS)
+        selected = item
+        #else
         if let file = item.attachment {
             preparing = item.id
             Task {
                 defer { preparing = nil }
-                do {
-                    if inChat {
-                        let draft = try await vault.draft(file)
-                        ask("Please explain this file from my Vault.", draft)
-                    } else {
-                        let url = try await vault.file(file)
-                        #if os(macOS)
-                        openPreview?(url, "vault:" + item.id)
-                        #else
-                        preview = url
-                        #endif
-                    }
-                } catch { self.error = DatabasesStore.message(error) }
+                do { preview = try await vault.file(file) }
+                catch { self.error = DatabasesStore.message(error) }
             }
         } else if let url = VaultItem.webURL(item.url) {
-            if inChat {
-                ask("Please explain this link from my Vault. If you can’t access it, tell me.\n\n\(item.url)", nil)
-            } else {
-                #if os(macOS)
-                NSWorkspace.shared.open(url)
-                #else
-                UIApplication.shared.open(url)
-                #endif
-            }
+            UIApplication.shared.open(url)
         }
+        #endif
+    }
+
+    private func askButton(_ item: VaultItem) -> some View {
+        Button {
+            if let file = item.attachment {
+                preparing = item.id
+                Task {
+                    defer { preparing = nil }
+                    do {
+                        let draft = try await vault.draft(file)
+                        ask("Please explain this file from my Vault.", draft)
+                    } catch { self.error = DatabasesStore.message(error) }
+                }
+            } else if VaultItem.webURL(item.url) != nil {
+                ask("Please explain this link from my Vault. If you can’t access it, tell me.\n\n\(item.url)", nil)
+            }
+        } label: {
+            Group {
+                if preparing == item.id { ProgressView().controlSize(.small) }
+                else { LucideIcon(glyph: .messageSquare, size: 17) }
+            }
+            .frame(width: 44, height: 44)
+        }
+        .disabled(preparing != nil)
+        .buttonStyle(WovenIconButtonStyle()).accessibilityLabel("Ask agent").help("Ask agent")
     }
 
     private func row(_ item: VaultItem) -> some View {
@@ -286,11 +317,7 @@ struct VaultSurface: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(item.attachment == nil ? "vault-link" : "vault-file")
-            if preparing == item.id { ProgressView().controlSize(.small) }
-            Button { open(item, inChat: true) } label: {
-                LucideIcon(glyph: .messageSquare, size: 17).frame(width: 44, height: 44)
-            }
-            .buttonStyle(WovenIconButtonStyle()).accessibilityLabel("Ask agent").help("Ask agent")
+            askButton(item)
             Menu {
                 Button("Edit title and note") { editing = item }
                 if item.attachment == nil {
