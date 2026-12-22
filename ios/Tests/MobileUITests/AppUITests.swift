@@ -18,7 +18,11 @@ final class AppUITests: XCTestCase {
         const worker = new Worker(URL.createObjectURL(new Blob(["postMessage('up')"], {type: 'text/javascript'})));
         worker.onmessage = () => done(true); worker.onerror = () => done(false); setTimeout(() => done(false), 5000);
       }),
-      offline: async () => { try { await fetch('https://woven-app-test.invalid'); return false; } catch { return true; } },
+      // Refused by the page's policy, not by a host that does not answer.
+      offline: () => new Promise(done => {
+        addEventListener('securitypolicyviolation', event => done(event.effectiveDirective === 'connect-src'), {once: true});
+        fetch('https://woven-app-test.invalid').catch(() => {}); setTimeout(() => done(false), 5000);
+      }),
       noPeers: () => typeof RTCPeerConnection === 'undefined',
     };
     (async () => {

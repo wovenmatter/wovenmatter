@@ -86,17 +86,11 @@ public enum ArtifactStateJavaScript {
         if (payload.error) waiter.reject(new Error(payload.error));
         else waiter.resolve();
       };
-      const encoder = new TextEncoder();
       const save = (key, value, removing = false) => {
         if (!config.editable) return Promise.reject(new Error('This App is read only here.'));
         // Validate/copy now, before user code can mutate the supplied object.
         let copied;
         try { copied = removing ? null : clone(value); } catch (_) { return Promise.reject(new Error('App state must be JSON.')); }
-        // A value that can never be saved is the page's mistake, not a failed save:
-        // it changes nothing and leaves the key free for the next value.
-        if (!removing && encoder.encode(JSON.stringify(copied)).length > 64 * 1024) {
-          return Promise.reject(new Error('An App state value is at most 64 KB. Split it across several keys.'));
-        }
         if (removing) delete shadow[key]; else own(shadow, key, copied);
         const operation = {value: copied, removing};
         unsaved.set(key, operation);
@@ -126,6 +120,20 @@ public enum ArtifactStateJavaScript {
         });
         return result;
       };
+      // A script's value that can never be saved is the page's mistake, not a failed
+      // save: it changes nothing and leaves the key free for the next value. What the
+      // person typed goes through save() instead, which keeps it and shows the failure.
+      const encoder = new TextEncoder();
+      const set = (key, value) => {
+        let text;
+        try { text = JSON.stringify(clone(value)); } catch (_) {}
+        if (text && encoder.encode(text).length > 64 * 1024) {
+          const error = new Error('An App state value is at most 64 KB. Split it across several keys.');
+          errorEvent(error.message);
+          return Promise.reject(error);
+        }
+        return save(key, value);
+      };
       const flush = async () => { await tail; if (failures.size) throw failures.values().next().value; };
       // Reapplies every unsaved key against current versions. A key that fails
       // again stays paused without stopping the keys after it.
@@ -151,7 +159,7 @@ public enum ArtifactStateJavaScript {
       Object.defineProperty(window, 'wovenArtifact', {value: Object.freeze({
         get: (key, fallback = null) => Object.hasOwn(shadow, validKey(key)) ? clone(shadow[validKey(key)]) : fallback,
         getAll: () => Object.fromEntries(Object.entries(shadow).filter(([key]) => key.startsWith('app:')).map(([key, value]) => [key.slice(4), clone(value)])),
-        set: (key, value) => save(validKey(key), value),
+        set: (key, value) => set(validKey(key), value),
         remove: key => save(validKey(key), null, true),
         flush,
         retry,

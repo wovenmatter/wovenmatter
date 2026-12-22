@@ -234,7 +234,7 @@ import WovenProtocol
         do {
             let request = try ArtifactStateMessage.decode(body, token: token)
             var edit = request.edit
-            // As the library's queue does: an edit sent before the one before it
+            // As in the library, an edit sent before the one before it
             // landed expects the version that one left.
             if let prior = landed[edit.key], prior.requestID == request.previousRequestID,
                prior.version > (edit.expectedVersion ?? 0) {
@@ -302,6 +302,6 @@ import WovenProtocol
         return nil
     }
 
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
 }

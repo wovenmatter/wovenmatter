@@ -50,7 +50,7 @@ nonisolated(unsafe) private var loopbackRequests: [String] = []
 
 private let checks = #"""
 <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval'">
-<p id="out">checking</p>
+<p id="out">checking</p><textarea id="typed"></textarea>
 <script>
 (async () => {
   const outside = 'https://woven-app-runtime-test.invalid';
@@ -137,7 +137,10 @@ private let checks = #"""
   r.seed = String(wovenArtifact.get('seed', 0));
   r.rows = JSON.stringify(window.wovenMatterData);
   try { await wovenArtifact.set('seed', 'x'.repeat(70 * 1024)); r.tooLarge = 'saved'; } catch (e) { r.tooLarge = e.message; }
-  try { await within(wovenArtifact.set('seed', 2)); r.after = String(wovenArtifact.get('seed')); } catch (e) { r.after = e.message; }
+  // What the person typed stays theirs when it is too long to save: it is sent, and never put back to an older value.
+  const typed = document.getElementById('typed');
+  for (const length of [10, 70 * 1024]) { typed.value = 'y'.repeat(length); typed.dispatchEvent(new Event('input', {bubbles: true})); }
+  try { await within(wovenArtifact.set('seed', 2)); r.after = String(wovenArtifact.get('seed')); r.typed = String(typed.value.length); } catch (e) { r.after = e.message; }
   webkit.messageHandlers.report.postMessage(r);
 })();
 </script>
@@ -197,13 +200,14 @@ private let checks = #"""
             "peer": "undefined", "framePeer": "undefined", "blockedFramePeer": "undefined",
             "location": "about:blank#section",
             "bridge": "object", "editable": "true", "seed": "1", "rows": #"[{"a":1}]"#,
-            "tooLarge": "An App state value is at most 64 KB. Split it across several keys.", "after": "2",
+            "tooLarge": "An App state value is at most 64 KB. Split it across several keys.", "after": "2", "typed": "71680",
         ]
         var failures: [String] = []
         for (name, value) in expected.sorted(by: { $0.key < $1.key }) where report[name] != value {
             failures.append("\(name): expected \(value), got \(report[name] ?? "nothing")")
         }
         if page.saved["app:seed"] as? Int != 2 { failures.append("The bridge did not save app:seed.") }
+        if (page.saved["form:textarea:typed:0"] as? String)?.count != 71_680 { failures.append("The long text the person typed was not sent to be saved.") }
         if !loopbackRequests.isEmpty {
             failures.append("The App reached a listener on this Mac: " + loopbackRequests.filter { $0 != "connection" }.joined(separator: ", "))
         }

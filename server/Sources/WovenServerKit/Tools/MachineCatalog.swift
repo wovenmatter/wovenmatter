@@ -590,7 +590,7 @@ private let uiTools: [WovenTool] = [
       let appearance = call.arguments.optionalString("appearance") ?? "dark"
       guard ["light", "dark"].contains(appearance) else { throw ToolFailure("Give `appearance` as light or dark.") }
       if call.arguments.bool("app") == true || call.arguments.optionalString("artifactID") != nil {
-        return try await previewApp(call, width: width, appearance: appearance, fromChannel: fromChannel)
+        return try await previewApp(call, width: width, appearance: appearance)
       }
       let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromChannel: fromChannel), readingDisk: !fromChannel)
       let result = try await call.machine.ui.carryOut(
@@ -606,7 +606,8 @@ private let uiTools: [WovenTool] = [
 /// `create_artifact` and `edit_artifact` save it, run by the UI in the app
 /// runtime on the saved state, if any. Reading a saved app needs what reading
 /// it with `read_artifact` needs.
-private func previewApp(_ call: ToolRequest, width: Int, appearance: String, fromChannel: Bool) async throws -> ToolResult {
+private func previewApp(_ call: ToolRequest, width: Int, appearance: String) async throws -> ToolResult {
+  let readingDisk = await call.hasFilesHere
   let height = call.arguments.int("height") ?? 600
   guard call.arguments["height"] == nil || call.arguments.int("height") != nil, (200...2000).contains(height) else {
     throw ToolFailure("Give `height` from 200 to 2000.")
@@ -622,8 +623,8 @@ private func previewApp(_ call: ToolRequest, width: Int, appearance: String, fro
   }
   var html = saved?.html ?? ""
   var missing: [String] = []
-  if let given = try AppHTML.authored(call.arguments, readingDisk: !fromChannel) {
-    (html, missing) = try AppHTML.prepared(given, saved: saved?.html, readingDisk: !fromChannel)
+  if let given = try AppHTML.authored(call.arguments, readingDisk: readingDisk) {
+    (html, missing) = try AppHTML.prepared(given, saved: saved?.html, readingDisk: readingDisk)
   } else if saved == nil {
     throw ToolFailure("Give the app's `html` or `path`, or its `artifactID`.")
   }
