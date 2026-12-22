@@ -32,6 +32,28 @@ final class VaultStore {
         return try await server.call(request)
     }
 
+    func save(_ capture: VaultCapture) async throws {
+        let request: SaveToVault
+        switch capture {
+        case .link(let link):
+            request = link
+        case .file(let file):
+            let stored = try await call(PutContent(data: file.data))
+            let attachment = Attachment(name: file.name, mimeType: file.mimeType, digest: stored.digest, size: stored.size)
+            request = SaveToVault(attachment: attachment, id: file.id, savedAt: file.savedAt)
+        }
+        _ = try await call(request)
+    }
+
+    func file(_ attachment: Attachment) async throws -> URL {
+        try await ContentFiles.file(digest: attachment.digest, name: attachment.name, server: server)
+    }
+
+    func draft(_ attachment: Attachment) async throws -> AgentMessageAttachmentDraft {
+        let url = try await file(attachment)
+        return .file(try await MessageAttachmentStaging.stage(url, server: server))
+    }
+
     /// Drain on connection, on foreground and on directory changes.
     /// If a call failed keep its file for retry and continue with the rest.
     func importShares() {
@@ -44,7 +66,7 @@ final class VaultStore {
             repeat {
                 needsImport = false
                 do {
-                    try await inbox.deliver { link in _ = try await self.call(link) }
+                    try await inbox.deliver { try await self.save($0) }
                     importError = nil
                 } catch {
                     importError = DatabasesStore.message(error)

@@ -163,7 +163,7 @@ public enum WovenInstructions {
     """
 
   private static let documents = """
-    - Use `search_vault` for links the person saved to Vault. The title and note are saved context. Read the source before explaining it.
+    - Use `search_vault` for links and files the person saved to Vault. Read the source or use `read_vault_file` with a saved file's ID before explaining it.
     - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take a \
     whole HTML document.
     """

@@ -60,14 +60,15 @@ final class ShareViewController: ShareController {
         Task {
             do {
                 let items = context.inputItems.compactMap { $0 as? NSExtensionItem }
-                guard let link = await Self.capture(items) else {
-                    throw CocoaError(.fileReadUnsupportedScheme)
+                let inbox = try VaultInbox()
+                switch try await Self.capture(items) {
+                case .file(let file): try inbox.enqueue(file)
+                case .link(let link): try inbox.enqueue(link)
                 }
-                try VaultInbox().enqueue(link)
                 context.completeRequest(returningItems: nil)
             } catch {
                 let message = (error as? CocoaError)?.code == .fileReadUnsupportedScheme
-                    ? "Share a web link to save it in Vault." : "Couldn’t save to Vault. \(error.localizedDescription)"
+                    ? "Share a file, an image or a web link." : "Couldn’t save to Vault. \(error.localizedDescription)"
                 #if os(macOS)
                 status.stringValue = message
                 #else
@@ -79,14 +80,23 @@ final class ShareViewController: ShareController {
         }
     }
 
-    static func capture(_ items: [NSExtensionItem]) async -> SaveToVault? {
+    static func capture(_ items: [NSExtensionItem]) async throws -> VaultCapture {
         let providers = items.flatMap { $0.attachments ?? [] }
+        if providers.count == 1, let provider = providers.first, VaultCapture.isFile(provider) {
+            let capture = VaultCapture.beginLoading(provider)
+            return try await capture()
+        }
         let address = await first(NSURL.self, in: providers)
         let title = items.compactMap { $0.attributedTitle?.string }.first
             ?? providers.first(where: { $0.canLoadObject(ofClass: NSURL.self) })?.suggestedName
         let text = await first(NSString.self, in: providers, excluding: address)
         let caption = text ?? items.compactMap { $0.attributedContentText?.string }.first ?? ""
-        return VaultInbox.capture(address: address, title: title, text: caption)
+        if let link = VaultInbox.capture(address: address, title: title, text: caption) { return .link(link) }
+        if providers.count == 1, let provider = providers.first {
+            let capture = VaultCapture.beginLoading(provider)
+            return try await capture()
+        }
+        throw CocoaError(.fileReadUnsupportedScheme)
     }
 
     private static func first(_ type: NSItemProviderReading.Type, in providers: [NSItemProvider],

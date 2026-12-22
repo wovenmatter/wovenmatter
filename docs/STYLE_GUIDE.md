@@ -567,9 +567,11 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
-- **Vault:** paste or drop a link above Search Vault. Both apps use the same
-  newest-first list of saved links. Each row opens its source and has an
-  Ask agent button for a new draft and a menu to edit, copy or remove the link.
+- **Vault:** drop files and links anywhere on the page. Above Search Vault
+  the paperclip opens a file picker alongside the link field. Both apps
+  list the newest saves first. Each row opens a file preview or a link and
+  has an Ask agent button for a new draft and a menu to edit the title
+  and note, copy a link or remove the item.
 - **Library:** one stream of the links, images and files exchanged with agents,
   with no collection switch. Under the title and **Search Library**, one row of
   filter menus in one style: Sender, Project, Agent type, Type (Links, Images,

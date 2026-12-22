@@ -339,7 +339,7 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, Vault links, schedules,
+  project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
   catalogs and token limits, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
@@ -1140,26 +1140,35 @@ apps and visual replies are not in it.
 
 ## Vault
 
-Vault holds links a person explicitly saves. Each row of `vault` has its own
-identifier, web address, title, note and capture time. The portable core
-handles saves, edits, deletion and paged search on every host. Saving the
-same address again on a host that has it keeps its existing title and note
-and brings it to the top. Two hosts saving a new address while apart can
-each add a row. Deletion spreads by the usual marker.
+Vault holds web links and files a person explicitly saves. Each row of
+`vault` has an identifier, title, note, capture time and either a web
+address or an attachment (file name, MIME type, size and digest). The app
+puts the original file, up to 25 MiB, into its server's content store before
+saving the row. Only a copy prepared as a message attachment is resized.
+A computer fetches missing files on demand. An iPhone or iPad hands locally
+saved files to each linked computer alongside its chat attachments.
 
-The Mac and iOS share extensions accept a web URL or text containing one.
-They write a `SaveToVault` request atomically to the app group's inbox,
-one file per delivery. No extension has the library or a server connection.
+The portable core handles saves, edits, deletion and paged search on every
+host. Saving the same address or file digest again on a host that has it
+keeps the existing title and note and brings the item to the top. Two hosts
+saving a new item while apart can each add a row. Deletion spreads by the
+usual marker.
+
+The Mac and iOS share extensions accept a web URL, text containing one,
+or a file. They publish a link request or a directory containing the file
+atomically to the app group's inbox. No extension has the library or a server connection.
 The app watches that directory and checks it when connected, on return to
 the foreground on iOS and when Vault opens. It hands each request to its
 own server and removes the file only after success. The capture identifier
 stays with a request across retries. Debug and distribution apps have
 separate groups, as does each Mac development instance.
 
-The Vault tool group offers `search_vault` in the core catalog, including
-chats on iPhone and iPad. It reads the same saved fields as the person sees.
-Saving a link does no network lookup. An agent needs access to the original
-site to read anything beyond the saved context.
+The Vault tool group offers `search_vault` and `read_vault_file` in the core
+catalog, including chats on iPhone and iPad. Search covers saved metadata.
+Reading a file requires its live Vault item ID. It returns a supported
+image, UTF-8 text or chunks of the original bytes. Saving a link does no
+network lookup. An agent needs access to the original site to read anything
+beyond the saved context.
 
 ## Projects and the sidebar
 

@@ -130,8 +130,9 @@ final class MobileModel {
         showChat()
     }
 
-    func askAboutLink(_ prompt: String) {
+    func askAboutVaultItem(_ prompt: String, attachment: AgentMessageAttachmentDraft?) {
         newChat(in: nil)
+        if let attachment { chat.attachments[chat.draftKey, default: []].append(attachment) }
         let existing = chat.drafts[chat.draftKey] ?? ""
         chat.drafts[chat.draftKey] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
     }

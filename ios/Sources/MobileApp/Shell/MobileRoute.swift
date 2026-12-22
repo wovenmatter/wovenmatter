@@ -48,7 +48,7 @@ struct MobileRoutePage: View {
         case .channels: ChannelsPage(model: model).mobilePageSurface().mobileBarInset()
         case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
         case .vault:
-            VaultSurface(vault: model.app.vault, ask: model.askAboutLink).mobilePageSurface().mobileBarInset()
+            VaultSurface(vault: model.app.vault, ask: model.askAboutVaultItem).mobilePageSurface().mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
         case .databases: DatabasesPage(model: model).mobilePageSurface().mobileBarInset()

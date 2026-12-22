@@ -147,7 +147,8 @@ public enum Schema {
     ]),
     Table("vault", .newestWins, [
       .text("url", ""), .text("title", ""), .text("note", ""), .integer("saved_at", 0),
-    ], indexes: [["deleted", "saved_at", "id"], ["url"]]),
+      .text("digest", ""), .text("file_name", ""), .text("mime_type", ""), .integer("size", 0),
+    ], indexes: [["deleted", "saved_at", "id"], ["url"], ["digest"]]),
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),

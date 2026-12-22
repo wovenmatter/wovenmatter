@@ -3,6 +3,47 @@ import Testing
 import WovenLibrary
 import WovenProtocol
 
+@Test func vaultStoresOriginalsAndSearchesFileMetadata() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let library = try await Library.open(folder: folder, machineName: "Mac")
+  defer { Task { await library.close(); try? FileManager.default.removeItem(at: folder) } }
+  let bytes = Data([0, 1, 2, 3, 255])
+  let image = Attachment(name: "Screenshot Café.png", mimeType: "image/png", digest: Library.digest(of: bytes),
+                         size: Int64(bytes.count))
+  let capture = SaveToVault(attachment: image)
+  await #expect(throws: LibraryError.self) { try await library.saveToVault(capture) }
+  _ = try await library.storeContent(bytes)
+  var invalid = image
+  invalid.name = "../some/path"
+  let badName = SaveToVault(attachment: invalid)
+  await #expect(throws: LibraryError.self) { try await library.saveToVault(badName) }
+  invalid = image
+  invalid.size += 1
+  let wrongSize = SaveToVault(attachment: invalid)
+  await #expect(throws: LibraryError.self) { try await library.saveToVault(wrongSize) }
+  try await library.saveToVault(SaveToVault(url: "https://swift.org"))
+  try await library.saveToVault(capture)
+  let items = try await library.searchVault(SearchVault(query: "cafe SCREEN image")).items
+  let item = try #require(items.first)
+  #expect(items.count == 1 && item.attachment == image && item.url.isEmpty)
+  try await library.editVaultItem(EditVaultItem(id: item.id, title: "Pricing", note: "Compare"))
+  try await library.saveToVault(SaveToVault(attachment: image))
+  let pdf = Attachment(name: "Report.pdf", mimeType: "application/pdf",
+                       digest: try await library.storeContent(Data("PDF".utf8)), size: 3)
+  try await library.saveToVault(SaveToVault(attachment: pdf))
+  #expect(try await library.searchVault(SearchVault()).items.count == 3)
+  #expect(try await library.searchVault(SearchVault(query: "pricing png compare")).items.first?.id == item.id)
+  #expect(try await library.searchVault(SearchVault(query: "file")).items.count == 2)
+  #expect(try await library.content(image.digest)?.data == bytes)
+  let files = try await library.vaultFiles(after: 0)
+  #expect(files.map(\.digest) == [image.digest, pdf.digest])
+  #expect(try await library.vaultFiles(after: files[0].changed).map(\.digest) == [pdf.digest])
+  try await library.deleteVaultItem(item.id)
+  try await library.saveToVault(capture)
+  #expect(try await library.searchVault(SearchVault(query: "image")).items.isEmpty)
+  #expect(try await library.vaultFiles(after: 0).map(\.digest) == [pdf.digest])
+}
+
 @Test func vaultSearchAndShareRetriesKeepThePersonsNotes() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   let library = try await Library.open(folder: folder, machineName: "Mac")

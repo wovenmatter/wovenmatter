@@ -193,6 +193,19 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   _ = try await ui.call(DeleteVaultItem(id: link.id))
   #expect(try await eventually { try await onB.call(SearchVault()).items.isEmpty })
 
+  // A file saved on B is searchable by the device's agent and remains
+  // available by digest after its metadata reaches A.
+  let document = Data("File in Vault".utf8)
+  let stored = try await onB.call(PutContent(data: document))
+  let attachment = Attachment(name: "Field notes.txt", mimeType: "text/plain", digest: stored.digest, size: stored.size)
+  _ = try await onB.call(SaveToVault(attachment: attachment))
+  #expect(try await eventually { try await ui.call(SearchVault(query: "field")).items.first?.attachment == attachment })
+  let found = toolCall(in: try await turn(#"woven search_vault {"query":"field"}"#))
+  #expect(found?.output?.contains("Field notes.txt") == true)
+  #expect(found?.output?.contains("text/plain") == true)
+  let onA = try await a.connect()
+  #expect(try await onA.call(FetchContent(digest: stored.digest)).data == document)
+
   // A note written on a server reaches the device.
   let note = try await onB.call(CreateArtifact(kind: .note, title: "Plans"))
   #expect(try await eventually { (try? await phone.artifact(note.artifact.id)) != nil })
@@ -204,7 +217,6 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
 
   // A device is not a machine: it is listed only as a device, and what it
   // owns cannot be reached from a server.
-  let onA = try await a.connect()
   let machines = try await onA.call(ListMachines())
   #expect(Set(machines.map(\.machine.id)) == [a.server.machineID, b.server.machineID])
   let here = try #require(machines.first { $0.isThisMachine })

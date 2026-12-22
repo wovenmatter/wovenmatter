@@ -1,17 +1,19 @@
 import Foundation
 
-/// A link the person chose to keep. Only the address and the supplied
-/// context are saved. Opening the page is a separate action.
+/// A saved web address or a file in the content store. A file has an empty
+/// address and never carries a path from the machine that saved it.
 public struct VaultItem: Codable, Sendable, Hashable, Identifiable {
   public let id: String
   public let url: String
+  public let attachment: Attachment?
   public let title: String
   public let note: String
   public let savedAt: Date
 
-  public init(id: String, url: String, title: String, note: String, savedAt: Date) {
+  public init(id: String, url: String, attachment: Attachment? = nil, title: String, note: String, savedAt: Date) {
     self.id = id
     self.url = url
+    self.attachment = attachment
     self.title = title
     self.note = note
     self.savedAt = savedAt
@@ -30,9 +32,11 @@ public struct VaultItem: Codable, Sendable, Hashable, Identifiable {
 /// the same delivery after an interruption must never add a second row.
 public struct SaveToVault: Request {
   public static let method = "vault.save"
+  public static let maximumFileBytes = 25 << 20
   public typealias Reply = Done
   public let id: UUID
   public let url: String
+  public let attachment: Attachment?
   public let title: String
   public let note: String
   public let savedAt: Date
@@ -40,8 +44,19 @@ public struct SaveToVault: Request {
   public init(url: String, title: String = "", note: String = "", savedAt: Date = Date()) {
     self.id = UUID()
     self.url = url
+    self.attachment = nil
     self.title = title
     self.note = note
+    self.savedAt = savedAt
+  }
+
+  /// Put the original bytes into the local content store before saving.
+  public init(attachment: Attachment, id: UUID = UUID(), savedAt: Date = Date()) {
+    self.id = id
+    self.url = ""
+    self.attachment = attachment
+    self.title = ""
+    self.note = ""
     self.savedAt = savedAt
   }
 }

@@ -1,10 +1,19 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WovenProtocol
+#if os(iOS)
+import QuickLook
+#endif
 
-/// The same link collection, search and actions in both apps.
+/// The same saved links and original files on both platforms.
 struct VaultSurface: View {
     let vault: VaultStore
-    let ask: (String) -> Void
+    let ask: (String, AgentMessageAttachmentDraft?) -> Void
+    #if os(macOS)
+    @Environment(\.openDocumentPreview) private var openPreview
+    #else
+    @State private var preview: URL?
+    #endif
     @Environment(\.wovenTheme) private var theme
     @State private var address = ""
     @State private var query = ""
@@ -16,6 +25,9 @@ struct VaultSurface: View {
     @State private var editing: VaultItem?
     @State private var removing: VaultItem?
     @State private var saving = false
+    @State private var picking = false
+    @State private var targeted = false
+    @State private var preparing: String?
     @FocusState private var enteringLink: Bool
 
     private struct LoadKey: Equatable {
@@ -77,13 +89,28 @@ struct VaultSurface: View {
         .padding(.horizontal, 18).padding(.top, 10)
         .frame(maxWidth: 760).frame(maxWidth: .infinity)
         .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
+        .quickLookPreview($preview)
         #endif
-        .dropDestination(for: URL.self, isEnabled: !saving) { links, _ in
-            guard links.count == 1, let link = links.first, VaultItem.webURL(link.absoluteString) != nil else {
-                error = "Drop one web link at a time."
-                return
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL, .url, .image, .data, .plainText], isTargeted: $targeted) { providers in
+            guard !saving, !providers.isEmpty else { return false }
+            let drops = providers.map { VaultCapture.beginLoading($0) }
+            save(drops.count) { try await drops[$0]() }
+            return true
+        }
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(6).allowsHitTesting(false)
             }
-            save(SaveToVault(url: link.absoluteString))
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { selection in
+            switch selection {
+            case .success(let urls):
+                save(urls.count) { .file(try await VaultCapture.read(urls[$0])) }
+            case .failure(let failure):
+                error = failure.localizedDescription
+            }
         }
         .task(id: loadKey) {
             do {
@@ -101,7 +128,7 @@ struct VaultSurface: View {
         .alert("Vault", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
-        .confirmationDialog("Remove this link from Vault on all devices?", isPresented: Binding(
+        .confirmationDialog("Remove this item from Vault on all devices?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in
             Button("Remove from Vault", role: .destructive) {
@@ -110,7 +137,7 @@ struct VaultSurface: View {
                     catch { self.error = DatabasesStore.message(error) }
                 }
             }
-        } message: { item in Text(item.url) }
+        } message: { item in Text(item.attachment?.name ?? item.url) }
         .sheet(item: $editing) { item in
             VaultEditor(item: item, vault: vault)
                 .environment(\.wovenTheme, theme)
@@ -120,6 +147,16 @@ struct VaultSurface: View {
 
     private var capture: some View {
         HStack(spacing: 8) {
+            Button { picking = true } label: {
+                if saving {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "paperclip").frame(width: 32, height: 32)
+                }
+            }
+            .buttonStyle(WovenIconButtonStyle()).disabled(saving)
+            .accessibilityLabel("Add files").help("Add files")
+            .accessibilityIdentifier("vault-add-files")
             TextField("Paste a link", text: $address)
                 .wovenInput()
                 .focused($enteringLink)
@@ -142,83 +179,129 @@ struct VaultSurface: View {
             error = "Enter an http or https link."
             return
         }
-        save(link, clearing: address)
+        save(1, clearing: address) { _ in .link(link) }
     }
 
-    private func save(_ link: SaveToVault, clearing input: String? = nil) {
+    /// Process one file at a time and keep the rest of a drop when one fails.
+    private func save(_ count: Int, clearing input: String? = nil,
+                      load: @escaping @MainActor (Int) async throws -> VaultCapture) {
         saving = true
         Task {
             defer { saving = false }
-            do {
-                _ = try await vault.call(link)
+            var failures: [String] = []
+            for index in 0..<count {
+                do { try await vault.save(load(index)) }
+                catch { failures.append(DatabasesStore.message(error)) }
+            }
+            if failures.count < count {
                 if input == address { address = ""; enteringLink = false }
                 query = ""
                 page = 0
-                saved = link.id
-            } catch {
-                self.error = DatabasesStore.message(error)
+                saved = UUID()
+                vault.revision += 1
+            }
+            if let first = failures.first {
+                error = count == 1 ? first : "Saved \(count - failures.count) of \(count). \(first)"
             }
         }
     }
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Text(query.isEmpty ? "Save a link for later" : "No links match").font(.headline)
+            Text(query.isEmpty ? "Save links and files for later" : "No items match").font(.headline)
             Text(query.isEmpty
-                 ? "Paste or drop a link, or choose Save to Woven Matter from the Share menu."
-                 : "Search by site, title, address or note.")
+                 ? "Drop screenshots, files or links here, or use the paperclip to choose files."
+                 : "Search by file name, type, site, title, address or note.")
                 .foregroundStyle(WovenPalette.mutedForeground).font(.callout)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity).padding(.top, 48)
     }
 
-    private func row(_ item: VaultItem) -> some View {
-        let url = VaultItem.webURL(item.url)
-        let host = url?.host() ?? item.url
-        return HStack(spacing: 6) {
-            Button {
-                guard let url else { return }
+    private func open(_ item: VaultItem, inChat: Bool = false) {
+        if let file = item.attachment {
+            preparing = item.id
+            Task {
+                defer { preparing = nil }
+                do {
+                    if inChat {
+                        let draft = try await vault.draft(file)
+                        ask("Please explain this file from my Vault.", draft)
+                    } else {
+                        let url = try await vault.file(file)
+                        #if os(macOS)
+                        openPreview?(url, "vault:" + item.id)
+                        #else
+                        preview = url
+                        #endif
+                    }
+                } catch { self.error = DatabasesStore.message(error) }
+            }
+        } else if let url = VaultItem.webURL(item.url) {
+            if inChat {
+                ask("Please explain this link from my Vault. If you can’t access it, tell me.\n\n\(item.url)", nil)
+            } else {
                 #if os(macOS)
                 NSWorkspace.shared.open(url)
                 #else
                 UIApplication.shared.open(url)
                 #endif
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title.isEmpty ? item.url : item.title)
-                        .font(.body.weight(.medium)).lineLimit(2)
-                    if !item.note.isEmpty {
-                        Text(item.note).font(.callout).lineLimit(2)
+            }
+        }
+    }
+
+    private func row(_ item: VaultItem) -> some View {
+        let source = item.attachment?.name ?? item.url
+        return HStack(spacing: 6) {
+            Button { open(item) } label: {
+                HStack(spacing: 10) {
+                    if let file = item.attachment {
+                        Image(systemName: file.mimeType.hasPrefix("image/") ? "photo" : "doc")
+                            .foregroundStyle(WovenPalette.mutedForeground).frame(width: 28)
                     }
-                    HStack(spacing: 6) {
-                        Text(host).lineLimit(1)
-                        Text("·")
-                        Text(shortTime(item.savedAt))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title.isEmpty ? source : item.title)
+                            .font(.body.weight(.medium)).lineLimit(2)
+                        if !item.note.isEmpty {
+                            Text(item.note).font(.callout).lineLimit(2)
+                        }
+                        HStack(spacing: 6) {
+                            if let file = item.attachment {
+                                let type = UTType(mimeType: file.mimeType)?.localizedDescription ?? file.mimeType
+                                Text(item.title.isEmpty ? type : file.name).lineLimit(1)
+                                Text("·")
+                                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                            } else {
+                                Text(VaultItem.webURL(item.url)?.host() ?? item.url).lineLimit(1)
+                            }
+                            Text("·")
+                            Text(shortTime(item.savedAt))
+                        }
+                        .font(.caption)
+                        .foregroundStyle(WovenPalette.mutedForeground)
                     }
-                    .font(.caption)
-                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("vault-link")
-            Button {
-                ask("Please explain this link from my Vault. If you can’t access it, tell me.\n\n\(item.url)")
-            } label: {
+            .accessibilityIdentifier(item.attachment == nil ? "vault-link" : "vault-file")
+            if preparing == item.id { ProgressView().controlSize(.small) }
+            Button { open(item, inChat: true) } label: {
                 LucideIcon(glyph: .messageSquare, size: 17).frame(width: 44, height: 44)
             }
             .buttonStyle(WovenIconButtonStyle()).accessibilityLabel("Ask agent").help("Ask agent")
             Menu {
                 Button("Edit title and note") { editing = item }
-                Button("Copy link") {
-                    #if os(macOS)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(item.url, forType: .string)
-                    #else
-                    UIPasteboard.general.string = item.url
-                    #endif
+                if item.attachment == nil {
+                    Button("Copy link") {
+                        #if os(macOS)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.url, forType: .string)
+                        #else
+                        UIPasteboard.general.string = item.url
+                        #endif
+                    }
                 }
                 Button("Remove from Vault", role: .destructive) { removing = item }
             } label: {
@@ -227,8 +310,9 @@ struct VaultSurface: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("Link options")
+            .accessibilityLabel("Item options")
         }
+        .disabled(preparing != nil)
         .padding(.vertical, 10)
     }
 
@@ -256,8 +340,8 @@ private struct VaultEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Edit link").font(.headline)
-            Text(item.url).lineLimit(3).foregroundStyle(WovenPalette.mutedForeground).textSelection(.enabled)
+            Text("Edit title and note").font(.headline)
+            Text(item.attachment?.name ?? item.url).lineLimit(3).foregroundStyle(WovenPalette.mutedForeground).textSelection(.enabled)
             TextField("Title", text: $title).wovenInput()
             TextField("Note", text: $note, axis: .vertical)
                 .lineLimit(3...8).wovenInput().scrollIndicators(.never)

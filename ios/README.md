@@ -32,11 +32,12 @@ you can switch harnesses on the computer.
 
 ## Vault
 
-Open **Library → Vault** to paste a link, search saved links or ask an agent
-about one. From another app, share a web link to **Save to Woven Matter**.
-The extension queues the link on this device. Return to Woven Matter for
-the app to import and sync it. Vault keeps the link and any supplied title
-or caption. Add your own searchable title or note from the row menu.
+Open **Library → Vault** to paste a link or tap the paperclip to pick files.
+You can drop multiple files and links on the page. From another app, share
+a link, photo or file to **Save to Woven Matter**. Return to Woven Matter
+for the app to import and sync it. Vault keeps an original copy of each
+file up to 25 MiB. Tap a file to preview it or **Ask agent** to put it in
+a new draft. Search by file name, type, address, title or note.
 
 The app and the embedded VaultShare extension require the same App Group
 in both provisioning profiles. For distribution the extension ID is

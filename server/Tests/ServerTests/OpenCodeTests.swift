@@ -577,6 +577,40 @@ func anOpenCodeScriptThatPublishesAVisualReplyIsSavedAsTheVisualReplyAndOneScrip
   }
 }
 
+@Test func vaultToolsOnlyReadLiveFilesAndPageWithoutSplittingUnicode() async throws {
+  let (server, ui) = try await startServer(RecordedOpenCode())
+  defer { server.stopLater() }
+  let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
+  try await namePlannersNativeSession(session.id, in: server)
+  let access = try #require(server.toolKeysForTests.access(.runtime(.openCode)))
+  let socket = try ToolSocket(access)
+  func save(_ data: Data, _ name: String, _ mime: String) async throws -> String {
+    let stored = try await ui.call(PutContent(data: data))
+    let file = SaveToVault(attachment: Attachment(name: name, mimeType: mime, digest: stored.digest, size: stored.size))
+    _ = try await ui.call(file)
+    return file.id.uuidString.lowercased()
+  }
+  func read(_ id: String, offset: Int = 0, raw: Bool = false) async throws -> JSONValue {
+    let args: JSONValue = .object(["id": .string(id), "offset": .integer(Int64(offset)), "raw": .bool(raw)])
+    return try #require(await socket.result("read_vault_file", args, session: "ses_planner"))
+  }
+  let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+  let image = try await save(Data(base64Encoded: png)!, "Photo.png", "image/png")
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: [.history]))
+  #expect(try await read(image)["isError"]?.bool == true)
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: [.vault]))
+  #expect(try await read(image)["content"]?.array?.last?["data"]?.string == png)
+  #expect(try await read(image, raw: true)["structuredContent"]?["base64"]?.string == png)
+  _ = try await ui.call(DeleteVaultItem(id: image))
+  #expect(try await read(image)["isError"]?.bool == true)
+  let first = String(repeating: "a", count: (48 << 10) - 1)
+  let id = try await save(Data((first + "🌱").utf8), "Garden.txt", "text/plain")
+  let page = try await read(id)["structuredContent"]
+  #expect(page?["text"]?.string == first)
+  let next = try #require(page?["nextOffset"]?.int)
+  #expect(try await read(id, offset: next)["structuredContent"]?["text"]?.string == "🌱")
+}
+
 /// The pull request the tool tests watch, which `startServer`'s GitHub holds.
 private let pullRequest = "https://github.com/acme/widgets/pull/1"
 
@@ -642,6 +676,7 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("create_artifact", .object(["kind": .string("note"), "title": .string("Plan"), "text": .string("# Plan")]), true),
     ("edit_artifact", .object(["artifactID": .string("missing"), "basedOn": .string("x"), "title": .string("Plan")]), false),
     ("search_vault", .object([:]), true),
+    ("read_vault_file", .object(["id": .string("missing")]), false),
     ("describe_database", .object([:]), true),
     ("query_database", .object(["databaseID": .string("missing"), "sql": .string("SELECT 1")]), false),
     ("execute_database", .object(["databaseID": .string("missing"), "sql": .string("CREATE TABLE t (a)")]), false),
@@ -704,6 +739,9 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<!doctype html><title>Plan</title><p>From a file</p>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
+  let stored = try await ui.call(PutContent(data: Data("Read this".utf8)))
+  let saved = SaveToVault(attachment: Attachment(name: "Readme.txt", mimeType: "text/plain", digest: stored.digest, size: stored.size))
+  _ = try await ui.call(saved)
 
   // This Mac's UI, answering as the app does: JSON text, and an image for a preview.
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -762,6 +800,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("query_database", { .object(["databaseID": value("create_database", "databaseID"), "sql": .string("SELECT a FROM t")]) }),
     ("list_places", { .object([:]) }),
     ("search_vault", { .object([:]) }),
+    ("read_vault_file", { .object(["id": .string(saved.id.uuidString.lowercased())]) }),
     ("search_library", { .object([:]) }),
     ("list_channels", { .object([:]) }),
     ("message_channel", { .object(["channelID": .string("missing"), "text": .string("Hi")]) }),
@@ -802,6 +841,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     #expect(!text.contains(png), "\(name)")
   }
   // Values a script reads.
+  #expect(value("read_vault_file", "text").string == "Read this")
   #expect(value("list_sessions", "sessions").array?.contains { $0["id"]?.string == session.id && $0["you"] == .bool(true) } == true)
   #expect(value("read_session", "id").string == builder.id && value("read_session", "text").string?.isEmpty == false)
   #expect(value("start_session", "sessionID").string?.isEmpty == false)
