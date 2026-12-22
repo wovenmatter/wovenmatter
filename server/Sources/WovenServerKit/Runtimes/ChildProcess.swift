@@ -197,8 +197,8 @@ final class ChildProcess: Sendable {
       break
     }
     if status != -1 { timer.cancel() }
-    // What was written just before the end is read first; a process it left
-    // behind may keep a pipe open, which is waited for only this long.
+    // What was written just before the end is read first, for at most this
+    // long: a process it left behind may keep a pipe open.
     let late = Task {
       try await Task.sleep(for: .milliseconds(50))
       read.finish()
