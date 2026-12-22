@@ -43,6 +43,8 @@ without a Woven Matter account or hosted service.
   follow-ups in their own conversations.
 - **See what you use.** Usage shows tokens and estimated cost across harnesses
   and machines, plus each provider account's current limits.
+  [Usage → Resources](docs/guide/schedules-and-usage.md#resources) shows live CPU,
+  memory, storage and thermal readings across your devices.
 - **Talk instead of type.** Dictation uses Apple's on-device speech
   recognition, so your voice stays on your Mac.
 

@@ -79,6 +79,42 @@ private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func resourcesComeFromTheAddressedHostAndOnlyTheLocalUICanAskAPhone() async throws {
+  let mac = try await TestServer.start(name: "Studio", tailnet: StandInTailnet())
+  let ui = try await mac.connect()
+  defer { mac.server.stopLater() }
+  let local = try await ui.call(ReadResources())
+  #expect((0...1).contains(try #require(local.cpu)))
+  #expect(try #require(local.memory).totalBytes > 0)
+  #expect(try #require(local.storage).capacityBytes > 0)
+
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let phone = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
+  let device = try #require(try await phone.machine(phone.machineID))
+  let link = try await mac.dial(Hello(role: .device, machine: device, appVersion: appVersion, libraryShape: Schema.shape))
+  let core = try await ServerCore.start(library: phone, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                        dataFolder: folder, peers: StandInPeers())
+  defer {
+    Task {
+      await link.close()
+      await ui.close()
+      await core.stop()
+      await phone.close()
+      try? FileManager.default.removeItem(at: folder)
+    }
+  }
+  _ = try await phone.push(to: link)
+  let request = OnDevice(device.id, ReadResources())
+  #expect(await refusal { _ = try await ui.call(request) }?.code == .ownerUnreachable)
+  try await core.answerDeviceRequests(over: link, from: #require(await link.remote))
+  let reading = try await ui.call(request)
+  #expect(reading.memory != nil && reading.storage == nil)
+  let remote = try await mac.dial(Hello(role: .ui, machine: Machine(id: "ui", name: "Other"), appVersion: appVersion))
+  #expect(await refusal { _ = try await remote.call(request) }?.code == .refused)
+  await remote.close()
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws {
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
   let a = try await TestServer.start(name: "Studio", tailnet: tailnetA)

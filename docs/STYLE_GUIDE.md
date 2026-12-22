@@ -264,7 +264,7 @@ when an intentional design change is accepted.
   models opens the provider catalog with its filters and paging in a sheet. Guided
   setup opens that sheet after a successful sign-in or key addition.
 - **Usage:** account setup lives in Subscriptions & API Keys, linked from Limits. A
-  fixed header holds the title, the Analytics/Limits switch, and refresh. Machine
+  fixed header holds the title, the Analytics / Limits / Resources switch, and refresh. Machine
   analytics never depends on limits-account switches or credentials.
   No rule lines separate the header, filter column, and report; spacing does that.
   While a range has no data yet, the page keeps its full layout with muted placeholders
@@ -284,6 +284,11 @@ when an intentional design change is accepted.
   Limits uses one-column rows for each saved account: window, bar, amount left, reset.
   Bars show what is left, with a tick where even spending would be. Signed-out providers
   share one line. Unavailable data is never shown as zero usage or a full allowance.
+  Resources lists devices in borderless rows, this Mac first. Each row
+  names the device and shows its thermal reading or
+  connection state. CPU, memory and storage bars fill as use rises and stack
+  in a narrow window. Mark high use with an icon as well as color. Missing
+  readings say Unavailable, and an offline row shows no old readings.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → MCP → Woven MCP** holds tool defaults, connected apps, channels, and outside

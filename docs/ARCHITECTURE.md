@@ -190,7 +190,8 @@ machine.
   in each direction have separate identifiers. The server lists these links
   separately from machines. A local Mac UI can ask the connected device to
   make or remove managed folders, start or move a chat, send or interrupt
-  a turn, continue a chat, set a goal or read the open chat’s status.
+  a turn, continue a chat, set a goal, read the open chat’s status or report
+  its resource use.
   The Mac shows finished items from its library as they sync. Leaving the
   foreground closes the connections.
   Other requests such as provider settings are unavailable on this link.
@@ -1000,6 +1001,18 @@ Each `turnEnded` notice says what the turn ran with (`ran`: runtime, model,
 thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
+
+## System resources
+
+While Usage → Resources is visible, the Mac asks each online machine directly
+for a reading every five seconds (`ReadResources`). For a connected iPhone or iPad
+the local server makes that one request over the device's existing link
+(`OnDevice`). Each host measures its own CPU time and physical memory.
+A Mac or Linux server reports the same volume as Settings → Devices.
+An iPhone or iPad never sends disk space over the tailnet. The Mac server
+reads CPU temperatures from AppleSMC when available. Linux reads CPU and
+system chip temperatures from hwmon and thermal zones. Apple platforms
+also report the system thermal state. Readings are never written to the library.
 
 ## Usage
 
