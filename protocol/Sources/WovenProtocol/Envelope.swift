@@ -43,90 +43,105 @@ public struct Hello: Codable, Sendable, Hashable {
   }
 }
 
-/// Every frame on a connection is one of these, as one JSON text message.
-public enum Message: Codable, Sendable {
+/// Every frame on a connection is one of these, as one JSON text message:
+/// an object whose one member is its kind.
+public enum Message: Sendable {
   case hello(Hello)
-  case request(id: String, method: String, params: JSONValue)
-  case reply(id: String, result: Result<JSONValue, ProtocolError>)
-  case event(subscription: String, data: JSONValue)
+  case request(id: String, method: String, params: EncodedJSON)
+  case reply(id: String, result: Result<EncodedJSON, ProtocolError>)
+  case event(subscription: String, data: EncodedJSON)
   /// The server ended a subscription; `error` says why when it was not asked to.
   case end(subscription: String, error: ProtocolError?)
 
-  private enum Kind: String, CodingKey {
+  private enum Kind: String {
     case hello, request, reply, event, end
   }
 
-  private enum Field: String, CodingKey {
+  private enum Field: String {
     case id, method, params, result, error, subscription, data
   }
 
-  public init(from decoder: any Decoder) throws {
-    let container = try decoder.container(keyedBy: Kind.self)
-    guard let kind = container.allKeys.first, container.allKeys.count == 1 else {
+  public func text() throws -> String {
+    switch self {
+    case .hello(let hello):
+      String(decoding: try Wire.encoder.encode([Kind.hello.rawValue: hello]), as: UTF8.self)
+    case .request(let id, let method, let params):
+      try Self.text(.request, [(.id, EncodedJSON(encoding: id)), (.method, EncodedJSON(encoding: method)), (.params, params)])
+    case .reply(let id, .success(let value)):
+      try Self.text(.reply, [(.id, EncodedJSON(encoding: id)), (.result, value)])
+    case .reply(let id, .failure(let error)):
+      try Self.text(.reply, [(.error, EncodedJSON(encoding: error)), (.id, EncodedJSON(encoding: id))])
+    case .event(let subscription, let data):
+      try Self.text(.event, [(.data, data), (.subscription, EncodedJSON(encoding: subscription))])
+    case .end(let subscription, let error):
+      try Self.text(.end, (error.map { [(.error, try EncodedJSON(encoding: $0))] } ?? [])
+        + [(.subscription, EncodedJSON(encoding: subscription))])
+    }
+  }
+
+  /// One kind with its fields, each already JSON, given in the order of their names.
+  private static func text(_ kind: Kind, _ fields: [(Field, EncodedJSON)]) -> String {
+    var json = Data("{\"\(kind.rawValue)\":{".utf8)
+    json.reserveCapacity(fields.reduce(64) { $0 + $1.1.bytes.count + 16 })
+    for (index, (field, value)) in fields.enumerated() {
+      json.append(contentsOf: "\(index == 0 ? "" : ",")\"\(field.rawValue)\":".utf8)
+      json.append(value.bytes)
+    }
+    json.append(contentsOf: "}}".utf8)
+    return String(decoding: json, as: UTF8.self)
+  }
+
+  public init(text: String) throws {
+    var text = text
+    self = try text.withUTF8 { try Message(bytes: $0) }
+  }
+
+  private init(bytes: UnsafeBufferPointer<UInt8>) throws {
+    let kinds = try JSONMembers.read(bytes).compactMap { name, value in Kind(rawValue: name).map { ($0, value) } }
+    guard let (kind, value) = kinds.first, kinds.count == 1 else {
       throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A message has exactly one kind"))
     }
     if kind == .hello {
-      self = .hello(try container.decode(Hello.self, forKey: .hello))
+      self = .hello(try EncodedJSON(bytes: Data(value)).decode(Hello.self))
       return
     }
-    let body = try container.nestedContainer(keyedBy: Field.self, forKey: kind)
+    let fields = try JSONMembers.read(value)
+    /// A field that is there and not null.
+    func field(_ field: Field) -> EncodedJSON? {
+      guard let value = fields[field.rawValue], !value.elementsEqual("null".utf8) else { return nil }
+      return EncodedJSON(bytes: Data(value))
+    }
+    func string(_ name: Field) throws -> String {
+      guard let value = field(name) else {
+        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "This message has no \(name.rawValue)"))
+      }
+      return try value.decode(String.self)
+    }
     switch kind {
     case .hello:
       fatalError("handled above")
     case .request:
-      self = .request(id: try body.decode(String.self, forKey: .id),
-                      method: try body.decode(String.self, forKey: .method),
-                      params: try body.decodeIfPresent(JSONValue.self, forKey: .params) ?? .object([:]))
+      self = .request(id: try string(.id), method: try string(.method), params: field(.params) ?? EncodedJSON(bytes: Data("{}".utf8)))
     case .reply:
-      let id = try body.decode(String.self, forKey: .id)
-      if let error = try body.decodeIfPresent(ProtocolError.self, forKey: .error) {
-        self = .reply(id: id, result: .failure(error))
+      if let error = field(.error) {
+        self = .reply(id: try string(.id), result: .failure(Self.failure(error)))
       } else {
-        self = .reply(id: id, result: .success(try body.decodeIfPresent(JSONValue.self, forKey: .result) ?? .null))
+        self = .reply(id: try string(.id), result: .success(field(.result) ?? EncodedJSON(bytes: Data("null".utf8))))
       }
     case .event:
-      self = .event(subscription: try body.decode(String.self, forKey: .subscription),
-                    data: try body.decode(JSONValue.self, forKey: .data))
-    case .end:
-      self = .end(subscription: try body.decode(String.self, forKey: .subscription),
-                  error: try body.decodeIfPresent(ProtocolError.self, forKey: .error))
-    }
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var container = encoder.container(keyedBy: Kind.self)
-    switch self {
-    case .hello(let hello):
-      try container.encode(hello, forKey: .hello)
-    case .request(let id, let method, let params):
-      var body = container.nestedContainer(keyedBy: Field.self, forKey: .request)
-      try body.encode(id, forKey: .id)
-      try body.encode(method, forKey: .method)
-      try body.encode(params, forKey: .params)
-    case .reply(let id, let result):
-      var body = container.nestedContainer(keyedBy: Field.self, forKey: .reply)
-      try body.encode(id, forKey: .id)
-      switch result {
-      case .success(let value): try body.encode(value, forKey: .result)
-      case .failure(let error): try body.encode(error, forKey: .error)
+      guard fields[Field.data.rawValue] != nil else {
+        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "This event has no data"))
       }
-    case .event(let subscription, let data):
-      var body = container.nestedContainer(keyedBy: Field.self, forKey: .event)
-      try body.encode(subscription, forKey: .subscription)
-      try body.encode(data, forKey: .data)
-    case .end(let subscription, let error):
-      var body = container.nestedContainer(keyedBy: Field.self, forKey: .end)
-      try body.encode(subscription, forKey: .subscription)
-      try body.encodeIfPresent(error, forKey: .error)
+      self = .event(subscription: try string(.subscription), data: field(.data) ?? EncodedJSON(bytes: Data("null".utf8)))
+    case .end:
+      self = .end(subscription: try string(.subscription), error: field(.error).map(Self.failure))
     }
   }
 
-  public func text() throws -> String {
-    String(decoding: try Wire.encoder.encode(self), as: UTF8.self)
-  }
-
-  public init(text: String) throws {
-    self = try Wire.decoder.decode(Message.self, from: Data(text.utf8))
+  /// The error a message carries. One that cannot be read is still an error:
+  /// whoever waits on the reply, or for the events' end, is told.
+  private static func failure(_ error: EncodedJSON) -> ProtocolError {
+    (try? error.decode(ProtocolError.self)) ?? ProtocolError(.failed, "The other end reported an error that could not be read.")
   }
 }
 
