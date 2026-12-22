@@ -181,10 +181,7 @@ private struct ChannelSettingsIcon: View {
             .accessibilityValue(label)
             .help(label)
             .popover(isPresented: $choosing, arrowEdge: .trailing) {
-                ChannelIconPicker(channelName: channel.name, selected: icon) { name in
-                    choosing = false
-                    onChoose(name)
-                }
+                ChannelIconPicker(channelName: channel.name, selected: icon, onChoose: onChoose)
             }
         }
     }

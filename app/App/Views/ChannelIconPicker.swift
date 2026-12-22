@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A channel's icon choices in a popover: a search field over a grid of the
 /// Lucide icons in `ChannelIcon.all`. Choosing one, or Return for the first
-/// match, applies it and closes.
+/// match, applies it and leaves the picker open to try others; clicking
+/// outside it closes it.
 struct ChannelIconPicker: View {
     let channelName: String
     /// The channel's icon; nil when it has none and shows `bot`.

@@ -357,7 +357,6 @@ struct ChannelsSidebarSection: View {
             .popover(isPresented: Binding(get: { choosingIconChannelID == channel.id },
                                           set: { if !$0, choosingIconChannelID == channel.id { choosingIconChannelID = nil } }), arrowEdge: .trailing) {
                 ChannelIconPicker(channelName: channel.name, selected: channels.icon(of: channel.id)) { name in
-                    choosingIconChannelID = nil
                     channels.setIcon(channelID: channel.id, name: ChannelIcon.stored(name))
                 }
             }

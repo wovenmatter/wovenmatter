@@ -372,7 +372,9 @@ when an intentional design change is accepted.
   popover titled "Icon for" the channel, a Search icons field that matches the
   start of an icon's name or Lucide's words for it, and a grid of 16-point
   icons whose names show on hover. Choosing one, or Return for the first
-  match, applies it at once and closes the picker; the current one is filled.
+  match, applies it at once and leaves the picker open, so the person can see
+  it on the channel and try others; clicking outside closes it. The current
+  one is filled.
   Channels have no icon colors. Add a channel icon by its line in
   `ChannelIcons.swift` and `scripts/lucide-icons.py`, never by hand. Pi Durable’s color and
   black-and-white variants share the same circular black badge, padding, and mark
