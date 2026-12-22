@@ -540,7 +540,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-database-s15.imageset/lucide-database-s15.svg": {
       "upstream": "database.svg",
-      "sha256": "c294cd61a5882b4103c71e5d5c7e4d17413a94b76c048716f1ce36bc686dc46f"
+      "sha256": "57e48cb0e9816a4b074cd44fe06baa00b5a5e151cd2bc0628a5187b07fb13165"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-diamond-s15.imageset/lucide-diamond-s15.svg": {
       "upstream": "diamond.svg",
@@ -880,7 +880,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-house-s15.imageset/lucide-house-s15.svg": {
       "upstream": "house.svg",
-      "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"
+      "sha256": "15cd189c6c05367760fa22dee55c422362e2a058a0eb69292a30f39f377d31a9"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-ice-cream-cone-s15.imageset/lucide-ice-cream-cone-s15.svg": {
       "upstream": "ice-cream-cone.svg",
@@ -1268,7 +1268,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-plug-s15.imageset/lucide-plug-s15.svg": {
       "upstream": "plug.svg",
-      "sha256": "4a5364ea9d85a9ece9e8b0e7d38c5d9de12a3f1c49ecb40adaa825b3324620b7"
+      "sha256": "347172d7be0403b786534c0b891af29639f33e7567612180d19fc87aae2cbf9f"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-plus-s15.imageset/lucide-plus-s15.svg": {
       "upstream": "plus.svg",
@@ -1512,7 +1512,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-smartphone-s15.imageset/lucide-smartphone-s15.svg": {
       "upstream": "smartphone.svg",
-      "sha256": "b8d73729b44508f86ebbba8d9bdedc920b6fdc4565c597b2417eb55c7e56eee1"
+      "sha256": "63ab0e724c55cdcfe264bb41a44e36ca90a602205672f7689bfe2d1d67e416dc"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-snail-s15.imageset/lucide-snail-s15.svg": {
       "upstream": "snail.svg",
@@ -1616,7 +1616,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-tablet-s15.imageset/lucide-tablet-s15.svg": {
       "upstream": "tablet.svg",
-      "sha256": "e493bcad4334526624e654c23fde4e1bd3d130d7c73bdf628abedf177f46853f"
+      "sha256": "cd791fc54350da8199ded4d4c7b828d636c2edc6b66498ed77e2ea437fa29983"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-tag-s15.imageset/lucide-tag-s15.svg": {
       "upstream": "tag.svg",
