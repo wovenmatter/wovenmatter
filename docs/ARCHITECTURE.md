@@ -1434,18 +1434,29 @@ entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
 only that machine's server writes and fires it. A scheduled task belongs to its
 project and runs only on the project's devices: its preferred device while
 that is online and one of them, else the first of them online, in the order
-they joined it. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones. Before running a task's
-occurrence, a server claims it from each other online device of the task, so of
-two that took it at once the one with the lower machine identifier runs it. It
-then records the run in `schedule_runs` before it starts, and every machine
-moves past an occurrence another has run. A server that has just started, or
-woken from sleep, runs no task until it has pulled afresh from every machine it
-can reach. On each device a task continues its own session there, unless it
-starts a new one each run, or that session now runs another harness than the
-task's (it was switched), when the task starts a new one with its own. An entry that came due while the machines that run
-it were off fires once, late, when one is back. No occurrence fires twice,
-unless the devices that could run it cannot reach each other at that moment.
+they joined it. A linked machine counts as online even when its library
+cannot sync. A new or edited entry counts its occurrences from when it was
+written, so every machine works out the same ones.
+
+A server that has just started, or woken from sleep, runs no task until it has
+pulled afresh from every machine it can reach. Before taking over a task, or
+catching up on a shared task due before it started or woke, it checks again.
+It looks at the tailnet twice, giving links 15 seconds each time to connect.
+Each address must have a link past its initial pull or a fresh failed attempt.
+If discovery fails or a link is still unaccounted for, the check repeats. A
+busy session's retry belongs to the same run and needs no new check.
+
+Before running a task's occurrence, a server claims it from each other online
+device of the task, so of two that took it at once the one with the lower
+machine identifier runs it. It then records the run in `schedule_runs` before
+it starts, checking again for claims and runs that arrived while it waited.
+A recorded occurrence cannot be claimed again, and every machine moves past
+an occurrence another has run. On each device a task continues its own session
+there, unless it starts a new one each run, or that session now runs another
+harness than the task's (it was switched), when the task starts a new one with
+its own. An entry that came due while the machines that run it were off fires
+once, late, when one is back. No occurrence fires twice, unless the devices
+that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.

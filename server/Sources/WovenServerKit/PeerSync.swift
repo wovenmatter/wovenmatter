@@ -32,6 +32,10 @@ actor PeerSync {
   /// The wait of each link asleep between attempts.
   private var naps: [TailnetMachine: Task<Void, Never>] = [:]
   private var clients: [String: Client] = [:]
+  /// Addresses with a live link past its initial pull, or the start of the
+  /// last attempt that failed. Discovery alone does not settle missed runs.
+  private var ready: Set<TailnetMachine> = []
+  private var failed: [TailnetMachine: ContinuousClock.Instant] = [:]
   private(set) var statuses: [String: Status] = [:] {
     didSet { for watcher in watchers.values { watcher.yield() } }
   }
@@ -76,16 +80,18 @@ actor PeerSync {
   /// Looks at the tailnet now, connects to any address not yet linked, and
   /// drops links to addresses the tailnet no longer lists (a renamed or
   /// readdressed machine), so no dead duplicate stays behind.
-  func discover() async {
+  @discardableResult
+  func discover() async -> Bool {
     guard let machines = try? await tailnet.machines() else {
       if firstRound == nil { firstRound = [] }
       reached(nil)
-      return
+      return false
     }
     let listed = Set(machines)
     for (machine, task) in links where !listed.contains(machine) {
       task.cancel()
       links[machine] = nil
+      failed[machine] = nil
     }
     let new = machines.filter { links[$0] == nil }
     for machine in new {
@@ -93,6 +99,7 @@ actor PeerSync {
     }
     if firstRound == nil { firstRound = Set(new) }
     reached(nil)
+    return true
   }
 
   /// After this machine slept, when its links may be dead without its knowing: every
@@ -112,10 +119,27 @@ actor PeerSync {
 
   /// Looks at the tailnet now, and every link asleep between attempts tries
   /// again at once, its delay started afresh. A connect under way is left to
-  /// finish.
-  func retryNow() async {
-    await discover()
+  /// finish. False when this machine could not even look at the tailnet.
+  @discardableResult
+  func retryNow() async -> Bool {
+    let discovered = await discover()
     for nap in naps.values { nap.cancel() }
+    return discovered
+  }
+
+  /// Before taking over or catching up, give a stalled connection time to
+  /// finish and try again. An old failure or a pull still in flight is not
+  /// evidence that no other machine ran the task.
+  func checkScheduledRuns(interval: Duration) async -> Bool {
+    let start = ContinuousClock.now
+    for _ in 0..<2 {
+      let discovered = await retryNow()
+      do { try await Task.sleep(for: interval, clock: .suspending) } catch { return false }
+      guard discovered, !Task.isCancelled else { return false }
+    }
+    return links.keys.allSatisfy { machine in
+      ownAddresses.contains(machine) || ready.contains(machine) || failed[machine].map { $0 >= start } == true
+    }
   }
 
   /// A connection has just come in from that tailnet address, so the machine
@@ -166,11 +190,6 @@ actor PeerSync {
   /// The machines whose servers this one is linked to now.
   func onlineMachineIDs() -> Set<String> {
     Set(statuses.filter(\.value.online).keys)
-  }
-
-  /// The machines linked now whose libraries sync with this one.
-  func syncingMachineIDs() -> Set<String> {
-    Set(statuses.filter { $0.value.online && $0.value.syncs }.keys)
   }
 
   /// Looks at the tailnet until that machine's server answers, for up to
@@ -229,6 +248,7 @@ actor PeerSync {
     var delay = Duration.seconds(1)
     while !Task.isCancelled {
       // A link that was up has been reached already; only a failed attempt counts now.
+      let started = ContinuousClock.now
       var linked = false
       do {
         try await follow(machine)
@@ -246,7 +266,10 @@ actor PeerSync {
         unlinked(machine)
         return
       } catch {}
-      if !linked { reached(machine) }
+      if !linked {
+        if !Task.isCancelled { failed[machine] = started }
+        reached(machine)
+      }
       // A task of its own, so `retryNow` can end it early.
       let nap = Task { [delay] in _ = try? await Task.sleep(for: delay) }
       naps[machine] = nap
@@ -284,9 +307,11 @@ actor PeerSync {
     // Machines on any releases link and show online; they sync only while
     // their libraries have the same shape.
     let syncs = remote.libraryShape != nil && remote.libraryShape == hello.libraryShape
+    failed[machine] = nil
     statuses[peerID] = Status(online: true, syncs: syncs, appVersion: remote.appVersion, machine: machine,
                               described: remote.machine)
     defer {
+      ready.remove(machine)
       statuses[peerID]?.online = false
       if clients[peerID] === client { clients[peerID] = nil }
       Task { await client.close() }
@@ -296,11 +321,13 @@ actor PeerSync {
     guard syncs else {
       // Kept linked, so it stays online and is noticed when it goes, but
       // nothing is pulled until both run the same release.
+      ready.insert(machine)
       reached(machine)
       do { for try await _ in changes.events {} } catch { throw LinkEnded() }
       return
     }
     try await pull(from: client, machineID: peerID)
+    ready.insert(machine)
     reached(machine)
     do {
       for try await _ in changes.events {

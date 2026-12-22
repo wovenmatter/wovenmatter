@@ -24,6 +24,8 @@ import WovenProtocol
 /// - A machine that has just started, or woken from sleep, fires no task until it
 ///   has pulled afresh from every machine it can reach, so it knows what they ran
 ///   while it was away.
+/// - A backup gives earlier devices a fresh chance to connect before taking a
+///   task, even one already overdue when this machine woke.
 /// - Missed runs: an entry that came due while its machines were off fires once,
 ///   late, when one that runs it is back, and then carries on from its first
 ///   occurrence after now. Missed occurrences are not each run.
@@ -43,10 +45,20 @@ actor Scheduler {
   private let library: Library
   private let sessions: SessionManager
   private let now: @Sendable () -> Date
-  private let online: @Sendable () async -> Set<String>
-  private let settled: @Sendable () async -> Bool
-  private let claim: @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool
-  private let woke: @Sendable () async -> Void
+  private let peers: PeerSync
+  private let checkInterval: Duration
+  private var resumedAt: Date
+  /// A check covers just this occurrence, with the same task and device order.
+  private struct Occurrence: Hashable {
+    let id: String
+    let stamp: String
+    let due: Date
+    let devices: [String]
+  }
+  private var checking: Task<Void, Never>?
+  private var candidates: Set<Occurrence> = []
+  /// Delivery to a busy session retries a run we already own.
+  private var retries: [String: Date] = [:]
   /// Reads this machine's chats' pull requests and runs on each pass.
   private let pullRequests: PullRequestWatcher?
   private var loop: Task<Void, Never>?
@@ -57,23 +69,15 @@ actor Scheduler {
   /// When the last pass ran, by the wall clock, to notice this machine slept.
   private var lastPass: Date?
 
-  /// `online`: the machines that can be reached now, this one included. `settled`: this
-  /// server has pulled once from every machine it could reach since it started.
-  /// `claim`: asks another machine's server to let this one run a task's occurrence;
-  /// true when granted or when it cannot answer. `woke`: this machine was asleep, so
-  /// its links may be dead; `settled` is false again until it has pulled afresh.
   init(library: Library, sessions: SessionManager, now: @escaping @Sendable () -> Date,
-       online: @escaping @Sendable () async -> Set<String>, settled: @escaping @Sendable () async -> Bool,
-       claim: @escaping @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool,
-       woke: @escaping @Sendable () async -> Void, pullRequests: PullRequestWatcher? = nil) {
+       peers: PeerSync, checkInterval: Duration, pullRequests: PullRequestWatcher? = nil) {
     self.pullRequests = pullRequests
     self.library = library
     self.sessions = sessions
     self.now = now
-    self.online = online
-    self.settled = settled
-    self.claim = claim
-    self.woke = woke
+    self.peers = peers
+    self.checkInterval = checkInterval
+    self.resumedAt = now()
   }
 
   func start() {
@@ -91,6 +95,7 @@ actor Scheduler {
 
   func stop() async {
     stopped = true
+    checking?.cancel()
     watcher?.cancel()
     loop?.cancel()
     sleeper?.cancel()
@@ -119,14 +124,24 @@ actor Scheduler {
   /// Fires what is due and returns how long until the next entry is.
   private func pass() async -> TimeInterval {
     // A pass never waits longer than `longestSleep`; a longer gap means this machine slept.
-    let wall = Date()
-    if let lastPass, wall.timeIntervalSince(lastPass) > Self.longestSleep + 30 { await woke() }
-    lastPass = wall
-    var soonest = Self.longestSleep
-    if let pullRequests { soonest = await pullRequests.due(now: wall) }
-    guard let items = try? await library.runnableSchedules() else { return soonest }
     let now = now()
-    var reachable: Set<String>?
+    if let lastPass, now.timeIntervalSince(lastPass) > Self.longestSleep + 30 {
+      checking?.cancel()
+      checking = nil
+      candidates.removeAll()
+      resumedAt = now
+      await peers.newRound()
+    }
+    lastPass = now
+    var soonest = Self.longestSleep
+    if let pullRequests { soonest = await pullRequests.due(now: Date()) }
+    guard let items = try? await library.runnableSchedules() else { return soonest }
+    // Consume completed checks once. A check that finishes during this pass
+    // wakes the next pass, which reads the runs that arrived in the meantime.
+    let confirmed = checking == nil ? candidates : []
+    if checking == nil { candidates.removeAll() }
+    var pending: Set<Occurrence> = []
+    retries = retries.filter { id, _ in items.contains { $0.entry.id == id && $0.stamp == $0.stateStamp } }
     for item in items {
       // A chat moved to Trash has its timers and wake-ups paused; restoring it leaves them paused.
       if item.entry.kind == .timer || item.entry.kind == .wakeUp, item.entry.draft.enabled,
@@ -155,23 +170,54 @@ actor Scheduler {
         continue
       }
       if item.entry.kind == .task {
-        guard await settled() else {
+        guard await peers.firstRoundDone else {
           soonest = min(soonest, 1)
           continue
         }
-        if reachable == nil { reachable = await online() }
-        let devices = await devices(of: item.entry).filter(reachable!.contains)
-        guard devices.first == library.machineID else {
+        let devices = await devices(of: item.entry)
+        guard let here = devices.firstIndex(of: library.machineID) else { continue }
+        // A linked server is online even when its library cannot sync with ours.
+        // Read this per task: another delivery in the same pass can take seconds.
+        let online = await peers.onlineMachineIDs()
+        let earlier = devices[..<here]
+        let retrying = retries.removeValue(forKey: item.entry.id).map { abs($0.timeIntervalSince(due)) < 0.001 } == true
+          && item.run?.machineID == library.machineID
+        guard retrying || online.isDisjoint(with: earlier) else {
           soonest = min(soonest, Self.recheck)
           continue
         }
+        // The preferred device may itself have missed a backup's run while asleep.
+        if !retrying, !earlier.isEmpty || (devices.count > 1 && due <= resumedAt) {
+          let occurrence = Occurrence(id: item.entry.id, stamp: item.stamp, due: due, devices: devices)
+          guard confirmed.contains(occurrence) else {
+            pending.insert(occurrence)
+            continue
+          }
+        }
+        let others = devices.filter { $0 != library.machineID && online.contains($0) }
         // Look again at once: what it fired may come due again soon.
-        if await fire(item, due: due, at: now, others: Array(devices.dropFirst())) { soonest = 0 }
+        if await fire(item, due: due, at: now, others: others) { soonest = 0 }
         continue
       }
       if await fire(item, due: due, at: now, others: []) { soonest = 0 }
     }
+    checkRuns(pending)
     return poked ? 0 : soonest
+  }
+
+  /// Check once for all the due tasks without holding up timers or on-time
+  /// preferred runs. A task that stopped being a candidate needs a new check.
+  private func checkRuns(_ pending: Set<Occurrence>) {
+    candidates.formIntersection(pending)
+    guard !pending.isEmpty, candidates.isEmpty, checking == nil, !stopped else { return }
+    candidates = pending
+    checking = Task {
+      let reached = await peers.checkScheduledRuns(interval: checkInterval)
+      guard !Task.isCancelled else { return }
+      if !reached { candidates.removeAll() }
+      checking = nil
+      poke()
+    }
   }
 
   /// The devices that may run a task, first the one that should: its project's
@@ -182,7 +228,8 @@ actor Scheduler {
     guard let id = entry.draft.projectID, let project = try? await library.project(id), !project.machineIDs.isEmpty else {
       return [preferred]
     }
-    let members = project.machineIDs
+    guard let machines = try? await library.machines() else { return [] }
+    let members = project.machineIDs.filter(Set(machines.map(\.id)).contains)
     return members.contains(preferred) ? [preferred] + members.filter { $0 != preferred } : members
   }
 
@@ -194,15 +241,17 @@ actor Scheduler {
     let next = draft.recurrence == nil ? nil : draft.firstOccurrence(after: now)
     guard (try? await library.takeFire(entry.id, due: due, next: next, at: now, stamp: item.stamp)) == true else { return false }
     if entry.kind == .task {
-      for machineID in others where await !claim(machineID, entry.id, due) { return false }
-      try? await library.recordTaken(entry.id, due: due, at: now)
+      for machineID in others where await !peers.claimRun(machineID, entry.id, due) { return false }
+      guard (try? await library.recordTaken(entry.id, due: due, at: now, stamp: item.stamp)) == true else { return false }
     }
     do {
       let sessionID = try await deliver(entry, ownSession: item.sessionID)
       try? await library.recordRun(entry.id, sessionID: sessionID, error: nil)
       if entry.kind != .task, draft.recurrence == nil { try? await library.deleteSchedule(entry.id) }
     } catch let error as ProtocolError where error.code == .busy {
-      try? await library.retryFire(entry.id, at: now.addingTimeInterval(Self.retry))
+      let retry = now.addingTimeInterval(Self.retry)
+      if entry.kind == .task { retries[entry.id] = retry }
+      try? await library.retryFire(entry.id, at: retry)
     } catch let error as ProtocolError where error.code == .notFound && entry.kind != .task {
       // The session it was for is gone.
       try? await library.deleteSchedule(entry.id)
