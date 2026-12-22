@@ -46,19 +46,26 @@ actor MacTemperature {
 struct SMCSensors {
   private var keys: [UInt32] = []
 
+  // M3 performance cores share the Tf prefix with GPU sensors. Only
+  // accept known CPU keys in that group.
+  private static let performanceKeys: Set<UInt32> = Set([
+    "Tf04", "Tf09", "Tf0A", "Tf0B", "Tf0D", "Tf0E",
+    "Tf44", "Tf49", "Tf4A", "Tf4B", "Tf4D", "Tf4E"
+  ].map(code))
+
   mutating func read(using send: (Data) -> Data?) -> Double? {
     if keys.isEmpty {
       // #KEY stores the number of keys as a big-endian integer.
-      guard let count = query(.read, key: code("#KEY"), send: send)?.word(.value).bigEndian,
+      guard let count = query(.read, key: Self.code("#KEY"), send: send)?.word(.value).bigEndian,
             count <= 8192 else { return nil }
       for index in 0..<count {
         guard let key = query(.keyAtIndex, index: index, send: send)?.word(.key) else { continue }
         // Apple silicon performance and efficiency cores. Skip the GPU,
         // storage, batteries and unrelated board sensors.
         let prefix = key >> 16
-        guard prefix == code("Tp") || prefix == code("Te"),
+        guard prefix == Self.code("Tp") || prefix == Self.code("Te") || Self.performanceKeys.contains(key),
               let info = query(.keyInfo, key: key, send: send),
-              info.word(.size) == 4, info.word(.type) == code("flt ") else { continue }
+              info.word(.size) == 4, info.word(.type) == Self.code("flt ") else { continue }
         keys.append(key)
       }
     }
@@ -72,7 +79,7 @@ struct SMCSensors {
     return hottest
   }
 
-  private func code(_ name: String) -> UInt32 {
+  private static func code(_ name: String) -> UInt32 {
     name.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
   }
 

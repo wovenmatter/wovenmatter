@@ -69,7 +69,8 @@ enum LinuxResources {
     for zone in entries("\(root)/thermal") where zone.hasPrefix("thermal_zone") {
       let path = "\(root)/thermal/\(zone)"
       guard let type = read("\(path)/type")?.lowercased(),
-            type.hasPrefix("cpu") || type.hasPrefix("soc") || type == "x86_pkg_temp" else { continue }
+            type.hasPrefix("cpu") || type.hasPrefix("soc") || type == "x86_pkg_temp"
+            || type.hasPrefix("bigcore") || type.hasPrefix("littlecore") else { continue }
       if let value = degrees("\(path)/temp") { values.append(value) }
     }
     return values.max()

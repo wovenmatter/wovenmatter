@@ -1004,8 +1004,8 @@ turn before saves a `modelChanged` notice first, with only what changed.
 
 ## System resources
 
-While Usage → Resources is open, the Mac asks each online machine directly for a
-reading every five seconds (`ReadResources`). For a connected iPhone or iPad
+While Usage → Resources is visible, the Mac asks each online machine directly
+for a reading every five seconds (`ReadResources`). For a connected iPhone or iPad
 the local server makes that one request over the device's existing link
 (`OnDevice`). Each host measures its own CPU time and physical memory.
 A Mac or Linux server reports the same volume as Settings → Devices.

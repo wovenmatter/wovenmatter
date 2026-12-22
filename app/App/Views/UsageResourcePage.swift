@@ -6,6 +6,7 @@ import WovenProtocol
 struct UsageResourcePage: View {
     let model: ApplicationModel
     let refresh: Int
+    @State private var windowVisible = false
 
     var body: some View {
         let devices = model.projectDevices
@@ -15,7 +16,7 @@ struct UsageResourcePage: View {
                     Divider().padding(.vertical, 22)
                 }
                 let server = model.machines.connection(for: machine.platform.isDevice ? nil : machine.id)
-                ResourceSection(machine: machine, connection: server, refresh: refresh)
+                ResourceSection(machine: machine, connection: server, refresh: windowVisible ? refresh : nil)
                     .id(server.map(ObjectIdentifier.init))
                     .id(machine.connection)
             }
@@ -24,13 +25,47 @@ struct UsageResourcePage: View {
                     .foregroundStyle(WovenPalette.mutedForeground)
             }
         }
+        .background(ResourceWindowVisibility(visible: $windowVisible))
+    }
+}
+
+/// A monitoring window can be visible without having keyboard focus.
+/// Pause requests only when AppKit reports the window is out of view.
+private struct ResourceWindowVisibility: NSViewRepresentable {
+    @Binding var visible: Bool
+
+    func makeNSView(context: Context) -> Observer { Observer() }
+
+    func updateNSView(_ view: Observer, context: Context) {
+        view.visible = $visible
+    }
+
+    final class Observer: NSView {
+        var visible: Binding<Bool>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let name = NSWindow.didChangeOcclusionStateNotification
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(update), name: name, object: window)
+            }
+            update()
+        }
+
+        @objc private func update() {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                visible?.wrappedValue = window?.occlusionState.contains(.visible) == true
+            }
+        }
     }
 }
 
 private struct ResourceSection: View {
     let machine: Machine
     let connection: ServerConnection?
-    let refresh: Int
+    let refresh: Int?
     @State private var reading: MachineResources?
     @State private var error: String?
 
@@ -65,6 +100,11 @@ private struct ResourceSection: View {
             }
         }
         .task(id: refresh) {
+            guard refresh != nil else {
+                reading = nil
+                error = nil
+                return
+            }
             guard machine.isOnline, let connection else { return }
             while !Task.isCancelled {
                 let next = ContinuousClock.now + .seconds(5)
@@ -118,6 +158,7 @@ private struct ResourceSection: View {
         } else if let temperature {
             Label(temperature, systemImage: "thermometer.medium")
                 .monospacedDigit()
+                .foregroundStyle(WovenPalette.mutedForeground)
                 .help("Hottest reported CPU or system chip sensor")
         } else {
             Text("Temperature unavailable").foregroundStyle(WovenPalette.mutedForeground)

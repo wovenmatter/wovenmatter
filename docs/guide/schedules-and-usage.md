@@ -70,8 +70,9 @@ and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 ### Resources
 
 On Mac, choose **Resources** to compare CPU, memory and storage use across
-your machines. The readings refresh every five seconds while this tab is open. A
-warning appears at 85% used and turns red at 95%.
+your machines. Readings refresh every five seconds while the tab is visible.
+Hiding or minimizing the window pauses updates. A warning appears at 85% used
+and turns red at 95%.
 
 Memory excludes reclaimable cache. Storage covers the volume holding Woven
 Matter's data. Macs show the hottest CPU sensor they can read in °C alongside

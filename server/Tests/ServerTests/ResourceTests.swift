@@ -48,6 +48,14 @@ import Testing
   try sensor("hwmon/hwmon2/temp2_label", "Tdie\n")
   try sensor("hwmon/hwmon2/temp2_input", "64000")
   #expect(LinuxResources.temperature(root: root.path) == 64)
+  try sensor("thermal/thermal_zone1/type", "bigcore0-thermal")
+  try sensor("thermal/thermal_zone1/temp", "79000")
+  try sensor("thermal/thermal_zone2/type", "gpu-thermal")
+  try sensor("thermal/thermal_zone2/temp", "95000")
+  #expect(LinuxResources.temperature(root: root.path) == 79)
+  try sensor("thermal/thermal_zone3/type", "littlecore-thermal")
+  try sensor("thermal/thermal_zone3/temp", "80500")
+  #expect(LinuxResources.temperature(root: root.path) == 80.5)
 }
 
 #if os(macOS)
@@ -55,9 +63,10 @@ import Testing
 
 @Test func macReadsOnlyCPUSensorsAndReusesDiscoveredKeys() {
   var sensors = SMCSensors()
-  let names = ["Tp05", "Te07", "Tg01", "Tp10", "Te11", "Tp12", "Tp13", "Tp14"]
+  let names = ["Tp05", "Te07", "Tg01", "Tp10", "Te11", "Tp12", "Tp13", "Tp14", "Tf04", "Tf4E", "Tf14", "TfC1"]
   var temperatures: [String: Float] = ["Tp05": 71.25, "Te07": 76, "Tg01": 109, "Tp10": 105,
-                                       "Te11": .nan, "Tp12": 0, "Tp13": 255, "Tp14": 97]
+                                       "Te11": .nan, "Tp12": 0, "Tp13": 255, "Tp14": 97,
+                                       "Tf04": 98, "Tf4E": 101, "Tf14": 112, "TfC1": 115]
   var scans = 0
   var reads: [String] = []
 
@@ -94,9 +103,9 @@ import Testing
   }
 
   let first = sensors.read(using: reply)
-  #expect(first == 76)
-  #expect(reads == ["Tp05", "Te07", "Te11", "Tp12", "Tp13", "Tp14"])
-  temperatures.removeValue(forKey: "Te07")
+  #expect(first == 101)
+  #expect(reads == ["Tp05", "Te07", "Te11", "Tp12", "Tp13", "Tp14", "Tf04", "Tf4E"])
+  temperatures = ["Tp05": 71.25]
   let second = sensors.read(using: reply)
   #expect(second == 71.25)
   #expect(scans == 1)
