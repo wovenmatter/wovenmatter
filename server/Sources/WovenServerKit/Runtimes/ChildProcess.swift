@@ -6,19 +6,6 @@ import Darwin
 import Glibc
 #endif
 
-extension FileHandle {
-  /// `availableData`, keeping nothing of it once it is let go. On a Mac each
-  /// read otherwise stays in memory until its thread's autorelease pool ends,
-  /// which is when a loop that reads for a process's whole life does.
-  var nextData: Data {
-    #if canImport(Darwin)
-    autoreleasepool { availableData }
-    #else
-    availableData
-    #endif
-  }
-}
-
 /// A runtime's process, talking newline-delimited text over stdio. It leads
 /// its own process group, so stopping it also stops whatever it started.
 final class ChildProcess: Sendable {
@@ -216,5 +203,18 @@ final class ChildProcess: Sendable {
   @discardableResult
   static func shell(_ command: String, timeout: Duration = .seconds(60)) async -> (status: Int32, output: String, errors: String) {
     await run("/bin/sh", ["-c", command], timeout: timeout)
+  }
+}
+
+extension FileHandle {
+  /// `availableData`, keeping nothing of it once it is let go. On a Mac each
+  /// read otherwise stays in memory until its thread's autorelease pool ends,
+  /// which is when a loop that reads for a process's whole life does.
+  var nextData: Data {
+    #if canImport(Darwin)
+    autoreleasepool { availableData }
+    #else
+    availableData
+    #endif
   }
 }
