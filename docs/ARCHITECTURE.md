@@ -1116,9 +1116,10 @@ release run stay in a local table. Only a release server sends. See
 
 ## The Library
 
-The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat and channel chat. Notes,
-apps and visual replies are not in it.
+On Mac the Library page switches between Vault and History. Each has its
+own search and pagination. History lists the links, images and files the
+person and their agents sent each other in every chat and channel chat.
+It excludes notes, apps and visual replies.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every

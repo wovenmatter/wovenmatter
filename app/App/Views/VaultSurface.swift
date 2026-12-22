@@ -10,15 +10,19 @@ struct VaultSurface: View {
     let vault: VaultStore
     #if os(macOS)
     let assets: WorkspaceAssetSession
+    let toolbar: LibraryToolbar
+    @Binding var address: String
+    @Binding var query: String
+    @Binding var page: Int
     @State private var selected: VaultItem?
     #else
     @State private var preview: URL?
-    #endif
-    let ask: (String, AgentMessageAttachmentDraft?) -> Void
-    @Environment(\.wovenTheme) private var theme
     @State private var address = ""
     @State private var query = ""
     @State private var page = 0
+    #endif
+    let ask: (String, AgentMessageAttachmentDraft?) -> Void
+    @Environment(\.wovenTheme) private var theme
     @State private var result: SearchVault.Reply?
     @State private var loadError: String?
     @State private var saved: UUID?
@@ -50,7 +54,8 @@ struct VaultSurface: View {
             .overlay {
                 if let selected {
                     let item = result?.items.first { $0.id == selected.id } ?? selected
-                    VaultItemPage(item: item, vault: vault, assets: assets, back: { self.selected = nil }) {
+                    VaultItemPage(item: item, vault: vault, assets: assets, insets: toolbar.insets,
+                                  back: { self.selected = nil }) {
                         askButton(item)
                     }
                     .id(item.id)
@@ -65,23 +70,21 @@ struct VaultSurface: View {
     private var collection: some View {
         VStack(spacing: 0) {
             #if os(macOS)
-            HStack(spacing: 10) {
-                LucideIcon(glyph: .container, size: 18)
-                    .foregroundStyle(WovenPalette.primary).frame(width: 36, height: 36)
-                    .background(WovenPalette.muted).clipShape(DesktopShapes.card)
-                Text("Vault").font(.system(size: 22, weight: .semibold)).tracking(-0.3)
-                Spacer()
-            }
-            .padding(.top, 44).padding(.bottom, 16)
-            #endif
+            toolbar
+            capture.padding(.horizontal, 20).padding(.bottom, 8)
+            #else
             capture
             WovenSearchField(text: $query, prompt: "Search Vault")
                 .padding(.vertical, 12)
+            #endif
             if let failure = vault.importError {
                 HStack {
                     Text("A share is waiting. \(failure)").foregroundStyle(WovenPalette.danger)
                     Button("Retry") { vault.importShares() }.buttonStyle(WovenQuietButtonStyle())
                 }
+                #if os(macOS)
+                .padding(.horizontal, 20)
+                #endif
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -99,6 +102,9 @@ struct VaultSurface: View {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
                     }
                 }
+                #if os(macOS)
+                .padding(.horizontal, 20)
+                #endif
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.never)
@@ -107,7 +113,6 @@ struct VaultSurface: View {
             .id(saved)
         }
         #if os(macOS)
-        .padding(.horizontal, 32)
         .background(theme.palette.workspace)
         #else
         .padding(.horizontal, 18).padding(.top, 10)

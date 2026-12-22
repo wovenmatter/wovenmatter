@@ -27,14 +27,14 @@ without a Woven Matter account or hosted service.
   runs Pi Durable on the device, even without a Mac.
 - **Keep one library everywhere.** Every machine keeps a full copy of your
   conversations, notes, scheduled tasks, and files, and syncs it with the others.
-  **Library** collects the files, links, and photos exchanged in your
-  conversations.
-- **Save links and files to Vault.** Drop screenshots, documents and links
-  into Vault, paste a link, or choose files with the paperclip. You can also
+  On Mac, **Library → History** collects the files, links, and photos
+  exchanged in your conversations.
+- **Save links and files to Vault.** Open **Library → Vault**. Drop screenshots,
+  documents and links, paste a link, or choose files with the paperclip. You can also
   choose **Save to Woven Matter** in the Share menu on Mac, iPhone or iPad.
   Vault keeps a copy of each file up to 25 MiB. Search by file name, type,
   site, address, title or note. On Mac, click an item to view it inside Vault.
-  **Back to Vault** returns to the same results. **Ask agent** opens a draft
+  The back arrow returns to the same results. **Ask agent** opens a draft
   with the link or attachment. Agents with Vault enabled can find and read
   your saves from a chat.
 - **Use Woven MCP.** Choose which tools agents can use to manage sessions,

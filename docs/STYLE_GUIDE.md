@@ -480,7 +480,7 @@ when an intentional design change is accepted.
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
-  Settings, Vault, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
+  Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
   While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
@@ -567,18 +567,23 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
-- **Vault:** drop files and links anywhere on the page. Above Search Vault
-  the paperclip opens a file picker alongside the link field. Both apps
+- **Library:** put the Vault / History switch beside the selected section’s
+  search field in the first row. Leave space at the edges for any buttons
+  that reveal hidden sidebars. Start with Vault and remember the choice
+  per window. Each section keeps its own search and page.
+- **Vault:** drop files and links anywhere on the list page. The paperclip
+  opens a file picker alongside the link field. Both apps
   list the newest saves first. Each row opens a file preview or a link and
   has a menu to edit the title and note, copy a link or remove the item.
-  On Mac the item opens on its own page in Vault. The back arrow beside
-  Vault (⌘[) returns to the same search, page and scroll position. The
+  On Mac the item opens on its own page in Vault. A single row holds
+  the Settings back arrow, item title and actions. Back (⌘[) returns
+  to the same search, page and scroll position. The
   Ask agent button on the row and the item page opens an unsent draft
   with the file or link.
-- **Library:** one stream of the links, images and files exchanged with agents,
-  with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
-  Files) and Time span; the order menu sits at the title's right. Each menu
+- **History:** one stream of the links, images and files exchanged with agents.
+  Under **Search History**, one row holds the Sender, Project, Agent type,
+  Type (Links, Images, Files) and Time span menus, with the order menu at
+  the right. Group the filters in a menu when space is tight. Each menu
   starts with its All choice ("All projects", "All types", "All time"), then
   a separator, then the choices. Project lists the projects with items by
   name, then No project, then Channels. Each menu's label is
@@ -931,7 +936,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Mac's one stream under Search Library. The top-right menu
+- **Library:** the Mac’s History stream under Search Library. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or

@@ -7,6 +7,7 @@ struct VaultItemPage<AskButton: View>: View {
     let item: VaultItem
     let vault: VaultStore
     let assets: WorkspaceAssetSession
+    let insets: EdgeInsets
     let back: () -> Void
     @ViewBuilder let askButton: AskButton
     @Environment(\.wovenTheme) private var theme
@@ -53,28 +54,20 @@ struct VaultItemPage<AskButton: View>: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Button {
+        HStack(spacing: 4) {
+            SettingsBackButton(title: "Vault") {
                 // Keep the page mounted if the person chooses Stay in a
                 // website's unsaved-changes dialog.
                 if let page, !page.closed { page.close() } else { back() }
-            } label: {
-                HStack(spacing: 6) {
-                    LucideIcon(glyph: .arrowLeft, size: 16)
-                    Text("Vault")
-                }
             }
-            .buttonStyle(WovenQuietButtonStyle())
             .keyboardShortcut("[", modifiers: .command)
-            .accessibilityLabel("Back to Vault").help("Back to Vault")
-            .fixedSize()
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 16, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.settingsSection)
                     .lineLimit(1).truncationMode(.middle).help(title)
                 if !item.note.isEmpty {
                     Text(item.note).font(.callout).foregroundStyle(WovenPalette.mutedForeground)
-                        .lineLimit(2).help(item.note)
+                        .lineLimit(1).help(item.note)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,8 +86,8 @@ struct VaultItemPage<AskButton: View>: View {
                 askButton
             }
         }
-        .padding(.leading, 28).padding(.trailing, 20)
-        .padding(.top, 40).padding(.bottom, 12)
+        .padding(.leading, insets.leading).padding(.trailing, insets.trailing)
+        .frame(minHeight: 52)
     }
 
     private func action(_ title: String, _ glyph: LucideGlyph, perform: @escaping () -> Void) -> some View {
