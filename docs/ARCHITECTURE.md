@@ -1288,6 +1288,18 @@ An app is a live HTML document an agent builds. It has saved state, which is par
 of the app's document, and it can read from databases. A project in the
 sidebar lists the notes and apps filed in it, beside its chats.
 
+An app runs offline in its own web view. It loads only what its document
+carries (inline, `data:` and `blob:`), nothing over the network. A Mac also turns
+WebRTC off in WebKit; iOS has no switch for it, so there a script removes it
+from each document, which does not reach a frame WebKit blocked from loading.
+An app keeps nothing in the web view's storage, and its saved state passes only
+through its state bridge. It runs the same on a Mac, an iPhone and an iPad, and
+on each the person answers what it asks: its dialogs, a file for it to read,
+and where to save a file it made. An agent on a Mac or Linux machine names
+local files when it saves an app, and they are embedded in its document;
+nothing hidden, or in a hidden folder, is read. An agent on a device, or in a
+channel, has no files there to name.
+
 ## Databases
 
 A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
@@ -1305,8 +1317,9 @@ Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
 tool that concerns another machine (a database it owns, a session it runs) is
 forwarded to that machine's server. A connected Mac UI handles visible browser
-tabs, Computer Use and `preview_html`. The preview renders a visual reply
-in a hidden web view and returns a screenshot without saving it.
+tabs, Computer Use and `preview_html`. The preview renders a visual reply, or
+an app as the library runs it on its saved state, silently and out of sight,
+and returns a screenshot without saving anything.
 
 - `browser` handles both visible and background pages. The caller's server
   checks tool access first. A native tab always uses a Mac window. With a

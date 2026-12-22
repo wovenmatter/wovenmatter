@@ -195,6 +195,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Views/{HTMLArtifactDocument,WovenColors,ArtifactStateScript,AppPagePanels}.swift \
+          app/App/Documents/ArtifactStateJavaScript.swift scripts/test-support/AppRuntimeTests.swift -o "$scratch/check-app-runtime"
+        "$scratch/check-app-runtime"
       )
     fi
     run_swift_tests "${1:---all}"

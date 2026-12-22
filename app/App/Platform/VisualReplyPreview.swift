@@ -94,7 +94,7 @@ import WovenProtocol
 
     /// The capture over the chat's background, one pixel per CSS pixel, made
     /// smaller while its PNG is over `limit`; the area captured stays whole.
-    private static func png(_ image: NSImage, width: Int, height: Int, background: NSColor,
+    static func png(_ image: NSImage, width: Int, height: Int, background: NSColor,
                             limit: Int) -> (data: Data, width: Int, height: Int)? {
         var scale = 1.0
         while true {

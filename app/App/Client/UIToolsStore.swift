@@ -29,7 +29,9 @@ final class UIToolsStore {
         }
         Task { [host] in
             // A preview has its own web view, so it never waits on the browser or computer.
-            let result = call.tool == "preview_html" ? await VisualReplyPreview().run(call.arguments) : await host.handle(call)
+            let result = call.tool != "preview_html" ? await host.handle(call)
+                : call.arguments["app"]?.bool == true ? await AppPreview().run(call.arguments)
+                : await VisualReplyPreview().run(call.arguments)
             _ = try? await server.call(AnswerUITool(id: call.id, result: result))
         }
     }

@@ -76,6 +76,7 @@ def mutations():
     yield 'background processing', info(lambda v: v.update(UIBackgroundModes=['processing']))
     yield 'scheduler identifiers', info(lambda v: v.update(BGTaskSchedulerPermittedIdentifiers=['a']))
     yield 'missing camera purpose', info(lambda v: v.pop('NSCameraUsageDescription'))
+    yield 'missing save-to-photos purpose', info(lambda v: v.pop('NSPhotoLibraryAddUsageDescription'))
     yield 'empty microphone purpose', info(lambda v: v.update(NSMicrophoneUsageDescription=' '))
     yield 'missing export compliance', info(lambda v: v.pop('ITSAppUsesNonExemptEncryption'))
     yield 'non-exempt encryption', info(lambda v: v.update(ITSAppUsesNonExemptEncryption=True))
@@ -101,6 +102,7 @@ def mutations():
     yield 'search history unlinked', privacy(lambda v: collected(v)[1].update(NSPrivacyCollectedDataTypeLinked=False))
     yield 'wrong purpose', privacy(lambda v: collected(v)[1].update(NSPrivacyCollectedDataTypePurposes=['NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising']))
     yield 'connect code hook', lambda app: (app / 'WovenMatter').write_bytes(b'\xcf\xfa\xed\xfe WOVENMATTER_CONNECT_CODE\0binary')
+    yield 'show App hook', lambda app: (app / 'WovenMatter').write_bytes(b'\xcf\xfa\xed\xfe WOVENMATTER_SHOW_APP\0binary')
     yield 'connect code hook in nested framework', lambda app: nested_binary(app, b' WOVENMATTER_CONNECT_CODE\0')
 
 def run_cli(prefix, extra_env, arguments):

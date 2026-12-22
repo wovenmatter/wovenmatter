@@ -1215,7 +1215,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
+    "description" : "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`: `app:<key>` for `wovenArtifact` keys and `form:…` for its inputs, each with its `version`. In the `html` each embedded file is a short `woven-asset:` stand-in, listed in `assets`.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1233,6 +1233,12 @@
     "name" : "read_artifact",
     "outputSchema" : {
       "properties" : {
+        "assets" : {
+          "items" : {
+            "type" : "object"
+          },
+          "type" : "array"
+        },
         "basedOn" : {
           "type" : "string"
         },
@@ -1268,7 +1274,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    "description" : "Create a note (plain text) or an app: a page the person keeps in the library.\nAn app is HTML with inline <style> and <script>, placed in a page's <body> (24px padding, the system font, light and dark). It runs offline and reaches no network: no CDN libraries, web requests, links out or localStorage. It may use canvas, WebGL, Web Audio, <audio>, <video>, workers, WebAssembly, eval, and data: and blob: URLs. Any quoted string, src, href or url() that is the absolute path of a local file is embedded: an image, sound, video or font, or a .js, .mjs, .css, .json, .wasm, .csv or .txt file, but nothing hidden or in a hidden folder. To use a library, download it and name its file: `<script src=\"/tmp/chart.umd.js\"></script>`. At most 4 MB in all. With no files on this machine, as in the iPhone and iPad app or a channel, write everything into `html`.\nThe person opens it on a Mac, an iPhone or an iPad: fit any width from 360px, and answer touch as well as mouse and keys (pointer events, no hover-only controls). On each, alert, confirm and prompt ask the person, <input type=file> reads files they pick, and an <a download> with a blob: or data: href saves a file where they choose.\nState: an input, select or textarea with an id, name or data-woven-key saves and restores itself (data-woven-persist=\"false\" opts out). Save anything else as JSON with `window.wovenArtifact`: get(key, fallback), set(key, value) (a promise), remove(key), getAll(), and a `wovenartifactchange` window event when values change, e.g. `let best = wovenArtifact.get('best', 0);` then `wovenArtifact.set('best', score)`. Save on events, not every frame. At most 256 keys, 64 KB each, 256 KB in all: split long lists across keys.\nData: with `databaseID` and `query`, the rows (an array of objects) arrive as `window.wovenMatterData`, null until then; render on each `wovenmatterdatachange` window event.\nCheck an app with `preview_html` where it is offered. Returns its `artifactID`, `basedOn` stamp, and `missingFiles`: named local files that were not embedded.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1278,7 +1284,7 @@
           "type" : "string"
         },
         "html" : {
-          "description" : "An app's whole HTML document.",
+          "description" : "An app's HTML.",
           "type" : "string"
         },
         "kind" : {
@@ -1287,6 +1293,10 @@
             "note",
             "app"
           ],
+          "type" : "string"
+        },
+        "path" : {
+          "description" : "Instead of `html`: the absolute path of an app's HTML file on this machine.",
           "type" : "string"
         },
         "projectID" : {
@@ -1323,6 +1333,12 @@
         },
         "kind" : {
           "type" : "string"
+        },
+        "missingFiles" : {
+          "items" : {
+            "type" : "string"
+          },
+          "type" : "array"
         }
       },
       "required" : [
@@ -1334,7 +1350,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
+    "description" : "Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html` or its `path`; `appState` edits; an app's `databaseID` and `query`.\nNew HTML keeps the app's saved state and database link, so keep the state keys and input ids it uses. Keep each `woven-asset:` stand-in as you read it, and name new files by absolute path (see `create_artifact`). An open app reloads.\n`appState` edits are `{action: \"set\"|\"remove\", key, value, expectedVersion}`: `key` as `read_artifact` shows it (`app:best` for `wovenArtifact.set('best', …)`), `expectedVersion` that entry's `version`, left out for a new key.\nReturns the new `basedOn`, `missingFiles` (see `create_artifact`), and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1342,6 +1358,28 @@
         "appState" : {
           "description" : "Edits to an app's saved state.",
           "items" : {
+            "properties" : {
+              "action" : {
+                "enum" : [
+                  "set",
+                  "remove"
+                ],
+                "type" : "string"
+              },
+              "expectedVersion" : {
+                "type" : "integer"
+              },
+              "key" : {
+                "type" : "string"
+              },
+              "value" : {
+
+              }
+            },
+            "required" : [
+              "action",
+              "key"
+            ],
             "type" : "object"
           },
           "type" : "array"
@@ -1360,6 +1398,10 @@
         },
         "html" : {
           "description" : "An app's whole new HTML.",
+          "type" : "string"
+        },
+        "path" : {
+          "description" : "Instead of `html`: the absolute path of the app's new HTML file on this machine.",
           "type" : "string"
         },
         "query" : {
@@ -1392,6 +1434,12 @@
         },
         "changedSinceRead" : {
           "type" : "boolean"
+        },
+        "missingFiles" : {
+          "items" : {
+            "type" : "string"
+          },
+          "type" : "array"
         }
       },
       "required" : [
@@ -2469,11 +2517,15 @@
     "readOnly" : false
   },
   {
-    "description" : "Check a visual reply before publishing it with `render_html`: get a PNG of it as the chat shows it.\nGive the same `html` or `path`. With the image come its console messages, its content height, and `missingImages`: local image paths it refers to that are missing, unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 as in the chat; when you will pass `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark. Nothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.",
+    "description" : "Check a visual reply before publishing it with `render_html`: get a PNG of it as the chat shows it.\nGive the same `html` or `path`. With the image come its console messages, its content height, and `missingImages`: local image paths it refers to that are missing, unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 as in the chat; when you will pass `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark.\nOr check an app as it runs in the library, offline and with its saved state: give `app` with its `html` or `path`, or an app's `artifactID` for that app (with new `html` or `path`, the new HTML on its saved state). `script` runs after it loads, to click, type or play (`document.querySelector('#add').click(); return document.title`); what it returns comes back as `scriptResult`, with the `state` the app saved, its console messages, errors and blocked loads, and `missingFiles`. Database rows are not loaded, sound is muted, and alert and confirm are answered OK, prompt with its default, all logged. The app's view is `width` by `height` (default 720 by 600).\nNothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.",
     "images" : true,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
+        "app" : {
+          "description" : "Show it as an app, not a visual reply.",
+          "type" : "boolean"
+        },
         "appearance" : {
           "description" : "Default dark.",
           "enum" : [
@@ -2482,12 +2534,24 @@
           ],
           "type" : "string"
         },
+        "artifactID" : {
+          "description" : "An app to show, with its saved state.",
+          "type" : "string"
+        },
+        "height" : {
+          "description" : "An app's view height, 200 to 2000 CSS pixels; default 600.",
+          "type" : "integer"
+        },
         "html" : {
-          "description" : "The whole self-contained HTML document, at most 512,000 characters. Give this or `path`.",
+          "description" : "The whole self-contained HTML document, at most 512,000 characters (an app's, 4 MB). Give this or `path`.",
           "type" : "string"
         },
         "path" : {
           "description" : "Instead of `html`: the absolute path of an HTML file on this machine, written with your own tools.",
+          "type" : "string"
+        },
+        "script" : {
+          "description" : "JavaScript run in an app after it loads, as the body of an async function, at most 20,000 characters.",
           "type" : "string"
         },
         "width" : {
@@ -2518,6 +2582,12 @@
         "loaded" : {
           "type" : "boolean"
         },
+        "missingFiles" : {
+          "items" : {
+            "type" : "string"
+          },
+          "type" : "array"
+        },
         "missingImages" : {
           "items" : {
             "type" : "string"
@@ -2530,13 +2600,19 @@
         "screenshotWidth" : {
           "type" : "integer"
         },
+        "scriptError" : {
+          "type" : "string"
+        },
+        "scriptResult" : {
+
+        },
+        "state" : {
+          "type" : "object"
+        },
         "width" : {
           "type" : "integer"
         }
       },
-      "required" : [
-        "missingImages"
-      ],
       "type" : "object"
     },
     "readOnly" : true
