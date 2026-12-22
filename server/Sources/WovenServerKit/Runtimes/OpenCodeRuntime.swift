@@ -372,6 +372,7 @@ actor OpenCodeHost {
       connected = true
       return
     }
+    if (data["form"] ?? data)["sessionID"]?.string == Self.formSession { return routeMCPForm(event) }
     // OpenCode loads a folder's models, agents and commands after the first
     // request for it, and says so once they are there.
     if ["model.updated", "agent.updated", "command.updated"].contains(type) {
@@ -386,6 +387,36 @@ actor OpenCodeHost {
       session.receive(event, from: id)
     } else if let owner = parents[id], let session = sessions[owner] {
       session.receive(event, from: id)
+    }
+  }
+
+  /// The session OpenCode files the forms of MCP servers under. They name
+  /// their server and folder, and not the session whose tool call asks.
+  static let formSession = "global"
+
+  /// Shows an MCP server's form in the chat calling that server in that
+  /// folder, or in each one when several are. One nobody can answer is
+  /// cancelled, so its tool call goes on.
+  private func routeMCPForm(_ event: JSONValue) {
+    guard event["type"]?.string == "form.created", let form = event["data"]?["form"] else {
+      for session in sessions.values { session.receive(event, from: Self.formSession) }
+      return
+    }
+    let directory = event["location"]?["directory"]?.string ?? ""
+    var asking = sessions.values.filter { $0.hasCall(to: form["metadata"]?["server"]?.string, in: directory) }
+    if asking.isEmpty { asking = sessions.values.filter { $0.hasCall(in: directory) } }
+    if OpenCodeProjection.formPrompt(form).fields.isEmpty { asking = [] }
+    for session in asking { session.receive(event, from: Self.formSession) }
+    if asking.isEmpty { withdrawMCPForm(form["id"]?.string ?? "", in: directory) }
+  }
+
+  /// Cancels an MCP server's form that no chat shows any more. OpenCode keeps
+  /// it open when the turn that asked is stopped.
+  func withdrawMCPForm(_ id: String, in directory: String) {
+    guard let client = server?.client, !sessions.values.contains(where: { $0.asks(id) }) else { return }
+    Task {
+      try? await client.call("DELETE", "/api/session/" + Self.formSession + "/form/" + OpenCodeClient.segment(id),
+                             query: ["location[directory]": directory])
     }
   }
 
@@ -414,10 +445,20 @@ final class OpenCodeSession: UpdatableSession {
   }
 
   private struct Pending {
-    /// The OpenCode session that asked: this one or one of its subagents.
+    /// The OpenCode session that asked: this one or one of its subagents, or
+    /// `OpenCodeHost.formSession` for an MCP server.
     var sessionID: String
     /// The form, for a question; nil for a permission request.
     var form: JSONValue?
+    /// The folder of an MCP server's form, which its answer names.
+    var directory: String?
+  }
+
+  /// A tool call OpenCode has not ended.
+  private struct OpenCall {
+    /// The tools running in it: its own, or those a script calls.
+    var tools: [String]
+    var directory: String?
   }
 
   private struct State {
@@ -426,7 +467,7 @@ final class OpenCodeSession: UpdatableSession {
     var configuration = SessionConfiguration()
     var variants: [String: [String]] = [:]
     var children = Set<String>()
-    var outstanding = Set<String>()
+    var outstanding: [String: OpenCall] = [:]
     var running = false
     var ended = false
     var reloading = false
@@ -536,10 +577,12 @@ final class OpenCodeSession: UpdatableSession {
     if let form = pending.form {
       let request = try OpenCodeProjection.formAnswer(sessionID: pending.sessionID, form: form, answer: answer)
       do {
-        try await client.call(request.method, request.path, body: request.body)
-      } catch let error as OpenCodeHTTPError where error.status == 404 {
-        // OpenCode stopped waiting (a tool's question can time out), so the
-        // question is closed rather than left open with no way to answer.
+        try await client.call(request.method, request.path, query: pending.directory.map { ["location[directory]": $0] } ?? [:],
+                              body: request.body)
+      } catch let error as OpenCodeHTTPError where error.status == 404 || error.status == 409 {
+        // OpenCode stopped waiting (a tool's question can time out, or was
+        // answered in another chat), so the question is closed rather than
+        // left open with no way to answer.
         resolve(promptID)
         if answer == .declined { return }
         throw RuntimeError.failed("OpenCode stopped waiting for that answer.")
@@ -565,6 +608,11 @@ final class OpenCodeSession: UpdatableSession {
     // The process may serve other sessions, so a running turn is stopped first.
     if state.withLock({ $0.running }) { try? await interrupt() }
     guard end() else { return }
+    let asked = state.withLock { state in
+      defer { state.prompts.removeAll() }
+      return state.prompts
+    }
+    await withdrawMCPForms(asked)
     await host.release(self, generation: generation)
     emit.yield(.exited)
     emit.finish()
@@ -577,9 +625,17 @@ final class OpenCodeSession: UpdatableSession {
     state.withLock { state in
       if let id = event["data"]?["id"]?.string {
         let key = sessionID + "/" + id
+        let directory = event["location"]?["directory"]?.string
         switch event["type"]?.string {
-        case "session.tool.input.started", "session.tool.called": state.outstanding.insert(key)
-        case "session.tool.success", "session.tool.failed": state.outstanding.remove(key)
+        case "session.tool.input.started":
+          state.outstanding[key] = OpenCall(tools: [event["data"]?["name"]?.string].compactMap { $0 }, directory: directory)
+        case "session.tool.called":
+          if state.outstanding[key] == nil { state.outstanding[key] = OpenCall(tools: [], directory: directory) }
+        case "session.tool.progress":
+          if let calls = event["data"]?["metadata"]?["toolCalls"]?.array {
+            state.outstanding[key]?.tools = calls.filter { $0["status"]?.string == "running" }.compactMap { $0["tool"]?.string }
+          }
+        case "session.tool.success", "session.tool.failed": state.outstanding[key] = nil
         default: break
         }
       }
@@ -598,7 +654,9 @@ final class OpenCodeSession: UpdatableSession {
       ask(OpenCodeProjection.permissionPrompt(data), Pending(sessionID: sessionID))
     case "form.created":
       let form = data["form"] ?? .null
-      ask(OpenCodeProjection.formPrompt(form), Pending(sessionID: sessionID, form: form))
+      ask(OpenCodeProjection.formPrompt(form),
+          Pending(sessionID: sessionID, form: form,
+                  directory: sessionID == OpenCodeHost.formSession ? event["location"]?["directory"]?.string : nil))
     case "permission.replied":
       resolve(data["requestID"]?.string ?? "")
     case "form.replied", "form.cancelled":
@@ -611,7 +669,8 @@ final class OpenCodeSession: UpdatableSession {
       case "session.model.selected", "session.agent.selected":
         reloadSoon()
       default:
-        let events = state.withLock { state -> [RuntimeEvent] in
+        let (events, withdrawn) = state.withLock { state -> ([RuntimeEvent], [String: Pending]) in
+          var withdrawn: [String: Pending] = [:]
           // An execution OpenCode started by itself runs and ends the same
           // way. An event of an execution already ended (a tool closing after
           // an interrupt) is dropped by the projection, before it changes
@@ -622,12 +681,14 @@ final class OpenCodeSession: UpdatableSession {
           if let end = events.firstIndex(where: { if case .turnFinished = $0 { true } else { false } }) {
             // Whatever the turn still asked is withdrawn with it.
             events.insert(contentsOf: state.prompts.keys.sorted().map { RuntimeEvent.promptResolved(id: $0) }, at: end)
+            withdrawn = state.prompts
             state.prompts.removeAll()
             state.running = false
           }
-          return events
+          return (events, withdrawn)
         }
         for event in events { emit.yield(event) }
+        if !withdrawn.isEmpty { Task { await withdrawMCPForms(withdrawn) } }
       }
     }
   }
@@ -649,6 +710,28 @@ final class OpenCodeSession: UpdatableSession {
     state.withLock { state in
       defer { state.ended = true }
       return !state.ended
+    }
+  }
+
+  /// Whether a tool call is open in `directory`: to the MCP server `server`,
+  /// or any. OpenCode names a server's tools `server.tool` in a script and
+  /// `server_tool` outside one.
+  func hasCall(to server: String? = nil, in directory: String) -> Bool {
+    let name = server.map { String($0.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }) }
+    return state.withLock { state in
+      state.outstanding.values.contains { call in
+        guard call.directory == directory else { return false }
+        guard let name else { return true }
+        return call.tools.contains { $0.hasPrefix(name + ".") || $0.hasPrefix(name + "_") }
+      }
+    }
+  }
+
+  func asks(_ promptID: String) -> Bool { state.withLock { $0.prompts[promptID] != nil } }
+
+  private func withdrawMCPForms(_ prompts: [String: Pending]) async {
+    for (id, pending) in prompts {
+      if let directory = pending.directory { await host.withdrawMCPForm(id, in: directory) }
     }
   }
 

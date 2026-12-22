@@ -368,6 +368,159 @@ private let questionToolForm = try! OpenCodeSSEParser.decode(Data(#"""
   #expect(cancel.method == "DELETE" && cancel.path == "/api/session/ses_1/form/frm_1" && cancel.body == nil)
 }
 
+/// A stand-in for `opencode serve`, whose MCP servers ask for a colour. A
+/// message is `<server> <what>`: `form` and `link` ask, `busy` only runs.
+private let formServer = #"""
+const http = require('node:http'), fs = require('node:fs');
+const sessions = {}, forms = {};
+let stream, count = 0;
+const emit = (type, directory, data) => stream.write(`data: ${JSON.stringify({ type, location: { directory }, data })}
+
+`);
+function end(id, output) {
+  const { directory, call } = sessions[id];
+  emit('session.tool.success', directory, { sessionID: id, id: call, content: [{ type: 'text', text: output }] });
+  emit('session.execution.succeeded', directory, { sessionID: id });
+}
+http.createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  body = body ? JSON.parse(body) : {};
+  const url = new URL(request.url, 'http://localhost'), [, , route, id, action, formID, reply] = url.pathname.split('/');
+  const answer = (data, status = 200) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(data)); };
+  if (route === 'event') {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    stream = response;
+    return emit('server.connected');
+  }
+  if (route !== 'session') return answer({ data: route === 'model' && id ? null : [] });
+  if (!id) {
+    const made = `ses_${++count}`;
+    sessions[made] = { directory: body.location.directory };
+    return answer({ data: { id: made } });
+  }
+  if (action === 'form') {
+    const form = forms[formID];
+    if (id !== 'global' || form?.directory !== url.searchParams.get('location[directory]')) return answer({ message: 'Form not found' }, 404);
+    delete forms[formID];
+    fs.appendFileSync('forms.log', `${request.method} ${formID} ${JSON.stringify(body.answer ?? null)}
+`);
+    answer({});
+    emit(reply ? 'form.replied' : 'form.cancelled', form.directory, { id: formID, sessionID: 'global' });
+    if (!form.stopped) end(form.asker, reply ? body.answer.colour : 'cancelled');
+    return;
+  }
+  const { directory } = sessions[id];
+  if (action === 'interrupt') {
+    // The form stays open, as OpenCode leaves it.
+    for (const form of Object.values(forms)) if (form.asker === id) form.stopped = true;
+    answer({});
+    return emit('session.execution.interrupted', directory, { sessionID: id, reason: 'user' });
+  }
+  if (action !== 'prompt') return answer({ data: { id } });
+  const [server, what] = body.text.split(' '), call = sessions[id].call = `call_${++count}`;
+  answer({});
+  emit('session.execution.started', directory, { sessionID: id });
+  emit('session.tool.input.started', directory, { sessionID: id, id: call, name: 'execute' });
+  emit('session.tool.called', directory, { sessionID: id, id: call, input: { code: '' } });
+  emit('session.tool.progress', directory, { sessionID: id, id: call, metadata: { toolCalls: [{ tool: `${server}.${what}`, status: 'running' }] } });
+  if (what === 'busy') return;
+  const form = `frm_${++count}`;
+  forms[form] = { directory, asker: id };
+  emit('form.created', directory, { form: { id: form, sessionID: 'global', title: `${server} is requesting input`,
+    metadata: { kind: 'mcp-elicitation', server, message: 'Which colour?' },
+    fields: [what === 'link' ? { key: 'url', type: 'external', url: 'https://example.com' } : { key: 'colour', type: 'string', required: true }] } });
+}).listen(0, '127.0.0.1', function () { console.log(JSON.stringify({ url: `http://127.0.0.1:${this.address().port}` })); });
+process.stdin.resume().on('end', () => process.exit());
+"""#
+
+/// OpenCode files an MCP server's form under no chat: it shows in the one
+/// calling that server in that folder, and none stays open unanswered.
+@Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(1)))
+func openCodeMCPFormReachesTheChatThatAsked() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-forms-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("a + b"), other = root.appendingPathComponent("other")
+  for folder in [folder, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+  let script = root.appendingPathComponent("stand-in.cjs"), command = root.appendingPathComponent("stand-in")
+  try formServer.write(to: script, atomically: true, encoding: .utf8)
+  try "#!/bin/sh\nexec '\(try #require(Resources.node))' '\(script.path)'\n".write(to: command, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+  let runtime = OpenCodeRuntime(dataFolder: root, executable: command)
+
+  func open(_ folder: URL) async throws -> any RuntimeSession {
+    try await runtime.open(RuntimeStart(sessionID: UUID().uuidString, directory: folder.path, nativeHandle: nil))
+  }
+  let asking = try await open(folder), busy = try await open(folder), elsewhere = try await open(other)
+  var events = asking.events.makeAsyncIterator(), busyEvents = busy.events.makeAsyncIterator()
+  func prompt(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async -> Prompt? {
+    while let event = await events.next() { if case .prompt(let prompt) = event { return prompt } }
+    return nil
+  }
+  /// What else a turn does, to its end.
+  func rest(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async -> (asked: Int, closed: [String], output: String?) {
+    var asked = 0, closed: [String] = [], output: String?
+    while let event = await events.next() {
+      switch event {
+      case .prompt: asked += 1
+      case .promptResolved(let id): closed.append(id)
+      case .tool(_, let call, _): output = call.output ?? output
+      case .turnFinished: return (asked, closed, output)
+      default: break
+      }
+    }
+    return (asked, closed, output)
+  }
+  func log() -> [String] {
+    let log = try? String(contentsOf: root.appendingPathComponent("opencode/forms.log"), encoding: .utf8)
+    return (log ?? "").split(separator: "\n").map(String.init)
+  }
+
+  // Two more chats are at work: one in the folder on another server, one on
+  // the same server in another folder. Neither is asked.
+  try await busy.send(Turn(text: "files busy"))
+  try await elsewhere.send(Turn(text: "probe busy"))
+  try await asking.send(Turn(text: "probe form"))
+  let form = try #require(await prompt(&events))
+  #expect(form.kind == .form && form.text == "probe is requesting input\nWhich colour?")
+  try await asking.answer(promptID: form.id, with: .values(["colour": .string("Blue")]))
+  let answered = await rest(&events)
+  #expect(answered.closed == [form.id] && answered.output == "Blue")
+
+  // A form of a turn that was stopped is cancelled.
+  try await asking.send(Turn(text: "probe form"))
+  let stopped = try #require(await prompt(&events))
+  try await asking.interrupt()
+  #expect(await rest(&events).closed == [stopped.id])
+  let cancelled = "DELETE \(stopped.id) null"
+  for _ in 0..<200 where log().last != cancelled { try await Task.sleep(for: .milliseconds(20)) }
+  #expect(log().last == cancelled)
+
+  // A link is not a form the chat can show.
+  try await asking.send(Turn(text: "probe link"))
+  let link = await rest(&events)
+  #expect(link.asked == 0 && link.output == "cancelled")
+
+  // With two chats on the server it shows in both, and an answer closes both.
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await busy.send(Turn(text: "probe busy"))
+  while let event = await busyEvents.next() { if case .tool = event { break } }
+  try await asking.send(Turn(text: "probe form"))
+  let first = try #require(await prompt(&events)), second = try #require(await prompt(&busyEvents))
+  #expect(first.id == second.id)
+  try await busy.answer(promptID: second.id, with: .values(["colour": .string("Red")]))
+  let both = await rest(&events)
+  #expect(both.closed == [first.id] && both.output == "Red")
+  #expect(log().filter { $0.hasPrefix("POST") }.count == 2)
+
+  await elsewhere.stop()
+  var seen = 0
+  for await event in elsewhere.events { if case .prompt = event { seen += 1 } }
+  #expect(seen == 0)
+  for session in [asking, busy] { await session.stop() }
+}
+
 /// An elicitation's `enumNames` give labels apart from the values, and the
 /// answer is a value.
 @Test func elicitationChoiceIsCheckedByValue() throws {
