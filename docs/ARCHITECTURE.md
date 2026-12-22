@@ -1487,7 +1487,11 @@ keeps it for all its channels.
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
   `channels.layout`, which the app writes. A runtime that kept them on its own
-  machine in an earlier release saves them there once.
+  machine in an earlier release saves them there once. The icon the person
+  gave a channel, a Lucide icon's name, is a setting of its own,
+  `channels.icon.<channel>`, which the app writes: it is the same on every
+  machine, stays through a move and never reaches the runtime. Purging the
+  channel unsets it.
 - Earlier releases gave channels another name, and used it in their tables,
   identifiers, settings, the records the runtime keeps and the folders. On
   every start, before anything opens them, the server converts what they saved

@@ -175,8 +175,8 @@ when an intentional design change is accepted.
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
   open. The list's header reads "Channels" with the channel count; right-click
-  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
-  message's time at the far right, then one line of that message under them. The last message
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon (the one the person
+  chose, or `bot`) and name with the last message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
@@ -188,7 +188,7 @@ when an intentional design change is accepted.
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
-  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
+  machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
@@ -208,7 +208,8 @@ when an intentional design change is accepted.
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
   Profiles and channels are summary rows that open for editing, and Back from them returns
-  to Channels. Profiles and settings are the same on every machine. The channels update
+  to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
+  the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update
   with the app.
   Channels' Woven MCP access lives in Settings → MCP → Woven MCP; Channels
   shows it as one summary link. Channels use Subscriptions & API Keys on the
@@ -366,7 +367,17 @@ when an intentional design change is accepted.
   Keep their content at the same indentation as the content
   inside the nested credential groups.
 - **Icons:** use the existing `LucideIcon` glyphs and bundled harness
-  logos, matching nearby icon sizes and stroke weights. Pi Durable’s color and
+  logos, matching nearby icon sizes and stroke weights. A channel's icon is
+  one of the few hundred Lucide icons in `ChannelIcon.all`, chosen in the icon
+  picker from Change icon in its sidebar menu or Icon in its settings: a
+  popover titled "Icon for" the channel, a Search icons field that matches the
+  start of an icon's name or Lucide's words for it, and a grid of 16-point
+  icons whose names show on hover. Choosing one, or Return for the first
+  match, applies it at once and leaves the picker open, so the person can see
+  it on the channel and try others; clicking outside closes it. The current
+  one is filled.
+  Channels have no icon colors. Add a channel icon by its line in
+  `ChannelIcons.swift` and `scripts/lucide-icons.py`, never by hand. Pi Durable’s color and
   black-and-white variants share the same circular black badge, padding, and mark
   bounds.
 - **Asset and browser toolbars:** keep the tab strip and address row the same

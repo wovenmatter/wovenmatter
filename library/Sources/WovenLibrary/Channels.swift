@@ -155,14 +155,17 @@ extension Library {
     }
   }
 
-  /// A channel purged in the runtime: its chats (with their items), its row
-  /// and its checkpoint go, in every library.
+  /// A channel purged in the runtime: its chats (with their items), its row,
+  /// its icon and its checkpoint go, in every library.
   public func purgeChannel(_ channelID: String) async throws {
     try await write { writer in
       let sessions = try writer.db.query("SELECT session_id FROM channel_chats WHERE channel_id = ? AND deleted = 0", [.text(channelID)])
         .compactMap { $0.text("session_id") }
       for session in sessions { try writer.deleteSessionTree(session) }
       if try writer.row("channels", channelID) != nil { try writer.delete("channels", id: channelID) }
+      if try writer.row("settings", channelIconSetting(channelID)) != nil {
+        _ = try writer.put("settings", id: channelIconSetting(channelID), ["value": .text("null")])
+      }
       try writer.db.run("DELETE FROM channel_checkpoints WHERE key = ?", [.text("channel:" + channelID)])
     }
   }

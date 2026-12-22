@@ -111,6 +111,7 @@ struct ChannelsSidebarSection: View {
     @State private var newChannelMachineID = ""
     @State private var renamingChannelID: String?
     @State private var renamedChannelName = ""
+    @State private var choosingIconChannelID: String?
     @State private var deletingChannel: ChannelSummary?
     @State private var creatingGroupForChannelID: String?
     @State private var newGroupName = ""
@@ -329,7 +330,7 @@ struct ChannelsSidebarSection: View {
         let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
-                icon: .bot,
+                icon: ChannelIcon.glyph(channels.icon(of: channel.id)),
                 name: channel.name,
                 hoverID: "channel:" + channel.id,
                 lastMessage: channels.lastMessage(channelID: channel.id, includingThreads: !expanded),
@@ -351,6 +352,12 @@ struct ChannelsSidebarSection: View {
                     let name = trimmed(renamedChannelName)
                     renamingChannelID = nil
                     Task { await channels.rename(channelID: channel.id, name: name) }
+                }
+            }
+            .popover(isPresented: Binding(get: { choosingIconChannelID == channel.id },
+                                          set: { if !$0, choosingIconChannelID == channel.id { choosingIconChannelID = nil } }), arrowEdge: .trailing) {
+                ChannelIconPicker(channelName: channel.name, selected: channels.icon(of: channel.id)) { name in
+                    channels.setIcon(channelID: channel.id, name: ChannelIcon.stored(name))
                 }
             }
             .popover(isPresented: Binding(get: { creatingGroupForChannelID == channel.id },
@@ -413,6 +420,7 @@ struct ChannelsSidebarSection: View {
             renamedChannelName = channel.name
             renamingChannelID = channel.id
         }
+        Button("Change icon") { choosingIconChannelID = channel.id }
         Button("Move up") { channels.moveChannel(id: channel.id, by: -1) }
             .disabled(layout.order(moving: channel.id, by: -1) == nil)
         Button("Move down") { channels.moveChannel(id: channel.id, by: 1) }

@@ -580,6 +580,32 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await b.session("channel:b:b1:1")?.settledOrder == again)
 }
 
+/// A channel's icon and the sidebar's layout are changed apart on two machines
+/// and both stay. Purging the channel unsets its icon everywhere.
+@Test func aChannelsIconIsItsOwnSettingAndGoesWithThePurgedChannel() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  try await a.saveChannelMirror(ChannelMirror(channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
+                                              chats: [], items: [], checkpoint: "channel:b1", upTo: 0))
+  try await sync(b, from: a)
+  _ = try await a.setSetting(channelIconSetting("b1"), to: .string("rocket"))
+  _ = try await b.setSetting(channelIconSetting("b2"), to: .string("dog"))
+  let layout = try JSONValue(encoding: ChannelsLayout(order: ["b2", "b1"]))
+  _ = try await b.setSetting(channelsLayoutSetting, to: layout)
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(try await library.setting(channelIconSetting("b1"))?.value == .string("rocket"))
+    #expect(try await library.setting(channelIconSetting("b2"))?.value == .string("dog"))
+    #expect(try await library.setting(channelsLayoutSetting)?.value == layout)
+  }
+  try await a.purgeChannel("b1")
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(try await library.setting(channelIconSetting("b1"))?.value.string == nil)
+    #expect(try await library.setting(channelIconSetting("b2"))?.value == .string("dog"))
+  }
+}
+
 /// A channel moving here is not ready until this library holds it, its chats
 /// and its entries up to where the old machine had saved them.
 @Test func aMovedChannelWaitsForItsEntries() async throws {
