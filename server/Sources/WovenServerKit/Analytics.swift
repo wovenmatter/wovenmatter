@@ -126,12 +126,18 @@ final class Analytics: Sendable {
     Task { await signal("app_active", ["qualifying_activity": .bool(true)]) }
   }
 
+  private struct ChannelsCallType: Decodable {
+    struct Request: Decodable { var type: String }
+    var request: Request
+  }
+
   /// Deliberate actions: starting or steering a chat, answering it, editing
   /// the Library, adding a project or a schedule, saving dictation, talking to
   /// the channels. Reading, opening, browsing and settings do not count.
   static func qualifies(_ method: String, _ params: EncodedJSON) -> Bool {
     if method == ChannelsCall.method {
-      return ["message.send", "channels.create"].contains((try? params.decode(ChannelsCall.self))?.request["type"]?.string ?? "")
+      // Its type alone: a call can carry whole files.
+      return ["message.send", "channels.create"].contains((try? params.decode(ChannelsCallType.self))?.request.type ?? "")
     }
     return qualifyingMethods.contains(method)
   }

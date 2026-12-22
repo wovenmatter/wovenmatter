@@ -66,3 +66,117 @@ import WovenProtocol
                String(repeating: "[", count: 200_000)]
   for text in texts { #expect(throws: (any Error).self, "\(text.prefix(60))") { try Message(text: text) } }
 }
+
+@Test func aNameWrittenWithEscapesIsTheSameName() throws {
+  guard case .reply("1", .success(let value)) = try Message(text: #"{"\u0072eply":{"\u0069d":"1","resul\u0074":"ok"}}"#) else {
+    Issue.record("not a reply"); return
+  }
+  #expect(try value.decode(String.self) == "ok")
+  guard case .reply("2", .failure(let error)) = try Message(text: #"{"reply":{"id":"2","err\u006fr":{"code":"busy","message":"No"}}}"#) else {
+    Issue.record("not a failure"); return
+  }
+  #expect(error == ProtocolError(.busy, "No"))
+}
+
+@Test func theFirstOfTwoFieldsWithOneNameCounts() throws {
+  guard case .request("1", "m", let params) = try Message(
+    text: #"{"request":{"id":"1","method":"m","params":{"subscription":"x"},"\u0069d":"2","params":{"subscription":"y"},"method":"n"}}"#) else {
+    Issue.record("not the first"); return
+  }
+  #expect(try params.decode(Unsubscribe.self).subscription == "x")
+  guard case .reply("1", .failure) = try Message(text: #"{"reply":{"id":"1","error":{"code":"busy","message":"No"},"error":null}}"#) else {
+    Issue.record("not a failure"); return
+  }
+}
+
+/// Whoever waits is told, rather than left waiting.
+@Test func anErrorThatCannotBeReadIsStillAnError() throws {
+  for error in ["{}", "1", #"{"code":1}"#] {
+    guard case .reply("1", .failure) = try Message(text: #"{"reply":{"id":"1","error":\#(error)}}"#),
+          case .end("1", .some) = try Message(text: #"{"end":{"subscription":"1","error":\#(error)}}"#) else {
+      Issue.record("\(error) is not an error"); return
+    }
+  }
+}
+
+/// Nothing acts on a message that is not JSON, whichever part is wrong.
+@Test func allOfAMessageIsChecked() throws {
+  func text(_ value: String) -> [String] {
+    [#"{"request":{"id":"1","method":"m","params":\#(value)}}"#, #"{"request":{"id":"1","method":"m","other":\#(value)}}"#,
+     #"{"other":\#(value),"request":{"id":"1","method":"m"}}"#, #"{"request":{"id":"1","method":"m","params":[{"a":\#(value)}]}}"#]
+  }
+  let good = ["0", "-0", "10", "-1.50", "1e5", "1E+05", "0.1e-2", "true", "false", "null", "\"\"", #""\\\"\/\b\f\n\r\t\u00e9""#, "[]", "{}", " [ ] ",
+              "[1 , [ ] , { } , \"}\" ]", "{ \"a\" : { \"b\" : [ 1 ] } , \"a\" : 2 }"]
+  for value in good { for text in text(value) { #expect(throws: Never.self, "\(text)") { try Message(text: text) } } }
+  let bad = ["oops", "tru", "nulll", "True", "01", "-", "+1", "1.", ".5", "1e", "1e+", "0x1", "1 2", "--1", "NaN", "[}", "{]", "[1,]", "[,1]", "[1 2]",
+             "{,}", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{\"a\" 1}", "{a:1}", "{1:1}", "[", "{", "]", "}", "\"", #""\x""#, #""\u12g4""#, #""\u12""#,
+             "\"\u{1}\"", "\"\n\"", "'a'", "/**/1", ""]
+  for value in bad { for text in text(value) { #expect(throws: (any Error).self, "\(text)") { try Message(text: text) } } }
+}
+
+/// Wherever in a string it is, whatever is around it.
+@Test func whatEndsOrBreaksAStringIsFoundAtEveryPlace() throws {
+  func text(_ value: String) -> String { #"{"event":{"data":"\#(value)","subscription":"7"}}"# }
+  for around in ["a", "é", "\u{7F}", "~", "!"] {
+    for length in 0..<24 {
+      for place in 0...length {
+        let before = String(repeating: around, count: place), after = String(repeating: around, count: length - place)
+        guard case .event("7", let data) = try Message(text: text(before + "\\\"" + after)) else { Issue.record("not an event"); return }
+        #expect(try data.decode(String.self) == before + "\"" + after)
+        for wrong in ["\"", "\\x", "\u{0}", "\u{1F}"] {
+          #expect(throws: (any Error).self, "\(length) \(place)") { try Message(text: text(before + wrong + after)) }
+        }
+      }
+    }
+  }
+}
+
+@Test func objectsAndArraysMayLieOnlySoDeep() throws {
+  func text(_ depth: Int) -> String {
+    #"{"request":{"id":"1","method":"m","params":"# + String(repeating: "[", count: depth) + String(repeating: "]", count: depth) + "}}"
+  }
+  #expect(throws: Never.self) { try Message(text: text(400)) }
+  for depth in [600, 200_000] { #expect(throws: (any Error).self) { try Message(text: text(depth)) } }
+}
+
+/// A message with anything in it changed is read only when it is still JSON.
+@Test func aDamagedMessageIsReadOnlyIfItIsStillJSON() throws {
+  let data = SessionEvent.text(itemID: "i", delta: "a \"quoted\" \\ {brace] \n é/ \u{1}")
+  let texts = [try Message.event(subscription: "7", data: EncodedJSON(encoding: data)).text(),
+               try Message.reply(id: "1", result: .failure(ProtocolError(.busy, "No"))).text(),
+               #"{"request":{"id":"1","method":"m","params":{"a":[1,-2.5e3,true,null,{"b":"\u00e9"}]},"later":[{}, [], 0]}}"#]
+  let pieces = Array("{}[]\",:\\0123456789-+.eEtfnu \n\t/ax\u{1}é").map(String.init)
+  var random = SystemRandomNumberGenerator.Seeded(state: 1)
+  var read = 0
+  for _ in 0..<6000 {
+    var characters = Array(texts.randomElement(using: &random)!).map(String.init)
+    for _ in 0..<Int.random(in: 1...3, using: &random) {
+      let at = Int.random(in: 0..<characters.count, using: &random)
+      switch Int.random(in: 0..<4, using: &random) {
+      case 0: characters.remove(at: at)
+      case 1: characters.insert(pieces.randomElement(using: &random)!, at: at)
+      case 2: characters.swapAt(at, Int.random(in: 0..<characters.count, using: &random))
+      default: characters[at] = pieces.randomElement(using: &random)!
+      }
+    }
+    let text = characters.joined()
+    guard (try? Message(text: text)) != nil else { continue }
+    read += 1
+    #expect(throws: Never.self, "\(text)") { try JSONSerialization.jsonObject(with: Data(text.utf8)) }
+  }
+  #expect(read > 100)
+}
+
+extension SystemRandomNumberGenerator {
+  /// The same numbers every time, so a failure can be found again.
+  fileprivate struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var value = state
+      value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+      return value ^ (value >> 31)
+    }
+  }
+}

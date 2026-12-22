@@ -124,7 +124,7 @@ public enum Message: Sendable {
       self = .request(id: try string(.id), method: try string(.method), params: field(.params) ?? EncodedJSON(bytes: Data("{}".utf8)))
     case .reply:
       if let error = field(.error) {
-        self = .reply(id: try string(.id), result: .failure(try error.decode(ProtocolError.self)))
+        self = .reply(id: try string(.id), result: .failure(Self.failure(error)))
       } else {
         self = .reply(id: try string(.id), result: .success(field(.result) ?? EncodedJSON(bytes: Data("null".utf8))))
       }
@@ -134,8 +134,14 @@ public enum Message: Sendable {
       }
       self = .event(subscription: try string(.subscription), data: field(.data) ?? EncodedJSON(bytes: Data("null".utf8)))
     case .end:
-      self = .end(subscription: try string(.subscription), error: try field(.error)?.decode(ProtocolError.self))
+      self = .end(subscription: try string(.subscription), error: field(.error).map(Self.failure))
     }
+  }
+
+  /// The error a message carries. One that cannot be read is still an error:
+  /// whoever waits on the reply, or for the events' end, is told.
+  private static func failure(_ error: EncodedJSON) -> ProtocolError {
+    (try? error.decode(ProtocolError.self)) ?? ProtocolError(.failed, "The other end reported an error that could not be read.")
   }
 }
 
