@@ -1147,17 +1147,17 @@ private let artifactListing = Listing(name: "artifacts", item: Shape([
 /// `html` and saved `state`.
 private let artifactShape = Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "basedOn": Field.string,
-  "text": Field.string, "html": Field.string, "state": Field.object,
+  "text": Field.string, "html": Field.string, "state": Field.object, "assets": Field.list(Field.object),
 ], required: ["id", "basedOn"])
 
 /// What `create_artifact` returns: the new artifact and the stamp to give `edit_artifact`.
-private let createdArtifactShape = Shape(["artifactID": Field.string, "kind": Field.string, "basedOn": Field.string],
-                                         required: ["artifactID", "basedOn"])
+private let createdArtifactShape = Shape(["artifactID": Field.string, "kind": Field.string, "basedOn": Field.string,
+                                          "missingFiles": Field.strings], required: ["artifactID", "basedOn"])
 
 /// What `edit_artifact` returns: the stamp to give it next, and whether
 /// another change since it was read was kept in its history.
-private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": Field.string, "changedSinceRead": Field.boolean],
-                                        required: ["artifactID", "basedOn"])
+private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": Field.string, "changedSinceRead": Field.boolean,
+                                         "missingFiles": Field.strings], required: ["artifactID", "basedOn"])
 
 private let artifactTools: [WovenTool] = [
   WovenTool(
@@ -1183,7 +1183,12 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "read_artifact",
-    description: "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
+    description: """
+      Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.
+      The content is a note's `text`, or an app's `html` and saved `state`: `app:<key>` for `wovenArtifact` keys and \
+      `form:…` for its inputs, each with its `version`. In the `html` each embedded file is a short `woven-asset:` \
+      stand-in, listed in `assets`.
+      """,
     input: schema(["artifactID": text("The artifact.")], required: ["artifactID"]),
     output: artifactShape.schema,
     readOnly: true,
@@ -1197,17 +1202,47 @@ private let artifactTools: [WovenTool] = [
       switch artifact.kind {
       case .note: fields["text"] = .string(DocumentText.text(of: body))
       case .html:
-        fields["html"] = .string(body.html)
+        let (html, assets) = AppHTML.abbreviated(body.html)
+        fields["html"] = .string(html)
+        if !assets.isEmpty {
+          fields["assets"] = .array(assets.map { .object(["id": .string($0.standIn), "type": .string($0.type), "bytes": .integer(Int64($0.bytes))]) })
+        }
         if let state = body.artifactState, !state.isEmpty { fields["state"] = try? JSONValue(encoding: state) }
       }
       return artifactShape.result(fields)
     }),
   WovenTool(
     name: "create_artifact",
-    description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    description: """
+      Create a note (plain text) or an app: a page the person keeps in the library.
+      An app is HTML with inline <style> and <script>, placed in a page's <body> (24px padding, the system font, \
+      light and dark). It runs offline and reaches no network: no CDN libraries, web requests, links out or \
+      localStorage. It may use canvas, WebGL, Web Audio, <audio>, <video>, workers, WebAssembly, eval, and \
+      data: and blob: URLs. Any quoted string, src, href or url() that is the absolute path of a local file is \
+      embedded: an image, sound, video or font, or a .js, .mjs, .css, .json, .wasm, .csv or .txt file, but nothing \
+      hidden or in a hidden folder. To use a library, download it and name its file: \
+      `<script src="/tmp/chart.umd.js"></script>`. At most 4 MB in all. With no \
+      files on this machine, as in the iPhone and iPad app or a channel, write everything into `html`.
+      The person opens it on a Mac, an iPhone or an iPad: fit any width from 360px, and answer touch as well as \
+      mouse and keys (pointer events, no hover-only controls). On each, alert, confirm and prompt ask the person, \
+      <input type=file> reads files they pick, and an <a download> with a blob: or data: href saves a file where \
+      they choose.
+      State: an input, select or textarea with an id, name or data-woven-key saves and restores itself \
+      (data-woven-persist="false" opts out). Save anything else as JSON with `window.wovenArtifact`: \
+      get(key, fallback), set(key, value) (a promise), remove(key), getAll(), and a `wovenartifactchange` window \
+      event when values change, e.g. `let best = wovenArtifact.get('best', 0);` then `wovenArtifact.set('best', \
+      score)`. Save on events, not every frame. At most 256 keys, 64 KB each, 256 KB in all: split long lists \
+      across keys.
+      Data: with `databaseID` and `query`, the rows (an array of objects) arrive as `window.wovenMatterData`, null \
+      until then; render on each `wovenmatterdatachange` window event.
+      Check an app with `preview_html` where it is offered. Returns its `artifactID`, `basedOn` stamp, and \
+      `missingFiles`: named local files that were not embedded.
+      """,
     input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
                    "text": text("A note's text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, a paragraph per line."),
-                   "html": text("An app's whole HTML document."), "projectID": text("File it in this project."),
+                   "html": text("An app's HTML."),
+                   "path": text("Instead of `html`: the absolute path of an app's HTML file on this machine."),
+                   "projectID": text("File it in this project."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["kind", "title"]),
     output: createdArtifactShape.schema,
@@ -1217,28 +1252,47 @@ private let artifactTools: [WovenTool] = [
         throw ToolFailure("kind is note or app.")
       }
       var document = NoteDocument(kind: kind)
+      var missing: [String] = []
       if kind == .note, let text = call.arguments.optionalString("text") { document = DocumentText.note(text) }
-      if kind == .html { document.html = call.arguments.optionalString("html") ?? "" }
+      let readingDisk = await call.hasFilesHere
+      if kind == .html, let html = try AppHTML.authored(call.arguments, readingDisk: readingDisk) {
+        (document.html, missing) = try AppHTML.prepared(html, saved: nil, readingDisk: readingDisk)
+      }
       try await linkDatabase(call, into: &document)
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
                                                                 projectID: call.arguments.optionalString("projectID"),
                                                                 body: try checked(document))
-      return createdArtifactShape.result(["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
-                                         "basedOn": .string(created.artifact.stamp)])
+      var fields: [String: JSONValue?] = ["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
+                                          "basedOn": .string(created.artifact.stamp)]
+      if kind == .html { fields["missingFiles"] = .array(missing.map(JSONValue.string)) }
+      return createdArtifactShape.result(fields)
     }),
   WovenTool(
     name: "edit_artifact",
     description: """
       Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.
-      Give any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. \
-      `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` \
-      change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, \
-      and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.
+      Give any of: `title`; a note's whole new `text`; an app's whole new `html` or its `path`; `appState` edits; \
+      an app's `databaseID` and `query`.
+      New HTML keeps the app's saved state and database link, so keep the state keys and input ids it uses. Keep \
+      each `woven-asset:` stand-in as you read it, and name new files by absolute path (see `create_artifact`). An \
+      open app reloads.
+      `appState` edits are `{action: "set"|"remove", key, value, expectedVersion}`: `key` as `read_artifact` shows \
+      it (`app:best` for `wovenArtifact.set('best', …)`), `expectedVersion` that entry's `version`, left out for a \
+      new key.
+      Returns the new `basedOn`, `missingFiles` (see `create_artifact`), and `changedSinceRead` when someone changed \
+      it since you read it; their version is kept in its history.
       """,
     input: schema(["artifactID": text("The artifact."), "basedOn": text("The stamp from when you read it."),
                    "title": text("A new title."), "text": text("A note's whole new text."), "html": text("An app's whole new HTML."),
-                   "appState": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
-                                        "description": .string("Edits to an app's saved state.")]),
+                   "path": text("Instead of `html`: the absolute path of the app's new HTML file on this machine."),
+                   "appState": .object(["type": .string("array"), "description": .string("Edits to an app's saved state."),
+                                        "items": .object(["type": .string("object"), "required": .array([.string("action"), .string("key")]),
+                                                          "properties": .object([
+                                                            "action": .object(["type": .string("string"), "enum": .array([.string("set"), .string("remove")])]),
+                                                            "key": .object(["type": .string("string")]),
+                                                            "value": .object([:]),
+                                                            "expectedVersion": .object(["type": .string("integer")]),
+                                                          ])])]),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["artifactID", "basedOn"]),
     output: editedArtifactShape.schema,
@@ -1258,10 +1312,17 @@ private let artifactTools: [WovenTool] = [
         guard kind == .note else { throw ToolFailure("`text` replaces a note's text; this is a \(kindName(kind)).") }
         body = try checked(DocumentText.note(text))
       }
-      if call.arguments.optionalString("html") != nil || call.arguments.optionalString("databaseID") != nil {
-        guard kind == .html else { throw ToolFailure("`html` and `databaseID` change an app; this is a \(kindName(kind)).") }
+      var missing: [String]?
+      let readingDisk = await call.hasFilesHere
+      let html = try AppHTML.authored(call.arguments, readingDisk: readingDisk)
+      if html != nil || call.arguments.optionalString("databaseID") != nil {
+        guard kind == .html else { throw ToolFailure("`html`, `path` and `databaseID` change an app; this is a \(kindName(kind)).") }
         var document = try NoteDocument.editableDocument(from: (try await library.artifact(id)).body)
-        if let html = call.arguments.optionalString("html") { document.html = html }
+        if let html {
+          let prepared = try AppHTML.prepared(html, saved: document.html, readingDisk: readingDisk)
+          document.html = prepared.html
+          missing = prepared.missing
+        }
         try await linkDatabase(call, into: &document)
         body = try checked(document)
       }
@@ -1273,7 +1334,8 @@ private let artifactTools: [WovenTool] = [
       let (written, replaced) = try await library.writeArtifact(id, basedOn: try call.arguments.string("basedOn"),
                                                                 title: title, body: body)
       return editedArtifactShape.result(["artifactID": .string(id), "basedOn": .string(written.artifact.stamp),
-                                         "changedSinceRead": .bool(replaced)])
+                                         "changedSinceRead": .bool(replaced),
+                                         "missingFiles": missing.map { .array($0.map(JSONValue.string)) }])
     }),
 ]
 

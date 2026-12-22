@@ -105,7 +105,8 @@ instance's code opens the Dev app.
 In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in the launch
 environment connects to that Mac at launch. For a Mac to connect to, start a
 development instance on the tailnet: `scripts/build_and_run.sh --instance NAME
---port PORT`.
+--port PORT`. `WOVENMATTER_SHOW_APP` set to an App's HTML shows the App with it at
+launch, kept in the library from the first time, as the UI tests do.
 
 ## TestFlight
 
@@ -174,10 +175,10 @@ Apple Silicon Macs** and **Apple Vision Pro** unchecked.
 **What gets checked.** `scripts/verify-ios-app.sh` checks the Release app and
 the exported IPA before anything is uploaded: the name, bundle ID, connection link scheme,
 version and build number, with no unexpanded build settings; iPhone and iPad
-support, the AppIcon catalog, the bundled icon license, and the camera and
-microphone purpose strings; no continued background processing; the privacy
+support, the AppIcon catalog, the bundled icon license, and the camera,
+microphone and save-to-photos purpose strings; no continued background processing; the privacy
 manifest, exactly as below; `ITSAppUsesNonExemptEncryption` set to false; no
-Debug-only launch hook (`WOVENMATTER_CONNECT_CODE`) in any binary; and, in the IPA, one app with an
+Debug-only launch hook (`WOVENMATTER_CONNECT_CODE`, `WOVENMATTER_SHOW_APP`) in any binary; and, in the IPA, one app with an
 Apple Distribution signature for team `3M84Q9NAMN`, an unexpired App Store
 provisioning profile that allows TestFlight, and only the expected
 entitlements, with debugging off. Its tests,

@@ -16,6 +16,7 @@
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
   <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
   <key>NSMicrophoneUsageDescription</key><string>Woven Matter uses your microphone for on-device dictation in conversations and notes. Audio stays on your device.</string>
-  <key>NSCameraUsageDescription</key><string>Woven Matter uses the camera to scan the code your Mac shows, to connect to it.</string>
+  <key>NSCameraUsageDescription</key><string>Woven Matter uses the camera to scan the code your Mac shows, to connect to it, and to take a photo when you choose to give an App one.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>Woven Matter saves an image an App made to your photos when you choose Save Image.</string>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.wovenmatter.connect</string><key>CFBundleURLSchemes</key><array><string>$(WOVENMATTER_URL_SCHEME)</string></array></dict></array>
 </dict></plist>

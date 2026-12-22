@@ -47,6 +47,7 @@ def make_app(directory, profile='distribution'):
         'CFBundleDisplayName': name, 'CFBundleIdentifier': identifier, 'CFBundleExecutable': 'WovenMatter',
         'CFBundleShortVersionString': VERSION, 'CFBundleVersion': BUILD, 'UIDeviceFamily': [1, 2],
         'NSMicrophoneUsageDescription': 'Dictation.', 'NSCameraUsageDescription': 'Pairing.',
+        'NSPhotoLibraryAddUsageDescription': 'Saving images.',
         'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconName': 'AppIcon'}},
         'ITSAppUsesNonExemptEncryption': False,
         'CFBundleURLTypes': [{'CFBundleURLName': 'com.wovenmatter.pair', 'CFBundleURLSchemes': [verifier.URL_SCHEMES[profile]]}],

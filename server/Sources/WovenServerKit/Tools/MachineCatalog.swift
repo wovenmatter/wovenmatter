@@ -559,26 +559,40 @@ private let uiTools: [WovenTool] = [
       `missingImages`: local image paths it refers to that are missing, \
       unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 \
       as in the chat; when you will pass \
-      `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark. \
+      `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark.
+      Or check an app as it runs in the library, offline and with its saved state: give `app` with its `html` or \
+      `path`, or an app's `artifactID` for that app (with new `html` or `path`, the new HTML on its saved state). \
+      `script` runs after it loads, to click, type or play \
+      (`document.querySelector('#add').click(); return document.title`); what it returns comes back as \
+      `scriptResult`, with the `state` the app saved, its console messages, errors and blocked loads, and \
+      `missingFiles`. Database rows are not loaded, sound is muted, and alert and confirm are \
+      answered OK, prompt with its default, all logged. The app's view is `width` by `height` (default 720 by 600).
       Nothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.
       """,
-    input: schema(["html": text("The whole self-contained HTML document, at most 512,000 characters. Give this or `path`."),
+    input: schema(["html": text("The whole self-contained HTML document, at most 512,000 characters (an app's, 4 MB). Give this or `path`."),
                    "path": text("Instead of `html`: the absolute path of an HTML file on this machine, written with your own tools."),
                    "width": integer("240 to 1600 CSS pixels; default 720."),
-                   "appearance": choice(["light", "dark"], "Default dark.")]),
+                   "appearance": choice(["light", "dark"], "Default dark."),
+                   "app": flag("Show it as an app, not a visual reply."),
+                   "artifactID": text("An app to show, with its saved state."),
+                   "height": integer("An app's view height, 200 to 2000 CSS pixels; default 600."),
+                   "script": text("JavaScript run in an app after it loads, as the body of an async function, at most 20,000 characters.")]),
     output: previewShape.schema,
     images: true,
     readOnly: true,
     run: { call in
       // A channel's visual reply carries its images itself: nothing on disk is read for it.
       let fromChannel = call.caller.channelID != nil
-      let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromChannel: fromChannel), readingDisk: !fromChannel)
       let width = call.arguments.int("width") ?? 720
       guard call.arguments["width"] == nil || call.arguments.int("width") != nil, (240...1600).contains(width) else {
         throw ToolFailure("Give `width` from 240 to 1600.")
       }
       let appearance = call.arguments.optionalString("appearance") ?? "dark"
       guard ["light", "dark"].contains(appearance) else { throw ToolFailure("Give `appearance` as light or dark.") }
+      if call.arguments.bool("app") == true || call.arguments.optionalString("artifactID") != nil {
+        return try await previewApp(call, width: width, appearance: appearance, fromChannel: fromChannel)
+      }
+      let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromChannel: fromChannel), readingDisk: !fromChannel)
       let result = try await call.machine.ui.carryOut(
         "preview_html",
         arguments: .object(["html": .string(prepared.html), "width": .integer(Int64(width)), "appearance": .string(appearance)]),
@@ -587,6 +601,46 @@ private let uiTools: [WovenTool] = [
       return adding(missingImages: prepared.missingImages, to: result)
     }),
 ]
+
+/// `preview_html` for an app: its HTML, given or saved, prepared as
+/// `create_artifact` and `edit_artifact` save it, run by the UI in the app
+/// runtime on the saved state, if any. Reading a saved app needs what reading
+/// it with `read_artifact` needs.
+private func previewApp(_ call: ToolRequest, width: Int, appearance: String, fromChannel: Bool) async throws -> ToolResult {
+  let height = call.arguments.int("height") ?? 600
+  guard call.arguments["height"] == nil || call.arguments.int("height") != nil, (200...2000).contains(height) else {
+    throw ToolFailure("Give `height` from 200 to 2000.")
+  }
+  let script = call.arguments.optionalString("script") ?? ""
+  guard script.utf16.count <= 20_000 else { throw ToolFailure("Give a `script` of at most 20,000 characters.") }
+  var saved: NoteDocument?
+  if let artifactID = call.arguments.optionalString("artifactID") {
+    guard await call.tools.allows(.notes, call.caller) else { throw ToolFailure("Notes and apps are disabled here.") }
+    let document = try await call.tools.library.artifact(artifactID)
+    guard document.artifact.kind == .html else { throw ToolFailure("\(artifactID) is a note, not an app.") }
+    saved = NoteDocument.decode(document.body)
+  }
+  var html = saved?.html ?? ""
+  var missing: [String] = []
+  if let given = try AppHTML.authored(call.arguments, readingDisk: !fromChannel) {
+    (html, missing) = try AppHTML.prepared(given, saved: saved?.html, readingDisk: !fromChannel)
+  } else if saved == nil {
+    throw ToolFailure("Give the app's `html` or `path`, or its `artifactID`.")
+  }
+  guard html.utf8.count <= AppHTML.limit else { throw ToolFailure("An app is at most 4 MB.") }
+  let state = (try? JSONValue(encoding: saved?.artifactStateSnapshot ?? .empty)) ?? .object([:])
+  let result = try await call.machine.ui.carryOut(
+    "preview_html",
+    arguments: .object(["html": .string(html), "width": .integer(Int64(width)), "height": .integer(Int64(height)),
+                        "appearance": .string(appearance), "app": .bool(true), "state": state, "script": .string(script)]),
+    sessionID: call.caller.sessionID,
+    absent: "A preview needs the Woven Matter app open on this machine, and it is not.")
+  guard !result.isError else { return result }
+  let images = result.content.filter { if case .image = $0 { true } else { false } }
+  var fields = (try? JSONDecoder().decode(JSONValue.self, from: Data(result.textContent.utf8)))?.objectValue ?? [:]
+  fields["missingFiles"] = .array(missing.map(JSONValue.string))
+  return .structured(.object(fields), images: images, meta: result.meta)
+}
 
 /// A browser call carried out by the UI on this Mac. A tab a session or a
 /// channel opens belongs to the caller's machine, so its localhost is that
@@ -650,8 +704,9 @@ private func automationResult(_ result: ToolResult, action: String) -> ToolResul
 private let previewShape = Shape([
   "width": Field.integer, "contentHeight": Field.integer, "capturedHeight": Field.integer, "screenshotWidth": Field.integer,
   "screenshotHeight": Field.integer, "consoleMessages": Field.list(Field.object), "loaded": Field.boolean,
-  "missingImages": Field.strings,
-], required: ["missingImages"])
+  "missingImages": Field.strings, "missingFiles": Field.strings, "state": Field.object, "scriptResult": .object([:]),
+  "scriptError": Field.string,
+])
 
 private func adding(missingImages: [String], to result: ToolResult) -> ToolResult {
   guard !result.isError else { return result }

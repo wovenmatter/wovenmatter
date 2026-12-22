@@ -86,11 +86,17 @@ public enum ArtifactStateJavaScript {
         if (payload.error) waiter.reject(new Error(payload.error));
         else waiter.resolve();
       };
+      const encoder = new TextEncoder();
       const save = (key, value, removing = false) => {
-        if (!config.editable) return Promise.reject(new Error('This Artifact is read only.'));
+        if (!config.editable) return Promise.reject(new Error('This App is read only here.'));
         // Validate/copy now, before user code can mutate the supplied object.
         let copied;
-        try { copied = removing ? null : clone(value); } catch (_) { return Promise.reject(new Error('Artifact state must be JSON.')); }
+        try { copied = removing ? null : clone(value); } catch (_) { return Promise.reject(new Error('App state must be JSON.')); }
+        // A value that can never be saved is the page's mistake, not a failed save:
+        // it changes nothing and leaves the key free for the next value.
+        if (!removing && encoder.encode(JSON.stringify(copied)).length > 64 * 1024) {
+          return Promise.reject(new Error('An App state value is at most 64 KB. Split it across several keys.'));
+        }
         if (removing) delete shadow[key]; else own(shadow, key, copied);
         const operation = {value: copied, removing};
         unsaved.set(key, operation);
@@ -150,7 +156,8 @@ public enum ArtifactStateJavaScript {
         flush,
         retry,
         subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
-        ready
+        ready,
+        editable: Boolean(config.editable)
       }), writable: false, configurable: false});
       window.__wovenArtifactRetry = retry;
       // Native data refreshes do not reload the document or discard unsaved UI.

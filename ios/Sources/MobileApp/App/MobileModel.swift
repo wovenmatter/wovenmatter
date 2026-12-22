@@ -93,8 +93,32 @@ final class MobileModel {
         if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
             _ = try? await device.add(code)
         }
+        // Development and UI tests: show the App with this HTML, kept in the library from its first launch.
+        if let html = ProcessInfo.processInfo.environment["WOVENMATTER_SHOW_APP"] { await showLaunchApp(html) }
         #endif
     }
+
+    #if DEBUG
+    private func showLaunchApp(_ html: String) async {
+        let title = "Launch App"
+        // The stores connect to the core a moment after it starts.
+        var kept: [Artifact]?
+        for _ in 0..<50 where kept == nil {
+            kept = try? await app.server?.call(ListArtifacts())
+            if kept == nil { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        guard let kept, let server = app.server else { return }
+        for artifact in kept where artifact.title == title {
+            let body = try? await server.call(ReadArtifact(artifactID: artifact.id)).body
+            if body.flatMap(NoteDocument.decode)?.html == html { return open(artifactID: artifact.id) }
+        }
+        var document = NoteDocument(kind: .html)
+        document.html = html
+        guard let body = try? document.encoded(),
+              let id = try? await server.call(CreateArtifact(kind: .html, title: title, body: body)).artifact.id else { return }
+        open(artifactID: id)
+    }
+    #endif
 
     /// A chat, a channel's page or an artifact is showing, with the bottom bar
     /// gone to make room for the keyboard.

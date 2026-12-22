@@ -20,12 +20,11 @@ import WovenProtocol
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     fileprivate func makeWebView(_ coordinator: Coordinator) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        let configuration = AppWebRuntime.configuration()
         configuration.userContentController.add(coordinator, name: "wovenArtifactState")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator.panels
         coordinator.webView = webView
         return webView
     }
@@ -45,6 +44,7 @@ import WovenProtocol
             // The replaced document discards its unsaved input along with its WebView state.
             if !coordinator.saveErrors.isEmpty { reportUnsaved?(coordinator.token, false) }
             coordinator.token = UUID().uuidString
+            coordinator.panels.reset()
             coordinator.latestWrites.removeAll()
             coordinator.saveErrors.removeAll()
             coordinator.lastState = DesktopArtifactStateSnapshot(persistentState)
@@ -66,6 +66,7 @@ import WovenProtocol
     fileprivate static func dismantle(_ webView: WKWebView, _ coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "wovenArtifactState")
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         coordinator.webView = nil
         if !coordinator.saveErrors.isEmpty { coordinator.parent.reportUnsaved?(coordinator.token, false) }
     }
@@ -87,6 +88,7 @@ import WovenProtocol
         var retrySignal = 0
         var latestWrites: [String: (id: String, write: Task<ArtifactStateWriteResult, any Error>)] = [:]
         var saveErrors: [String: String] = [:]
+        let panels = AppPagePanels()
         init(parent: HTMLArtifactView) { self.parent = parent }
 
         func updateSaveError(_ message: String?, key: String, generation: String) {
@@ -178,9 +180,15 @@ import WovenProtocol
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pushLatestState(force: true) }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard navigationAction.navigationType == .other,
-                  navigationAction.request.url?.scheme == "about" else { return .cancel }
-            return .allow
+            switch AppWebRuntime.navigation(navigationAction, current: webView.url) {
+            case .allow: .allow
+            case .download: .download
+            case .cancel: .cancel
+            }
+        }
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = panels
         }
     }
 }

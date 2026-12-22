@@ -627,3 +627,176 @@ func backgroundBrowserAcrossServers() async throws {
   #expect(try await send(.release, tab).controlling == false)
   #expect(try await !callTool(host, from: session.id, "browser", close).failed)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func anAppEmbedsTheFilesItNamesAndReadsThemBackAsStandInsThatAnEditRestores() async throws {
+  let machine = try await TestServer.start(name: "Studio")
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Game"))
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-app-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let sprite = folder.appendingPathComponent("sprite.png"), library = folder.appendingPathComponent("engine.js")
+  let notImage = folder.appendingPathComponent("fake.png"), missing = folder.appendingPathComponent("gone.mp3")
+  let icon = folder.appendingPathComponent("icon.svg")
+  try (Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 3_000)).write(to: sprite)
+  try Data(("window.engine = '" + String(repeating: "e", count: 3_000) + "';").utf8).write(to: library)
+  try Data("not an image".utf8).write(to: notImage)
+  try Data(#"<svg xmlns="http://www.w3.org/2000/svg"/>"#.utf8).write(to: icon)
+  func json(_ value: JSONValue) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
+  func output(_ call: ToolCall) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data((call.output ?? "").utf8)) }
+
+  let html = #"<script src="\#(library.path)"></script><img src='\#(sprite.path)'><img src="\#(notImage.path)">"#
+    + #"<div style="background: url(\#(icon.path))"></div><audio src="\#(missing.path)"></audio>"#
+  let created = try await callTool(client, from: session.id, "create_artifact",
+                                   try json(.object(["kind": .string("app"), "title": .string("Game"), "html": .string(html)])))
+  #expect(!created.failed, "\(created.output ?? "")")
+  let id = try #require(try output(created)["artifactID"]?.string)
+  #expect(try output(created)["missingFiles"]?.array == [.string(notImage.path), .string(missing.path)])
+  let saved = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).html
+  #expect(saved.contains(#"<script src="data:text/javascript;base64,"#))
+  #expect(saved.contains("<img src='data:image/png;base64,"))
+  #expect(saved.contains("url(data:image/svg+xml;base64,"))
+  #expect(saved.contains(notImage.path) && saved.contains(missing.path))
+
+  // Long embedded files read back as stand-ins; the short icon stays as it is.
+  let read = try output(try await callTool(client, from: session.id, "read_artifact", try json(.object(["artifactID": .string(id)]))))
+  let readHTML = try #require(read["html"]?.string)
+  #expect(readHTML.components(separatedBy: "woven-asset:").count == 3)
+  #expect(readHTML.contains("url(data:image/svg+xml;base64,"))
+  #expect(!readHTML.contains("data:image/png") && !readHTML.contains("data:text/javascript"))
+  #expect(read["assets"]?.array?.compactMap { $0["type"]?.string }.sorted() == ["image/png", "text/javascript"])
+
+  // An edit made from what was read keeps the files' bytes.
+  let edited = try await callTool(client, from: session.id, "edit_artifact", try json(.object([
+    "artifactID": .string(id), "basedOn": read["basedOn"] ?? .null, "html": .string(readHTML + "<p>Level 2</p>")])))
+  #expect(!edited.failed, "\(edited.output ?? "")")
+  #expect(try output(edited)["missingFiles"]?.array == [.string(notImage.path), .string(missing.path)])
+  let after = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).html
+  #expect(after == saved + "<p>Level 2</p>")
+
+  // A stand-in the app does not have is refused, and nothing changes.
+  let unknown = try await callTool(client, from: session.id, "edit_artifact", try json(.object([
+    "artifactID": .string(id), "basedOn": try output(edited)["basedOn"] ?? .null,
+    "html": .string(#"<img src="woven-asset:0123456789abcdef0123456789abcdef">"#)])))
+  #expect(unknown.failed)
+  #expect(unknown.output?.contains("is not in this app") == true)
+  #expect(NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).html == after)
+
+  // An app's whole HTML may come from a file.
+  let page = folder.appendingPathComponent("page.html")
+  try Data(#"<h1>From a file</h1><img src="\#(sprite.path)">"#.utf8).write(to: page)
+  let fromFile = try await callTool(client, from: session.id, "edit_artifact", try json(.object([
+    "artifactID": .string(id), "basedOn": try output(edited)["basedOn"] ?? .null, "path": .string(page.path)])))
+  #expect(!fromFile.failed, "\(fromFile.output ?? "")")
+  let fromFileHTML = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).html
+  #expect(fromFileHTML.hasPrefix(#"<h1>From a file</h1><img src="data:image/png;base64,"#))
+  let both = try await callTool(client, from: session.id, "edit_artifact", try json(.object([
+    "artifactID": .string(id), "basedOn": .string("x"), "path": .string(page.path), "html": .string("<p>")])))
+  #expect(both.failed && both.output?.contains("not both") == true)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func anAppPreviewRunsTheAppOnItsSavedStateInThisMacsUI() async throws {
+  let machine = try await TestServer.start(name: "Studio")
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Game"))
+  func json(_ value: JSONValue) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
+  func output(_ call: ToolCall) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data((call.output ?? "").utf8)) }
+  let asset = "data:image/png;base64," + String(repeating: "A", count: 4_000)
+  let created = try output(try await callTool(client, from: session.id, "create_artifact", try json(.object([
+    "kind": .string("app"), "title": .string("Game"), "html": .string(#"<img src="\#(asset)"><p id="best"></p>"#)]))))
+  let id = try #require(created["artifactID"]?.string)
+  let stated = try await callTool(client, from: session.id, "edit_artifact", try json(.object([
+    "artifactID": .string(id), "basedOn": created["basedOn"] ?? .null,
+    "appState": .array([.object(["action": .string("set"), "key": .string("app:best"), "value": .integer(3)])])])))
+  #expect(!stated.failed, "\(stated.output ?? "")")
+
+  let calls = try await client.subscribe(SubscribeUITools())
+  let asked = Task { () -> UIToolCall? in
+    for try await call in calls.events {
+      _ = try await client.call(AnswerUITool(id: call.id, result: ToolResult(content: [
+        .text(#"{"width":720,"height":600,"state":{"app:best":4},"scriptResult":4}"#), .image(data: "iVBORw0KGgo=", mimeType: "image/png")])))
+      return call
+    }
+    return nil
+  }
+  // New HTML, read with its stand-in, on the saved state.
+  let readHTML = try #require(try output(try await callTool(client, from: session.id, "read_artifact",
+                                                             try json(.object(["artifactID": .string(id)]))))["html"]?.string)
+  let script = "wovenArtifact.set('best', 4); return wovenArtifact.get('best');"
+  let previewed = try await callTool(client, from: session.id, "preview_html", try json(.object([
+    "artifactID": .string(id), "html": .string(readHTML + "<p>new</p>"), "script": .string(script), "appearance": .string("light")])))
+  let call = try #require(try await asked.value)
+  #expect(!previewed.failed, "\(previewed.output ?? "")")
+  #expect(call.arguments["app"]?.bool == true)
+  #expect(call.arguments["html"]?.string == #"<img src="\#(asset)"><p id="best"></p><p>new</p>"#)
+  #expect(call.arguments["state"]?["values"]?["app:best"]?.int == 3)
+  #expect(call.arguments["script"]?.string == script)
+  #expect(call.arguments["height"]?.int == 600)
+  let result = try output(previewed)
+  #expect(result["scriptResult"]?.int == 4)
+  #expect(result["missingFiles"]?.array == [])
+  // Nothing the preview saved reached the library.
+  let state = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).artifactState
+  #expect(state?["app:best"]?.value == .integer(3))
+
+  let neither = try await callTool(client, from: session.id, "preview_html", try json(.object(["app": .bool(true)])))
+  #expect(neither.failed && neither.output?.contains("`artifactID`") == true)
+}
+
+@Test
+func anAppsFilesStayWithinItsLimitAndOutOfHiddenFoldersAndChannels() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-app-limits-\(UUID().uuidString)")
+  let hidden = folder.appendingPathComponent(".keys")
+  try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+
+  // A stand-in repeated past the limit is refused as it expands.
+  let sound = folder.appendingPathComponent("hit.wav")
+  try Data(repeating: 1, count: 3_000_000).write(to: sound)
+  let saved = try AppHTML.prepared(#"<audio src="\#(sound.path)"></audio>"#, saved: nil, readingDisk: true).html
+  let standIn = try #require(AppHTML.abbreviated(saved).assets.first?.standIn)
+  #expect(AppHTML.abbreviated(saved).assets.first?.bytes == 3_000_000)
+  #expect(throws: ToolFailure.self) {
+    try AppHTML.prepared(String(repeating: #"<audio src="\#(standIn)"></audio>"#, count: 1_000), saved: saved, readingDisk: true)
+  }
+  // So is a second copy of a file that fits once.
+  #expect(throws: ToolFailure.self) {
+    try AppHTML.prepared(#"<audio src="\#(sound.path)"></audio><audio src="\#(sound.path)"></audio>"#, saved: nil, readingDisk: true)
+  }
+
+  // Nothing hidden is read: not a hidden file, not a file in a hidden folder, not through a link to one.
+  let key = hidden.appendingPathComponent("token.txt"), dotFile = folder.appendingPathComponent(".env.json")
+  let link = folder.appendingPathComponent("linked")
+  try Data("secret".utf8).write(to: key)
+  try Data("{}".utf8).write(to: dotFile)
+  try FileManager.default.createSymbolicLink(at: link, withDestinationURL: hidden)
+  let through = link.appendingPathComponent("token.txt").path
+  let html = #"<script>const a = "\#(key.path)", b = "\#(dotFile.path)", c = "\#(through)";</script>"#
+  let prepared = try AppHTML.prepared(html, saved: nil, readingDisk: true)
+  #expect(prepared.html == html)
+  #expect(prepared.missing == [key.path, dotFile.path, through])
+  let page = hidden.appendingPathComponent("page.html")
+  try Data("<p>".utf8).write(to: page)
+  #expect(throws: ToolFailure.self) { try AppHTML.authored(Arguments(value: .object(["path": .string(page.path)])), readingDisk: true) }
+
+  // A percent-encoded path is read as the file it names.
+  let spaced = folder.appendingPathComponent("my notes.txt")
+  try Data("hello".utf8).write(to: spaced)
+  let encoded = try AppHTML.prepared(#"<script>const n = "\#(folder.path)/my%20notes.txt";</script>"#, saved: nil, readingDisk: true)
+  #expect(encoded.missing.isEmpty && encoded.html.contains("data:text/plain;base64,aGVsbG8="))
+
+  // A channel reads no file, and gives no path.
+  let fromChannel = try AppHTML.prepared(#"<img src="\#(sound.path)">"#, saved: nil, readingDisk: false)
+  #expect(fromChannel.missing == [sound.path] && !fromChannel.html.contains("data:"))
+  #expect(throws: ToolFailure.self) {
+    try AppHTML.authored(Arguments(value: .object(["path": .string(sound.path)])), readingDisk: false)
+  }
+  // An empty `html` beside a `path` is no `html`.
+  let plain = folder.appendingPathComponent("plain.html")
+  try Data("<p>plain</p>".utf8).write(to: plain)
+  #expect(try AppHTML.authored(Arguments(value: .object(["path": .string(plain.path), "html": .string("")])), readingDisk: true) == "<p>plain</p>")
+}

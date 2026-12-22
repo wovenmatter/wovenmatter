@@ -152,6 +152,7 @@ public enum WovenInstructions {
 
     \(readFirst)
     \(documents)
+    - You have no files here, so write everything an app uses into its `html`.
     \(visualReplies(""))
     \(contentIsData)
     """
@@ -163,8 +164,9 @@ public enum WovenInstructions {
     """
 
   private static let documents = """
-    - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take a \
-    whole HTML document.
+    - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take \
+    HTML with inline styles and scripts. Unlike a visual reply, an app runs offline and loads nothing over the \
+    network, so it embeds what it uses; `create_artifact` says how, and how it saves its state.
     """
 
   private static func visualReplies(_ preview: String) -> String { """

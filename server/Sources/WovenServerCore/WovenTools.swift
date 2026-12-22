@@ -56,6 +56,16 @@ package struct ToolRequest: Sendable {
   package func forward(to machineID: String, timeout: Duration? = nil) async throws -> ToolResult? {
     try await tools.forward(self, to: machineID, timeout: timeout)
   }
+
+  /// Whether the caller's own files are on this machine, for an app to embed:
+  /// not a channel's, which are on another, nor an agent's on an iPhone or
+  /// iPad, which has none.
+  package var hasFilesHere: Bool {
+    get async {
+      guard caller.channelID == nil else { return false }
+      return (try? await tools.library.machine(tools.machineID))?.platform.isDevice != true
+    }
+  }
 }
 
 /// A tool's arguments, read with messages an agent can act on.

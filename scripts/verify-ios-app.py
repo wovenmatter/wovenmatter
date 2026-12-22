@@ -27,8 +27,9 @@ URL_SCHEMES = {'dev': 'wovenmatter-dev', 'distribution': 'wovenmatter'}
 # period-separated integers, without leading zeros.
 VERSION = re.compile(r'(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,2}')
 # Launch-environment hooks compiled only in Debug builds (#if DEBUG): connecting
-# to a Mac's code at launch. Any of them in a distribution binary fails.
-DEBUG_MARKERS = (b'WOVENMATTER_CONNECT_CODE',)
+# to a Mac's code, and showing an App, at launch. Any of them in a
+# distribution binary fails.
+DEBUG_MARKERS = (b'WOVENMATTER_CONNECT_CODE', b'WOVENMATTER_SHOW_APP')
 # The privacy manifest must declare exactly these required-reason APIs and data
 # types (ios/Config/PrivacyInfo.xcprivacy; audit notes in ios/README.md). A new
 # use of another required-reason API, or new data leaving the device, must be
@@ -43,7 +44,8 @@ COLLECTED_DATA = {
     'OtherUserContent': (True, ['AppFunctionality']),   # Pi Durable content to the chosen model provider.
     'SearchHistory': (True, ['AppFunctionality']),      # Web searches to the chosen search provider.
 }
-USAGE_DESCRIPTIONS = ('NSMicrophoneUsageDescription', 'NSCameraUsageDescription')
+# iOS stops an app that asks without one: Save Image, in the share sheet of a file an App made, asks for photos.
+USAGE_DESCRIPTIONS = ('NSMicrophoneUsageDescription', 'NSCameraUsageDescription', 'NSPhotoLibraryAddUsageDescription')
 ALLOWED_ENTITLEMENTS = {
     'application-identifier', 'com.apple.developer.team-identifier', 'keychain-access-groups',
     'get-task-allow', 'beta-reports-active',

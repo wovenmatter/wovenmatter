@@ -355,6 +355,38 @@ func piDurableCallsWovenToolsAndTakesSteeringAndStop() async throws {
   #expect(requests[4].contains("tell me about dogs"))
 }
 
+/// An agent on a device has no files there: an app takes its HTML, and
+/// nothing on the device is read into it.
+@Test(.timeLimit(.minutes(1)))
+func aDevicesAppsReadNoFilesFromTheDevice() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-app-files-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let page = folder.appendingPathComponent("page.html").path, notes = folder.appendingPathComponent("notes.txt").path
+  try "<p>from disk</p>".write(toFile: page, atomically: true, encoding: .utf8)
+  try "private".write(toFile: notes, atomically: true, encoding: .utf8)
+  let model = Model()
+  await model.then(
+    { $0.toolCall(id: "call-1", name: "create_artifact", arguments: ["kind": "app", "title": "By path", "path": page]) },
+    { $0.toolCall(id: "call-2", name: "create_artifact",
+                  arguments: ["kind": "app", "title": "By HTML", "html": "<script>const n = '\(notes)'</script>"]) },
+    { $0.text("Done.") })
+  let phone = try await Device.start(model)
+  defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
+  let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Pi Durable"))
+  let watching = try await phone.watch(chat.id)
+  _ = try await phone.ui.call(SendTurn(sessionID: chat.id, text: "make apps"))
+  try await watching.idle(after: 1)
+
+  #expect(content(try await phone.ui.call(SessionItems(sessionID: chat.id))) == [
+    "user: make apps", "tool: create_artifact failed", "tool: create_artifact", "assistant: Done.",
+  ])
+  let kept = try await phone.ui.call(ListArtifacts())
+  #expect(kept.map(\.title) == ["By HTML"])
+  let body = try await phone.ui.call(ReadArtifact(artifactID: try #require(kept.first?.id))).body
+  #expect(!body.contains("data:text/plain"))
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aDeviceChatContinuesAfterTheAppStartsAgain() async throws {
   let model = Model()
