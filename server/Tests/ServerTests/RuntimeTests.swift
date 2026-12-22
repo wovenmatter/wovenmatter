@@ -277,12 +277,64 @@ func codexResumesOnTheChatsModel() async throws {
   catalog.replace(.codex, offered)
   catalog.prepare(&start, for: .codex)
   let config = try #require(codexEnvironment(start)["CODEX_CONFIG"])
-  #expect(try JSONDecoder().decode([String: String].self, from: Data(config.utf8)) == ["model": "large", "model_reasoning_effort": "high"])
+  #expect(try JSONDecoder().decode([String: JSONValue].self, from: Data(config.utf8)) == [
+    "model": .string("large"), "model_reasoning_effort": .string("high"),
+    "tools.experimental_request_user_input.enabled": .bool(false),
+  ])
   catalog.replace(.grokBuild, offered)
   catalog.prepare(&start, for: .grokBuild)
   #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large", "--reasoning-effort", "high"])
   start.choices.thinking = "unknown"
   #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large"])
+}
+
+/// Each harness's own question tool is off, in new and resumed chats alike.
+@Test(.timeLimit(.minutes(1)))
+func harnessQuestionToolsAreOff() async throws {
+  let start = RuntimeStart(sessionID: "chat", directory: "/", nativeHandle: nil)
+  func codex(_ inherited: String?) throws -> [String: JSONValue] {
+    let config = try #require(codexEnvironment(start, inherited: inherited)["CODEX_CONFIG"])
+    return try JSONDecoder().decode([String: JSONValue].self, from: Data(config.utf8))
+  }
+  let off = "tools.experimental_request_user_input.enabled"
+  #expect(try codex(nil) == [off: .bool(false)])
+  // What the server was started with stays.
+  #expect(try codex(#"{"model_provider":"own"}"#) == ["model_provider": .string("own"), off: .bool(false)])
+  #expect(try codex(#"{"tools":{"update_plan":{"enabled":true}}}"#) == ["tools": .object([
+    "update_plan": .object(["enabled": .bool(true)]), "experimental_request_user_input": .object(["enabled": .bool(false)]),
+  ])])
+
+  let question = JSONValue.string("-opencode.tool.question")
+  let access = ToolKeys(socketPath: "").access(.session("chat"))
+  #expect(OpenCodeHost.config(access)["plugins"] == .array([question]))
+  #expect(OpenCodeHost.config(access)["mcp"]?["woven"] != nil)
+  #expect(OpenCodeHost.config(nil) == .object(["plugins": .array([question])]))
+  #expect(OpenCodeHost.config(nil, inherited: #"{"plugins": ["own"], /* mine */ "model": "a/b",}"#)
+    == .object(["plugins": .array([.string("own"), question]), "model": .string("a/b")]))
+
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, kind: .claudeCode, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] })
+  var handle: String?
+  for _ in ["new", "resumed"] {
+    let opened = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: handle))
+    await opened.stop()
+    handle = opened.nativeHandle
+    let file = store.appendingPathComponent(opened.nativeHandle).appendingPathExtension("meta")
+    let meta = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+    #expect(meta["claudeCode"]?["options"]?["disallowedTools"] == .array([.string("AskUserQuestion")]))
+    #expect(meta["claudeCode"]?["emitRawSDKMessages"]?.array?.count == 1)
+    try FileManager.default.removeItem(at: file)
+  }
+}
+
+@Test(.enabled(if: ChildProcess.find("grok") != nil))
+func grokStartsWithoutItsQuestionTool() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-grok-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let grok = try #require(standardRuntimes(dataFolder: folder).first { $0.kind == .grokBuild } as? ACPRuntime)
+  let profile = try await grok.profile(RuntimeStart(sessionID: "chat", directory: folder.path, nativeHandle: nil))
+  #expect(profile.environment["GROK_ASK_USER_QUESTION"] == "0")
 }
 
 /// A resumed adapter gets the choices in the load request, before any live change.

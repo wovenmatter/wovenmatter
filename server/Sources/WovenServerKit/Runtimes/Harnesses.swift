@@ -41,13 +41,31 @@ public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
 /// plain CLI's. Supply the chat's model and effort as Codex settings so
 /// thread/resume gets them even before the adapter applies its ACP options.
 /// Leave a model or effort absent from this machine's catalog to Codex.
+/// The one tool setting turns off both of its question tools,
+/// `request_user_input` and `request_user_input_async`.
 func codexEnvironment(_ start: RuntimeStart) -> [String: String] {
+  codexEnvironment(start, inherited: ProcessInfo.processInfo.environment["CODEX_CONFIG"])
+}
+
+/// `inherited` is the settings the server was started with, which a launch
+/// with no model to set keeps.
+func codexEnvironment(_ start: RuntimeStart, inherited: String?) -> [String: String] {
   var environment = ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE": ACPProfile.clientName]
+  var config: [String: JSONValue] = [:]
   if let model = start.launchModel {
-    var config = ["model": model]
-    config["model_reasoning_effort"] = start.launchThinking
-    if let data = try? JSONEncoder().encode(config) { environment["CODEX_CONFIG"] = String(decoding: data, as: UTF8.self) }
+    config["model"] = .string(model)
+    config["model_reasoning_effort"] = start.launchThinking.map(JSONValue.string)
+  } else if let inherited {
+    config = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(inherited.utf8))) ?? [:]
   }
+  if case .object(var tools)? = config["tools"] {
+    // Codex would set this table over the one key, or the key over the table.
+    tools["experimental_request_user_input"] = .object(["enabled": .bool(false)])
+    config["tools"] = .object(tools)
+  } else {
+    config["tools.experimental_request_user_input.enabled"] = .bool(false)
+  }
+  if let data = try? JSONEncoder().encode(config) { environment["CODEX_CONFIG"] = String(decoding: data, as: UTF8.self) }
   return environment
 }
 
@@ -217,8 +235,9 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
     // Grok takes its permission mode as a launch flag.
     let permission = start.choices.permission.flatMap { choice in modes.contains { $0.id == choice } ? choice : nil }
       ?? harness.defaultPermission ?? "auto"
+    // Its question tool is off. `--disallowed-tools` does not reach `grok agent stdio`.
     return ACPProfile(kind: kind, executable: grok, arguments: grokFlags(start, permission: permission) + harness.arguments,
-                      environment: [:], launchFiles: { RuntimeFiles([ChildProcess.find(harness.command) ?? ""]) },
+                      environment: ["GROK_ASK_USER_QUESTION": "0"], launchFiles: { RuntimeFiles([ChildProcess.find(harness.command) ?? ""]) },
                       launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
                       logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
