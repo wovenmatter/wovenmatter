@@ -16,6 +16,10 @@ public actor MobileInferenceService {
   public func model() async throws -> InferenceModel {
     try connection.validate()
     if connection.provider.hasPrefix("local-server-") {
+      if let pinnedModel, pinnedModel.baseUrl == connection.baseURL, pinnedModel.api == "openai-responses" {
+        try validate(pinnedModel)
+        return pinnedModel
+      }
       return .init(id: connection.modelID, name: connection.modelID, provider: connection.provider, api: "openai-responses", baseUrl: connection.baseURL ?? "")
     }
     if let pinnedModel { try validate(pinnedModel); return pinnedModel }

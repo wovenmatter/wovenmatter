@@ -3,7 +3,7 @@ import Testing
 import WovenProtocol
 @testable import WovenServerKit
 
-private func startServer(name: String, tailnet: StandInTailnet, port: Int = 0) async throws -> (WovenServer, String) {
+private func startServer(name: String, tailnet: any Tailnet, port: Int = 0) async throws -> (WovenServer, String) {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
@@ -51,6 +51,46 @@ func aMachineLinkedAfterTheListWasReadReachesTheUI() async throws {
   await a.discoverMachines()
   let online = try await next(machines.events, b.machineID) { $0?.online == true }
   #expect(online?.address == "127.0.0.1" && online?.port == b.port)
+}
+
+/// The first TCP connection reaches the server but gets no upgrade reply.
+private actor DelayedCaller: Tailnet {
+  private(set) var attempts = 0
+
+  func caller(at address: String) async -> String? {
+    attempts += 1
+    if attempts == 1 { try? await Task.sleep(for: .seconds(12)) }
+    return address
+  }
+
+  func machines() -> [TailnetMachine] { [] }
+  func thisMachine() -> TailnetMachine { TailnetMachine(name: "Laptop", host: "127.0.0.1") }
+}
+
+/// With no further discovery, a peer retries the same address, the UI sees
+/// it online and the library receives its rows, all before the listener
+/// would close the first connection at ten seconds.
+@Test(.timeLimit(.minutes(1)))
+func aPeerRetriesAnUnansweredUpgradeAndSyncs() async throws {
+  let tailnet = StandInTailnet(), delayed = DelayedCaller()
+  let (studio, socket) = try await startServer(name: "Studio", tailnet: tailnet)
+  let (laptop, _) = try await startServer(name: "Laptop", tailnet: delayed)
+  defer { studio.stopLater(); laptop.stopLater() }
+  let ui = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+  let machines = try await ui.subscribe(SubscribeMachines())
+  let started = ContinuousClock.now
+  tailnet.setMachines([TailnetMachine(name: "laptop", host: "127.0.0.1", port: laptop.port!)])
+  await studio.discoverMachines()
+  let online = try await next(machines.events, laptop.machineID) { $0?.online == true }
+  #expect(online?.syncs == true)
+  #expect(await delayed.attempts == 2)
+  #expect(ContinuousClock.now - started < .seconds(10))
+  for _ in 0..<100 {
+    if try await studio.library.cursor(for: laptop.machineID) > 0 { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  Issue.record("The link came back but never pulled from the laptop.")
 }
 
 /// A link asleep between attempts at an address with no server yet tries

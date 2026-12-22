@@ -20,6 +20,10 @@ struct ConversationHTMLRenderView: View {
     @State private var height: CGFloat
     @State private var expanded = false
     @State private var zoom = 1.0
+    #if os(macOS)
+    @State private var expandedZoom = 1.0
+    @FocusState private var focusedPanelControl: Control?
+    #endif
     @Environment(\.openURL) private var openURL
     @State private var hovering = false
     /// The reveal backstop for the page now loaded; any other load's is cancelled.
@@ -104,28 +108,45 @@ struct ConversationHTMLRenderView: View {
         // every mounted visual reply, as its controls would (debug builds only).
         .debugCommand("visual:") { action in
             switch action {
-            case "expand": expanded = true
+            case "expand": expand()
             case "close": expanded = false
             case "fail": revealTimer?.cancel(); failure = "The visual reply stopped. Retry the preview."; reply = nil; measured = false
             default:
                 if action.hasPrefix("zoom:"), let value = Double(action.dropFirst(5)) { zoom = min(2, max(0.5, value)) }
             }
         }
-        #endif
+        .background {
+            if expanded, let reply {
+                VisualReplyPanel(title: title,
+                    page: web(reply, expandedZoom: expandedZoom).background(theme.palette.workspace),
+                    controls: controls($expandedZoom, focus: $focusedPanelControl)
+                        .padding(.horizontal, 12).frame(width: 136, height: 28),
+                    onClose: { expanded = false })
+            }
+        }
+        #else
         .sheet(isPresented: $expanded) {
             VStack(spacing: 0) {
                 HStack {
                     Text(title).font(.headline)
                     Spacer()
-                    controls
+                    controls($zoom, focus: $focusedControl)
                     Button("Done") { expanded = false }.keyboardShortcut(.cancelAction)
                 }.padding(16)
                 Divider()
-                if let reply { web(reply, fitsHeight: false) }
+                if let reply { web(reply, expandedZoom: zoom) }
             }
-            .frame(minWidth: expandedMinimumWidth, minHeight: 440)
+            .frame(minHeight: 440)
             .environment(\.wovenTheme, theme)
         }
+        #endif
+    }
+
+    private func expand() {
+        #if os(macOS)
+        expandedZoom = zoom
+        #endif
+        expanded = true
     }
 
     private var frame: some View {
@@ -172,8 +193,8 @@ struct ConversationHTMLRenderView: View {
     /// reach them and nothing shifts.
     private var frameControls: some View {
         HStack(spacing: ConversationMetrics.entryGap) {
-            controls
-            Button { expanded = true } label: {
+            controls($zoom, focus: $focusedControl)
+            Button(action: expand) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
             .focused($focusedControl, equals: .expand)
@@ -216,32 +237,26 @@ struct ConversationHTMLRenderView: View {
         #endif
     }
 
-    private var expandedMinimumWidth: CGFloat? {
-        #if os(macOS)
-        760
-        #else
-        nil
-        #endif
-    }
-
-    private var controls: some View {
-        HStack(spacing: ConversationMetrics.rowGap) {
-            Button { zoom = max(0.5, zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
-                .focused($focusedControl, equals: .zoomOut)
+    private func controls(_ value: Binding<Double>, focus: FocusState<Control?>.Binding) -> some View {
+        let zoom = value.wrappedValue
+        return HStack(spacing: ConversationMetrics.rowGap) {
+            Button { value.wrappedValue = max(0.5, zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                .focused(focus, equals: .zoomOut)
                 .disabled(zoom <= 0.5).accessibilityLabel("Zoom out")
-            Button { zoom = 1 } label: { Text(zoom, format: .percent.precision(.fractionLength(0))).monospacedDigit() }
-                .focused($focusedControl, equals: .resetZoom)
+            Button { value.wrappedValue = 1 } label: { Text(zoom, format: .percent.precision(.fractionLength(0))).monospacedDigit() }
+                .focused(focus, equals: .resetZoom)
                 .help("Reset zoom").accessibilityLabel("Reset zoom")
-            Button { zoom = min(2, zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
-                .focused($focusedControl, equals: .zoomIn)
+            Button { value.wrappedValue = min(2, zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                .focused(focus, equals: .zoomIn)
                 .disabled(zoom >= 2).accessibilityLabel("Zoom in")
         }.buttonStyle(.plain)
     }
 
-    private func web(_ reply: ConversationVisualReply, fitsHeight: Bool = true) -> some View {
+    private func web(_ reply: ConversationVisualReply, expandedZoom: Double? = nil) -> some View {
         // Only the inline page sizes the frame and says how it starts; the
-        // expanded sheet's page lays out at its own width and writes neither.
-        ConversationHTMLWebView(html: reply.html, theme: ConversationHTMLTheme.value(theme), zoom: zoom,
+        // expanded page lays out at its own width and writes neither.
+        let fitsHeight = expandedZoom == nil
+        return ConversationHTMLWebView(html: reply.html, theme: ConversationHTMLTheme.value(theme), zoom: expandedZoom ?? zoom,
             forwardsConversationScroll: fitsHeight,
             textKey: fitsHeight ? ConversationVisualReplyText.key(scope: copyScope, item: reference.id) : nil,
             covered: fitsHeight && !measured,
@@ -260,8 +275,15 @@ struct ConversationHTMLRenderView: View {
                     try? await Task.sleep(for: .seconds(1))
                     if !Task.isCancelled, self.reply != nil { reveal(reported: false) }
                 }
-            }, onLink: { openURL($0) }, onFailure: { error in
+            }, onLink: { url in
+                #if os(macOS)
+                // An in-app browser can replace the chat's entire host.
+                if !fitsHeight { expanded = false }
+                #endif
+                openURL(url)
+            }, onFailure: { error in
                 if fitsHeight { revealTimer?.cancel() }
+                expanded = false
                 failure = error.localizedDescription; self.reply = nil; measured = false
             })
     }
@@ -501,6 +523,15 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
             source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld
         ))
         #if os(macOS)
+        if !forwardsConversationScroll {
+            // WebKit can report no marked text to AppKit while the page is
+            // composing. Keep that Escape from bubbling into panel dismissal.
+            configuration.userContentController.addUserScript(WKUserScript(source: """
+                document.addEventListener("keydown", event => {
+                    if (event.key === "Escape" && event.isComposing) event.preventDefault();
+                }, true);
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld))
+        }
         let view = ConversationHTMLNativeWebView(frame: .zero, configuration: configuration)
         view.forwardsConversationScroll = forwardsConversationScroll
         #else

@@ -176,7 +176,8 @@ machine.
   device of a project. Its core creates a managed directory in the app
   container. The device runs Pi Durable through the one adapter interface
   with the Pi Durable SDK in the app and
-  the device's own provider sign-ins from its Keychain, and saves each
+  the device's own provider sign-ins from its Keychain and the shared
+  tailnet model servers, and saves each
   finished item once, as on a machine. Its model menu follows the device's
   current composer list, in the order set in Settings. Editing the list
   leaves an open chat's active model and thinking level alone.
@@ -245,10 +246,17 @@ events. Its types are defined once in `protocol/`.
   linked to that machine, so the list is sent again whenever a link starts or
   ends, and the UI connects to the address listed.
 
-Every connection is pinged every 5 seconds and closed after 25 seconds of
-silence, so a machine that slept, lost power or left the tailnet is noticed.
-The 25 seconds ride out a short network drop: a closed connection takes the
-live view of what runs there off the screen until it is connected again.
+Clients start a 5-second WebSocket upgrade deadline before connecting.
+Time spent connecting or asleep counts against it. SwiftNIO separately
+limits the initial TCP connection attempt to 5 seconds. A client closes
+an overdue attempt and retries, even if the reply is waiting when the
+machine wakes.
+
+Once upgraded, a connection is pinged every 5 seconds
+and closed after 25 seconds of silence, so a machine that slept, lost power
+or left the tailnet is noticed. The 25 seconds ride out a short network
+drop. A closed connection takes the live view of what runs there off the
+screen until it is connected again.
 
 Machines on any app releases link and show online to each other. They sync
 while their libraries have the same shape: each server's hello carries a digest
@@ -331,8 +339,9 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, Vault links, schedules, scheduled
-  task runs, sealed secrets, database descriptions, usage hours, pull request
+  project joins, folders, folder references, settings, Vault links, schedules,
+  scheduled task runs, sealed secrets, model servers and their sealed keys,
+  catalogs and token limits, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -1450,18 +1459,29 @@ entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
 only that machine's server writes and fires it. A scheduled task belongs to its
 project and runs only on the project's devices: its preferred device while
 that is online and one of them, else the first of them online, in the order
-they joined it. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones. Before running a task's
-occurrence, a server claims it from each other online device of the task, so of
-two that took it at once the one with the lower machine identifier runs it. It
-then records the run in `schedule_runs` before it starts, and every machine
-moves past an occurrence another has run. A server that has just started, or
-woken from sleep, runs no task until it has pulled afresh from every machine it
-can reach. On each device a task continues its own session there, unless it
-starts a new one each run, or that session now runs another harness than the
-task's (it was switched), when the task starts a new one with its own. An entry that came due while the machines that run
-it were off fires once, late, when one is back. No occurrence fires twice,
-unless the devices that could run it cannot reach each other at that moment.
+they joined it. A linked machine counts as online even when its library
+cannot sync. A new or edited entry counts its occurrences from when it was
+written, so every machine works out the same ones.
+
+A server that has just started, or woken from sleep, runs no task until it has
+pulled afresh from every machine it can reach. Before taking over a task, or
+catching up on a shared task due before it started or woke, it checks again.
+It looks at the tailnet twice, giving links 15 seconds each time to connect.
+Each address must have a link past its initial pull or a fresh failed attempt.
+If discovery fails or a link is still unaccounted for, the check repeats. A
+busy session's retry belongs to the same run and needs no new check.
+
+Before running a task's occurrence, a server claims it from each other online
+device of the task, so of two that took it at once the one with the lower
+machine identifier runs it. It then records the run in `schedule_runs` before
+it starts, checking again for claims and runs that arrived while it waited.
+A recorded occurrence cannot be claimed again, and every machine moves past
+an occurrence another has run. On each device a task continues its own session
+there, unless it starts a new one each run, or that session now runs another
+harness than the task's (it was switched), when the task starts a new one with
+its own. An entry that came due while the machines that run it were off fires
+once, late, when one is back. No occurrence fires twice, unless the devices
+that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.
@@ -1674,6 +1694,23 @@ keeps it for all its channels.
 - API keys for Pi Durable and channels, and the GitHub SSH key and access token,
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.
+- Local model servers with a Tailscale IP address or a full `.ts.net` name
+  sync across Macs, Linux machines, iPhones and iPads. A short HTTP name
+  that resolves to a single Tailscale address is saved by that address.
+  Other addresses, including loopback, stay in the machine's private store.
+  Each host publishes its saved tailnet servers under their existing
+  provider identifiers. The desktop server listens before doing this and
+  retries if DNS or private storage was unavailable. Each server has its
+  own row. Each model's context window and output override sync separately.
+  A background check writes only the catalog and keeps the last one if
+  this machine cannot reach a shared server. Removing the server removes
+  the catalog, overrides and sealed keys.
+- Each model server key is sealed for every device and bound to the server
+  and its URL. Replacing a key selects a fresh set of sealed copies. When
+  another device joins, any holder of the current key can seal a copy for
+  it. An iPhone or iPad keeps its private key in its Keychain and publishes
+  the public key in its device row. Only model servers use it. The other
+  shared secrets still go only to Macs and Linux machines.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file.
 - Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`

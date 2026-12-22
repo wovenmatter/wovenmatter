@@ -18,15 +18,22 @@ extension PiDurableRuntime {
 }
 
 extension Secrets {
-  /// Read and write on the secrets actor without suspension. Never resurrect a
+  /// Read and write on the library write lane. Never resurrect a
   /// removed server or overwrite edits made while the network request was running.
-  func applyLocalCatalogs(_ catalogs: [JSONValue], for original: [SavedModelServer]) throws {
-    let failed = try updateLocalModelServers { saved in
+  func applyLocalCatalogs(_ catalogs: [JSONValue], for original: [SavedModelServer]) async throws {
+    let failed = try await updateLocalModelServers { saved in
       var failed = false
       for (before, result) in zip(original, catalogs) {
         guard let index = saved.firstIndex(where: { $0.server.id == before.server.id }),
               saved[index].key == before.key, saved[index].server.url == before.server.url,
               saved[index].server.verifiedAt == before.server.verifiedAt else { continue }
+        // A tailnet ACL may allow this server from only some devices. A
+        // background miss here leaves the shared catalog usable elsewhere.
+        // Explicit checks still report the actual failure to the person.
+        if result == .null, before.server.isShared {
+          FileHandle.standardError.write(Data("woven-server: Could not refresh a shared model server. Keeping its last catalog.\n".utf8))
+          continue
+        }
         guard result["url"]?.string == before.server.url, let models = result["models"]?.array?.compactMap(\.string),
               !models.isEmpty else { failed = true; continue }
         var server = saved[index].server

@@ -511,6 +511,8 @@ final class ComposerNativeTextView: NSTextView {
         isRichText = false
         importsGraphics = false
         allowsUndo = true
+        isContinuousSpellCheckingEnabled = true
+        isAutomaticSpellingCorrectionEnabled = false
         isEditable = true
         isSelectable = true
         isVerticallyResizable = true

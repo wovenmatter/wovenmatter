@@ -42,7 +42,7 @@ export function missingLocalModelMessage(models: MutableModels, provider: string
   if (server) {
     return `The local model server ${server.name} no longer lists ${modelId}. Check the server in Settings → Subscriptions & API Keys → Local model servers, or choose another model in Settings → Channels → Profiles.`;
   }
-  return `${provider}/${modelId} is on a local model server that is not connected on this machine. Local model servers are saved per machine: connect it in Settings → Subscriptions & API Keys → Local model servers on the machine this channel runs on, or choose another model in Settings → Channels → Profiles.`;
+  return `${provider}/${modelId} is on a local model server that is not connected on this machine. Check its Tailscale address in Settings → Subscriptions & API Keys → Local model servers, or choose another model in Settings → Channels → Profiles.`;
 }
 
 /** One local server as a pi-ai provider: the OpenAI Responses API, with its key from the credentials. */

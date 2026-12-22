@@ -99,7 +99,7 @@ when an intentional design change is accepted.
   wherever it is begun; a chat not started yet already offers its model and
   thinking level. On-device Pi Durable uses only the Apple device's own sign-ins, in
   Settings → Subscriptions & API Keys: model providers, web search
-  keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
+  keys (Exa, Brave Search, Firecrawl) and shared tailnet model servers. Do not add data-sharing
   prompts: connecting a provider is the user's choice to use it. Its composer
   notice reads "Sign in to a model provider to use Pi Durable", then "Add a web
   search key for answers from the web" until a key is saved. With no Mac the app
@@ -229,6 +229,8 @@ when an intentional design change is accepted.
   Code and Grok Build sign-ins on that machine, so their rows and those agent
   pages show and change the same sign-in; Remove confirms that it signs the
   harness out too. Other harness sign-ins live on their own agent pages.
+  Local model servers show which addresses sync. Removal confirms whether
+  it applies to all devices or just the selected device.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
@@ -623,6 +625,8 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+  While a long command or group summary is being prepared, the same line takes
+  the label's place. Keep any open list or result below it in view.
 - **Chat dividers:** what happened to a chat rather than in it is one
   `ConversationSystemDivider`: a hairline across the column with a label in
   its middle, one size below the reply in muted ink, and danger's ink when it
@@ -712,8 +716,10 @@ when an intentional design change is accepted.
   rather than scroll sideways. Every harness's tool rows use one grammar: a
   verb and a short object (Read docs/README.md, Listed sample, Searched for
   “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
-  turn's first path (fixed, so a shown row never changes), or else their last
-  two components, and commands without the folder plumbing in front of them. A
+  turn's first path, or else their last two components, and commands without
+  the folder plumbing in front of them. While a long turn's first path is
+  being found, paths may show their last two components. Once its folder is
+  known, use it for the rest of the turn. A
   command shows as written only when its runtime titled the row with it;
   under a tool's name ("Bash") the row names only the program. A
   plain read-only shell search, listing or file read takes the same words as the
@@ -749,7 +755,10 @@ when an intentional design change is accepted.
   as wide as it asked to be; its title, unless the page starts with that same
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
-  on hover, while zoomed, or with focus. Copy takes the whole answer: the
+  on hover, while zoomed, or with focus. On Mac, Expand opens a resizable
+  window over the dimmed chat, filling most of the workspace. Its title bar
+  has its own zoom controls. Click the dimmed area, press Escape or close
+  the window to return to the chat. Copy takes the whole answer: the
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
@@ -807,7 +816,10 @@ when an intentional design change is accepted.
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply is a small round one
+  composer. A channel's title and controls sit in the margins beside the
+  messages. When space is tight, the title scrolls with the first message
+  and the profile and thread buttons stack in the right margin. Model status
+  appears above the composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
   as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and

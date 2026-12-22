@@ -297,8 +297,8 @@ struct ChannelModelCatalog: Equatable, Sendable {
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
     /// What `other`, another machine's list, has that this one lacks: a provider connected only
-    /// there, or a model only its list has. A local model server is that machine's own, so its
-    /// name says which machine.
+    /// there, or a model only its list has. For a model server seen only there,
+    /// the name says which machine.
     mutating func add(_ other: ChannelModelCatalog, machine: String) {
         for provider in other.providers {
             if let index = providers.firstIndex(where: { $0.id == provider.id }) {

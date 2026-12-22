@@ -453,7 +453,8 @@ private enum ClientUpgrade: Sendable {
 
 /// Opens a WebSocket connection to a server.
 public func connectWebSocket(_ endpoint: Endpoint) async throws -> any MessageTransport {
-  let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<ClientUpgrade>> = { channel in
+  typealias PendingUpgrade = (socket: any Channel, result: EventLoopFuture<ClientUpgrade>)
+  let initializer: @Sendable (any Channel) -> EventLoopFuture<PendingUpgrade> = { channel in
     channel.eventLoop.makeCompletedFuture {
       let upgrader = NIOTypedWebSocketClientUpgrader<ClientUpgrade>(
         maxFrameSize: maximumMessageSize,
@@ -474,19 +475,25 @@ public func connectWebSocket(_ endpoint: Endpoint) async throws -> any MessageTr
       // A server may speak first (the channels runtime does): its first messages
       // can arrive with the upgrade's reply, and must reach the connection.
       configuration.leftOverBytesStrategy = .forwardBytes
-      return try channel.pipeline.syncOperations.configureUpgradableHTTPClientPipeline(configuration: configuration)
+      let result = try channel.pipeline.syncOperations.configureUpgradableHTTPClientPipeline(configuration: configuration)
+      return (channel, result)
     }
   }
   let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connectTimeout(.seconds(5))
-  let negotiated: EventLoopFuture<ClientUpgrade>
+  // The bootstrap's timeout ends as soon as TCP connects.
+  let deadline = ContinuousClock.now + .seconds(5)
+  let pending: PendingUpgrade
   switch endpoint {
   case .unix(let path):
-    negotiated = try await bootstrap.connect(unixDomainSocketPath: path, channelInitializer: initializer)
+    pending = try await bootstrap.connect(unixDomainSocketPath: path, channelInitializer: initializer)
   case .tcp(let host, let port):
-    negotiated = try await bootstrap.connect(host: host, port: port, channelInitializer: initializer)
+    pending = try await bootstrap.connect(host: host, port: port, channelInitializer: initializer)
   }
-  guard case .websocket(let channel) = try await negotiated.get() else {
-    throw ProtocolError(.refused, "The server did not accept a WebSocket connection.")
+  let channel = try await withHandshakeDeadline(deadline, close: { pending.socket.close(promise: nil) }) {
+    guard case .websocket(let channel) = try await pending.result.get() else {
+      throw ProtocolError(.refused, "The server did not accept a WebSocket connection.")
+    }
+    return channel
   }
   return WebSocketTransport(channel: channel, isClient: true)
 }

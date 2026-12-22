@@ -8,10 +8,11 @@ channel’s Mac or Linux server. See [Devices](../docs/ARCHITECTURE.md#devices).
 The app is a TestFlight beta and is not generally available; to request
 access, email [trey@wovenmatter.com](mailto:trey@wovenmatter.com).
 
-The app is complete without a Mac. Pi Durable uses only sign-ins made on the
-device (Settings → Subscriptions & API Keys), kept in its
-Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
-(Exa, Brave Search or Firecrawl), or a model server on the tailnet.
+The app is complete without a Mac. Pi Durable uses the device’s own
+subscriptions, provider API keys and web search keys from its Keychain.
+Model servers added in Settings → Subscriptions & API Keys with a Tailscale
+IP address or a full `.ts.net` name sync across linked devices. Each
+device opens its own sealed copy of the server key.
 
 ## Projects and chats
 

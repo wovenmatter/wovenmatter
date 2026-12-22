@@ -63,10 +63,7 @@ private func schema(_ folder: URL) throws -> [String: [String]] {
 private func versions(_ folder: URL, tables: [String: String]) throws -> [String: [String]] {
   let database = try ReadOnlyDatabase(path: folder.appendingPathComponent("library.sqlite").path)
   var result: [String: [String]] = [:]
-  // Tables introduced after the fixture was recorded start empty.
-  let present = Set(try database.query("SELECT name FROM sqlite_master WHERE type = 'table'").compactMap { $0.text("name") })
   for (table, name) in tables {
-    guard present.contains(table) else { result[name] = []; continue }
     result[name] = try database.query("SELECT stamp || ' ' || changed || ' ' || deleted AS version FROM \"\(table)\"")
       .compactMap { $0.text("version") }.sorted()
   }
@@ -87,7 +84,9 @@ private let earlierSyncedNames: [String: String] = Dictionary(uniqueKeysWithValu
     "UPDATE pull_requests SET id = ? WHERE id = 'pr-1'",
     [.text(Library.pullRequestID(sessionID: "bot:" + adaMain.dropFirst("channel:".count), kind: .pullRequest, repository: "o/r", number: 1))])
   let earlier = try contents(folder)
-  let earlierVersions = try versions(folder, tables: earlierSyncedNames)
+  // Tables added since the fixture was written must open empty.
+  var earlierVersions = try versions(folder, tables: earlierSyncedNames.filter { earlier[$0.key] != nil })
+  for (table, name) in earlierSyncedNames where earlier[table] == nil { earlierVersions[name] = [] }
   let earlierBodies = try ReadOnlyDatabase(path: folder.appendingPathComponent("library.sqlite").path)
     .query("SELECT body FROM session_items").compactMap { $0.text("body") }.sorted()
   let library = try await Library.open(folder: folder, machineName: "Mac A")

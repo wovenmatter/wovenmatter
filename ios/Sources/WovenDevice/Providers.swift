@@ -3,8 +3,7 @@ import MobileInference
 import WovenProtocol
 
 /// The device's own model and web search sign-ins. Each secret is one
-/// device-only Keychain item, named by the provider (a model server by its
-/// id, a search provider by its `credentialID`); none enters the library.
+/// device-only Keychain item. Tailnet model servers use their own sealed keys.
 /// Models come from each connected provider's catalog, cached in the data
 /// folder.
 struct Providers: Sendable {
@@ -95,6 +94,9 @@ struct Providers: Sendable {
   }
 
   func signOut(_ provider: String) async throws {
+    guard (Self.subscriptions + Self.keyed).contains(where: { $0.id == provider }) || DeviceSearchProvider(rawValue: provider) != nil else {
+      throw ProtocolError(.badRequest, "Pi Durable does not use \(provider).")
+    }
     try await credentials.remove(connectionID: Self.credentialID(provider))
   }
 
@@ -121,9 +123,10 @@ struct Providers: Sendable {
       }
     }
     for server in await servers.list() {
-      guard await has(server.id) else { continue }
       models += server.models.map {
-        InferenceModel(id: $0, name: $0, provider: server.id, api: "openai-responses", baseUrl: server.url)
+        InferenceModel(id: $0, name: server.displayName(of: $0), provider: server.id, api: "openai-responses", baseUrl: server.url,
+                       contextWindow: server.limit(.contextWindow, of: $0).tokens ?? 16384,
+                       maxTokens: server.limit(.maxOutputTokens, of: $0).tokens ?? 4096)
       }
     }
     return (models, incomplete)
@@ -160,7 +163,8 @@ struct Providers: Sendable {
     if InferenceOAuthSession.supports(model.provider), let raw = try await credentials.read(connectionID: connection.id) {
       connection.accountID = try InferenceOAuthCredential.decode(raw).accountID
     }
-    let service = MobileInferenceService(connection: connection, credentials: credentials, transport: transport,
+    let source: any InferenceCredentialReading = model.provider.hasPrefix(ModelServers.prefix) ? servers : credentials
+    let service = MobileInferenceService(connection: connection, credentials: source, transport: transport,
                                          catalogLoader: catalog, model: model, oauthResolver: oauth)
     try await service.stream(requestJSON: request, emit: emit)
   }

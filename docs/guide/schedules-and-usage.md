@@ -18,9 +18,16 @@ and leaves the prompt unsent.
 
 A scheduled task belongs to a project and has a preferred device. It runs
 there while that device is online, and otherwise on another of the project's
-devices, in the project's folder on that device. A timer or wake-up runs on
-its chat's device. A Linux machine keeps running entries while your Macs are
-off. On a Mac, entries run while its Woven server is running.
+devices, in the project's folder on that device. Before another device takes
+over, it gives the preferred device about 30 seconds to reconnect. A device
+catching up on a shared task after sleep or restart checks the same way. If it
+cannot reach Tailscale, it waits and tries again. An online device that cannot
+sync still counts as online. Update the devices so they can share new tasks,
+edits and run history.
+
+A timer or wake-up runs on its chat's device. A Linux machine keeps running
+entries while your Macs are off. On a Mac, entries run while its Woven server
+is running.
 
 If every device that could run an entry was off when it came due, it runs once
 when one of them is back, then carries on from its next time; missed runs are

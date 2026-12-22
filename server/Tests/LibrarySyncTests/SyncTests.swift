@@ -479,6 +479,28 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await a.schedule(taskEntry.id)?.draft.title == "Edited report")
 }
 
+@Test func aClaimBreaksATieOnlyUntilTheRunIsRecorded() async throws {
+  let library = try await makeLibrary("desktop")
+  let draft = ScheduleDraft(machineID: library.machineID, kind: .task, title: "Report", prompt: "Write it.",
+                            runtime: .codex, startsAt: Date(), recurrence: Recurrence(unit: .day))
+  let task = try await library.saveSchedule(id: nil, draft)
+  let stamp = try #require(try await library.runnableSchedules().first?.stamp)
+  let first = task.draft.startsAt
+  let second = try #require(task.draft.occurrence(1))
+  try await library.setNextFire(task.id, at: first, stamp: stamp)
+
+  // A simultaneous claimant with a lower identifier wins, even while we wait on other claims.
+  #expect(try await library.takeFire(task.id, due: first, next: second, at: first, stamp: stamp))
+  #expect(try await library.yieldOccurrence(task.id, due: first, to: "000"))
+  #expect(try await !library.recordTaken(task.id, due: first, at: first, stamp: stamp))
+
+  // The same claimant coming late must never take an occurrence we already started.
+  #expect(try await library.takeFire(task.id, due: second, next: nil, at: second, stamp: stamp))
+  #expect(try await library.recordTaken(task.id, due: second, at: second, stamp: stamp))
+  #expect(try await !library.yieldOccurrence(task.id, due: second, to: "000"))
+  #expect(try await !library.yieldOccurrence(task.id, due: first, to: "000"))
+}
+
 @Test func retiredScheduleFieldsAndKindsDoNotInterfereWithTaskReadsOrSync() async throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-schedules-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
