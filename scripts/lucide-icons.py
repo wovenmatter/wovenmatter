@@ -14,7 +14,7 @@ release, the license and every asset's digest in
     scripts/lucide-icons.py               # the recorded release
     scripts/lucide-icons.py --version X   # another release, for maintenance
 
-An asset already recorded from the same release is left as it is. The
+An asset that already has the release's drawing at its stroke is left as it is. The
 release's tarball is checked against the registry's integrity, and against the
 recorded one when it is the recorded release. Exit 1 when a name is not a
 Lucide icon of that release.
@@ -92,6 +92,11 @@ def template(source, stroke):
             f'  stroke-width="{STROKES[stroke]}">\n' + drawing.group(1) + '</svg>\n')
 
 
+def drawn(svg):
+    """What an asset draws, however its tags are laid out: its stroke width and its shapes."""
+    return re.search(r'stroke-width="([^"]*)"', svg).group(1), re.search(r'<svg[^>]*>\n(.*)</svg>', svg, re.S).group(1)
+
+
 def imageset_contents(asset):
     return json.dumps({
         'images': [{'filename': f'{asset}.svg', 'idiom': 'universal'}],
@@ -121,21 +126,19 @@ def main():
             print(f'Aliases, not Lucide\'s own names, in {version}: {", ".join(untagged)}', file=sys.stderr)
         return 1
 
-    same_release = version == recorded['version']
     assets = {}
     for name, stroke in wanted:
         asset = f'lucide-{name}-{stroke}'
         path = f'app/App/SharedAssets.xcassets/Lucide/{asset}.imageset/{asset}.svg'
         folder = CATALOG / f'{asset}.imageset'
-        kept = recorded['assets'].get(path)
-        if same_release and kept and (ROOT / path).is_file() \
-                and hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == kept['sha256']:
-            assets[path] = kept
-            continue
         svg = template(files[f'icons/{name}.svg'].decode(), stroke)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f'{asset}.svg').write_text(svg)
-        (folder / 'Contents.json').write_text(imageset_contents(asset))
+        current = (ROOT / path).read_text() if (ROOT / path).is_file() else None
+        if current and drawn(current) == drawn(svg):
+            svg = current
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f'{asset}.svg').write_text(svg)
+            (folder / 'Contents.json').write_text(imageset_contents(asset))
         assets[path] = {'upstream': f'{name}.svg', 'sha256': hashlib.sha256(svg.encode()).hexdigest()}
 
     kept_folders = {pathlib.Path(path).parent.name for path in assets}
