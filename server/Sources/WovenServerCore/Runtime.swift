@@ -180,14 +180,43 @@ package enum ToolOutput {
   package static let limit = 256 << 10
 
   package static func capped(_ text: String) -> String {
-    let scalars = text.unicodeScalars
-    guard text.utf8.count > limit, scalars.count > limit else { return text }
-    let keep = limit / 2
-    return joined(head: String(scalars.prefix(keep)), tail: String(scalars.suffix(keep)), omitted: scalars.count - 2 * keep)
+    guard text.utf8.count > limit, text.unicodeScalars.count > limit else { return text }
+    return Kept(text).text
   }
 
-  package static func joined(head: String, tail: String, omitted: Int) -> String {
-    head + "\n\n[\(omitted) characters left out]\n\n" + tail
+  /// What is kept of an output past the limit: its start and its latest end.
+  package struct Kept: Sendable {
+    private static let keep = limit / 2
+    private let head: String
+    /// The end, and what came before it since it was last cut.
+    private var tail: String
+    private var tailCount: Int
+    private var omitted: Int
+
+    /// `text` is longer than the limit.
+    package init(_ text: String) {
+      let scalars = text.unicodeScalars
+      head = String(scalars.prefix(Self.keep))
+      tail = String(scalars.suffix(Self.keep))
+      tailCount = Self.keep
+      omitted = scalars.count - 2 * Self.keep
+    }
+
+    /// Adds to the end. It is cut only once it is twice what is kept, so a
+    /// long output costs the same for each piece however long it gets.
+    package mutating func append(_ delta: String) {
+      tail += delta
+      tailCount += delta.unicodeScalars.count
+      guard tailCount >= 2 * Self.keep else { return }
+      tail = String(tail.unicodeScalars.suffix(Self.keep))
+      omitted += tailCount - Self.keep
+      tailCount = Self.keep
+    }
+
+    package var text: String {
+      let extra = tailCount - Self.keep
+      return head + "\n\n[\(omitted + extra) characters left out]\n\n" + String(tail.unicodeScalars.dropFirst(extra))
+    }
   }
 
   package static func capped(_ call: ToolCall) -> ToolCall {

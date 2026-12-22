@@ -6,6 +6,37 @@ import Darwin
 import Glibc
 #endif
 
+/// Splits what a process writes into lines. Each byte is looked at once,
+/// however many writes a line comes in.
+struct LineSplitter {
+  /// The start of a line whose end has not come.
+  private(set) var partial = Data()
+
+  /// The lines `data` ends, without their ends.
+  mutating func add(_ data: Data) -> [String] {
+    var lines: [String] = []
+    data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+      guard let base = bytes.baseAddress else { return }
+      var start = 0
+      while start < bytes.count, let found = memchr(base + start, 10, bytes.count - start) {
+        let end = base.distance(to: UnsafeRawPointer(found))
+        if partial.isEmpty {
+          lines.append(String(decoding: bytes[start..<end], as: UTF8.self))
+        } else {
+          partial.append(contentsOf: bytes[start..<end])
+          lines.append(String(decoding: partial, as: UTF8.self))
+          partial = Data()
+        }
+        start = end + 1
+      }
+      partial.append(contentsOf: bytes[start...])
+    }
+    return lines
+  }
+
+  mutating func dropPartial() { partial = Data() }
+}
+
 /// A runtime's process, talking newline-delimited text over stdio. It leads
 /// its own process group, so stopping it also stops whatever it started.
 final class ChildProcess: Sendable {
@@ -51,17 +82,12 @@ final class ChildProcess: Sendable {
     self.lines = lines
     let output = stdout.fileHandleForReading
     Thread.detachNewThread {
-      var buffer = Data()
+      var splitter = LineSplitter()
       while true {
         let chunk = output.availableData
         if chunk.isEmpty { break }
-        buffer.append(chunk)
-        while let end = buffer.firstIndex(of: 10) {
-          let line = buffer[buffer.startIndex..<end]
-          buffer.removeSubrange(buffer.startIndex...end)
-          if !line.isEmpty { continuation.yield(String(decoding: line, as: UTF8.self)) }
-        }
-        if buffer.count > ChildProcess.maximumLine { break }
+        for line in splitter.add(chunk) where !line.isEmpty { continuation.yield(line) }
+        if splitter.partial.count > ChildProcess.maximumLine { break }
       }
       continuation.finish()
     }
@@ -151,20 +177,15 @@ final class ChildProcess: Sendable {
     }
     let pipes = mergeErrors ? [output] : [output, errors]
     let collected = Mutex([Data(), Data()])
-    let partial = Mutex(Data())
+    let splitter = Mutex(LineSplitter())
     for (index, pipe) in pipes.enumerated() {
       pipe.fileHandleForReading.readabilityHandler = { handle in
         let data = handle.availableData
         collected.withLock { if $0[index].count < 1 << 20 { $0[index].append(data) } }
         guard index == 0, let onLine else { return }
-        let lines = partial.withLock { buffer -> [String] in
-          buffer.append(data)
-          var lines: [String] = []
-          while let end = buffer.firstIndex(of: 10) {
-            lines.append(String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self))
-            buffer.removeSubrange(buffer.startIndex...end)
-          }
-          if buffer.count > 1 << 20 { buffer.removeAll() }
+        let lines = splitter.withLock { splitter in
+          let lines = splitter.add(data)
+          if splitter.partial.count > 1 << 20 { splitter.dropPartial() }
           return lines
         }
         for line in lines { onLine(line) }
