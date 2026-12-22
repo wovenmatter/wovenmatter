@@ -132,11 +132,18 @@ import WovenProtocol
 }
 
 @Test func objectsAndArraysMayLieOnlySoDeep() throws {
-  func text(_ depth: Int) -> String {
-    #"{"request":{"id":"1","method":"m","params":"# + String(repeating: "[", count: depth) + String(repeating: "]", count: depth) + "}}"
+  struct Anything: Decodable {}
+  for (start, inner, end) in [("[", "", "]"), ("[", "0", "]"), (#"{"a":"#, "{}", "}")] {
+    func text(_ depth: Int) -> String {
+      #"{"request":{"id":"1","method":"m","params":"# + String(repeating: start, count: depth) + inner + String(repeating: end, count: depth) + "}}"
+    }
+    #expect(throws: Never.self) { try Message(text: text(400)) }
+    for depth in 505...515 {
+      let decoded = try? Wire.decoder.decode(Anything.self, from: Data(text(depth).utf8))
+      #expect(((try? Message(text: text(depth))) != nil) == (decoded != nil), "\(depth) of \(start)")
+    }
+    #expect(throws: (any Error).self) { try Message(text: text(200_000)) }
   }
-  #expect(throws: Never.self) { try Message(text: text(400)) }
-  for depth in [600, 200_000] { #expect(throws: (any Error).self) { try Message(text: text(depth)) } }
 }
 
 /// A message with anything in it changed is read only when it is still JSON.

@@ -77,12 +77,12 @@ struct JSONMembers {
         _ = try passString()
       case UInt8(ascii: "{"), UInt8(ascii: "["):
         let isObject = first == UInt8(ascii: "{")
+        // The envelope's own object is one more.
+        guard within.count + 1 < Self.deepest else { throw Self.malformed }
         index += 1
         if next() == (isObject ? UInt8(ascii: "}") : UInt8(ascii: "]")) {
           index += 1
         } else {
-          // The envelope's own object is one more.
-          guard within.count + 1 < Self.deepest else { throw Self.malformed }
           within.append(isObject)
           if isObject { try passName() }
           first = next()

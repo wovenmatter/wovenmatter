@@ -53,7 +53,7 @@ public enum Message: Sendable {
   /// The server ended a subscription; `error` says why when it was not asked to.
   case end(subscription: String, error: ProtocolError?)
 
-  private enum Kind: String, CaseIterable {
+  private enum Kind: String {
     case hello, request, reply, event, end
   }
 
