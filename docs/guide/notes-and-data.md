@@ -37,9 +37,26 @@ newer edit becomes current and the other is kept in its version history.
 
 ## Library
 
-**Library** is one stream of everything you and your agents sent each other: the
-links in messages, the images and the files, from every machine's chats and your
-channel chats. Find notes and apps under their project or **All projects**.
+Open **Library** in the Mac sidebar. Switch between **Vault** for things
+you save and **History** for things exchanged in chats. Each has its own
+search. Find notes and apps under their project or **All projects**.
+
+### Vault
+
+Drop screenshots, files or links into Vault. You can also paste a link and
+choose **Save**, select files with the paperclip, or use **Save to Woven
+Matter** in the Share menu. Vault keeps a copy of each file up to 25 MiB.
+For links it saves the address, title and note. Opening a link loads the
+live page.
+
+Click an item to view it inside Vault. The back arrow or **⌘[** returns
+to your results. The chat icon on the row or the item page opens an
+editable draft with the file attached or the link in the message.
+
+### History
+
+History includes links, images and files from every machine's chats and
+your channel chats.
 
 - A link is a web address written in a message, including the sources an agent
   cites. Addresses in code, paths and addresses on the machine itself
@@ -61,7 +78,7 @@ from at its message.
 ## Preview documents
 
 Click a file to open a read-only preview beside the chat. This works for files
-you send, files an agent hands back, and the Library's images and files. The preview uses macOS
+you send, files an agent hands back, and images and files in History. The preview uses macOS
 Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 
 ## Browse beside your work

@@ -44,7 +44,9 @@ COLLECTED_DATA = {
     'SearchHistory': (True, ['AppFunctionality']),      # Web searches to the chosen search provider.
 }
 USAGE_DESCRIPTIONS = ('NSMicrophoneUsageDescription', 'NSCameraUsageDescription')
+APP_GROUPS = 'com.apple.security.application-groups'
 ALLOWED_ENTITLEMENTS = {
+    APP_GROUPS,
     'application-identifier', 'com.apple.developer.team-identifier', 'keychain-access-groups',
     'get-task-allow', 'beta-reports-active',
 }
@@ -154,6 +156,16 @@ def verify_bundle(app, profile, version=None, build=None):
     executable = info.get('CFBundleExecutable')
     require(isinstance(executable, str) and executable and '/' not in executable and (app / executable).is_file(),
             'Missing app executable')
+    share = app / 'PlugIns/VaultShare.appex'
+    extension = load_plist(share / 'Info.plist', 'Vault share extension')
+    require(extension.get('CFBundleIdentifier') == identifier + '.share' and
+            extension.get('CFBundleExecutable') == 'VaultShare' and (share / 'VaultShare').is_file() and
+            extension.get('NSExtension', {}).get('NSExtensionPointIdentifier') == 'com.apple.share-services',
+            'Missing or incorrect Vault share extension')
+    for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
+        require(extension.get(key) == info[key], f'Vault share extension has a different {key}')
+    require(info.get('VaultGroup') == extension.get('VaultGroup') == f'group.{identifier}.vault',
+            'App and share extension must use this build’s Vault group')
     require(info.get('UIDeviceFamily') in (None, [1, 2]), 'The app must target iPhone and iPad')
     modes = info.get('UIBackgroundModes', [])
     require(isinstance(modes, list) and 'processing' not in modes, 'Pi Durable must not request continued processing')
@@ -186,6 +198,8 @@ def check_entitlements(entitlements, identifier):
     require(entitlements.get('application-identifier') == f'{TEAM}.{identifier}', 'Signed application identifier does not match the product')
     require(entitlements.get('com.apple.developer.team-identifier') == TEAM, 'Signed team identifier does not match the Woven Matter team')
     require(entitlements.get('get-task-allow') in (None, False), 'Distribution signing must not allow debugging (get-task-allow)')
+    host = identifier.removesuffix('.share')
+    require(entitlements.get(APP_GROUPS) == [f'group.{host}.vault'], 'Expected only this app’s Vault group')
     unexpected = sorted(set(entitlements) - ALLOWED_ENTITLEMENTS)
     require(not unexpected, 'Unexpected signed entitlements: ' + ', '.join(unexpected))
     groups = entitlements.get('keychain-access-groups', [])
@@ -210,6 +224,8 @@ def check_profile(profile, entitlements, now=None):
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=datetime.timezone.utc)
     require(expiry > now, 'Provisioning profile has expired')
+    for group in entitlements.get(APP_GROUPS, []):
+        require(group in granted.get(APP_GROUPS, []), 'Vault group is not granted by the provisioning profile')
     for group in entitlements.get('keychain-access-groups', []):
         allowed = granted.get('keychain-access-groups', [])
         require(any(group == item or (item.endswith('*') and group.startswith(item[:-1])) for item in allowed),
@@ -254,6 +270,8 @@ def verify_signature(app, identifier, runner=run):
     except Exception:
         raise VerificationError('Provisioning profile is unreadable') from None
     check_profile(profile, entitlements)
+    if app.suffix == '.app':
+        verify_signature(app / 'PlugIns/VaultShare.appex', identifier + '.share', runner)
     nested = [path for folder in ('Frameworks', 'PlugIns', 'Extensions') for path in sorted((app / folder).glob('*'))
               if path.suffix in ('.framework', '.dylib', '.appex')]
     for path in nested:

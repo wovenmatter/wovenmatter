@@ -174,6 +174,17 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         return page
     }
 
+    /// A saved link uses this Mac's normal browser profile. Its Vault page
+    /// owns the preview, so it never enters the workspace or synced tab list.
+    func previewVaultLink(_ url: URL) throws -> WMBrowserPage {
+        guard let page = try createPage(machine: nil) else {
+            throw WorkspaceToolError.invalid("Reopen Woven Matter to browse again.")
+        }
+        page.opensLinksInPlace = true
+        page.loadURL(Self.reachable(url.absoluteString))
+        return page
+    }
+
     // MARK: Other machines' localhost
 
     /// This Mac's server, which carries each other machine's loopback.
@@ -387,16 +398,20 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
 
     func browserPageDidChange(_ page: WMBrowserPage) {
         pageRevision &+= 1
+        if !page.loading { readSignInsSoon() }
         guard let id = pages.first(where: { $0.value === page })?.key else { return }
         // A tab whose browser exists has started; it no longer needs a fallback.
         if !externalFallbacks.isEmpty, page.ready { externalFallbacks.removeValue(forKey: id) }
         if page.ready { newTabPages.remove(ObjectIdentifier(page)) }
         pageReported(id, page)
-        if !page.loading { readSignInsSoon() }
     }
     func failureReason(forTab id: UUID) -> String? { recentFailures.last { $0.id == id }?.reason }
     func browserPageDidClose(_ page: WMBrowserPage) {
-        guard let id = pages.first(where: { $0.value === page })?.key else { return }
+        guard let id = pages.first(where: { $0.value === page })?.key else {
+            // A preview can close or fail while Chromium is starting.
+            pageRevision &+= 1
+            return
+        }
         pages.removeValue(forKey: id)
         followed[id] = nil
         // A page that could not open here leaves a tab that was there before
@@ -420,10 +435,16 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
     /// A tab a page opens keeps its machine.
     func browserPage(_ page: WMBrowserPage, createPopup url: String, inBackground: Bool) -> WMBrowserPage? {
-        openBrowser(url: url, load: false, machine: page.machine, inBackground: inBackground)
+        // A preview has no tab strip. Do not silently create a workspace tab.
+        guard pages.values.contains(where: { $0 === page }) else {
+            notice = "Open this link in your default browser to use pop-up windows."
+            return nil
+        }
+        return openBrowser(url: url, load: false, machine: page.machine, inBackground: inBackground)
     }
     func browserPage(_ page: WMBrowserPage, searchForText text: String) {
         if let url = BrowserAddress.search(for: text) {
+            guard pages.values.contains(where: { $0 === page }) else { page.loadURL(url.absoluteString); return }
             openBrowser(url: url.absoluteString, machine: page.machine)
         }
     }

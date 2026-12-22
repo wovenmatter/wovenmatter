@@ -57,6 +57,7 @@ struct LibraryPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if root {
+                    place(.container, "Vault", identifier: "library-vault") { model.push(.vault) }
                     place(.calendarClock, "Scheduled Tasks", identifier: "library-scheduled-tasks") {
                         model.push(.scheduledTasks)
                     }

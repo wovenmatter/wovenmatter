@@ -133,6 +133,7 @@ def check(app):
     product = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['CFBundleExecutable']
     expected = {
         app: 'app/App/WovenMatter.entitlements',
+        app / 'Contents/PlugIns/VaultShare.appex': 'app/VaultShare/VaultShare.entitlements',
         app / 'Contents/Resources/default-agent/bin/browser/chrome-headless-shell': 'app/Browser/Helper.entitlements',
         app / 'Contents/Resources/default-agent/bin/node': 'default-agent/node-entitlements.plist',
     }
@@ -140,7 +141,8 @@ def check(app):
         expected[app / f'Contents/Frameworks/{product} Helper{suffix}.app'] = 'app/Browser/Helper.entitlements'
     failures = []
     for path, source in expected.items():
-        declared = plistlib.loads((ROOT / source).read_bytes())
+        declared = plistlib.loads((ROOT / source).read_bytes().replace(
+            b'$(WOVEN_VAULT_GROUP)', b'3M84Q9NAMN.wovenmatter.desktop.vault'))
         if not path.exists():
             failures.append(f'{path.relative_to(app.parent)}: missing')
         elif entitlements(path) != declared:
