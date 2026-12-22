@@ -99,7 +99,7 @@ when an intentional design change is accepted.
   wherever it is begun; a chat not started yet already offers its model and
   thinking level. On-device Pi Durable uses only the Apple device's own sign-ins, in
   Settings → Subscriptions & API Keys: model providers, web search
-  keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
+  keys (Exa, Brave Search, Firecrawl) and shared tailnet model servers. Do not add data-sharing
   prompts: connecting a provider is the user's choice to use it. Its composer
   notice reads "Sign in to a model provider to use Pi Durable", then "Add a web
   search key for answers from the web" until a key is saved. With no Mac the app
@@ -175,8 +175,8 @@ when an intentional design change is accepted.
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
   open. The list's header reads "Channels" with the channel count; right-click
-  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
-  message's time at the far right, then one line of that message under them. The last message
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon (the one the person
+  chose, or `bot`) and name with the last message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
@@ -188,7 +188,7 @@ when an intentional design change is accepted.
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
-  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
+  machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
@@ -208,7 +208,8 @@ when an intentional design change is accepted.
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
   Profiles and channels are summary rows that open for editing, and Back from them returns
-  to Channels. Profiles and settings are the same on every machine. The channels update
+  to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
+  the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update
   with the app.
   Channels' Woven MCP access lives in Settings → MCP → Woven MCP; Channels
   shows it as one summary link. Channels use Subscriptions & API Keys on the
@@ -229,6 +230,8 @@ when an intentional design change is accepted.
   Code and Grok Build sign-ins on that machine, so their rows and those agent
   pages show and change the same sign-in; Remove confirms that it signs the
   harness out too. Other harness sign-ins live on their own agent pages.
+  Local model servers show which addresses sync. Removal confirms whether
+  it applies to all devices or just the selected device.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
@@ -261,7 +264,7 @@ when an intentional design change is accepted.
   models opens the provider catalog with its filters and paging in a sheet. Guided
   setup opens that sheet after a successful sign-in or key addition.
 - **Usage:** account setup lives in Subscriptions & API Keys, linked from Limits. A
-  fixed header holds the title, the Analytics/Limits switch, and refresh. Machine
+  fixed header holds the title, the Analytics / Limits / Resources switch, and refresh. Machine
   analytics never depends on limits-account switches or credentials.
   No rule lines separate the header, filter column, and report; spacing does that.
   While a range has no data yet, the page keeps its full layout with muted placeholders
@@ -281,6 +284,11 @@ when an intentional design change is accepted.
   Limits uses one-column rows for each saved account: window, bar, amount left, reset.
   Bars show what is left, with a tick where even spending would be. Signed-out providers
   share one line. Unavailable data is never shown as zero usage or a full allowance.
+  Resources lists devices in borderless rows, this Mac first. Each row
+  names the device and shows its thermal reading or
+  connection state. CPU, memory and storage bars fill as use rises and stack
+  in a narrow window. Mark high use with an icon as well as color. Missing
+  readings say Unavailable, and an offline row shows no old readings.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → MCP → Woven MCP** holds tool defaults, connected apps, channels, and outside
@@ -364,7 +372,17 @@ when an intentional design change is accepted.
   Keep their content at the same indentation as the content
   inside the nested credential groups.
 - **Icons:** use the existing `LucideIcon` glyphs and bundled harness
-  logos, matching nearby icon sizes and stroke weights. Pi Durable’s color and
+  logos, matching nearby icon sizes and stroke weights. A channel's icon is
+  one of the few hundred Lucide icons in `ChannelIcon.all`, chosen in the icon
+  picker from Change icon in its sidebar menu or Icon in its settings: a
+  popover titled "Icon for" the channel, a Search icons field that matches the
+  start of an icon's name or Lucide's words for it, and a grid of 16-point
+  icons whose names show on hover. Choosing one, or Return for the first
+  match, applies it at once and leaves the picker open, so the person can see
+  it on the channel and try others; clicking outside closes it. The current
+  one is filled.
+  Channels have no icon colors. Add a channel icon by its line in
+  `ChannelIcons.swift` and `scripts/lucide-icons.py`, never by hand. Pi Durable’s color and
   black-and-white variants share the same circular black badge, padding, and mark
   bounds.
 - **Asset and browser toolbars:** keep the tab strip and address row the same
@@ -480,6 +498,7 @@ when an intentional design change is accepted.
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
+  While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
   rail, never on a project, the Inbox or another content-rail page.
 - **Content rail pages:** a project (or All projects) and the Inbox share one shape:
@@ -564,10 +583,23 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
-- **Library:** one stream of the links, images and files exchanged with agents,
-  with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
-  Files) and Time span; the order menu sits at the title's right. Each menu
+- **Library:** put the Vault / History switch beside the selected section’s
+  search field in the first row. Leave space at the edges for any buttons
+  that reveal hidden sidebars. Start with Vault and remember the choice
+  per window. Each section keeps its own search and page.
+- **Vault:** drop files and links anywhere on the list page. The paperclip
+  opens a file picker alongside the link field. Both apps
+  list the newest saves first. Each row opens a file preview or a link and
+  has a menu to edit the title and note, copy a link or remove the item.
+  On Mac the item opens on its own page in Vault. A single row holds
+  the Settings back arrow, item title and actions. Back (⌘[) returns
+  to the same search, page and scroll position. The
+  Ask agent button on the row and the item page opens an unsent draft
+  with the file or link.
+- **History:** one stream of the links, images and files exchanged with agents.
+  Under **Search History**, one row holds the Sender, Project, Agent type,
+  Type (Links, Images, Files) and Time span menus, with the order menu at
+  the right. Group the filters in a menu when space is tight. Each menu
   starts with its All choice ("All projects", "All types", "All time"), then
   a separator, then the choices. Project lists the projects with items by
   name, then No project, then Channels. Each menu's label is
@@ -619,6 +651,8 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+  While a long command or group summary is being prepared, the same line takes
+  the label's place. Keep any open list or result below it in view.
 - **Chat dividers:** what happened to a chat rather than in it is one
   `ConversationSystemDivider`: a hairline across the column with a label in
   its middle, one size below the reply in muted ink, and danger's ink when it
@@ -708,8 +742,10 @@ when an intentional design change is accepted.
   rather than scroll sideways. Every harness's tool rows use one grammar: a
   verb and a short object (Read docs/README.md, Listed sample, Searched for
   “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
-  turn's first path (fixed, so a shown row never changes), or else their last
-  two components, and commands without the folder plumbing in front of them. A
+  turn's first path, or else their last two components, and commands without
+  the folder plumbing in front of them. While a long turn's first path is
+  being found, paths may show their last two components. Once its folder is
+  known, use it for the rest of the turn. A
   command shows as written only when its runtime titled the row with it;
   under a tool's name ("Bash") the row names only the program. A
   plain read-only shell search, listing or file read takes the same words as the
@@ -745,7 +781,10 @@ when an intentional design change is accepted.
   as wide as it asked to be; its title, unless the page starts with that same
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
-  on hover, while zoomed, or with focus. Copy takes the whole answer: the
+  on hover, while zoomed, or with focus. On Mac, Expand opens a resizable
+  window over the dimmed chat, filling most of the workspace. Its title bar
+  has its own zoom controls. Click the dimmed area, press Escape or close
+  the window to return to the chat. Copy takes the whole answer: the
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
@@ -803,7 +842,10 @@ when an intentional design change is accepted.
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply is a small round one
+  composer. A channel's title and controls sit in the margins beside the
+  messages. When space is tight, the title scrolls with the first message
+  and the profile and thread buttons stack in the right margin. Model status
+  appears above the composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
   as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and
@@ -914,8 +956,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Databases row above Search Library and the Mac's one
-  stream. The top-right menu
+- **Library:** Vault and Databases each have a row above Search Library and
+  the Mac’s History stream. Both open on Home’s stack. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or

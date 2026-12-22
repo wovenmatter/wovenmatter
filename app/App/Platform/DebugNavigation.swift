@@ -102,7 +102,7 @@ enum DebugNavigationSignal {
             if request.hasPrefix("web-snapshot:") {
                 snapshotWebViews(to: URL(fileURLWithPath: String(request.dropFirst(13))))
             } else if request.hasPrefix("snapshot-sheet:") {
-                // The sheet over the main window, such as an expanded visual reply.
+                // The sheet or expanded visual reply over the main window.
                 snapshotWindow(to: URL(fileURLWithPath: String(request.dropFirst(15))), chatOnly: false, sheet: true)
             } else if request.hasPrefix("snapshot:") {
                 snapshotWindow(to: URL(fileURLWithPath: String(request.dropFirst(9))), chatOnly: false)
@@ -171,7 +171,8 @@ enum DebugNavigationSignal {
     /// that way, so each visible one's own snapshot is drawn in where it
     /// sits. The file is written last, in one piece, so a script can wait for it.
     private static func snapshotWindow(to path: URL, chatOnly: Bool, sheet: Bool = false) {
-        guard let view = (sheet ? mainWindow?.attachedSheet : mainWindow)?.contentView else { return }
+        let presented = mainWindow?.attachedSheet ?? mainWindow?.childWindows?.first { $0 is VisualReplyWindow }
+        guard let view = (sheet ? presented : mainWindow)?.contentView else { return }
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }

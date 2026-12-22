@@ -82,8 +82,12 @@ when OpenAI’s tool is unavailable.
 When you ask for a chart, a table, a diagram or something interactive, an
 agent can show it in the chat as a visual reply. It appears above the agent's
 text, stays when the work above it folds, and is there when you reopen the
-chat, on any of your machines. Use the buttons beside its title to zoom or
-expand it. A visual reply runs on its own, with no access to Woven Matter, your
+chat, on any of your machines. Use the buttons in the top corner to zoom or
+expand it. On a Mac, the expanded reply opens in a window you can move and
+resize. Its zoom controls leave the chat at its original scale. Click the
+dimmed area, press Escape or close the window to return to the chat.
+
+A visual reply runs on its own, with no access to Woven Matter, your
 files or the chat; a link in it asks before it opens in your browser. It lives only in
 the chat: it is not an app and is not in the Library. For something to keep and
 change later, ask for an app instead.

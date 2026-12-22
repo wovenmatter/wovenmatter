@@ -22,7 +22,7 @@ let package = Package(
   targets: [
     .target(name: "PiDurableRuntime", resources: [.process("Resources")], linkerSettings: [.linkedFramework("JavaScriptCore")]),
     .testTarget(name: "PiDurableRuntimeTests", dependencies: ["PiDurableRuntime", "MobileInference"]),
-    .target(name: "MobileInference"),
+    .target(name: "MobileInference", dependencies: [.product(name: "WovenProtocol", package: "protocol")]),
     .testTarget(name: "MobileInferenceTests", dependencies: ["MobileInference"]),
     .target(
       name: "WovenDevice",

@@ -2,7 +2,7 @@ import QuickLook
 import SwiftUI
 import WovenProtocol
 
-/// The Mac's Library page on a device: one stream of the links, images and
+/// Vault and Databases above the Mac's History stream of links, images and
 /// files exchanged in chats, read from the device's own library (its core
 /// keeps the index as a Mac's server does). Order and the sender, project,
 /// agent, type and time filters share one menu in the bar.
@@ -52,12 +52,9 @@ struct LibraryPage: View {
     private var stream: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Button { model.push(.databases) } label: {
-                    HomeRowLabel(title: "Databases") { HomeGlyph(glyph: .database) }
-                }
-                .buttonStyle(HomeRowButtonStyle())
-                .accessibilityIdentifier("library-databases")
-                .padding(.bottom, 10)
+                place(.container, "Vault", identifier: "library-vault") { model.push(.vault) }
+                place(.database, "Databases", identifier: "library-databases") { model.push(.databases) }
+                    .padding(.bottom, 10)
                 VStack(alignment: .leading, spacing: 10) {
                     WovenSearchField(text: Bindable(library).query.search, prompt: "Search Library")
                         .submitLabel(.search)
@@ -94,6 +91,15 @@ struct LibraryPage: View {
         .refreshable { await library.load(query: query) }
         // A new page opens at its top.
         .id(library.page)
+    }
+
+    private func place(_ glyph: LucideGlyph, _ title: String, identifier: String,
+                       action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HomeRowLabel(title: title) { HomeGlyph(glyph: glyph) }
+        }
+        .buttonStyle(HomeRowButtonStyle())
+        .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder private var content: some View {

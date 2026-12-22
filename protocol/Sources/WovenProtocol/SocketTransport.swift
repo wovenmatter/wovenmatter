@@ -101,20 +101,17 @@ public final class SocketTransport: MessageTransport, Sendable {
         }
         #endif
         let connection = NWConnection(to: target, using: parameters)
-        do {
-            try await ready(connection, queue: queue, timeout: timeout)
+        let leftover = try await withHandshakeDeadline(.now + timeout, close: { connection.forceCancel() }) {
+            try await ready(connection, queue: queue)
             let key = Data((0..<16).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
             let request = "GET / HTTP/1.1\r\nHost: woven\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n\r\n"
             try await write(Data(request.utf8), on: connection)
-            let leftover = try await readUpgrade(connection, timeout: timeout)
-            let transport = SocketTransport(connection: connection, queue: queue, leftover: leftover)
-            transport.start()
-            return transport
-        } catch {
-            connection.cancel()
-            throw error
+            return try await readUpgrade(connection)
         }
+        let transport = SocketTransport(connection: connection, queue: queue, leftover: leftover)
+        transport.start()
+        return transport
     }
 
     public func send(_ text: String) throws {
@@ -301,7 +298,7 @@ public final class SocketTransport: MessageTransport, Sendable {
 
     // MARK: Connecting
 
-    private static func ready(_ connection: NWConnection, queue: DispatchQueue, timeout: Duration) async throws {
+    private static func ready(_ connection: NWConnection, queue: DispatchQueue) async throws {
         let once = Mutex<CheckedContinuation<Void, any Error>?>(nil)
         let resume: @Sendable (Result<Void, any Error>) -> Void = { result in
             once.withLock { $0.take() }?.resume(with: result)
@@ -317,9 +314,6 @@ public final class SocketTransport: MessageTransport, Sendable {
                 }
             }
             connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) {
-                resume(.failure(ConnectionClosed()))
-            }
         }
         connection.stateUpdateHandler = nil
     }
@@ -333,7 +327,7 @@ public final class SocketTransport: MessageTransport, Sendable {
     }
 
     /// Reads the server's answer to the upgrade; returns any bytes after it.
-    private static func readUpgrade(_ connection: NWConnection, timeout: Duration) async throws -> Data {
+    private static func readUpgrade(_ connection: NWConnection) async throws -> Data {
         var data = Data()
         let separator = Data("\r\n\r\n".utf8)
         while data.range(of: separator) == nil {

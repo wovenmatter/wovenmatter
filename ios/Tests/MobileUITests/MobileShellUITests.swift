@@ -64,6 +64,42 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertFalse(connect.exists)
     }
 
+    func testVaultKeepsLinksAndStartsAnUnsentChat() {
+        let app = XCUIApplication()
+        let any = app.descendants(matching: .any)
+        func openVault() {
+            app.launch()
+            XCTAssertTrue(any["home-library"].waitForExistence(timeout: 10))
+            any["home-library"].tap()
+            XCTAssertTrue(any["library-vault"].waitForExistence(timeout: 5))
+            any["library-vault"].tap()
+            XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["tab-home"].isSelected)
+        }
+
+        openVault()
+        let address = app.textFields["vault-address"]
+        address.tap()
+        address.typeText("https://swift.org/blog/")
+        any["vault-save"].tap()
+        let link = any["vault-link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        app.terminate()
+        openVault()
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        let search = app.textFields["Search Vault"]
+        search.tap()
+        search.typeText("missing")
+        XCTAssertTrue(link.waitForNonExistence(timeout: 5))
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        app.buttons["Ask agent"].tap()
+        XCTAssertTrue(any["chat-composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any["chat-empty-state"].exists)
+        app.buttons["chat-tools"].tap()
+        XCTAssertTrue(app.switches["Vault"].waitForExistence(timeout: 5))
+    }
+
     func testLibraryTypesShareTheFilterMenu() {
         let app = XCUIApplication()
         app.launch()

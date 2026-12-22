@@ -238,6 +238,8 @@ final class ChannelsStore {
     private var savedLoaded = false
     /// The sidebar's layout, shown before its write comes back.
     private var pendingLayout: ChannelsLayout?
+    /// Each channel's chosen icon (nil: none) while it is being saved.
+    private var pendingIcons: [String: String?] = [:]
 
     /// Every channel's list has been read once.
     var hasLoadedChannels: Bool { savedLoaded && channelMachines.allSatisfy { !isReady($0) || liveChannels[$0] != nil } }
@@ -764,6 +766,29 @@ final class ChannelsStore {
     /// Moves at once, then saves.
     func setGroup(channelID: String, groupID: String?) {
         changeLayout { $0.groupOf[channelID] = groupID }
+    }
+
+    /// The Lucide name of a channel's icon; nil when it has none and shows `bot`.
+    func icon(of channelID: String) -> String? {
+        if let chosen = pendingIcons[channelID] { return chosen }
+        return settings?.values[channelIconSetting(channelID)]?.string
+    }
+
+    /// Shows the icon at once, then saves it; nil leaves the channel with none. One save of a
+    /// channel's icon runs at a time, then the newest choice made meanwhile, so the last one stays.
+    func setIcon(channelID: String, name: String?) {
+        let saving = pendingIcons[channelID] != nil
+        pendingIcons.updateValue(name, forKey: channelID)
+        guard !saving else { return }
+        Task {
+            while let chosen = pendingIcons[channelID] {
+                await attempt {
+                    guard let settings else { throw ChannelsCallError.notConnected }
+                    try await settings.set(channelIconSetting(channelID), to: chosen.map(JSONValue.string) ?? .null)
+                }
+                if pendingIcons[channelID] == .some(chosen) { pendingIcons.removeValue(forKey: channelID) }
+            }
+        }
     }
 
     func setPinned(channelID: String, conversationID: Int, pinned: Bool) async {

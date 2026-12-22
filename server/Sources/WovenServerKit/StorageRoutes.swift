@@ -4,6 +4,13 @@ import WovenProtocol
 /// The size and free space of the volume this server's data folder is on.
 /// Each machine answers for itself.
 func registerStorage(_ router: inout Router, dataFolder: URL) {
+  let storage: @Sendable () -> MachineStorage? = { try? machineStorage(dataFolder) }
+  #if os(macOS)
+  let sensors = MacTemperature()
+  registerResources(&router, storage: storage, temperature: { await sensors.read() })
+  #else
+  registerResources(&router, storage: storage)
+  #endif
   router.on(ReadStorage.self) { _, _ in try machineStorage(dataFolder) }
 }
 

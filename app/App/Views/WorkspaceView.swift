@@ -754,7 +754,18 @@ struct WorkspaceView: View {
                         }
                     )
                 case .library:
-                    LibrarySurface(library: model.library, onShowInConversation: showInConversation)
+                    LibrarySurface(
+                        library: model.library, vault: model.vault, assets: assets,
+                        reservesLeadingRailControlSpace: showLeftRailButton,
+                        reservesTrailingRailControlSpace: showRightRailButton,
+                        onShowInConversation: showInConversation
+                    ) { prompt, attachment in
+                        let key = NewChatDraft.draftKey(chatPanels.activePanelID)
+                        if let attachment { appendAttachment(attachment, conversationID: key) }
+                        let existing = draftsByConversationID[key] ?? ""
+                        draftsByConversationID[key] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
+                        openNewChat(folderID: nil)
+                    }
                 case .databases:
                     DatabasesView(model: model)
                 case .usage:
@@ -1843,7 +1854,11 @@ struct WorkspaceSurface: View {
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
-    private func channelHeaderInsets(for panelID: ChatPanelID) -> ChannelHeaderInsets {
+    private func channelHeaderInsets(for panelID: ChatPanelID, showNoteButton: Bool) -> ChannelHeaderInsets {
+        // In compact mode the chat spans both edges, with the Tabs pill on the right.
+        if showNoteButton {
+            return ChannelHeaderInsets(left: reservesLeadingRailControlSpace ? 44 : 0, right: 128)
+        }
         let reachesLeadingEdge = panelID == .primary && !(assets.tabs.isPresented && noteOnLeft)
         let reachesTrailingEdge = panelID == .primary ? !chatPanels.hasAuxiliaryPanels && !(assets.tabs.isPresented && !noteOnLeft) : true
         return ChannelHeaderInsets(
@@ -1862,7 +1877,7 @@ struct WorkspaceSurface: View {
             target: target,
             isActive: chatPanels.activePanelID == panelID,
             context: channelContext(for: panelID),
-            headerInsets: channelHeaderInsets(for: panelID),
+            headerInsets: channelHeaderInsets(for: panelID, showNoteButton: showNoteButton),
             focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
             startsComposerCollapsed: panelID != .primary,
             showsClosePanel: chatPanels.canClosePanel(panelID),

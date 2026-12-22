@@ -6,6 +6,7 @@ struct ChannelProfileSwitcher: View {
     @Environment(\.wovenTheme) private var theme
     @Bindable var channels: ChannelsStore
     let channel: ChannelSummary
+    let compact: Bool
 
     @State private var isOpen = false
     @State private var hovered = false
@@ -17,9 +18,13 @@ struct ChannelProfileSwitcher: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 3) {
-                Text(channel.profileName ?? "")
-                    .lineLimit(1)
-                LucideIcon(glyph: .chevronDown, size: 11)
+                if compact {
+                    LucideIcon(glyph: ChannelSettingsSection.profiles.glyph, size: 14)
+                } else {
+                    Text(channel.profileName ?? "")
+                        .lineLimit(1)
+                    LucideIcon(glyph: .chevronDown, size: 11)
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(hovered || isOpen ? WovenPalette.foreground : WovenPalette.mutedForeground)
@@ -33,7 +38,7 @@ struct ChannelProfileSwitcher: View {
         .onHover { hovered = $0 }
         .accessibilityLabel("Profile for \(channel.name)")
         .accessibilityValue(channel.profileName ?? "")
-        .help("Profile")
+        .help(compact ? "Profile for \(channel.name) · \(channel.profileName ?? "")" : "Profile")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { menu }
         .onChange(of: isOpen) { _, open in
             chosen = nil

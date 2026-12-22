@@ -8,10 +8,11 @@ channel’s Mac or Linux server. See [Devices](../docs/ARCHITECTURE.md#devices).
 The app is a TestFlight beta and is not generally available; to request
 access, email [trey@wovenmatter.com](mailto:trey@wovenmatter.com).
 
-The app is complete without a Mac. Pi Durable uses only sign-ins made on the
-device (Settings → Subscriptions & API Keys), kept in its
-Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
-(Exa, Brave Search or Firecrawl), or a model server on the tailnet.
+The app is complete without a Mac. Pi Durable uses the device’s own
+subscriptions, provider API keys and web search keys from its Keychain.
+Model servers added in Settings → Subscriptions & API Keys with a Tailscale
+IP address or a full `.ts.net` name sync across linked devices. Each
+device opens its own sealed copy of the server key.
 
 ## Projects and chats
 
@@ -28,6 +29,25 @@ The chat keeps its history and uses Pi Durable with the destination’s
 settings. Working files and Git changes stay on the computer. Stop timers,
 wake-ups and GitHub watches before moving to the phone. When you move back,
 you can switch harnesses on the computer.
+
+## Vault
+
+Open **Home → Library → Vault** to paste a link or tap the paperclip to pick files.
+You can drop multiple files and links on the page. From another app, share
+a link, photo or file to **Save to Woven Matter**. Return to Woven Matter
+for the app to import and sync it. Vault keeps an original copy of each
+file up to 25 MiB. Tap a file to preview it or **Ask agent** to put it in
+a new draft. Search by file name, type, address, title or note. Use the
+chat's Tools menu to turn Vault access on or off. If a share is unreadable,
+retry it or discard its queued copy in Vault. Failed uploads stay queued.
+
+The app and the embedded VaultShare extension require the same App Group
+in both provisioning profiles. For distribution the extension ID is
+`com.wovenmatter.wovenmatter.share` and the group is
+`group.com.wovenmatter.wovenmatter.vault`. For Debug use
+`com.wovenmatter.wovenmatter.dev.share` and
+`group.com.wovenmatter.wovenmatter.dev.vault`. Unsigned builds can exercise
+the in-app UI. Test the share sheet with a provisioned build on a device.
 
 ## Connecting
 

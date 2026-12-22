@@ -73,7 +73,7 @@ actor DeviceLinks {
 /// Only these UI commands may be addressed to another Apple device.
 /// Session handovers go directly between the owning cores, never through a UI.
 func registerDeviceActions(_ router: inout Router, library: Library, devices: DeviceLinks) {
-  func register<R: Request>(_ type: R.Type) {
+  func register<R: Request>(_ type: R.Type, timeout: Duration = .seconds(90)) {
     router.on(OnDevice<R>.self) { call, caller in
       guard caller.hello.role == .ui, case .local = caller.origin else {
         throw ProtocolError(.refused, "Only the local app can ask a device to do that.")
@@ -83,7 +83,7 @@ func registerDeviceActions(_ router: inout Router, library: Library, devices: De
         throw await offline(call.deviceID, library)
       }
       do {
-        return try await client.call(call.request, timeout: .seconds(90))
+        return try await client.call(call.request, timeout: timeout)
       } catch let error as ProtocolError { throw error }
       catch { throw await offline(call.deviceID, library) }
     }
@@ -97,6 +97,7 @@ func registerDeviceActions(_ router: inout Router, library: Library, devices: De
   register(InterruptTurn.self)
   register(ContinueSession.self)
   register(ReadChatStatus.self)
+  register(ReadResources.self, timeout: .seconds(4))
 }
 
 private func offline(_ id: String, _ library: Library) async -> ProtocolError {

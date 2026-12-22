@@ -18,9 +18,16 @@ and leaves the prompt unsent.
 
 A scheduled task belongs to a project and has a preferred device. It runs
 there while that device is online, and otherwise on another of the project's
-devices, in the project's folder on that device. A timer or wake-up runs on
-its chat's device. A Linux machine keeps running entries while your Macs are
-off. On a Mac, entries run while its Woven server is running.
+devices, in the project's folder on that device. Before another device takes
+over, it gives the preferred device about 30 seconds to reconnect. A device
+catching up on a shared task after sleep or restart checks the same way. If it
+cannot reach Tailscale, it waits and tries again. An online device that cannot
+sync still counts as online. Update the devices so they can share new tasks,
+edits and run history.
+
+A timer or wake-up runs on its chat's device. A Linux machine keeps running
+entries while your Macs are off. On a Mac, entries run while its Woven server
+is running.
 
 If every device that could run an entry was off when it came due, it runs once
 when one of them is back, then carries on from its next time; missed runs are
@@ -33,7 +40,9 @@ with the chats that set them.
 
 ## Usage
 
-**Usage** has two pages.
+On Mac, open **Usage** at the bottom of the sidebar and choose **Analytics**,
+**Limits** or **Resources**. On iPhone and iPad, **Usage** has **Analytics** and
+**Limits**.
 
 **Analytics** shows the tokens used on your machines, by provider, model,
 harness and reasoning level, over a range you choose. It counts everything
@@ -57,5 +66,21 @@ On iPhone or iPad, tap **Limits** at the top of **Usage**. Connect a Mac or
 Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
+
+### Resources
+
+On Mac, choose **Resources** to compare CPU, memory and storage use across
+your machines. Readings refresh every five seconds while the tab is visible.
+Hiding or minimizing the window pauses updates. A warning appears at 85% used
+and turns red at 95%.
+
+Memory excludes reclaimable cache. Storage covers the volume holding Woven
+Matter's data. Macs show the hottest CPU sensor they can read in °C alongside
+the thermal state reported by macOS. If the sensors are unavailable, you’ll
+still see the thermal state. Linux shows the hottest CPU or system chip
+sensor it can read.
+
+Open Woven Matter on an iPhone or iPad to see its CPU, memory and thermal
+state while connected. These devices keep their storage readings private.
 
 Next: [Channels](channels.md).

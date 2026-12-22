@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A50000000000000000000001 /* VaultShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A50000000000000000000002 /* VaultShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A50000000000000000000003 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000004 /* ShareViewController.swift */; };
+		A50000000000000000000005 /* VaultInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000006 /* VaultInbox.swift */; };
+		A50000000000000000000007 /* WovenProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000008 /* WovenProtocol */; };
 		58D2DD715AC36ACD6DF22BB2 /* LUCIDE_LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0AAFD6EAB1F3FB697B1A2D05 /* LUCIDE_LICENSE.txt */; };
         A03000000000000000000003 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A03000000000000000000004; };
 		A04000000000000000000005 /* WovenProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A04000000000000000000003 /* WovenProtocol */; };
@@ -14,7 +18,40 @@
 		A12000000000000000000009 /* harnesses in Resources */ = {isa = PBXBuildFile; fileRef = A1200000000000000000000A /* harnesses */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A50000000000000000000009 /* VaultShare */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 01308825FA357DD758C18D1F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A5000000000000000000000A;
+			remoteInfo = VaultShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		A5000000000000000000000B /* VaultShare */ = {
+			isa = PBXTargetDependency;
+			target = A5000000000000000000000A /* VaultShare */;
+			targetProxy = A50000000000000000000009 /* VaultShare */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A5000000000000000000000C /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (A50000000000000000000001 /* VaultShare.appex in Embed App Extensions */, );
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		A50000000000000000000002 /* VaultShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VaultShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A50000000000000000000004 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultShare/ShareViewController.swift; sourceTree = SOURCE_ROOT; };
+		A50000000000000000000006 /* VaultInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Client/VaultInbox.swift; sourceTree = SOURCE_ROOT; };
 		0AAFD6EAB1F3FB697B1A2D05 /* LUCIDE_LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ../docs/assets/LUCIDE_LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		37C9459F43D4462FD229B6B1 /* WovenMatter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WovenMatter.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1300000000000000000000B /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
@@ -44,6 +81,12 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		A5000000000000000000000F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A50000000000000000000007 /* WovenProtocol in Frameworks */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		239FD586A9CC30792201F9E9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -64,6 +107,7 @@
 				A1200000000000000000000A /* harnesses */,
 				A1300000000000000000000B /* Version.xcconfig */,
 				C67C8CBF1B7E40CA0F37A274 /* App */,
+				A50000000000000000000004 /* ShareViewController.swift */,
 				9959D7D4FDC4FD024F490589 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -72,6 +116,7 @@
 			isa = PBXGroup;
 			children = (
 				37C9459F43D4462FD229B6B1 /* WovenMatter.app */,
+				A50000000000000000000002 /* VaultShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -79,6 +124,21 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A5000000000000000000000A /* VaultShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5000000000000000000000D /* VaultShare */;
+			buildPhases = (
+				A5000000000000000000000E /* Sources */,
+				A5000000000000000000000F /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = VaultShare;
+			packageProductDependencies = (A50000000000000000000008 /* WovenProtocol */, );
+			productName = VaultShare;
+			productReference = A50000000000000000000002 /* VaultShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		C3E9E7E7F43A9FF83FA1DB63 /* WovenMatter */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = DCA24CAEC4959697918945B6 /* Build configuration list for PBXNativeTarget "WovenMatter" */;
@@ -87,11 +147,13 @@
 				6214AC3EA07FDB2A111C07EA /* Sources */,
 				19757368FADFAA1B53E2802A /* Resources */,
 				239FD586A9CC30792201F9E9 /* Frameworks */,
+				A5000000000000000000000C /* Embed App Extensions */,
 				DADA3FC513A8916F33AA46F4 /* Trim bundle resources before signing */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A5000000000000000000000B /* VaultShare */,
 			);
 			fileSystemSynchronizedGroups = (
 				C67C8CBF1B7E40CA0F37A274 /* App */,
@@ -139,6 +201,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				A5000000000000000000000A /* VaultShare */,
 				C3E9E7E7F43A9FF83FA1DB63 /* WovenMatter */,
 			);
 		};
@@ -194,6 +257,15 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		A5000000000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A50000000000000000000003 /* ShareViewController.swift in Sources */,
+				A50000000000000000000005 /* VaultInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		6214AC3EA07FDB2A111C07EA /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -204,6 +276,34 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
+		A50000000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1300000000000000000000B /* Version.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VaultShare/VaultShare.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = VaultShare/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "wovenmatter.desktop.share";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		A50000000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1300000000000000000000B /* Version.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VaultShare/VaultShare.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = VaultShare/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVENMATTER_DEV_BUNDLE_ID).share";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		AAF9E2A637B256FBD0957737 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A1300000000000000000000B /* Version.xcconfig */;
@@ -257,10 +357,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				WOVENMATTER_DEV_BUNDLE_ID = wovenmatter.desktop.dev;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WOVENMATTER_DEV_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = WovenMatter;
-				WOVENMATTER_DEV_PRODUCT_NAME = "Woven Matter Dev";
 				PRODUCT_NAME = "$(WOVENMATTER_DEV_PRODUCT_NAME)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -270,6 +368,10 @@
 		D792BB35A1FAC918C79C50F0 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				WOVENMATTER_DEV_BUNDLE_ID = wovenmatter.desktop.dev;
+				WOVENMATTER_DEV_PRODUCT_NAME = "Woven Matter Dev";
+				WOVEN_SHARE_NAME = "$(WOVENMATTER_DEV_PRODUCT_NAME)";
+				WOVEN_VAULT_GROUP = "3M84Q9NAMN.$(WOVENMATTER_DEV_BUNDLE_ID).vault";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -335,6 +437,8 @@
 		F15C7CABEEC545675A91EBC3 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				WOVEN_VAULT_GROUP = 3M84Q9NAMN.wovenmatter.desktop.vault;
+				WOVEN_SHARE_NAME = "Woven Matter";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -393,6 +497,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		A5000000000000000000000D /* VaultShare */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A50000000000000000000010 /* Debug */,
+				A50000000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		7B7C314CA45D78F76278D126 /* Build configuration list for PBXProject "WovenMatter" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -434,6 +547,7 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A50000000000000000000008 /* WovenProtocol */ = {isa = XCSwiftPackageProductDependency; package = A04000000000000000000001 /* XCLocalSwiftPackageReference "../protocol" */; productName = WovenProtocol; };
         A03000000000000000000004 /* Sparkle */ = {isa = XCSwiftPackageProductDependency; package = A03000000000000000000005; productName = Sparkle; };
 		A04000000000000000000003 /* WovenProtocol */ = {isa = XCSwiftPackageProductDependency; package = A04000000000000000000001 /* XCLocalSwiftPackageReference "../protocol" */; productName = WovenProtocol; };
 		A04000000000000000000004 /* WovenServerKit */ = {isa = XCSwiftPackageProductDependency; package = A04000000000000000000002 /* XCLocalSwiftPackageReference "../server" */; productName = WovenServerKit; };

@@ -77,7 +77,7 @@ struct AssistantTurnDisplay {
 /// kept too.
 @MainActor
 enum AssistantTurnDisplays {
-  private final class Entry {
+  fileprivate final class Entry {
     var content: String
     var isStreaming: Bool
     var keepsLatestNote: Bool
@@ -98,6 +98,14 @@ enum AssistantTurnDisplays {
       limit: AssistantTurnDisplays.turnLimit, costLimit: AssistantTurnDisplays.sessionGenerationBytes)
   }
 
+  /// A turn larger than a whole cache generation belongs only to the row
+  /// already holding those records. Let it go with the row, even if this
+  /// chat stays in the recent list.
+  @MainActor
+  final class VisibleTurn {
+    fileprivate var oversized: (sessionID: String, messageID: String, entry: Entry)?
+  }
+
   /// A chat keeps at most twice this many turns.
   nonisolated static let turnLimit = 1_024
   /// A chat's turns hold at most about twice this many bytes: tool output
@@ -113,10 +121,18 @@ enum AssistantTurnDisplays {
   private static var recent: [String] = []
 
   static func display(sessionID: String, messageID: String, content: String, isStreaming: Bool, keepsLatestNote: Bool,
-                      records: [WorkspaceRunActivityRecord]) -> AssistantTurnDisplay {
+                      records: [WorkspaceRunActivityRecord], visible: VisibleTurn? = nil) -> AssistantTurnDisplay {
     let session = self.session(sessionID)
-    if let entry = session.turns.value(messageID),
-       WorkspaceRunActivityRecord.sameIgnoringWindow(entry.records, records) {
+    let previous: Entry?
+    if let kept = visible?.oversized, kept.sessionID == sessionID, kept.messageID == messageID {
+      previous = kept.entry
+    } else {
+      visible?.oversized = nil
+      previous = session.turns.value(messageID)
+    }
+    let entry: Entry
+    if let previous, WorkspaceRunActivityRecord.sameIgnoringWindow(previous.records, records) {
+      entry = previous
       // Compared with the copy at hand next time, which is quicker while it lasts.
       entry.records = records
       // The same bytes, not only text that reads the same: the reply's file
@@ -130,17 +146,17 @@ enum AssistantTurnDisplays {
       entry.content = content
       entry.isStreaming = isStreaming
       entry.keepsLatestNote = keepsLatestNote
-      session.turns.insert(messageID, entry, cost: cost(content: content, records: records))
-      trim(keeping: sessionID)
-      return entry.display
+    } else {
+      let display = AssistantTurnDisplay(messageID: messageID, content: content, isStreaming: isStreaming,
+                                         keepsLatestNote: keepsLatestNote, records: records)
+      entry = Entry(content: content, isStreaming: isStreaming, keepsLatestNote: keepsLatestNote,
+                    records: records, display: display)
     }
-    let display = AssistantTurnDisplay(messageID: messageID, content: content, isStreaming: isStreaming,
-                                       keepsLatestNote: keepsLatestNote, records: records)
-    session.turns.insert(messageID, Entry(content: content, isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: records,
-                                          display: display),
-                         cost: cost(content: content, records: records))
+    let bytes = cost(content: content, records: records)
+    session.turns.insert(messageID, entry, cost: bytes)
+    visible?.oversized = bytes > sessionGenerationBytes ? (sessionID, messageID, entry) : nil
     trim(keeping: sessionID)
-    return display
+    return entry.display
   }
 
   /// About how many bytes a kept turn holds: its records, and its reply's

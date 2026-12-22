@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Chronological, display-ready projection of one run's work activity.
 ///
@@ -225,13 +226,6 @@ public struct ConversationWorkTimelineEntry: Equatable, Identifiable, Sendable {
 public struct ConversationWorkGroup: Equatable, Identifiable, Sendable {
   public let id: String
   public let activities: [AgentRunActivity]
-  /// Settled summary, such as "Ran 3 commands and read 2 files".
-  public let summary: String
-  /// The facts of `summary` as short count-first parts, for a column too
-  /// narrow for the sentence: "2 files changed · 3 previews · ToolSearch".
-  public let compactSummary: String
-  /// The single action shared by every tool call, for the summary icon.
-  public let action: ConversationToolAction?
   public let isThoughtOnly: Bool
   /// A tool call in it failed, as its own row said.
   public let hasFailure: Bool
@@ -243,17 +237,8 @@ public struct ConversationWorkGroup: Equatable, Identifiable, Sendable {
   public init(id: String, activities: [AgentRunActivity], endsTimeline: Bool = false) {
     self.id = id
     self.activities = activities
-    let tools = activities.filter { $0.kind != .thought }
-    isThoughtOnly = tools.isEmpty
-    // Each call is classified once, for the icon and the summary alike.
-    let actions = tools.map { ConversationToolAction($0) }
-    let distinct = Set(actions)
-    action = distinct.count == 1 ? distinct.first : nil
-    hasFailure = tools.contains(where: \.workTimelineIsFailure)
-    // Through the same redaction as the rows it sums up.
-    let parts = Self.summaryParts(activities: activities, tools: tools, actions: actions)
-    summary = Self.summary(parts).workTimelineRedactingCredentials
-    compactSummary = parts.map(\.compact).joined(separator: " · ").workTimelineRedactingCredentials
+    isThoughtOnly = activities.allSatisfy { $0.kind == .thought }
+    hasFailure = activities.contains { $0.kind != .thought && $0.workTimelineIsFailure }
     activeActivityIDs = Set(activities.enumerated().compactMap { index, activity in
       let live = activity.kind == .thought
         ? endsTimeline && index == activities.count - 1
@@ -268,11 +253,26 @@ public struct ConversationWorkGroup: Equatable, Identifiable, Sendable {
     activeActivityIDs.contains(activity.id)
   }
 
-  /// The single member shown without a group disclosure (T3 shows a lone
-  /// call or thought as its own row; a lone edit keeps the file summary).
-  public var singleActivity: AgentRunActivity? {
-    guard activities.count == 1, let only = activities.first else { return nil }
-    return only.kind == .tool && ConversationToolAction(only) == .edit ? nil : only
+  /// The settled row uses one classification for both widths and its icon.
+  /// Folded work, live lists and abridged groups never need this pass over
+  /// the calls' inputs and commands.
+  struct Heading: Equatable, Sendable {
+    let summary: String
+    let compactSummary: String
+    let action: ConversationToolAction?
+  }
+
+  static func heading(for activities: [AgentRunActivity], checkCancellation: () throws -> Void) rethrows -> Heading {
+    let tools = activities.filter { $0.kind != .thought }
+    let actions = try tools.map { tool in
+      try checkCancellation()
+      return ConversationToolAction(tool)
+    }
+    let distinct = Set(actions)
+    let parts = Self.summaryParts(activities: activities, tools: tools, actions: actions)
+    return Heading(summary: Self.summary(parts).workTimelineRedactingCredentials,
+                   compactSummary: parts.map(\.compact).joined(separator: " · ").workTimelineRedactingCredentials,
+                   action: distinct.count == 1 ? distinct.first : nil)
   }
 
   public var hasActiveActivity: Bool { !activeActivityIDs.isEmpty }
@@ -607,9 +607,9 @@ public enum ConversationToolAction: Hashable, Sendable {
   /// searched ("Searched palette.md", "Searched the web for “sqlite”"). Nil
   /// leaves it to `summary`.
   func single(_ activity: AgentRunActivity) -> String? {
-    let input = activity.workTimelineInput
     switch self {
     case .codeSearch:
+      let input = activity.workTimelineInput
       if let path = activity.workTimelineSubjectPaths.first { return "Searched " + (path as NSString).lastPathComponent }
       guard let pattern = (input?["pattern"] as? String)?.workTimelineSingleLine, pattern.count <= 30 else { return nil }
       return "Searched for \u{201C}\(pattern)\u{201D}"
@@ -673,13 +673,266 @@ public enum ConversationToolAction: Hashable, Sendable {
   }
 }
 
+/// A row keeps its presentation through appends, folding and scrolling.
+/// A changed input gets a different preparation, so a late result cannot
+/// land on a corrected call. Only the row awaiting it observes its value.
+@MainActor @Observable
+final class ConversationWorkPreparation<Input: Equatable & Sendable, Value: Sendable>: Identifiable {
+  @ObservationIgnored private var input: Input
+  @ObservationIgnored private var compute: (@Sendable (Input) throws -> Value)?
+  private(set) var value: Value?
+
+  init(_ input: Input, inline: Bool, showing previous: Value? = nil, compute: @escaping @Sendable (Input) throws -> Value) {
+    self.input = input
+    if inline, let result = try? compute(input) {
+      value = result
+    } else {
+      value = previous
+      self.compute = compute
+    }
+  }
+
+  func matches(_ current: Input) -> Bool {
+    guard input == current else { return false }
+    // Keep the copy on screen after a page is decoded again.
+    input = current
+    return true
+  }
+
+  func value(if accepts: (Input) -> Bool) -> Value? {
+    accepts(input) ? value : nil
+  }
+
+  func prepare() async {
+    // A cancelled worker stops where it checks for cancellation. If it
+    // finished, its answer still belongs to this exact input on a return.
+    guard let compute, let result = try? await Self.run(input, compute) else { return }
+    self.compute = nil
+    value = result
+  }
+
+  @concurrent
+  private static func run(_ input: Input, _ compute: @Sendable (Input) throws -> Value) async throws -> Value {
+    try Task.checkCancellation()
+    return try compute(input)
+  }
+}
+
+/// One cache per mounted work transcript. Keep one heading per group
+/// and just the labels of recently drawn tools, by both count and bytes.
+@MainActor @Observable
+final class ConversationWorkCache {
+  typealias Heading = ConversationWorkPreparation<[AgentRunActivity], ConversationWorkGroup.Heading>
+  typealias Label = ConversationWorkPreparation<ConversationToolLabel.Input, ConversationToolLabel>
+
+  /// A row already holding a large call keeps its own preparation even
+  /// when the call won't fit in the cache of recently drawn labels.
+  final class MountedLabel {
+    fileprivate var entry: Label?
+  }
+
+  @ObservationIgnored private var headings: [String: Heading] = [:]
+  @ObservationIgnored private var labels = WorkTimelineGenerations<String, Label>(limit: 64, costLimit: 2 * 1024 * 1024)
+
+  func heading(_ id: String, tools: [AgentRunActivity]) -> Heading {
+    let last = headings[id]
+    if let last, last.matches(tools) { return last }
+    let inline = tools.count <= ConversationToolLabel.inlineCount
+      && tools.reduce(0, { $0 + $1.toolLabelBytes }) <= ConversationToolLabel.inlineBytes
+    let previous = inline ? nil : last?.value { old in
+      tools.elementsEqual(old) { $0.sameLabelInputIgnoringStatus($1) }
+    }
+    let entry = Heading(tools, inline: inline, showing: previous) {
+      try ConversationWorkGroup.heading(for: $0, checkCancellation: Task.checkCancellation)
+    }
+    headings[id] = entry
+    return entry
+  }
+
+  func label(_ activity: AgentRunActivity, active: Bool, folder: String?, mounted: MountedLabel? = nil) -> Label {
+    let input = ConversationToolLabel.Input(tool: activity.workTimelineLabelInput, active: active, folder: folder)
+    let last = mounted?.entry ?? labels.value(activity.id)
+    if let last, last.matches(input) {
+      mounted?.entry = last
+      return last
+    }
+    // Keep the already redacted label and the title in an open result
+    // through a change in tense or folder. A corrected call starts fresh.
+    let inline = activity.toolLabelBytes <= ConversationToolLabel.inlineBytes
+    let previous = inline ? nil : last?.value { input.tool.sameLabelInputIgnoringStatus($0.tool) }
+    let entry = Label(input, inline: inline, showing: previous) {
+      ConversationToolLabel($0.tool, active: $0.active, folder: $0.folder)
+    }
+    labels.insert(activity.id, entry, cost: input.tool.workTimelineRetainedBytes)
+    mounted?.entry = entry
+    return entry
+  }
+
+  func retain(_ ids: [String]) {
+    guard !headings.isEmpty else { return }
+    let current = Set(ids)
+    headings = headings.filter { current.contains($0.key) }
+  }
+}
+
+/// Without a session folder the first path in the run fixes the anchor.
+/// A tool's output never counts. Stop at an abridged call, since its input
+/// may name an earlier path. Remember an absolute folder or a decision to
+/// use none, but keep an unsuccessful search only as long as the turn.
+struct ConversationWorkAnchor: Equatable, Sendable {
+  let run: String
+  let tools: [AgentRunActivity]
+
+  init?(_ activities: [AgentRunActivity]) {
+    guard let first = activities.first else { return nil }
+    run = first.id
+    var whole: [AgentRunActivity] = []
+    for activity in activities where activity.kind == .tool {
+      if activity.detailsAvailable == true { break }
+      whole.append(activity.workTimelineLabelInput)
+    }
+    tools = whole
+  }
+
+  /// A path may decide on no anchor, for example a relative path.
+  struct Decision: Equatable, Sendable {
+    let folder: String?
+  }
+
+  @MainActor private static var anchors = WorkTimelineGenerations<String, Decision>(limit: 16_384)
+
+  /// A short first call can give the rows their folder on the first
+  /// layout pass. Leave a script, or a longer search, to the worker.
+  @MainActor var decided: Decision? {
+    if let known = Self.anchors.value(run) { return known }
+    var bytes = ConversationToolLabel.inlineBytes
+    for tool in tools.prefix(ConversationToolLabel.inlineCount) {
+      bytes -= tool.toolLabelBytes
+      guard bytes >= 0 else { break }
+      if let found = Self.anchor(of: tool) {
+        Self.anchors.insert(run, found)
+        return found
+      }
+    }
+    return nil
+  }
+
+  /// Only the current snapshot can decide the run's anchor.
+  @MainActor func resolve(using search: Search) async throws -> Decision? {
+    try Task.checkCancellation()
+    if let decided { return decided }
+    let found = try await search.firstPath(in: self)
+    try Task.checkCancellation()
+    if let known = Self.anchors.value(run) { return known }
+    if let found { Self.anchors.insert(run, found) }
+    return found
+  }
+
+  /// One search per transcript. Cancellation leaves the checked prefix
+  /// for the next append. A late input or other correction before that
+  /// point invalidates it, even when the call IDs stayed the same.
+  actor Search {
+    private var run: String?
+    private var pathless: [AgentRunActivity] = []
+
+    func firstPath(in snapshot: ConversationWorkAnchor) throws -> Decision? {
+      try Task.checkCancellation()
+      if run != snapshot.run || !snapshot.tools.starts(with: pathless) {
+        run = snapshot.run
+        pathless.removeAll()
+      }
+      for tool in snapshot.tools.dropFirst(pathless.count) {
+        try Task.checkCancellation()
+        // Preserve progress even if the task is cancelled on its way
+        // back to the main actor. The transcript releases it on commit.
+        if let found = ConversationWorkAnchor.anchor(of: tool) { return found }
+        pathless.append(tool)
+      }
+      pathless = snapshot.tools
+      return nil
+    }
+  }
+
+  private static func anchor(of activity: AgentRunActivity) -> Decision? {
+    let folder: String?
+    switch activity.workTimelineOperation {
+    case .list(let path?), .search(_, let path?): folder = path
+    case .read(let path): folder = (path as NSString).deletingLastPathComponent
+    default:
+      guard let path = activity.workTimelineInputPath ?? activity.title?.workTimelineAbsolutePaths.first else { return nil }
+      let lists = ConversationToolAction(activity, readsOutput: false) == .list
+      folder = lists || path.workTimelineNamesFolder ? path : (path as NSString).deletingLastPathComponent
+    }
+    // Only an absolute folder well below the root anchors anything.
+    if let folder, folder.hasPrefix("/"), folder.split(separator: "/").count >= 3 { return Decision(folder: folder) }
+    return Decision(folder: nil)
+  }
+}
+
+/// A tool row derives its words, typeface and icon together. In particular
+/// it only interprets a long shell script once, even if the row opens.
+struct ConversationToolLabel: Equatable, Sendable {
+  /// Only a few short tools may be interpreted during layout.
+  static let inlineCount = 12
+  static let inlineBytes = 4 * 1024
+
+  struct Input: Equatable, Sendable {
+    let tool: AgentRunActivity
+    let active: Bool
+    let folder: String?
+  }
+
+  let action: ConversationToolAction
+  let text: String
+  let isCommand: Bool
+
+  init(_ tool: AgentRunActivity, active: Bool, folder: String?) {
+    action = ConversationToolAction(tool)
+    var command = false
+    text = tool.workTimelineToolLabel(action: action, active: active, folder: folder,
+                                      isCommand: &command).workTimelineRedactingCredentials
+    isCommand = command
+  }
+}
+
+extension AgentRunActivity {
+  var toolLabelBytes: Int {
+    (title?.utf8.count ?? 0) + (rawInputJSON?.utf8.count ?? 0) + (toolName?.utf8.count ?? 0)
+  }
+
+  /// Just the fields a tool's heading and label read. Streaming output
+  /// cannot change either, except for a read identified as a directory
+  /// listing by the start of its output (workTimelineReadsFolder).
+  var workTimelineLabelInput: Self {
+    workTimelineLabelInput(status: status)
+  }
+
+  fileprivate func sameLabelInputIgnoringStatus(_ previous: Self) -> Bool {
+    status == previous.status ? self == previous : workTimelineLabelInput(status: previous.status) == previous
+  }
+
+  private func workTimelineLabelInput(status: String?) -> Self {
+    guard kind == .tool else { return self }
+    return Self(id: id, kind: kind, title: title, status: status, toolName: toolName,
+                locations: locations, changes: changes, rawInputJSON: rawInputJSON,
+                rawOutputJSON: rawOutputJSON?.hasPrefix("Read directory ") == true ? rawOutputJSON : nil,
+                codeCalls: codeCalls, questions: questions, delegates: delegates)
+  }
+}
+
 public extension AgentRunActivity {
   /// A checklist update while the checklist shows, and a subagent handing
   /// its report back (Claude Code's `SubagentHandback`, which the
   /// delegation's own row stands for), draw no row.
   func workTimelineHidesChecklistTool(hasChecklist: Bool) -> Bool {
-    if kind == .tool, workTimelineToolIdentity == "SubagentHandback", !workTimelineIsFailure { return true }
-    return hasChecklist && workTimelineIsChecklistTool && !workTimelineIsFailure
+    guard kind == .tool, !workTimelineIsFailure else { return false }
+    // A title can be a whole script. Only normalize it when it could
+    // actually name the handback, including under a generic tool name.
+    let handback = "SubagentHandback"
+    if (toolName?.drop(while: \.isWhitespace).hasPrefix(handback) == true
+        || title?.drop(while: \.isWhitespace).hasPrefix(handback) == true),
+       workTimelineToolIdentity == handback { return true }
+    return hasChecklist && workTimelineIsChecklistTool
   }
 
   /// A call that delegates a task to a subagent: Claude Code's Task tool,
@@ -716,8 +969,11 @@ public extension AgentRunActivity {
 
   var workTimelineIsChecklistTool: Bool {
     guard kind == .tool else { return false }
-    let names = [toolName, title].compactMap { $0?.lowercased() }
-    return names.contains { ["update_plan", "update_checklist", "update_todos", "todowrite", "todo_write", "todo_list"].contains($0) }
+    let names = ["update_plan", "update_checklist", "update_todos", "todowrite", "todo_write", "todo_list"]
+    return [toolName, title].contains { candidate in
+      guard let candidate, candidate.utf8.count <= 64 else { return false }
+      return names.contains(candidate.lowercased())
+    }
   }
   /// Whether the activity is still pending or running, by status or phase.
   var workTimelineShowsProgress: Bool {
@@ -741,7 +997,7 @@ public extension AgentRunActivity {
       return active ? "Thinking" : "Thought"
     case .tool:
       // A row's words never carry a credential its call was given.
-      return workTimelineToolLabel(active: active, folder: folder).workTimelineRedactingCredentials
+      return ConversationToolLabel(self, active: active, folder: folder).text
     default:
       return title?.workTimelineSingleLine ?? toolName?.workTimelineSingleLine ?? "Agent activity"
     }
@@ -755,11 +1011,11 @@ public extension AgentRunActivity {
 
   private var workTimelineToolIdentityWorkedOut: String {
     let name = toolName?.workTimelineSingleLine ?? ""
-    let label = title?.workTimelineSingleLine ?? ""
     let generic = ["", "other", "unknown", "tool", "use tool", "using a tool", "used a tool", "execute"]
-    if generic.contains(name.lowercased()), !generic.contains(label.lowercased()),
-       name.lowercased() != "execute" || !label.contains(" ") { return label }
-    return name.isEmpty ? label : name
+    guard generic.contains(name.lowercased()), let title else { return name }
+    if name.lowercased() == "execute", title.workTimelineHasSeveralWords { return name }
+    let label = title.workTimelineSingleLine ?? ""
+    return name.isEmpty || !generic.contains(label.lowercased()) ? label : name
   }
 
   /// The tool's input object, when its raw input is one. It is decoded once
@@ -767,43 +1023,6 @@ public extension AgentRunActivity {
   var workTimelineInput: [String: Any]? {
     guard let raw = rawInputJSON else { return nil }
     return WorkTimelineMemo.shared.input(id: id, raw: raw)
-  }
-
-  /// The folder a turn's paths read relative to when nothing says where its
-  /// tools ran: decided by the first path a tool named, and then kept for
-  /// the run (keyed by its first activity), so a row's short path never
-  /// changes once shown, even when an earlier tool's input arrives later. A
-  /// folder that the tool and its input say it lists or searches, or a path
-  /// that by itself names a folder, is the anchor itself, and any other
-  /// path's anchor is the folder it is in; the tool's output, which may come
-  /// later, never counts, so a read that turns out to list a folder anchors
-  /// as its path reads.
-  static func workTimelineAnchorFolder(_ activities: [AgentRunActivity]) -> String? {
-    guard let run = activities.first?.id else { return nil }
-    return WorkTimelineMemo.shared.anchor(run: run) { workTimelineFirstAnchor(activities) }
-  }
-
-  /// The anchor the first path a tool named gives (`.some(nil)` when that
-  /// path anchors nothing), or nil while no tool has named one.
-  private static func workTimelineFirstAnchor(_ activities: [AgentRunActivity]) -> String?? {
-    for activity in activities where activity.kind == .tool {
-      // An abridged call may name a path its input holds: nothing is
-      // decided until it comes whole.
-      if activity.detailsAvailable == true { return nil }
-      let folder: String?
-      switch activity.workTimelineOperation {
-      case .list(let path?), .search(_, let path?): folder = path
-      case .read(let path): folder = (path as NSString).deletingLastPathComponent
-      default:
-        guard let path = activity.workTimelineInputPath ?? activity.title?.workTimelineAbsolutePaths.first else { continue }
-        let lists = ConversationToolAction(activity, readsOutput: false) == .list
-        folder = lists || path.workTimelineNamesFolder ? path : (path as NSString).deletingLastPathComponent
-      }
-      // Only an absolute folder well below the root anchors anything.
-      if let folder, folder.hasPrefix("/"), folder.split(separator: "/").count >= 3 { return .some(folder) }
-      return .some(nil)
-    }
-    return nil
   }
 
   /// A read tool that read a folder: its input path ends in `/`, or its
@@ -929,8 +1148,10 @@ public extension AgentRunActivity {
 
   private var workTimelineTitledCommandWorkedOut: String? {
     guard let given = workTimelineInput?["command"] as? String else {
-      return title?.workTimelineSingleLine?.contains(" ") == true ? title : nil
+      return title?.workTimelineHasSeveralWords == true ? title : nil
     }
+    // Some runtimes use the full script verbatim as the title.
+    if let title, title == given { return title.contains { !$0.isWhitespace } ? given : nil }
     guard let title = title?.workTimelineSingleLine else { return nil }
     func titled(_ command: String, _ title: String) -> String? {
       guard let line = command.workTimelineSingleLine else { return nil }
@@ -947,24 +1168,6 @@ public extension AgentRunActivity {
     return titled(script, unquoted)
   }
 
-  /// The row's label is the command line itself, not words about a step:
-  /// the label code and this flag both read `workTimelineCommandText`.
-  var workTimelineLabelIsCommand: Bool {
-    workTimelineCommandText(root: nil) != nil
-  }
-
-  /// The command text a command row shows as its label, or nil when its
-  /// label is words: the command its runtime titled it with (never a
-  /// script's, which reads as the script), or, without one in its input,
-  /// its title of several words.
-  fileprivate func workTimelineCommandText(root: String?) -> String? {
-    guard kind == .tool, ConversationToolAction(self) == .command else { return nil }
-    if let command = workTimelineTitledCommand {
-      return command.workTimelineScript == nil ? command.workTimelineCommandLine(root: root) : nil
-    }
-    return workTimelineTitlePhrase.map { (title ?? $0).workTimelineCommandLine(root: root) }
-  }
-
   /// A harness's own helper, named for what it does rather than by its
   /// identifier: Claude Code's ToolSearch looks up the tools it may call,
   /// and its Skill tool loads a skill. Any other tool keeps its own name.
@@ -974,9 +1177,8 @@ public extension AgentRunActivity {
 
   private var workTimelineHelperWorkedOut: WorkTimelineHelper? {
     guard kind == .tool else { return nil }
-    let input = workTimelineInput
     if workTimelineToolIdentity == "ToolSearch" {
-      guard let query = (input?["query"] as? String)?.workTimelineSingleLine else { return WorkTimelineHelper(kind: .toolLookup) }
+      guard let query = (workTimelineInput?["query"] as? String)?.workTimelineSingleLine else { return WorkTimelineHelper(kind: .toolLookup) }
       if query.lowercased().hasPrefix("select:") {
         // `select:a,b`: the tools it asked for by name, Woven's and the
         // harness's own by what they do, any other without a server's prefix.
@@ -997,9 +1199,10 @@ public extension AgentRunActivity {
       }
       return WorkTimelineHelper(kind: .toolLookup, object: query.count <= 40 ? "tools for \u{201C}\(query)\u{201D}" : nil)
     }
-    let skill = (input?["skill"] as? String)?.workTimelineSingleLine
-    if workTimelineToolIdentity == "Skill" && skill == nil
-      || skill != nil && (toolName?.lowercased() == "skill" || title?.hasPrefix("Load skill") == true) {
+    let namedSkill = toolName?.lowercased() == "skill" || title?.hasPrefix("Load skill") == true
+    guard namedSkill || workTimelineToolIdentity == "Skill" else { return nil }
+    let skill = (workTimelineInput?["skill"] as? String)?.workTimelineSingleLine
+    if skill == nil ? workTimelineToolIdentity == "Skill" : namedSkill {
       return WorkTimelineHelper(kind: .skill, object: skill)
     }
     return nil
@@ -1023,11 +1226,10 @@ public extension AgentRunActivity {
     "web search", "terminal", "task", "read", "search", "list",
   ]
 
-  private func workTimelineToolLabel(active: Bool, folder: String?) -> String {
+  fileprivate func workTimelineToolLabel(action: ConversationToolAction, active: Bool, folder: String?,
+                                          isCommand: inout Bool) -> String {
     let generic = Self.workTimelineGenericTitles
-    let label = title?.workTimelineSingleLine
     let input = workTimelineInput
-    let action = ConversationToolAction(self)
     let failed = workTimelineIsFailure
     // Paths inside the folder the tool ran in (else the session's) read relative to it.
     let root = ["cwd", "workdir"].lazy.compactMap { input?[$0] as? String }.first ?? folder
@@ -1035,15 +1237,22 @@ public extension AgentRunActivity {
     // folder plumbing around it. A runtime may cut a long command short to
     // title it: show the whole command, which the row truncates in the
     // middle, keeping its real end. Any other title keeps the program only.
-    if action == .command, let script = workTimelineTitledCommand?.workTimelineScript {
-      // Failed as a script run in code mode fails ("Code failed"); when
-      // more ran after the script, which step failed is not known, so the
-      // row says what ran and the failure stays the command's.
-      let done = failed && !script.more ? script.language.prefix(1).uppercased() + script.language.dropFirst() + " script failed"
-        : (active ? "Running a " : "Ran a ") + script.language + " script"
-      return done + (script.more ? " \u{2026}" : "")
+    if action == .command {
+      if let command = workTimelineTitledCommand {
+        if let script = command.workTimelineScript {
+          // A failure belongs to the script only if nothing else ran after it.
+          let done = failed && !script.more ? script.language.prefix(1).uppercased() + script.language.dropFirst() + " script failed"
+            : (active ? "Running a " : "Ran a ") + script.language + " script"
+          return done + (script.more ? " \u{2026}" : "")
+        }
+        isCommand = true
+        return command.workTimelineCommandLine(root: root)
+      }
+      if let phrase = workTimelineTitlePhrase {
+        isCommand = true
+        return (title ?? phrase).workTimelineCommandLine(root: root)
+      }
     }
-    if let text = workTimelineCommandText(root: root) { return text }
     if let helper = workTimelineHelper { return helper.label(active: active, failed: failed) }
     if workTimelineIsUncheckedSearch { return failed ? "Failed to search files" : active ? "Searching files" : "Searched files" }
     if action == .compaction { return failed ? "Compaction didn\u{2019}t finish" : action.liveLabel(active: active) }
@@ -1074,6 +1283,7 @@ public extension AgentRunActivity {
     }
     // A file tool reads as its verb and a short path: the input's path, else
     // an absolute path in the title.
+    let label = title?.workTimelineSingleLine
     if [.read, .list, .edit, .codeSearch].contains(action) {
       let path = workTimelineInputPath ?? label.flatMap { title in
         title.workTimelineAbsolutePaths.count == 1 ? title.workTimelineAbsolutePaths.first : nil
@@ -1182,6 +1392,12 @@ extension String {
   var workTimelineNonempty: String? {
     let blank = CharacterSet.whitespacesAndNewlines
     return unicodeScalars.contains { !blank.contains($0) } ? self : nil
+  }
+
+  /// Whether collapsing whitespace would leave a space. For a command
+  /// this usually takes only the first word and the start of the second.
+  var workTimelineHasSeveralWords: Bool {
+    !drop(while: \.isWhitespace).drop(while: { !$0.isWhitespace }).drop(while: \.isWhitespace).isEmpty
   }
 
   /// Whitespace collapsed to single spaces, or nil when empty.
@@ -1473,8 +1689,7 @@ extension WorkTimelineHelper.Kind {
 /// streamed update: each activity's decoded input, kept while its raw input
 /// is the same text; what is worked out from each tool call (its identity,
 /// action, operation, command and helper), kept while the activity is the
-/// same apart from its place in the message window; and each run's path
-/// anchor once decided.
+/// same apart from its place in the message window.
 private final class WorkTimelineMemo: @unchecked Sendable {
   static let shared = WorkTimelineMemo()
 
@@ -1499,8 +1714,6 @@ private final class WorkTimelineMemo: @unchecked Sendable {
     limit: 4_096, costLimit: WorkTimelineMemo.generationBytes)
   private var derived = WorkTimelineGenerations<String, Derived>(
     limit: 4_096, costLimit: WorkTimelineMemo.generationBytes)
-  /// Small, and promised never to change for a run once shown.
-  private var anchors = WorkTimelineGenerations<String, String?>(limit: 16_384)
 
   func input(id: String, raw: String) -> [String: Any]? {
     lock.lock()
@@ -1543,22 +1756,6 @@ private final class WorkTimelineMemo: @unchecked Sendable {
     entry[keyPath: field] = value
     lock.unlock()
     return value
-  }
-
-  /// The run's anchor: the one first decided, else `decide`'s once it has one.
-  func anchor(run: String, decide: () -> String??) -> String? {
-    lock.lock()
-    if let kept = anchors.value(run) {
-      lock.unlock()
-      return kept
-    }
-    lock.unlock()
-    guard let decided = decide() else { return nil }
-    lock.lock()
-    defer { lock.unlock() }
-    if let kept = anchors.value(run) { return kept }
-    anchors.insert(run, decided)
-    return decided
   }
 }
 

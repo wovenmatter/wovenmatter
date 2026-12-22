@@ -4,16 +4,17 @@ import WovenProtocol
 
 struct LocalModelServerConnections: View {
     @Bindable var agent: AgentSettingsStore
-    /// The machine whose servers these are.
+    /// The machine that checks the server.
     let machineID: String?
-    /// At most this many servers per machine.
-    static let maximumServers = 12
     private var servers: [LocalModelServer] { agent.connections(on: machineID).localServers }
     @State private var error: String?
     @State private var adding = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SettingsNote("OpenAI Responses-compatible servers on this Mac or your Tailscale network.")
+            SettingsNote("OpenAI Responses-compatible servers sync across devices when you use a Tailscale IP address or a full .ts.net name.")
+            if Set(servers.map(\.url)).count < servers.count {
+                SettingsNote("Servers added separately on different devices keep their own keys and chat settings. Check which one your chats use before removing a duplicate.")
+            }
             ForEach(servers) { server in
                 SettingsSummaryRow(server.name, value: server.models.count == 1 ? "1 model" : "\(server.models.count) models") {
                     LocalModelServerDetails(agent: agent, machineID: machineID, server: server, changed: reload)
@@ -21,8 +22,10 @@ struct LocalModelServerConnections: View {
             }
             if adding {
                 NewLocalModelServerForm(agent: agent, machineID: machineID) { adding = false; reload() }
-            } else if servers.count < Self.maximumServers {
+            } else if servers.count < LocalModelServer.maximumServers {
                 Button("Add model server") { adding = true }.buttonStyle(SettingsQuietButtonStyle())
+            } else {
+                SettingsNote("To add a server, remove saved servers until you have fewer than \(LocalModelServer.maximumServers).")
             }
             if let error { SettingsError(error) }
         }
@@ -48,7 +51,7 @@ private struct NewLocalModelServerForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsField("Server URL") {
-                TextField("http://localhost:32100/v1", text: $url).wovenInput()
+                TextField("http://100.x.y.z:32100/v1", text: $url).wovenInput()
                     .accessibilityLabel("Local model server URL")
             }
             SettingsField("API key") {
@@ -105,7 +108,9 @@ private struct LocalModelServerDetails: View {
             Button("Remove server", role: .destructive) { remove() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Pi Durable on this device stops offering its models. Its saved API key and token limit overrides are deleted.")
+            Text(server.isShared
+                 ? "This removes the server, its API key and token limit overrides from all your devices."
+                 : "This removes the server, its API key and token limit overrides from this device.")
         }
     }
 
@@ -142,7 +147,7 @@ private struct LocalModelServerDetails: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Server URL \(server.url)")
-            Text(checked).font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
+            Text(checked + (server.isShared ? " · All devices" : " · This device only")).font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
         }
     }
 

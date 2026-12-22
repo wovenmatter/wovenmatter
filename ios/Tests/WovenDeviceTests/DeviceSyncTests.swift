@@ -122,6 +122,11 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
     if case .visualReply(let reply) = item.content { reply } else { nil }
   }.first)
 
+  let data = Data("A file saved offline".utf8)
+  let storedFile = try await phone.ui.call(PutContent(data: data))
+  let vaultFile = Attachment(name: "Offline.txt", mimeType: "text/plain", digest: storedFile.digest, size: storedFile.size)
+  _ = try await phone.ui.call(SaveToVault(attachment: vaultFile))
+
   // Adding the Mac syncs both ways. A file the Mac does not take does not
   // hold up the rows; it reaches the Mac on the next connection that takes it.
   let code = try #require(ConnectionCode(code: "000-0AK"))
@@ -129,10 +134,13 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   let saved = try await phone.device.library.items(sessionID: chat.id).count
   #expect(try await eventually { try await mac.items(sessionID: chat.id).count == saved })
   #expect(try await !mac.hasContent(reply.digest))
+  #expect(try await eventually { try await mac.searchVault(SearchVault()).items.first?.attachment == vaultFile })
+  #expect(try await !mac.hasContent(vaultFile.digest))
   reachable.takesFiles.withLock { $0 = true }
   await phone.device.setActive(false)
   await phone.device.setActive(true)
   #expect(try await eventually { try await mac.hasContent(reply.digest) })
+  #expect(try await eventually { try await mac.content(vaultFile.digest)?.data == data })
   let onMac = Client(transport: connect(.local))
   _ = try await onMac.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI", platform: .mac), appVersion: appVersion))
   let note = try await onMac.call(CreateArtifact(kind: .note, title: "Groceries"))

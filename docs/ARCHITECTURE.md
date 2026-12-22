@@ -176,7 +176,8 @@ machine.
   device of a project. Its core creates a managed directory in the app
   container. The device runs Pi Durable through the one adapter interface
   with the Pi Durable SDK in the app and
-  the device's own provider sign-ins from its Keychain, and saves each
+  the device's own provider sign-ins from its Keychain and the shared
+  tailnet model servers, and saves each
   finished item once, as on a machine. Its model menu follows the device's
   current composer list, in the order set in Settings. Editing the list
   leaves an open chat's active model and thinking level alone.
@@ -189,7 +190,8 @@ machine.
   in each direction have separate identifiers. The server lists these links
   separately from machines. A local Mac UI can ask the connected device to
   make or remove managed folders, start or move a chat, send or interrupt
-  a turn, continue a chat, set a goal or read the open chat’s status.
+  a turn, continue a chat, set a goal, read the open chat’s status or report
+  its resource use.
   The Mac shows finished items from its library as they sync. Leaving the
   foreground closes the connections.
   Other requests such as provider settings are unavailable on this link.
@@ -245,10 +247,17 @@ events. Its types are defined once in `protocol/`.
   linked to that machine, so the list is sent again whenever a link starts or
   ends, and the UI connects to the address listed.
 
-Every connection is pinged every 5 seconds and closed after 25 seconds of
-silence, so a machine that slept, lost power or left the tailnet is noticed.
-The 25 seconds ride out a short network drop: a closed connection takes the
-live view of what runs there off the screen until it is connected again.
+Clients start a 5-second WebSocket upgrade deadline before connecting.
+Time spent connecting or asleep counts against it. SwiftNIO separately
+limits the initial TCP connection attempt to 5 seconds. A client closes
+an overdue attempt and retries, even if the reply is waiting when the
+machine wakes.
+
+Once upgraded, a connection is pinged every 5 seconds
+and closed after 25 seconds of silence, so a machine that slept, lost power
+or left the tailnet is noticed. The 25 seconds ride out a short network
+drop. A closed connection takes the live view of what runs there off the
+screen until it is connected again.
 
 Machines on any app releases link and show online to each other. They sync
 while their libraries have the same shape: each server's hello carries a digest
@@ -331,8 +340,9 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, database descriptions, usage hours, pull request
+  project joins, folders, folder references, settings, Vault items, schedules,
+  scheduled task runs, sealed secrets, model servers and their sealed keys,
+  catalogs and token limits, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -992,6 +1002,18 @@ thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
 
+## System resources
+
+While Usage → Resources is visible, the Mac asks each online machine directly
+for a reading every five seconds (`ReadResources`). For a connected iPhone or iPad
+the local server makes that one request over the device's existing link
+(`OnDevice`). Each host measures its own CPU time and physical memory.
+A Mac or Linux server reports the same volume as Settings → Devices.
+An iPhone or iPad never sends disk space over the tailnet. The Mac server
+reads CPU temperatures from AppleSMC when available. Linux reads CPU and
+system chip temperatures from hwmon and thermal zones. Apple platforms
+also report the system thermal state. Readings are never written to the library.
+
 ## Usage
 
 Each server counts the usage of every runtime on its own machine, whether the
@@ -1107,9 +1129,10 @@ release run stay in a local table. Only a release server sends. See
 
 ## The Library
 
-The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat and channel chat. Notes,
-apps and visual replies are not in it.
+On Mac the Library page switches between Vault and History. Each has its
+own search and pagination. History lists the links, images and files the
+person and their agents sent each other in every chat and channel chat.
+It excludes notes, apps and visual replies.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -1128,6 +1151,52 @@ apps and visual replies are not in it.
   itself nor a name reserved for examples. A path in text is never an item.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
+
+## Vault
+
+Vault holds web links and files a person explicitly saves. Each row of
+`vault` has an identifier, title, note, capture time and either a web
+address or an attachment (file name, MIME type, size and digest). The app
+puts the original file, up to 25 MiB, into its server's content store before
+saving the row. Only a copy prepared as a message attachment is resized.
+A computer fetches missing files on demand. An iPhone or iPad hands locally
+saved files to each linked computer alongside its chat attachments.
+
+The portable core handles saves, edits, deletion and paged search on every
+host. Saving the same address or file digest again on a host that has it
+keeps the existing title and note and brings the item to the top. Two hosts
+saving a new item while apart can each add a row. Deletion spreads by the
+usual marker.
+
+On Mac a Vault item opens inside the current Vault view. Files use Quick
+Look. Opening a link creates a temporary page in the Mac's Woven browser
+profile. The page belongs to the item view and stays out of the workspace
+and synced tab list. Web links the person opens in a new window load in
+the same preview. Unsolicited popups stay blocked. Only Ask agent prepares
+a chat draft.
+
+The Mac and iOS share extensions accept a web URL, text containing one,
+or a file. They publish a link request or a directory containing the file
+atomically to the app group's inbox. No extension has the library or a server connection.
+The app watches that directory and checks it when connected, on return to
+the foreground on iOS and when Vault opens. It hands each request to its
+own server and removes the file after success. Failed uploads stay queued.
+The person can discard a share the app cannot read. Only the app reads
+file dates and removes abandoned staging directories older than a day.
+The capture identifier stays with a request across retries. When a save matches an existing item,
+the receiving library keeps just the duplicate capture ID locally in
+`vault_receipts`. A retry after deletion cannot restore the item. Debug
+and distribution apps have separate groups, as does each Mac development
+instance.
+
+The Vault tool group offers `search_vault` and `read_vault_file` in the core
+catalog, including chats on iPhone and iPad. Search covers saved metadata.
+Reading a file requires its live Vault item ID. It returns a supported
+image up to 3 MiB, UTF-8 text or chunks of the original bytes. On Mac,
+iPhone and iPad, ImageIO can also make a PNG preview of larger images
+and formats such as HEIC. Raw reads always return the original bytes.
+Saving a link does no network lookup. An agent needs access to the
+original site to read anything beyond the saved context.
 
 ## Projects and the sidebar
 
@@ -1427,18 +1496,29 @@ entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
 only that machine's server writes and fires it. A scheduled task belongs to its
 project and runs only on the project's devices: its preferred device while
 that is online and one of them, else the first of them online, in the order
-they joined it. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones. Before running a task's
-occurrence, a server claims it from each other online device of the task, so of
-two that took it at once the one with the lower machine identifier runs it. It
-then records the run in `schedule_runs` before it starts, and every machine
-moves past an occurrence another has run. A server that has just started, or
-woken from sleep, runs no task until it has pulled afresh from every machine it
-can reach. On each device a task continues its own session there, unless it
-starts a new one each run, or that session now runs another harness than the
-task's (it was switched), when the task starts a new one with its own. An entry that came due while the machines that run
-it were off fires once, late, when one is back. No occurrence fires twice,
-unless the devices that could run it cannot reach each other at that moment.
+they joined it. A linked machine counts as online even when its library
+cannot sync. A new or edited entry counts its occurrences from when it was
+written, so every machine works out the same ones.
+
+A server that has just started, or woken from sleep, runs no task until it has
+pulled afresh from every machine it can reach. Before taking over a task, or
+catching up on a shared task due before it started or woke, it checks again.
+It looks at the tailnet twice, giving links 15 seconds each time to connect.
+Each address must have a link past its initial pull or a fresh failed attempt.
+If discovery fails or a link is still unaccounted for, the check repeats. A
+busy session's retry belongs to the same run and needs no new check.
+
+Before running a task's occurrence, a server claims it from each other online
+device of the task, so of two that took it at once the one with the lower
+machine identifier runs it. It then records the run in `schedule_runs` before
+it starts, checking again for claims and runs that arrived while it waited.
+A recorded occurrence cannot be claimed again, and every machine moves past
+an occurrence another has run. On each device a task continues its own session
+there, unless it starts a new one each run, or that session now runs another
+harness than the task's (it was switched), when the task starts a new one with
+its own. An entry that came due while the machines that run it were off fires
+once, late, when one is back. No occurrence fires twice, unless the devices
+that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.
@@ -1467,7 +1547,11 @@ keeps it for all its channels.
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
   `channels.layout`, which the app writes. A runtime that kept them on its own
-  machine in an earlier release saves them there once.
+  machine in an earlier release saves them there once. The icon the person
+  gave a channel, a Lucide icon's name, is a setting of its own,
+  `channels.icon.<channel>`, which the app writes: it is the same on every
+  machine, stays through a move and never reaches the runtime. Purging the
+  channel unsets it.
 - Earlier releases gave channels another name, and used it in their tables,
   identifiers, settings, the records the runtime keeps and the folders. On
   every start, before anything opens them, the server converts what they saved
@@ -1651,6 +1735,23 @@ keeps it for all its channels.
 - API keys for Pi Durable and channels, and the GitHub SSH key and access token,
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.
+- Local model servers with a Tailscale IP address or a full `.ts.net` name
+  sync across Macs, Linux machines, iPhones and iPads. A short HTTP name
+  that resolves to a single Tailscale address is saved by that address.
+  Other addresses, including loopback, stay in the machine's private store.
+  Each host publishes its saved tailnet servers under their existing
+  provider identifiers. The desktop server listens before doing this and
+  retries if DNS or private storage was unavailable. Each server has its
+  own row. Each model's context window and output override sync separately.
+  A background check writes only the catalog and keeps the last one if
+  this machine cannot reach a shared server. Removing the server removes
+  the catalog, overrides and sealed keys.
+- Each model server key is sealed for every device and bound to the server
+  and its URL. Replacing a key selects a fresh set of sealed copies. When
+  another device joins, any holder of the current key can seal a copy for
+  it. An iPhone or iPad keeps its private key in its Keychain and publishes
+  the public key in its device row. Only model servers use it. The other
+  shared secrets still go only to Macs and Linux machines.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file.
 - Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`

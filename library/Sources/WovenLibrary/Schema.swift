@@ -145,6 +145,10 @@ public enum Schema {
       .text("ssh_host", ""),
       .text("ssh_user", ""),
     ]),
+    Table("vault", .newestWins, [
+      .text("url", ""), .text("title", ""), .text("note", ""), .integer("saved_at", 0),
+      .text("digest", ""), .text("file_name", ""), .text("mime_type", ""), .integer("size", 0),
+    ], indexes: [["deleted", "saved_at", "id"], ["url"], ["digest"]]),
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),
@@ -284,6 +288,20 @@ public enum Schema {
       // Why it failed.
       .text("error"),
     ], parents: [Parent(column: "schedule_id", table: "schedules")]),
+    // One stable provider id. Changing the key selects a new set of sealed
+    // copies. Catalog discovery and the person's overrides never write it.
+    Table("model_servers", .newestWins, [
+      .text("url", ""), .text("key_id", ""),
+    ]),
+    Table("model_server_keys", .newestWins, [
+      .text("server_id", ""), .text("machine_id", ""), .text("key_stamp", ""), .blob("sealed"),
+    ], parents: [Parent(column: "server_id", table: "model_servers"), Parent(column: "machine_id", table: "machines")]),
+    Table("model_catalogs", .newestWins, [
+      .text("server_id", ""), .blob("catalog"),
+    ], parents: [Parent(column: "server_id", table: "model_servers")]),
+    Table("model_limits", .newestWins, [
+      .text("server_id", ""), .text("model", ""), .text("kind", ""), .integer("tokens"),
+    ], parents: [Parent(column: "server_id", table: "model_servers")]),
     // One API key sealed for one machine. `id` is `name:machine_id`, so
     // sealing the same key twice for a machine writes one row.
     Table("sealed_secrets", .newestWins, [
@@ -641,6 +659,9 @@ public enum Schema {
       .text("attachment"),
       .integer("sent_at", 0),
     ], indexes: [["session_item_id"], ["session_id"], ["sent_at"]], build: LibraryIndex.build),
+    // Local captures merged into an existing Vault item have no row of
+    // their own. Keep only their IDs so a retried delivery stays a no-op.
+    Table("vault_receipts", .local, [.key("id")]),
     // The content store's index: files this machine holds, by digest.
     Table("files", .local, [
       .key("digest"),

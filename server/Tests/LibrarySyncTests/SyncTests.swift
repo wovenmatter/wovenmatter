@@ -479,6 +479,28 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await a.schedule(taskEntry.id)?.draft.title == "Edited report")
 }
 
+@Test func aClaimBreaksATieOnlyUntilTheRunIsRecorded() async throws {
+  let library = try await makeLibrary("desktop")
+  let draft = ScheduleDraft(machineID: library.machineID, kind: .task, title: "Report", prompt: "Write it.",
+                            runtime: .codex, startsAt: Date(), recurrence: Recurrence(unit: .day))
+  let task = try await library.saveSchedule(id: nil, draft)
+  let stamp = try #require(try await library.runnableSchedules().first?.stamp)
+  let first = task.draft.startsAt
+  let second = try #require(task.draft.occurrence(1))
+  try await library.setNextFire(task.id, at: first, stamp: stamp)
+
+  // A simultaneous claimant with a lower identifier wins, even while we wait on other claims.
+  #expect(try await library.takeFire(task.id, due: first, next: second, at: first, stamp: stamp))
+  #expect(try await library.yieldOccurrence(task.id, due: first, to: "000"))
+  #expect(try await !library.recordTaken(task.id, due: first, at: first, stamp: stamp))
+
+  // The same claimant coming late must never take an occurrence we already started.
+  #expect(try await library.takeFire(task.id, due: second, next: nil, at: second, stamp: stamp))
+  #expect(try await library.recordTaken(task.id, due: second, at: second, stamp: stamp))
+  #expect(try await !library.yieldOccurrence(task.id, due: second, to: "000"))
+  #expect(try await !library.yieldOccurrence(task.id, due: first, to: "000"))
+}
+
 @Test func retiredScheduleFieldsAndKindsDoNotInterfereWithTaskReadsOrSync() async throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-schedules-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
@@ -556,6 +578,32 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   let move = try await a.channelsTransferExpected("b1")
   try await b.carryChannelChats(move, sessions: "b")
   #expect(try await b.session("channel:b:b1:1")?.settledOrder == again)
+}
+
+/// A channel's icon and the sidebar's layout are changed apart on two machines
+/// and both stay. Purging the channel unsets its icon everywhere.
+@Test func aChannelsIconIsItsOwnSettingAndGoesWithThePurgedChannel() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  try await a.saveChannelMirror(ChannelMirror(channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()),
+                                              chats: [], items: [], checkpoint: "channel:b1", upTo: 0))
+  try await sync(b, from: a)
+  _ = try await a.setSetting(channelIconSetting("b1"), to: .string("rocket"))
+  _ = try await b.setSetting(channelIconSetting("b2"), to: .string("dog"))
+  let layout = try JSONValue(encoding: ChannelsLayout(order: ["b2", "b1"]))
+  _ = try await b.setSetting(channelsLayoutSetting, to: layout)
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(try await library.setting(channelIconSetting("b1"))?.value == .string("rocket"))
+    #expect(try await library.setting(channelIconSetting("b2"))?.value == .string("dog"))
+    #expect(try await library.setting(channelsLayoutSetting)?.value == layout)
+  }
+  try await a.purgeChannel("b1")
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(try await library.setting(channelIconSetting("b1"))?.value.string == nil)
+    #expect(try await library.setting(channelIconSetting("b2"))?.value == .string("dog"))
+  }
 }
 
 /// A channel moving here is not ready until this library holds it, its chats

@@ -108,10 +108,21 @@ run_swift_tests() (
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
+        scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
+      "$products/check-vault"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/Types/{ConversationPresentation,ConversationMessageLayout}.swift \
         app/App/Views/{ConversationHistory,ConversationRowBand}.swift \
         scripts/test-support/ConversationTranscriptTests.swift -o "$products/check-transcript"
       "$products/check-transcript"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{AgentRunActivity,AssistantStreamingText,AssistantTranscriptProjection,AssistantTurnDisplay}.swift \
+        app/App/Client/Types/{ConversationHTMLRender,ConversationPresentation,ConversationShellOperation,ConversationWorkTimeline}.swift \
+        app/App/Client/Types/{ConversationActivityPresentation,ConversationMessageLayout,ConversationTranscriptState}.swift \
+        app/App/Views/{ConversationMetrics,ConversationWorkTranscript,WovenColors,WovenStyle}.swift \
+        scripts/test-support/{ConversationWorkTimelineTests,ConversationWorkViewTests}.swift -o "$products/check-work-timeline"
+      "$products/check-work-timeline"
     fi
   fi
 )
@@ -163,6 +174,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
           app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
         "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/VisualReplyPanel.swift \
+          scripts/test-support/VisualReplyPanelTests.swift -o "$scratch/check-visual-reply"
+        "$scratch/check-visual-reply"
         swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
           scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
         "$scratch/check-note-paste"
