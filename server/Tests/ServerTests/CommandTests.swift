@@ -31,7 +31,12 @@ func aCommandKeepsAllItWroteJustBeforeItsEnd() async {
 @Test
 func aProcessACommandLeavesBehindDoesNotHoldItUp() async {
   let start = ContinuousClock.now
-  let result = await ChildProcess.run("/bin/sh", ["-c", "sleep 20 & echo started"])
+  // The process keeps only the command's output open: on Linux Foundation
+  // sees a command's end through a socket that whatever it starts inherits.
+  let result = await ChildProcess.run("/bin/bash", ["-c", """
+    (for fd in /dev/fd/*; do fd=${fd##*/}; [ "$fd" -gt 2 ] && eval "exec $fd>&-"; done; exec sleep 20) &
+    echo started
+    """])
   #expect(result.status == 0 && result.output == "started\n")
   #expect(ContinuousClock.now - start < .seconds(10))
 }
