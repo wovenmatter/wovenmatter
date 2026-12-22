@@ -20,7 +20,7 @@ package func registerResources(_ router: inout Router, storage: @escaping @Senda
   }
 }
 
-struct CPUTicks: Sendable {
+struct CPUTicks: Equatable, Sendable {
   let busy: UInt64
   let idle: UInt64
 
@@ -56,7 +56,14 @@ private actor CPUUsage {
       self.previous = (ticks, now)
     } else {
       try await Task.sleep(for: .milliseconds(500))
-      guard let end = CPUTicks.read() else { return nil }
+      guard var end = CPUTicks.read() else { return nil }
+      // Darwin can return the same cached counters twice when another
+      // monitor is sampling too. Allow a full second before giving up.
+      if end == ticks {
+        try await Task.sleep(for: .milliseconds(600))
+        guard let fresh = CPUTicks.read() else { return nil }
+        end = fresh
+      }
       fraction = end.usage(since: ticks)
       previous = (end, .now)
     }

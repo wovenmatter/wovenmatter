@@ -51,9 +51,20 @@ enum LinuxResources {
     for sensor in entries("\(root)/hwmon") where sensor.hasPrefix("hwmon") {
       let path = "\(root)/hwmon/\(sensor)"
       guard let name = read("\(path)/name"), ["coretemp", "k10temp", "zenpower", "cpu_thermal"].contains(name) else { continue }
+      // AMD's Tctl can include a fan-control offset. Prefer the measured
+      // temperatures from this chip when the driver exposes them.
+      let amd = name == "k10temp" || name == "zenpower"
+      var control: Double?
+      var measured: [Double] = []
       for input in entries(path) where input.hasPrefix("temp") && input.hasSuffix("_input") {
-        if let value = degrees("\(path)/\(input)") { values.append(value) }
+        guard let value = degrees("\(path)/\(input)") else { continue }
+        if amd, read("\(path)/\(input.dropLast("_input".count))_label") == "Tctl" {
+          control = value
+        } else {
+          measured.append(value)
+        }
       }
+      if let hottest = measured.max() ?? control { values.append(hottest) }
     }
     for zone in entries("\(root)/thermal") where zone.hasPrefix("thermal_zone") {
       let path = "\(root)/thermal/\(zone)"

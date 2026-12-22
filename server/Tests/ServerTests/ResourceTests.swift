@@ -41,4 +41,11 @@ import Testing
   try sensor("hwmon/hwmon1/name", "coretemp")
   try sensor("hwmon/hwmon1/temp1_input", "61000")
   #expect(LinuxResources.temperature(root: root.path) == 61)
+  try sensor("hwmon/hwmon2/name", "k10temp")
+  try sensor("hwmon/hwmon2/temp1_label", "Tctl\n")
+  try sensor("hwmon/hwmon2/temp1_input", "91000")
+  #expect(LinuxResources.temperature(root: root.path) == 91)
+  try sensor("hwmon/hwmon2/temp2_label", "Tdie\n")
+  try sensor("hwmon/hwmon2/temp2_input", "64000")
+  #expect(LinuxResources.temperature(root: root.path) == 64)
 }

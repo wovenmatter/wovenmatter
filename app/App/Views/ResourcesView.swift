@@ -126,7 +126,9 @@ private struct ResourceSection: View {
                     guard !Task.isCancelled else { return }
                     reading = nil
                     if let failure = error as? ProtocolError, failure.code == .unknownMethod || failure.code == .refused {
-                        self.error = "Resources unavailable"
+                        self.error = failure.code == .unknownMethod || machine.platform.isDevice
+                            ? "Update Woven Matter on this device to see its resources."
+                            : "Resource request refused"
                         return
                     }
                     self.error = "Unavailable. Retrying…"
@@ -205,20 +207,23 @@ private struct ResourceMeter: View {
     let detail: String
     let compact: Bool
 
+    private var percent: Int? { fraction.map { Int(($0 * 100).rounded()) } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(title)
                 Spacer(minLength: 0)
                 if compact, fraction != nil { amount }
-                if let fraction {
-                    if fraction >= 0.85 {
+                if let percent {
+                    let label = percent.formatted(.percent)
+                    if percent >= 85 {
                         LucideIcon(glyph: .alertTriangle, size: 12)
                             .foregroundStyle(color)
-                            .accessibilityLabel("High usage")
                     }
-                    Text(fraction, format: .percent.precision(.fractionLength(0)))
+                    Text(label)
                         .fontWeight(.semibold)
+                        .accessibilityLabel(percent >= 85 ? "\(label), high usage" : label)
                 } else {
                     Text("Unavailable").foregroundStyle(WovenPalette.mutedForeground)
                 }
@@ -240,9 +245,9 @@ private struct ResourceMeter: View {
     }
 
     private var color: Color {
-        guard let fraction else { return WovenPalette.mutedForeground }
-        if fraction >= 0.95 { return WovenPalette.danger }
-        if fraction >= 0.85 { return WovenPalette.warning }
+        guard let percent else { return WovenPalette.mutedForeground }
+        if percent >= 95 { return WovenPalette.danger }
+        if percent >= 85 { return WovenPalette.warning }
         return WovenPalette.success
     }
 }
