@@ -1070,18 +1070,25 @@ struct SidebarUtilityBar: View {
     let destination: WindowDestination
     let actions: SidebarActions
 
+    // Share the available width while Update is the eighth button.
+    private var buttonWidth: CGFloat {
+        model.updates.updateOffered
+            ? (WovenMetrics.railWidth - 2 * SidebarHeaderMetrics.side) / 8
+            : SidebarHeaderMetrics.button
+    }
+
     var body: some View {
-        // No gaps, so Update still fits between the insets beside the other six.
         HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
             utilityButton(.databases, glyph: .database, title: "Databases")
             utilityButton(.usage, glyph: .barChart, title: "Usage")
+            utilityButton(.resources, glyph: .cpu, title: "Resources")
             Button(action: actions.onNewBrowserTab) {
                 LucideIcon(glyph: .globe, size: 14)
                     .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                    .frame(width: buttonWidth, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("New browser tab")
@@ -1092,7 +1099,7 @@ struct SidebarUtilityBar: View {
                 Button(action: actions.onOpenUpdates) {
                     LucideIcon(glyph: .circleArrowUp, size: 14)
                         .foregroundStyle(WovenPalette.foreground)
-                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                        .frame(width: buttonWidth, height: SidebarHeaderMetrics.button)
                 }
                 .buttonStyle(WovenIconButtonStyle())
                 .help("Update")
@@ -1113,7 +1120,7 @@ struct SidebarUtilityBar: View {
             // The New chat button's size and weight.
             LucideIcon(glyph: glyph, size: 14)
                 .foregroundStyle(WovenPalette.foreground)
-                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                .frame(width: buttonWidth, height: SidebarHeaderMetrics.button)
                 .background(
                     destination == target ? theme.palette.themeSoft : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)

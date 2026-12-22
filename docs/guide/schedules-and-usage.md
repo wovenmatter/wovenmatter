@@ -65,4 +65,18 @@ Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 
+## Resources
+
+On Mac, click **Resources** between **Usage** and the globe at the bottom
+of the sidebar. Each row shows the whole machine's CPU, memory and storage
+use. The readings refresh every five seconds while the page is open. A
+warning appears at 85% used and turns red at 95%.
+
+Memory excludes reclaimable cache. Storage covers the volume holding Woven
+Matter's data. Linux shows the hottest CPU or system chip sensor it can read.
+Macs show the thermal state reported by macOS.
+
+Open Woven Matter on an iPhone or iPad to see its CPU, memory and thermal
+state while connected. These devices keep their storage readings private.
+
 Next: [Channels](channels.md).

@@ -4,6 +4,7 @@ import WovenProtocol
 /// The size and free space of the volume this server's data folder is on.
 /// Each machine answers for itself.
 func registerStorage(_ router: inout Router, dataFolder: URL) {
+  registerResources(&router) { try? machineStorage(dataFolder) }
   router.on(ReadStorage.self) { _, _ in try machineStorage(dataFolder) }
 }
 
