@@ -6,8 +6,10 @@ extension Library {
   /// there are more than `limit` of them.
   public func sessionsChanged(after: Int64, limit: Int) async throws -> [String]? {
     try await read { db in
+      // Asked after every write. Left to choose, SQLite reads every item of the
+      // library in `session_id` order for the DISTINCT, so the index is named.
       let ids = try db.query("""
-        SELECT id FROM (SELECT DISTINCT session_id AS id FROM session_items WHERE changed > ?1
+        SELECT id FROM (SELECT DISTINCT session_id AS id FROM session_items INDEXED BY session_items_changed WHERE changed > ?1
           UNION SELECT id FROM sessions WHERE changed > ?1
           UNION SELECT DISTINCT session_id AS id FROM pull_requests WHERE changed > ?1) LIMIT ?2
         """, [.integer(after), .integer(Int64(limit) + 1)]).compactMap { $0.text("id") }

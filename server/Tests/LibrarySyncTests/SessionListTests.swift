@@ -183,3 +183,21 @@ import WovenProtocol
   try await library.setTurnRunning(chat.id, false)
   #expect(try await library.session(chat.id)?.settled == false)
 }
+
+@Test func onlyTheChatsWrittenSinceAreNamed() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-changed-\(UUID().uuidString)"), machineName: "a")
+  let first = try await library.createSession(runtime: .codex, title: "First")
+  let second = try await library.createSession(runtime: .claudeCode, title: "Second")
+  _ = try await library.appendItem(sessionID: first.id, content: .userMessage(text: "One"))
+
+  let read = library.changed
+  #expect(try await library.sessionsChanged(after: read, limit: 8) == [])
+  _ = try await library.appendItem(sessionID: second.id, content: .userMessage(text: "Two"))
+  _ = try await library.appendItem(sessionID: second.id, content: .assistantMessage(text: "Three"))
+  #expect(try await library.sessionsChanged(after: read, limit: 8) == [second.id])
+  _ = try await library.updateSession(first.id, title: "Renamed")
+  #expect(try await library.sessionsChanged(after: read, limit: 8).map(Set.init) == [first.id, second.id])
+  // More than were asked for: none are named.
+  #expect(try await library.sessionsChanged(after: read, limit: 1) == nil)
+}
