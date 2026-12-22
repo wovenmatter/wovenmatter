@@ -419,6 +419,45 @@ func aRuntimesQuestionReachesTheChatAndItsAnswerReturns() async throws {
   #expect(assistantTexts(items).last?.hasSuffix("a question (blue)") == true)
 }
 
+/// Grok asks an MCP server's form with a request of its own, whose answer has
+/// a shape of its own.
+@Test(.timeLimit(.minutes(1)))
+func groksFormReachesTheChatAndItsAnswerReturns() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let session = try await fakeRuntime(store: store, kind: .grokBuild)
+    .open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
+  var events = session.events.makeAsyncIterator()
+  /// Runs a turn and returns what it asked, how many questions closed, and its reply.
+  func turn(_ text: String, answer: PromptAnswer?) async throws -> (asked: [Prompt], closed: Int, reply: String) {
+    try await session.send(Turn(text: text))
+    var asked: [Prompt] = [], closed = 0, reply = ""
+    while let event = await events.next() {
+      switch event {
+      case .prompt(let prompt):
+        asked.append(prompt)
+        if let answer { try await session.answer(promptID: prompt.id, with: answer) }
+      case .promptResolved: closed += 1
+      case .text(let text): reply += text
+      case .turnFinished: return (asked, closed, reply)
+      default: break
+      }
+    }
+    return (asked, closed, reply)
+  }
+  let answered = try await turn("grok form", answer: .values(["colour": .string("Blue")]))
+  #expect(answered.asked.map(\.text) == ["Which colour?"])
+  #expect(answered.asked.first?.fields.map(\.id) == ["colour"])
+  #expect(answered.reply.hasSuffix("(accept Blue)"))
+  #expect(try await turn("grok form", answer: .declined).reply.hasSuffix("(decline)"))
+  // One its server withdrew closes, and one the chat cannot show is declined.
+  let withdrawn = try await turn("grok form withdrawn", answer: nil)
+  #expect(withdrawn.asked.count == 1 && withdrawn.closed == 1)
+  let link = try await turn("grok form link", answer: nil)
+  #expect(link.asked.isEmpty && link.reply.hasSuffix("(decline)"))
+  await session.stop()
+}
+
 /// Thinking that streams no text, which Claude Code only counts, is kept as
 /// one empty thought before the reply.
 @Test(.timeLimit(.minutes(1)))

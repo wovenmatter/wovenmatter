@@ -538,7 +538,9 @@ extension OpenCodeProjection {
                          placeholder: field["placeholder"]?.string, multiline: field["type"]?.string == "textarea",
                          minimum: field["minimum"]?.double, maximum: field["maximum"]?.double)
     }
-    return PromptForms.prompt(id: form["id"]?.string ?? "", message: form["title"]?.string ?? "", fields: fields)
+    // An MCP server's own message comes beside a title that names the server.
+    let message = [form["title"]?.string, form["metadata"]?["message"]?.string].compactMap { $0 }.joined(separator: "\n")
+    return PromptForms.prompt(id: form["id"]?.string ?? "", message: message, fields: fields)
   }
 
   /// The request that answers a form of a session: a reply with the

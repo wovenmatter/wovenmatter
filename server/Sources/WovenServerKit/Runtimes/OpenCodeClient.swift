@@ -75,6 +75,8 @@ struct OpenCodeClient: Sendable {
     components.percentEncodedPath = path
     if !query.isEmpty {
       components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+      // OpenCode reads a plus in a query as a space.
+      components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
     guard let url = components.url else { throw OpenCodeHTTPError(status: 0, message: "OpenCode's address is not valid.") }
     var request = URLRequest(url: url)
