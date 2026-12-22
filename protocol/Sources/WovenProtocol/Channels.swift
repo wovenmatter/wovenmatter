@@ -17,6 +17,9 @@ import Foundation
 public let channelsSettingsSetting = "channels.settings"
 /// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the app.
 public let channelsLayoutSetting = "channels.layout"
+/// The synced setting that holds the icon the person gave a channel: a Lucide
+/// icon's name, such as `rocket`. Without one the channel shows `bot`.
+public func channelIconSetting(_ channelID: String) -> String { "channels.icon.\(channelID)" }
 /// The setting that says which channels may use the Woven tools, and which
 /// groups of them: a `ChannelsWovenTools`.
 public let channelsWovenToolsSetting = "channels.wovenTools"

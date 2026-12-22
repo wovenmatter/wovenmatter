@@ -214,6 +214,10 @@ func content(_ items: [SessionItem]) -> [String] {
   }
 }
 
+@Test func theDeviceHasNoQuestionTool() {
+  #expect(DeviceChatTools.definitions.map(\.name) == ["web_search", "web_read", "clock"])
+}
+
 @Test(.timeLimit(.minutes(1)))
 func piDurableFollowsTheDevicesComposerModelsBeforeTheFirstMessage() async throws {
   let model = Model()

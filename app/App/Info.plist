@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>VaultGroup</key><string>$(WOVEN_VAULT_GROUP)</string>
     <key>WovenMatterDevelopmentInstance</key>
     <string>$(WOVENMATTER_DEV_INSTANCE)</string>
     <key>NSAppleEventsUsageDescription</key>

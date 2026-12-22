@@ -6,12 +6,19 @@ import UIKit
 // Compiled by both apps. Keep icons, tokens and reusable controls here;
 // desktop window/sidebar behavior remains in DesktopDesign.swift.
 
-/// Lucide 1.67.0 template vectors. The suffix records the stroke width.
+/// Lucide template vectors, from the release `docs/assets/lucide-provenance.json`
+/// records. The suffix records the stroke width. `scripts/lucide-icons.py`
+/// writes the asset of each one named here and of each channel icon.
 struct LucideGlyph: Hashable, Sendable {
     let rawValue: String
 
     private init(_ name: String, stroke: String = "s15") {
         rawValue = "lucide-\(name)-\(stroke)"
+    }
+
+    /// One of `ChannelIcon.all`, by its Lucide name.
+    init(channelIcon name: String) {
+        self.init(name)
     }
 
     static let house = Self("house")

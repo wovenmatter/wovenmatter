@@ -754,7 +754,18 @@ struct WorkspaceView: View {
                         }
                     )
                 case .library:
-                    LibrarySurface(library: model.library, onShowInConversation: showInConversation)
+                    LibrarySurface(
+                        library: model.library, vault: model.vault, assets: assets,
+                        reservesLeadingRailControlSpace: showLeftRailButton,
+                        reservesTrailingRailControlSpace: showRightRailButton,
+                        onShowInConversation: showInConversation
+                    ) { prompt, attachment in
+                        let key = NewChatDraft.draftKey(chatPanels.activePanelID)
+                        if let attachment { appendAttachment(attachment, conversationID: key) }
+                        let existing = draftsByConversationID[key] ?? ""
+                        draftsByConversationID[key] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
+                        openNewChat(folderID: nil)
+                    }
                 case .databases:
                     DatabasesView(model: model)
                 case .usage:

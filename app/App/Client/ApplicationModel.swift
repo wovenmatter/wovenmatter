@@ -60,6 +60,7 @@ final class ApplicationModel {
     let documents = DocumentsStore()
     let databases = DatabasesStore()
     let library = LibraryItemsStore()
+    let vault = VaultStore()
     let scheduledTasks = ScheduledTasksStore()
     let channels = ChannelsStore()
     let usage = UsageStore()
@@ -161,6 +162,7 @@ final class ApplicationModel {
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
         library.attach(server)
+        vault.attach(server)
         documents.attach(server, machines: machines, devices: devices, databases: databases)
         channels.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
@@ -177,6 +179,7 @@ final class ApplicationModel {
                 #if os(macOS)
                 self?.reportOpened(server)
                 #endif
+                self?.vault.importShares()
                 self?.requestReload(event.tables, sessions: event.sessions)
             }, event: { [weak self] event in
                 self?.requestReload(event.tables, sessions: event.sessions)
@@ -237,6 +240,7 @@ final class ApplicationModel {
         if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
+        if any("vault") { vault.revision += 1 }
         if any("usage_hours") { usage.usageChanged() }
         if any("model_servers", "model_server_keys", "model_catalogs", "model_limits") {
             connections.modelServersChanged()

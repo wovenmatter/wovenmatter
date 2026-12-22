@@ -190,7 +190,8 @@ machine.
   in each direction have separate identifiers. The server lists these links
   separately from machines. A local Mac UI can ask the connected device to
   make or remove managed folders, start or move a chat, send or interrupt
-  a turn, continue a chat, set a goal or read the open chat’s status.
+  a turn, continue a chat, set a goal, read the open chat’s status or report
+  its resource use.
   The Mac shows finished items from its library as they sync. Leaving the
   foreground closes the connections.
   Other requests such as provider settings are unavailable on this link.
@@ -339,9 +340,9 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, model servers and their sealed keys, catalogs
-  and token limits, database descriptions, usage hours, pull request
+  project joins, folders, folder references, settings, Vault items, schedules,
+  scheduled task runs, sealed secrets, model servers and their sealed keys,
+  catalogs and token limits, database descriptions, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -1001,6 +1002,18 @@ thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
 
+## System resources
+
+While Usage → Resources is visible, the Mac asks each online machine directly
+for a reading every five seconds (`ReadResources`). For a connected iPhone or iPad
+the local server makes that one request over the device's existing link
+(`OnDevice`). Each host measures its own CPU time and physical memory.
+A Mac or Linux server reports the same volume as Settings → Devices.
+An iPhone or iPad never sends disk space over the tailnet. The Mac server
+reads CPU temperatures from AppleSMC when available. Linux reads CPU and
+system chip temperatures from hwmon and thermal zones. Apple platforms
+also report the system thermal state. Readings are never written to the library.
+
 ## Usage
 
 Each server counts the usage of every runtime on its own machine, whether the
@@ -1116,9 +1129,10 @@ release run stay in a local table. Only a release server sends. See
 
 ## The Library
 
-The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat and channel chat. Notes,
-apps and visual replies are not in it.
+On Mac the Library page switches between Vault and History. Each has its
+own search and pagination. History lists the links, images and files the
+person and their agents sent each other in every chat and channel chat.
+It excludes notes, apps and visual replies.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -1137,6 +1151,52 @@ apps and visual replies are not in it.
   itself nor a name reserved for examples. A path in text is never an item.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
+
+## Vault
+
+Vault holds web links and files a person explicitly saves. Each row of
+`vault` has an identifier, title, note, capture time and either a web
+address or an attachment (file name, MIME type, size and digest). The app
+puts the original file, up to 25 MiB, into its server's content store before
+saving the row. Only a copy prepared as a message attachment is resized.
+A computer fetches missing files on demand. An iPhone or iPad hands locally
+saved files to each linked computer alongside its chat attachments.
+
+The portable core handles saves, edits, deletion and paged search on every
+host. Saving the same address or file digest again on a host that has it
+keeps the existing title and note and brings the item to the top. Two hosts
+saving a new item while apart can each add a row. Deletion spreads by the
+usual marker.
+
+On Mac a Vault item opens inside the current Vault view. Files use Quick
+Look. Opening a link creates a temporary page in the Mac's Woven browser
+profile. The page belongs to the item view and stays out of the workspace
+and synced tab list. Web links the person opens in a new window load in
+the same preview. Unsolicited popups stay blocked. Only Ask agent prepares
+a chat draft.
+
+The Mac and iOS share extensions accept a web URL, text containing one,
+or a file. They publish a link request or a directory containing the file
+atomically to the app group's inbox. No extension has the library or a server connection.
+The app watches that directory and checks it when connected, on return to
+the foreground on iOS and when Vault opens. It hands each request to its
+own server and removes the file after success. Failed uploads stay queued.
+The person can discard a share the app cannot read. Only the app reads
+file dates and removes abandoned staging directories older than a day.
+The capture identifier stays with a request across retries. When a save matches an existing item,
+the receiving library keeps just the duplicate capture ID locally in
+`vault_receipts`. A retry after deletion cannot restore the item. Debug
+and distribution apps have separate groups, as does each Mac development
+instance.
+
+The Vault tool group offers `search_vault` and `read_vault_file` in the core
+catalog, including chats on iPhone and iPad. Search covers saved metadata.
+Reading a file requires its live Vault item ID. It returns a supported
+image up to 3 MiB, UTF-8 text or chunks of the original bytes. On Mac,
+iPhone and iPad, ImageIO can also make a PNG preview of larger images
+and formats such as HEIC. Raw reads always return the original bytes.
+Saving a link does no network lookup. An agent needs access to the
+original site to read anything beyond the saved context.
 
 ## Projects and the sidebar
 
@@ -1500,7 +1560,11 @@ keeps it for all its channels.
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
   `channels.layout`, which the app writes. A runtime that kept them on its own
-  machine in an earlier release saves them there once.
+  machine in an earlier release saves them there once. The icon the person
+  gave a channel, a Lucide icon's name, is a setting of its own,
+  `channels.icon.<channel>`, which the app writes: it is the same on every
+  machine, stays through a move and never reaches the runtime. Purging the
+  channel unsets it.
 - Earlier releases gave channels another name, and used it in their tables,
   identifiers, settings, the records the runtime keeps and the folders. On
   every start, before anything opens them, the server converts what they saved

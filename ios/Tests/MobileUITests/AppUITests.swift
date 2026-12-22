@@ -57,6 +57,8 @@ final class AppUITests: XCTestCase {
         page.buttons["Name"].tap()
         XCTAssertTrue(dialog.waitForExistence(timeout: 5))
         dialog.textFields.firstMatch.typeText("Ada")
+        // Typing here hides the keyboard, and the next touch brings it back and moves the dialog: not the touch on OK.
+        dialog.staticTexts["Your name?"].tap()
         dialog.buttons["OK"].tap()
         XCTAssertTrue(shows("name Ada"))
 
@@ -64,7 +66,7 @@ final class AppUITests: XCTestCase {
         page.links["Export"].tap()
         let sheet = app.otherElements["ActivityListView"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'scores'")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'scores'")).firstMatch.waitForExistence(timeout: 10))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)).tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         XCTAssertTrue(shows("name Ada"))

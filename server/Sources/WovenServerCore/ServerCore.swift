@@ -145,11 +145,13 @@ public final class ServerCore: Sendable {
     registerProjects(&all, library: library, peers: peers, devices: devices, root: foldersRoot)
     registerArtifacts(&all, library: library)
     registerLibraryItems(&all, library: library)
+    registerVault(&all, library: library)
     registerSchedules(&all, library: library, sessions: sessions)
     registerGoals(&all, library: library, sessions: sessions)
     registerRuntimeList(&all, sessions: sessions)
     registerRuntimeDiscovery(&all, sessions: sessions)
     registerUsageHistory(&all, library: library)
+    if hello.machine.platform.isDevice { registerResources(&all) }
     all.add(routes)
     router = all
     titles = Titles(library: library, sessions: sessions, runtime: titleRuntime, scratch: scratch)
@@ -174,7 +176,7 @@ public final class ServerCore: Sendable {
       do {
         guard let self, !library.isRemoved,
               [CreateFolder.method, DeleteFolder.method, MoveSession.method, StartSession.method, SendTurn.method,
-               SetGoal.method, InterruptTurn.method, ContinueSession.method, ReadChatStatus.method,
+               SetGoal.method, InterruptTurn.method, ContinueSession.method, ReadChatStatus.method, ReadResources.method,
                CheckTakeSession.method, TakeSession.method, TakeFromDevice.method].contains(method) else {
           throw ProtocolError(.refused, "This device cannot do that.")
         }

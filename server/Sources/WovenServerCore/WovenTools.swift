@@ -107,6 +107,7 @@ package final class WovenTools: Sendable {
   package let library: Library
   package let sessions: SessionManager
   package let host: (any ToolsHost)?
+  package let peers: (any Peers)?
   /// Chat sessions' subagents: their reports, waits, questions and Stop.
   package let subagents: Subagents
   package let starts = SessionStarts()
@@ -124,6 +125,7 @@ package final class WovenTools: Sendable {
     self.library = library
     self.sessions = sessions
     self.host = host
+    self.peers = peers
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
       guard let host else { throw ProtocolError(.failed, "No channels here.") }
       return try await host.callChannel(request)

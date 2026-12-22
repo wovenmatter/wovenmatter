@@ -175,8 +175,8 @@ when an intentional design change is accepted.
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
   open. The list's header reads "Channels" with the channel count; right-click
-  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
-  message's time at the far right, then one line of that message under them. The last message
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon (the one the person
+  chose, or `bot`) and name with the last message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
@@ -188,7 +188,7 @@ when an intentional design change is accepted.
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
-  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
+  machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
@@ -208,7 +208,8 @@ when an intentional design change is accepted.
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
   Profiles and channels are summary rows that open for editing, and Back from them returns
-  to Channels. Profiles and settings are the same on every machine. The channels update
+  to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
+  the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update
   with the app.
   Channels' Woven MCP access lives in Settings → MCP → Woven MCP; Channels
   shows it as one summary link. Channels use Subscriptions & API Keys on the
@@ -263,7 +264,7 @@ when an intentional design change is accepted.
   models opens the provider catalog with its filters and paging in a sheet. Guided
   setup opens that sheet after a successful sign-in or key addition.
 - **Usage:** account setup lives in Subscriptions & API Keys, linked from Limits. A
-  fixed header holds the title, the Analytics/Limits switch, and refresh. Machine
+  fixed header holds the title, the Analytics / Limits / Resources switch, and refresh. Machine
   analytics never depends on limits-account switches or credentials.
   No rule lines separate the header, filter column, and report; spacing does that.
   While a range has no data yet, the page keeps its full layout with muted placeholders
@@ -283,6 +284,11 @@ when an intentional design change is accepted.
   Limits uses one-column rows for each saved account: window, bar, amount left, reset.
   Bars show what is left, with a tick where even spending would be. Signed-out providers
   share one line. Unavailable data is never shown as zero usage or a full allowance.
+  Resources lists devices in borderless rows, this Mac first. Each row
+  names the device and shows its thermal reading or
+  connection state. CPU, memory and storage bars fill as use rises and stack
+  in a narrow window. Mark high use with an icon as well as color. Missing
+  readings say Unavailable, and an offline row shows no old readings.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → MCP → Woven MCP** holds tool defaults, connected apps, channels, and outside
@@ -366,7 +372,17 @@ when an intentional design change is accepted.
   Keep their content at the same indentation as the content
   inside the nested credential groups.
 - **Icons:** use the existing `LucideIcon` glyphs and bundled harness
-  logos, matching nearby icon sizes and stroke weights. Pi Durable’s color and
+  logos, matching nearby icon sizes and stroke weights. A channel's icon is
+  one of the few hundred Lucide icons in `ChannelIcon.all`, chosen in the icon
+  picker from Change icon in its sidebar menu or Icon in its settings: a
+  popover titled "Icon for" the channel, a Search icons field that matches the
+  start of an icon's name or Lucide's words for it, and a grid of 16-point
+  icons whose names show on hover. Choosing one, or Return for the first
+  match, applies it at once and leaves the picker open, so the person can see
+  it on the channel and try others; clicking outside closes it. The current
+  one is filled.
+  Channels have no icon colors. Add a channel icon by its line in
+  `ChannelIcons.swift` and `scripts/lucide-icons.py`, never by hand. Pi Durable’s color and
   black-and-white variants share the same circular black badge, padding, and mark
   bounds.
 - **Asset and browser toolbars:** keep the tab strip and address row the same
@@ -482,6 +498,7 @@ when an intentional design change is accepted.
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
+  While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
   rail, never on a project, the Inbox or another content-rail page.
 - **Content rail pages:** a project (or All projects) and the Inbox share one shape:
@@ -566,10 +583,23 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
-- **Library:** one stream of the links, images and files exchanged with agents,
-  with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
-  Files) and Time span; the order menu sits at the title's right. Each menu
+- **Library:** put the Vault / History switch beside the selected section’s
+  search field in the first row. Leave space at the edges for any buttons
+  that reveal hidden sidebars. Start with Vault and remember the choice
+  per window. Each section keeps its own search and page.
+- **Vault:** drop files and links anywhere on the list page. The paperclip
+  opens a file picker alongside the link field. Both apps
+  list the newest saves first. Each row opens a file preview or a link and
+  has a menu to edit the title and note, copy a link or remove the item.
+  On Mac the item opens on its own page in Vault. A single row holds
+  the Settings back arrow, item title and actions. Back (⌘[) returns
+  to the same search, page and scroll position. The
+  Ask agent button on the row and the item page opens an unsent draft
+  with the file or link.
+- **History:** one stream of the links, images and files exchanged with agents.
+  Under **Search History**, one row holds the Sender, Project, Agent type,
+  Type (Links, Images, Files) and Time span menus, with the order menu at
+  the right. Group the filters in a menu when space is tight. Each menu
   starts with its All choice ("All projects", "All types", "All time"), then
   a separator, then the choices. Project lists the projects with items by
   name, then No project, then Channels. Each menu's label is
@@ -913,7 +943,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Channels row,
+- **Library tab:** Vault, Scheduled Tasks and Databases as rows, as Home's Channels row,
   above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
@@ -922,7 +952,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Mac's one stream under Search Library. The top-right menu
+- **Library:** the Mac’s History stream under Search Library. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or

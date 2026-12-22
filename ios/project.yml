@@ -5,6 +5,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    WOVEN_SHARE_NAME: $(WOVENMATTER_DISPLAY_NAME)
+    WOVEN_VAULT_GROUP: group.$(WOVEN_APP_ID).vault
+  configs:
+    Debug:
+      WOVEN_APP_ID: com.wovenmatter.wovenmatter.dev
+      WOVENMATTER_DISPLAY_NAME: Woven Matter Dev
+    Release:
+      WOVEN_APP_ID: com.wovenmatter.wovenmatter
+      WOVENMATTER_DISPLAY_NAME: Woven Matter
 packages:
   Mobile:
     path: .
@@ -35,6 +44,7 @@ targets:
       - path: ../app/App/Platform/DictationTranscript.swift
       - path: ../app/App/Platform/WebLinkDestination.swift
       - path: ../app/App/Views/WovenStyle.swift
+      - path: ../app/App/Views/VaultSurface.swift
       - path: ../app/App/Views/WovenColors.swift
       - path: ../app/App/Views/WovenMark.swift
       - path: ../app/App/Views/RowPin.swift
@@ -68,13 +78,17 @@ targets:
       - path: Config/PrivacyInfo.xcprivacy
         buildPhase: resources
     dependencies:
+      - target: VaultShare
+        embed: true
       - package: Mobile
         product: WovenDevice
       - package: Protocol
         product: WovenProtocol
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Config/Vault.entitlements
         PRODUCT_NAME: WovenMatter
+        PRODUCT_BUNDLE_IDENTIFIER: $(WOVEN_APP_ID)
         PRODUCT_MODULE_NAME: WovenMatterMobileApp
         DEVELOPMENT_TEAM: 3M84Q9NAMN
         CODE_SIGN_STYLE: Automatic
@@ -88,14 +102,33 @@ targets:
       # Debug is the simulator/local-device Dev app; Release is the TestFlight app.
       configs:
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: com.wovenmatter.wovenmatter.dev
-          WOVENMATTER_DISPLAY_NAME: Woven Matter Dev
           # Its own link scheme, so a connection link opened outside the app goes to the TestFlight app.
           WOVENMATTER_URL_SCHEME: wovenmatter-dev
         Release:
-          PRODUCT_BUNDLE_IDENTIFIER: com.wovenmatter.wovenmatter
-          WOVENMATTER_DISPLAY_NAME: Woven Matter
           WOVENMATTER_URL_SCHEME: wovenmatter
+  VaultShare:
+    type: app-extension
+    platform: iOS
+    configFiles:
+      Debug: ../app/Version.xcconfig
+      Release: ../app/Version.xcconfig
+    sources:
+      - path: ../app/VaultShare/ShareViewController.swift
+      - path: ../app/App/Client/VaultInbox.swift
+    dependencies:
+      - package: Protocol
+        product: WovenProtocol
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(WOVEN_APP_ID).share
+        DEVELOPMENT_TEAM: 3M84Q9NAMN
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Config/Vault.entitlements
+        INFOPLIST_FILE: ../app/VaultShare/Info.plist
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
   MobileUITests:
     type: bundle.ui-testing
     platform: iOS
