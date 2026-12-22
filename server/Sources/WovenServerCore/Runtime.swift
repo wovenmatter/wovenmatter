@@ -186,7 +186,9 @@ package enum ToolOutput {
 
   /// What is kept of an output past the limit: its start and its latest end.
   package struct Kept: Sendable {
-    private static let keep = limit / 2
+    /// The line between the two fits the limit with them, so what was cut
+    /// once is not cut again.
+    static let keep = limit / 2 - 32
     private let head: String
     /// The end, and what came before it since it was last cut.
     private var tail: String
@@ -202,8 +204,8 @@ package enum ToolOutput {
       omitted = scalars.count - 2 * Self.keep
     }
 
-    /// Adds to the end. It is cut only once it is twice what is kept, so a
-    /// long output costs the same for each piece however long it gets.
+    /// Adds to the end. It is cut only once it is twice what is kept, so the
+    /// cost of a long output grows with its length alone.
     package mutating func append(_ delta: String) {
       tail += delta
       tailCount += delta.unicodeScalars.count

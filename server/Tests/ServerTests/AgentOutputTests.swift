@@ -29,7 +29,10 @@ import Testing
     return String(view)
   }
   let expected = ToolOutput.capped(whole)
-  #expect(expected.contains("[\(scalars.count - ToolOutput.limit) characters left out]"))
+  #expect(expected.contains("[\(scalars.count - 2 * ToolOutput.Kept.keep) characters left out]"))
+  // It is cut as it streams and again as it is saved.
+  #expect(expected.unicodeScalars.count <= ToolOutput.limit)
+  #expect(ToolOutput.capped(expected) == expected)
   for size in [997, 50_000, ToolOutput.limit, 2 * ToolOutput.limit] {
     let first = ToolOutput.limit + 1
     var kept = ToolOutput.Kept(text(0..<first))
