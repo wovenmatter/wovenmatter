@@ -35,7 +35,8 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
         raise SystemExit(f"{path} must match the server's package pins.")
 PINS
   python3 -B scripts/test-release-check.py
-  python3 -B scripts/test-scheduled-release.py
+  python3 -B scripts/test-browser-media.py
+  python3 -B scripts/test-release.py
   python3 -B scripts/test-previous-release.py
   echo 'Static checks passed.'
 }
@@ -98,6 +99,27 @@ run_swift_tests() (
     python3 -B scripts/test-swift-ci.py "${args[@]}"
   else
     swift test "${args[@]}"
+    if [ "$(uname -s)" = Darwin ]; then
+      # Test the two apps' channel presentation against the protocol the server just built.
+      local products
+      products="$(swift build "${args[@]}" --show-bin-path)"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
+        -o "$products/check-channel-turns"
+      "$products/check-channel-turns"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ConversationPresentation,ConversationMessageLayout}.swift \
+        app/App/Views/{ConversationHistory,ConversationRowBand}.swift \
+        scripts/test-support/ConversationTranscriptTests.swift -o "$products/check-transcript"
+      "$products/check-transcript"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{AgentRunActivity,AssistantStreamingText,AssistantTranscriptProjection,AssistantTurnDisplay}.swift \
+        app/App/Client/Types/{ConversationHTMLRender,ConversationPresentation,ConversationShellOperation,ConversationWorkTimeline}.swift \
+        app/App/Client/Types/{ConversationActivityPresentation,ConversationMessageLayout,ConversationTranscriptState}.swift \
+        app/App/Views/{ConversationMetrics,ConversationWorkTranscript,WovenColors,WovenStyle}.swift \
+        scripts/test-support/{ConversationWorkTimelineTests,ConversationWorkViewTests}.swift -o "$products/check-work-timeline"
+      "$products/check-work-timeline"
+    fi
   fi
 )
 
@@ -148,9 +170,15 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
           app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
         "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/VisualReplyPanel.swift \
+          scripts/test-support/VisualReplyPanelTests.swift -o "$scratch/check-visual-reply"
+        "$scratch/check-visual-reply"
         swiftc -swift-version 6 app/App/Views/{NotePasteTextView,WovenColors}.swift \
           scripts/test-support/NotePasteTests.swift -o "$scratch/check-note-paste"
         "$scratch/check-note-paste"
+        swiftc -swift-version 6 app/App/Client/Types/UpdateCheck.swift \
+          scripts/test-support/UpdateCheckTests.swift -o "$scratch/check-update-status"
+        "$scratch/check-update-status"
         swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
           scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
         "$scratch/check-update-patches"

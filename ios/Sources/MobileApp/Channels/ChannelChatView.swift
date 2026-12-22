@@ -15,7 +15,9 @@ struct ChannelChatView: View {
     let embedded: Bool
     @State private var attached: ChannelChatStore?
     @State private var following = true
-    @State private var shownMessages = ChannelChatView.messagePage
+    @State private var firstShownID: ChannelTurn.ID?
+    @State private var expanded: Set<ChannelTurn.ID> = []
+    @State private var loadingEarlier = false
     @State private var dismissedStatus: String?
 
     private var channels: ChannelsStore { model.app.channels }
@@ -23,11 +25,14 @@ struct ChannelChatView: View {
     private var key: ChannelConversationKey { controller.key }
     private var state: ChannelConversationState { controller.state }
     private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
+    private var shownTurns: ArraySlice<ChannelTurn> {
+        ChannelTurn.shown(controller.turns, from: firstShownID, newest: Self.messagePage)
+    }
     private var threads: [ChannelThread] { channels.threads(for: channel.id) }
     private var thread: ChannelThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
     private var isThread: Bool { conversationID != nil }
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
-    private var isEmpty: Bool { entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
+    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { isThread && isEmpty }
     private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
@@ -42,12 +47,12 @@ struct ChannelChatView: View {
             ChannelTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
                 if let startingMessage {
                     ChannelThreadOrigin {
-                        if !startingMessage.isUser { ChannelAuthorName(name: channel.name) }
                         ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
                     }
                 }
                 transcript(proxy)
             }
+            .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
             .safeAreaInset(edge: .top, spacing: 0) { banner }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack }
         }
@@ -55,6 +60,12 @@ struct ChannelChatView: View {
             guard attached == nil else { return }
             controller.attach()
             attached = controller
+        }
+        .onChange(of: entries.last?.id, initial: true) { _, _ in
+            if !controller.loading { firstShownID = shownTurns.first?.id }
+        }
+        .onChange(of: controller.loading) { _, loading in
+            firstShownID = loading ? nil : controller.turns.suffix(Self.messagePage).first?.id
         }
         .onDisappear {
             attached?.detach()
@@ -74,32 +85,38 @@ struct ChannelChatView: View {
                        detail: isThread ? "It picks up from the message you chose."
                            : "This is its main conversation. Start a thread from any message.")
         } else {
-            let hidden = max(0, entries.count - shownMessages)
-            if hidden > 0 || controller.hasEarlierSaved, let firstShown = entries[hidden...].first {
-                Button("Show earlier messages") {
+            let shown = shownTurns
+            if shown.startIndex > 0 || controller.hasEarlier {
+                Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
                     following = false
-                    shownMessages += Self.messagePage
+                    loadingEarlier = true
                     Task { @MainActor in
-                        if hidden == 0 { await controller.loadEarlierSaved() }
+                        defer { loadingEarlier = false }
+                        if shown.startIndex == 0, !(await controller.loadEarlier()) { return }
+                        let turns = controller.turns
+                        guard let first = shown.first, let index = turns.firstIndex(where: { $0.id == first.id }) else { return }
+                        firstShownID = turns[max(0, index - Self.messagePage)].id
                         await Task.yield()
-                        proxy.scrollTo(firstShown.id, anchor: .top)
+                        proxy.scrollTo(first.id, anchor: .top)
                     }
                 }
+                .disabled(loadingEarlier)
                 .font(.footnote)
                 .buttonStyle(WovenQuietButtonStyle())
                 .padding(.bottom, 20)
                 .accessibilityIdentifier("channel-show-earlier")
             }
-            LazyVStack(spacing: 14) {
-                ForEach(entries[hidden...]) { entry in
-                    ChannelEntryRow(entry: entry, channelName: channel.name, replies: replies(to: entry),
-                                canStartThread: controller.isReady,
-                                onStartThread: { startThread(from: entry) }, onOpenThread: openThread)
-                        .id(entry.id)
+            LazyVStack(spacing: ConversationMetrics.turnGap) {
+                ForEach(shown) { turn in
+                    ChannelTurnView(turn: turn, expanded: $expanded) { entry in
+                        ChannelEntryRow(entry: entry, replies: replies(to: entry), canStartThread: controller.isReady,
+                                        onStartThread: { startThread(from: entry) }, onOpenThread: openThread)
+                    }
+                    .id(turn.id)
                 }
                 ForEach(state.pending) { item in ChannelPendingRow(text: item.text) }
-                if state.streaming != nil || state.running {
-                    ChannelStreamingRow(channelName: channel.name, text: state.streaming)
+                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                    ChannelPendingWork()
                 }
             }
         }

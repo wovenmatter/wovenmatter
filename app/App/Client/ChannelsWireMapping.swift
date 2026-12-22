@@ -13,16 +13,6 @@ enum ChannelsDate {
     }
 }
 
-extension ChannelReplyIssue {
-    init?(wire: String?) {
-        switch wire {
-        case "signIn": self = .signIn
-        case "limit": self = .limit
-        default: return nil
-        }
-    }
-}
-
 extension ChannelSummary {
     init(_ channel: ChannelsWire.ChannelSummary, machineID: String) {
         self.init(id: channel.id, name: channel.name, machineID: machineID, createdAt: ChannelsDate.parse(channel.createdAt), groupId: nil,
@@ -66,105 +56,6 @@ extension ChannelThread {
     init(saved chat: SavedChannelChat) {
         self.init(conversationId: chat.conversationID, parentConversationId: chat.parentConversationID, forkedAt: nil,
                   title: chat.session.title, createdAt: chat.session.createdAt, isPinned: chat.session.pinned)
-    }
-}
-
-extension ChannelDisplayEntry {
-    init(_ entry: ChannelsWire.DisplayEntry) {
-        self.init(id: entry.id, conversationId: entry.conversationId, isUser: entry.role == "user", text: entry.text,
-                  createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
-                  error: entry.error, issue: ChannelReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
-                  visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
-                      ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
-                                                      digest: reply.digest)
-                  },
-                  attachments: entry.attachments ?? [])
-    }
-
-    /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
-    static func saved(_ items: [SessionItem], conversationID: Int) -> [ChannelDisplayEntry] {
-        var entries: [ChannelDisplayEntry] = []
-        func entry(_ item: SessionItem, isUser: Bool, text: String, error: String? = nil, stopped: Bool = false) -> ChannelDisplayEntry {
-            ChannelDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text,
-                              createdAt: item.createdAt, error: error, issue: nil, isStopped: stopped)
-        }
-        for item in items.sorted(by: { $0.sequence < $1.sequence }) {
-            switch item.content {
-            case .userMessage(let text, let attachments):
-                var shown = entry(item, isUser: true, text: text)
-                shown.attachments = attachments
-                entries.append(shown)
-            case .assistantMessage(let text, let attachments):
-                var shown = entry(item, isUser: false, text: text)
-                shown.attachments = attachments
-                entries.append(shown)
-            case .toolCall: break
-            case .visualReply(let reply):
-                var shown = entry(item, isUser: false, text: "")
-                shown.visualReplies = [ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
-                                                                       digest: reply.digest)]
-                entries.append(shown)
-            case .notice(let notice) where notice.kind == .interrupted:
-                if let last = entries.last, !last.isUser {
-                    entries[entries.count - 1].isStopped = true
-                } else {
-                    entries.append(entry(item, isUser: false, text: "", stopped: true))
-                }
-            // A report of a session the channel started is a message the channel was sent, not a failure.
-            case .notice(let notice) where notice.kind == .subagentReport: break
-            case .notice(let notice): entries.append(entry(item, isUser: false, text: "", error: notice.text))
-            }
-        }
-        return entries
-    }
-}
-
-extension ChannelConversationState {
-    /// Adds or replaces entries by id, keeping first-seen order.
-    static func merge(_ current: [ChannelDisplayEntry], _ incoming: [ChannelDisplayEntry]) -> [ChannelDisplayEntry] {
-        var next = current
-        var positions = Dictionary(next.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { _, last in last })
-        for entry in incoming {
-            if let index = positions[entry.id] {
-                next[index] = entry
-            } else {
-                positions[entry.id] = next.count
-                next.append(entry)
-            }
-        }
-        return next
-    }
-
-    /// The state an open starts from. Nothing carries over from before but messages still on
-    /// their way: a run may have ended and the history window moved meanwhile.
-    init(snapshot: ChannelsWire.ConversationSnapshot, pending: [Pending]) {
-        self.init()
-        entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
-        running = snapshot.running
-        streaming = snapshot.streaming
-        let recorded = Set(entries.filter(\.isUser).map(\.text))
-        self.pending = pending.filter { !recorded.contains($0.text) }
-    }
-
-    mutating func apply(_ event: ChannelsWire.StreamEvent) {
-        switch event {
-        case .run(let started):
-            running = started
-            if !started { streaming = nil }
-        case .assistantStart(let text):
-            streaming = text
-        case .delta(let text):
-            streaming = (streaming ?? "") + text
-        case .entry(let wire):
-            let entry = ChannelDisplayEntry(wire)
-            if entry.isUser, let index = pending.firstIndex(where: { $0.text == entry.text }) {
-                pending.remove(at: index)
-            }
-            entries = Self.merge(entries, [entry])
-            if !entry.isUser { streaming = nil }
-        case .error:
-            break
-        }
     }
 }
 

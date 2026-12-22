@@ -96,7 +96,11 @@ const snapshot = {
   conversationId: 4,
   mainConversationId: 1,
   threadOrigin: userEntry,
-  entries: [userEntry, failedEntry],
+  entries: [failedEntry, {
+    id: 14, conversationId: 4, role: "assistant", text: "Checking again.", createdAt: MS + 2_000, commentary: true,
+  }, {
+    id: 15, conversationId: 4, role: "user", text: "Check iOS too.", createdAt: MS + 3_000, steering: true,
+  }],
   running: true,
   streaming: "Looking at the log",
 } satisfies ConversationSnapshot;
@@ -218,7 +222,8 @@ const replies = {
   "memory.delete": { facts: [] },
   "account.notes": { notes: "ChatGPT Pro; keep API spend under $20 a month.", updatedAt: AT },
   "account.setNotes": { saved: true },
-  "conversation.open": snapshot,
+  "conversation.open": { ...snapshot, beforeEntryId: 13 },
+  "conversation.history": { entries: [userEntry], beforeEntryId: 12 },
   "conversation.close": { closed: true },
   "conversation.abort": { conversationId: 1, stopped: true },
   "message.send": { conversationId: 4, submissionId: 31 },
@@ -283,6 +288,7 @@ const hostCalls = {
           conversationId: 4,
           createdAt: MS,
           kind: "user",
+          steering: true,
           text: "The tests pass now.",
           from: { name: "Fix the build", sessionId: "s-7" },
         },

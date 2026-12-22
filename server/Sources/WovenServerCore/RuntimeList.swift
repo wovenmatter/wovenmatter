@@ -7,7 +7,8 @@ import WovenProtocol
 /// catalog's names and the latest releases; that one replaces this.
 package func registerRuntimeList(_ router: inout Router, sessions: SessionManager,
                                  name: @escaping @Sendable (RuntimeKind) -> String = { $0.rawValue },
-                                 latestRelease: (@Sendable (RuntimeKind) async -> String?)? = nil) {
+                                 latestRelease: (@Sendable (RuntimeKind) async -> String?)? = nil,
+                                 statusLimit: Double = 20) {
   let lastStatuses = Mutex<[RuntimeKind: RuntimeStatus]>([:])
 
   router.on(ListRuntimes.self) { request, _ in
@@ -17,15 +18,19 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
         group.addTask {
           // One slow CLI must not hold up the list: it is reported as it last
           // answered, or as not answering when it never has.
-          let late = lastStatuses.withLock { $0[runtime.kind] }
+          var late = lastStatuses.withLock { $0[runtime.kind] }
             ?? RuntimeStatus(runtime: runtime.kind, name: name(runtime.kind),
                              installed: false, detail: "It did not answer in time.")
+          late.statusTimedOut = true
           // The registry is asked beside the CLI, under its own limit: a slow or failed
           // registry leaves the status without update information, never without the CLI.
           async let latest = request.checkForUpdates
             ? firstOf(seconds: statusLimit, or: String?.none) { await latestRelease?(runtime.kind) ?? nil } : nil
           var status = await firstOf(seconds: statusLimit, or: late) {
             let status = await runtime.status()
+            // A cancelled CLI can return a failed sign-in and no version.
+            // Neither is evidence of a change to the installed harness.
+            guard !Task.isCancelled else { return status }
             lastStatuses.withLock { $0[runtime.kind] = status }
             await sessions.observed(status)
             return status
@@ -49,9 +54,6 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
     return try await sessions.install(runtime)
   }
 }
-
-/// How long one runtime's status may take in a list.
-private let statusLimit = 20.0
 
 /// The value `body` returns, or `fallback` when it takes longer than `seconds`.
 /// `body` is cancelled then, and not waited for.

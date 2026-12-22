@@ -3,8 +3,7 @@ import MobileInference
 import WovenProtocol
 
 /// The device's own model and web search sign-ins. Each secret is one
-/// device-only Keychain item, named by the provider (a model server by its
-/// id, a search provider by its `credentialID`); none enters the library.
+/// device-only Keychain item. Tailnet model servers use their own sealed keys.
 /// Models come from each connected provider's catalog, cached in the data
 /// folder.
 struct Providers: Sendable {
@@ -38,7 +37,7 @@ struct Providers: Sendable {
     ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"), ("opencode", "OpenCode Zen"),
     ("opencode-go", "OpenCode Go"), ("xai-api", "xAI"),
   ]
-  static let search: [(provider: QuickChatSearchProvider, name: String)] = [
+  static let search: [(provider: DeviceSearchProvider, name: String)] = [
     (.exa, "Exa web search"), (.brave, "Brave web search"), (.firecrawl, "Firecrawl web search"),
   ]
   /// The order models are offered in when the settings list none.
@@ -50,7 +49,7 @@ struct Providers: Sendable {
 
   /// The Keychain item a provider's secret is in.
   static func credentialID(_ provider: String) -> String {
-    QuickChatSearchProvider(rawValue: provider)?.credentialID ?? provider
+    DeviceSearchProvider(rawValue: provider)?.credentialID ?? provider
   }
 
   private func has(_ credentialID: String) async -> Bool {
@@ -84,8 +83,8 @@ struct Providers: Sendable {
     guard !Self.subscriptions.contains(where: { $0.id == provider }) else {
       throw ProtocolError(.badRequest, "\(Self.name(of: provider)) signs in with a subscription, not a key.")
     }
-    guard Self.keyed.contains(where: { $0.id == provider }) || QuickChatSearchProvider(rawValue: provider) != nil else {
-      throw ProtocolError(.badRequest, "Quick Chat does not use \(provider).")
+    guard Self.keyed.contains(where: { $0.id == provider }) || DeviceSearchProvider(rawValue: provider) != nil else {
+      throw ProtocolError(.badRequest, "Pi Durable does not use \(provider).")
     }
     if let key, !key.isEmpty {
       try await credentials.save(key, connectionID: Self.credentialID(provider))
@@ -95,47 +94,60 @@ struct Providers: Sendable {
   }
 
   func signOut(_ provider: String) async throws {
+    guard (Self.subscriptions + Self.keyed).contains(where: { $0.id == provider }) || DeviceSearchProvider(rawValue: provider) != nil else {
+      throw ProtocolError(.badRequest, "Pi Durable does not use \(provider).")
+    }
     try await credentials.remove(connectionID: Self.credentialID(provider))
   }
 
   // MARK: Models
 
+  /// Settings can show the available providers even when another is offline.
+  func models(refresh: Bool) async -> [InferenceModel] {
+    await readModels(refresh: refresh).available
+  }
+
   /// Every model of the connected providers and the model servers, from the
   /// cached catalogs, loading one that is not cached (or every one, with `refresh`).
-  /// A provider whose catalog cannot be read now is left out.
-  func models(refresh: Bool = false) async -> [InferenceModel] {
+  private func readModels(refresh: Bool, providers: Set<String>? = nil) async -> (available: [InferenceModel], incomplete: Bool) {
     var models: [InferenceModel] = []
-    for provider in await connected() {
+    var incomplete = false
+    for provider in await connected() where providers?.contains(provider) != false {
       let cached = refresh ? [] : await catalog.cached(provider: provider)
       if !cached.isEmpty {
         models += cached
       } else if let loaded = try? await catalog.load(provider: provider, force: refresh) {
         models += loaded
+      } else {
+        incomplete = true
       }
     }
     for server in await servers.list() {
-      guard await has(server.id) else { continue }
       models += server.models.map {
-        InferenceModel(id: $0, name: $0, provider: server.id, api: "openai-responses", baseUrl: server.url)
+        InferenceModel(id: $0, name: server.displayName(of: $0), provider: server.id, api: "openai-responses", baseUrl: server.url,
+                       contextWindow: server.limit(.contextWindow, of: $0).tokens ?? 16384,
+                       maxTokens: server.limit(.maxOutputTokens, of: $0).tokens ?? 4096)
       }
     }
-    return models
+    return (models, incomplete)
   }
 
-  /// The models the Pi Durable settings offer, as a machine's Pi Durable
-  /// chooses them: the enabled providers' (a model server's always), those
-  /// listed with the default first, or every one when none is listed.
-  func offered(settings: [String: JSONValue]) async -> [InferenceModel] {
-    let available = await models()
-    let providers = settings["providers"]?.array.map { Set($0.compactMap(\.string)) }
-    let enabled = providers.map { providers in
-      available.filter { providers.contains($0.provider) || $0.provider.hasPrefix(ModelServers.prefix) }
-    } ?? available
-    let listed = ([settings["defaultModel"]?.string] + (settings["models"]?.array ?? []).map(\.string)).compactMap { $0 }
-    guard !listed.isEmpty else { return enabled }
+  /// Keep the composer's order, including the default where the person put
+  /// it. As in Settings, prepend the default only when it isn't listed.
+  func offered(settings: [String: JSONValue]) async -> (models: [InferenceModel], incomplete: Bool) {
+    var listed = settings["models"]?.array?.compactMap(\.string) ?? []
+    if let model = settings["defaultModel"]?.string, !listed.contains(model) { listed.insert(model, at: 0) }
+    var providers = settings["providers"]?.array.map { Set($0.compactMap(\.string)) }
+    if !listed.isEmpty {
+      // An unrelated provider's outage must not prevent the list from refreshing.
+      let selected = Set(listed.map { String($0.prefix { $0 != "/" }) })
+      providers = providers?.intersection(selected) ?? selected
+    }
+    let (available, incomplete) = await readModels(refresh: false, providers: providers)
+    guard !listed.isEmpty else { return (available, incomplete) }
     var seen = Set<String>()
-    let offered = listed.filter { seen.insert($0).inserted }.compactMap { reference in enabled.first { $0.reference == reference } }
-    return offered.isEmpty ? enabled : offered
+    let offered = listed.filter { seen.insert($0).inserted }.compactMap { reference in available.first { $0.reference == reference } }
+    return (offered, incomplete)
   }
 
   // MARK: Inference
@@ -151,7 +163,8 @@ struct Providers: Sendable {
     if InferenceOAuthSession.supports(model.provider), let raw = try await credentials.read(connectionID: connection.id) {
       connection.accountID = try InferenceOAuthCredential.decode(raw).accountID
     }
-    let service = MobileInferenceService(connection: connection, credentials: credentials, transport: transport,
+    let source: any InferenceCredentialReading = model.provider.hasPrefix(ModelServers.prefix) ? servers : credentials
+    let service = MobileInferenceService(connection: connection, credentials: source, transport: transport,
                                          catalogLoader: catalog, model: model, oauthResolver: oauth)
     try await service.stream(requestJSON: request, emit: emit)
   }
@@ -162,5 +175,5 @@ extension InferenceModel {
   var reference: String { "\(provider)/\(id)" }
 }
 
-/// What a person sees in place of Quick Chat while no model provider is connected.
-let signInFirst = "Sign in to a model provider to use Quick Chat."
+/// What a person sees in place of Pi Durable while no model provider is connected.
+let signInFirst = "Sign in to a model provider to use Pi Durable."

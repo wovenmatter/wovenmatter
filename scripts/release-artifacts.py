@@ -165,11 +165,11 @@ def published(record_path, notes, root):
     assert info.get('published_at'), 'Release has no publication time'
     # Exact text; only GitHub's CRLF line-ending normalization is tolerated.
     newlines = lambda text: text.replace('\r\n', '\n')
-    approved = notes.read_bytes().decode('utf-8')  # No universal-newline translation.
-    assert newlines(info.get('body') or '') == newlines(approved), 'Published description differs from approved text'
+    supplied = notes.read_bytes().decode('utf-8')  # No universal-newline translation.
+    assert newlines(info.get('body') or '') == newlines(supplied), 'Published description differs from supplied text'
     directory = scope(root, expected, expected['source_revision'])
     shutil.rmtree(directory)
-    print('Published release matches the verified assets and approved description; local bytes removed.')
+    print('Published release matches the verified assets and supplied description; local bytes removed.')
 
 
 if __name__ == '__main__':

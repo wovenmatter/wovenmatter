@@ -42,8 +42,7 @@ final class ConversationRowBand {
     /// The chat whose rows these are.
     @ObservationIgnored private var chatID: String?
     /// Counts passes asked for when what is drawn changes for another reason:
-    /// rows measured for the first time stand in once they have their height,
-    /// and a row asked for is drawn.
+    /// first measurements, rows shrinking and a row asked for.
     private(set) var passes = 0
     /// VoiceOver is on: every row the chat holds is drawn, from the first.
     private(set) var drawsEveryRow = NSWorkspace.shared.isVoiceOverEnabled
@@ -172,11 +171,17 @@ final class ConversationRowBand {
 
     /// A drawn row's height, without the gap above it.
     func measured(_ rowID: String, height: CGFloat) {
-        let first = heights[rowID] == nil
-        guard heights[rowID] != height else { return }
+        let previous = heights[rowID]
+        guard previous != height else { return }
         heights[rowID] = height
         topsAreStale = true
-        guard first else { return }
+        if let previous {
+            // Folding work can pull rows that stood in below it into view
+            // without moving the viewport. Rebuild from the new heights even
+            // if no scroll or message arrives. Streaming growth needs no pass.
+            if height < previous, drawn != nil { passLater() }
+            return
+        }
         if drawn != nil { passLater() }
         // The last row laid out without its height has it: what showed
         // meanwhile is placed now.

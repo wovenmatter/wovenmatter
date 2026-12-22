@@ -144,9 +144,14 @@ final class ApplicationModel {
             connectedRemotes = connected
         }
         machines.attach(machineConnections)
-        devices.attach(server)
+        devices.attach(server) { [weak self] in
+            Task {
+                await self?.devices.reload()
+                await self?.workspace.refresh()
+            }
+        }
         usage.attach(server, machines: machines, devices: devices)
-        workspace.attach(server, machines: machines)
+        workspace.attach(server, machines: machines, devices: devices)
         machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
         settings.attach(server); connections.attach(machines, settings: settings)
         #if os(macOS)
@@ -226,12 +231,16 @@ final class ApplicationModel {
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
+        if any("sessions", "session_items") { await self.sessions.synced(sessions) }
         if any("channels", "channel_chats") { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
+        if any("model_servers", "model_server_keys", "model_catalogs", "model_limits") {
+            connections.modelServersChanged()
+        }
         #if os(macOS)
         if any("browser_tabs", "machines") { await workspaceAssets.reloadTabs() }
         // After the settings, which say whether sign-ins are shared.

@@ -162,15 +162,7 @@ extension Library {
     try await write { writer in
       guard let row = try writer.row("schedules", id), !row.bool("deleted"), row.bool("enabled"),
             row.text("stamp") == stamp else { return false }
-      if row.text("kind") == ScheduleKind.task.rawValue {
-        if let run = try writer.row("schedule_runs", id), !run.bool("deleted"), (run.integer("due_at") ?? 0) >= Self.millis(due) {
-          return false
-        }
-        if let state = try writer.db.query("SELECT yielded_at FROM schedule_state WHERE schedule_id = ?", [.text(id)]).first,
-           (state.integer("yielded_at") ?? 0) >= Self.millis(due) {
-          return false
-        }
-      }
+      if row.text("kind") == ScheduleKind.task.rawValue, try Self.takenElsewhere(id, due, writer) { return false }
       try writer.db.run("""
         UPDATE schedule_state SET next_fire_at = ?, last_fired_at = ?, fired_at = ?, error = NULL
         WHERE schedule_id = ? AND next_fire_at = ?
@@ -180,13 +172,24 @@ extension Library {
     }
   }
 
-  /// Answers another machine that has taken a task's occurrence and asks to run it.
-  /// Refused when this machine took the same occurrence and its identifier is the
-  /// lower, so of two that took it at once exactly one runs it. Otherwise this machine
-  /// will not take it.
+  private static func alreadyRan(_ id: String, _ due: Date, _ writer: Writer) throws -> Bool {
+    guard let run = try writer.row("schedule_runs", id), !run.bool("deleted"),
+          let recorded = run.integer("due_at") else { return false }
+    return recorded >= millis(due)
+  }
+
+  private static func takenElsewhere(_ id: String, _ due: Date, _ writer: Writer) throws -> Bool {
+    if try alreadyRan(id, due, writer) { return true }
+    let state = try writer.db.query("SELECT yielded_at FROM schedule_state WHERE schedule_id = ?", [.text(id)]).first
+    return state?.integer("yielded_at").map { $0 >= millis(due) } ?? false
+  }
+
+  /// An occurrence already recorded cannot be claimed again. Only simultaneous
+  /// takers still waiting for claims break a tie by machine identifier.
   public func yieldOccurrence(_ id: String, due: Date, to claimant: String) async throws -> Bool {
     let machineID = machineID
     return try await write { writer in
+      if try Self.alreadyRan(id, due, writer) { return false }
       let state = try writer.db.query("SELECT last_fired_at FROM schedule_state WHERE schedule_id = ?", [.text(id)]).first
       if state?.integer("last_fired_at") == Self.millis(due), machineID < claimant { return false }
       try writer.db.run("""
@@ -198,14 +201,17 @@ extension Library {
   }
 
   /// Records for every machine that this one runs a task's occurrence, before it starts.
-  public func recordTaken(_ id: String, due: Date, at now: Date) async throws {
+  /// A run or a winning claim may have arrived while we waited for other devices.
+  public func recordTaken(_ id: String, due: Date, at now: Date, stamp: String) async throws -> Bool {
     let machineID = machineID
-    try await write { writer in
-      guard let row = try writer.row("schedules", id), !row.bool("deleted") else { return }
+    return try await write { writer in
+      guard let row = try writer.row("schedules", id), !row.bool("deleted"), row.text("stamp") == stamp,
+            try !Self.takenElsewhere(id, due, writer) else { return false }
       try writer.put("schedule_runs", id: id, [
         "schedule_id": .text(id), "due_at": .integer(Self.millis(due)), "ran_at": .integer(Self.millis(now)),
         "machine_id": .text(machineID), "session_id": .null, "error": .null,
       ])
+      return true
     }
   }
 

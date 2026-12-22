@@ -5,7 +5,7 @@ import WovenProtocol
 
 /// The device's own core (`WovenDevice`): the server's portable core running
 /// inside the app. It owns the device's library, syncs with the machines'
-/// servers and runs Quick Chat. The UI reaches it only through a protocol
+/// servers and runs Pi Durable. The UI reaches it only through a protocol
 /// connection, as the Mac UI reaches its own server; this is the one place the
 /// app touches it.
 @MainActor
@@ -53,7 +53,7 @@ final class DeviceCore {
     }
 
     /// In the background the core leaves the machines' servers; back in front
-    /// it dials them again. Quick Chat is unaffected.
+    /// it dials them again. Pi Durable is unaffected.
     func setActive(_ active: Bool) async {
         await device?.setActive(active)
     }

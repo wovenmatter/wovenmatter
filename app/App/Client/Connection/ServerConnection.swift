@@ -166,10 +166,10 @@ final class ServerConnection {
 
     // MARK: Requests
 
-    func call<R: Request>(_ request: R) async throws -> R.Reply {
+    func call<R: Request>(_ request: R, timeout: Duration? = nil) async throws -> R.Reply {
         guard let client else { throw ClientError.notConnected }
         do {
-            return try await client.call(request)
+            return try await client.call(request, timeout: timeout)
         } catch let error as ProtocolError {
             throw error
         } catch {

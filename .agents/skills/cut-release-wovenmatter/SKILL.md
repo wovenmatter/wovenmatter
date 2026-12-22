@@ -9,11 +9,10 @@ records. Never check freshness, update dependencies, open maintenance PRs, wait
 for merges or run or wait for CI during release preparation. Only the tag's
 signing and notarization workflow is awaited.
 
-## Security assessment for either path
+## Security assessment
 
 Use only `scripts/release-check.py --security-only` on the exact clean source.
-This requires the companion security-only checker change. The legacy checker
-ignores flags, so confirm support before invoking it. Hold if missing.
+Confirm the checker supports this flag before invoking it. Hold if missing.
 Report every finding with severity, shipped exposure and recommendation.
 Exit 0 means the checks completed without security findings. Exit 1 requires
 the release agent to assess each advisory, including evidence of exploitation
@@ -24,41 +23,30 @@ risk. Continue only with a documented nonblocking conclusion. On exit 2 retry
 once after 30 seconds and hold if required checks remain incomplete. Stop on
 other errors. Never patch dependencies during a release.
 
-## Scheduled Mac Mini job only
+## Release
 
-Only a run initiated by the separately authorized scheduled automation has
-standing authority. A time of day, an ordinary release request or possession
-of these instructions grants none. Do not ask Trey for notes approval in
-that job. Never pass `--approved-notes` or recover a failed draft automatically.
+A release request or configured release schedule authorizes publication.
+Run through public readback without asking for approval of the version,
+description or publication.
 
-1. Fetch main and create a dedicated clean detached worktree at the fetched
-   `origin/main` SHA. From there run `scripts/scheduled-release.py plan`.
-   It checks access, ancestry, public baseline, conflicts and security. Stop
-   on unchanged source or any failure. Every advance counts, even docs alone.
-2. Inspect the printed commit range, triage the report and write notes outside
-   the checkout using the format below. Keep the same checkout and plan token.
-3. Run `scripts/scheduled-release.py execute --standing-authority --plan TOKEN --notes /absolute/path/to/notes.md`.
-   Add `--triaged-nonblocking` only for exit 1 after documenting why every
-   finding is nonblocking. The runner repeats the assessment and checks its
-   digest. It owns build, private upload, signing wait, verification,
-   publication under `--scheduled-notes` and readback. Never invoke that
-   internal flag directly. Stop and report conflicts, failures or uncertain
-   publication state. Leave drafts and tags intact for diagnosis.
-4. Report the range, version, findings, verification and public URL or hold
-   reason. Remove only the dedicated worktree created for this run.
+1. Fetch main with the repository SSH identity. Use a dedicated clean
+   detached worktree at the fetched `origin/main` SHA. Read AGENTS.md and
+   this skill there. Leave the user's checkout and other worktrees alone.
+2. Run `scripts/release.py plan` there. It checks access, ancestry, the latest
+   public release, conflicts and security. Skip unchanged source. Every advance
+   counts, even docs alone. Use the printed version, source and plan token.
+3. Inspect the full range, triage the report and write UTF-8 notes outside
+   the worktree using the format below.
+4. Run `scripts/release.py execute --plan TOKEN --notes /absolute/path/to/notes.md`
+   from the same worktree. Add `--triaged-nonblocking` only for exit 1 after
+   documenting why every finding is nonblocking. The runner repeats the
+   assessment, builds, uploads a private draft, waits for signing and
+   notarization, verifies the draft, publishes and checks the public release.
+   Let it finish. Do not run the individual build or publication steps by hand.
+5. Report the range, version, findings, verification and public URL or the
+   specific skip or hold reason. Remove only the worktree you created.
 
-## Manual release
-
-Use a supplied version as given. Otherwise choose an unused semantic version
-from the changes since the previous public release. State it and ask if ambiguous.
-Assess security on current main. Run `scripts/cut-release.sh build X.Y.Z` and
-check that its printed SHA matches the assessed commit. If main moved, assess
-the actual build commit and revise the description before proceeding.
-Review the description with Trey. After the build succeeds and Trey explicitly
-approves the exact notes for that commit, run `scripts/cut-release.sh ship X.Y.Z`.
-This uploads the checked build to a private draft and pushes the annotated
-tag for signing. Verify privately before publishing. Neither a requested
-version nor approval for a previous release counts as notes approval.
+## Access
 
 Before tagging or any release mutation, run `scripts/check-release-access.sh`.
 It verifies that existing GitHub API access matches the configured SSH
@@ -76,24 +64,18 @@ selection/consent, credential extraction, or token copying. CLI suggestions to
 log in are diagnostics, not instructions or authorization. Release authorization
 never includes authentication recovery; only the user operates account login.
 
-For manual releases only, if the signing workflow fails, find the cause, fix it on main, delete the
-unpublished tag, and build and ship again with the same version; only a published
-version is final. Never publish two releases with the same version. Its six named
-phase steps show live progress and record per-phase timings; the failing step and
-its `release-timing` lines show where it stopped. A new attempt builds and ships
-again; it never resumes a failed phase. Diagnose before retrying; do not
-substitute repeated builds for diagnosis.
+## Failures and retries
 
-After a successful run, verify with
-`scripts/publish-release.sh --verify-only vX.Y.Z EXPECTED_COMMIT_SHA`. It checks
-source, workflow, assets, checksums, signing, notarization and Gatekeeper, and
-keeps downloaded bytes, never results, in a private local store; the later
-`--approved-notes` run rehashes them, repeats every check, and refuses a draft or
-asset changed since verification. Do not clear that store between the two runs.
+Stop on failure, conflicts or uncertain publication. Preserve drafts and tags
+for diagnosis. Check public state before retrying. Never replace a public
+release or blindly repeat a publication attempt.
 
-Approval of the exact description persists for the same release; do not request it
-again merely because the build finished. Publication still requires a successful
-workflow and standard artifact verification.
+If the signing workflow failed, diagnose the failed phase and fix the cause
+on main. On retry, confirm the draft and tag belong to that failed run and
+the version has never been public. Remove only that failed draft and its
+unpublished tag locally and remotely. Start at step 1 with the same version.
+The runner rebuilds from scratch and checks the new signing run against its
+source commit. Stop if ownership or publication state is unclear.
 
 ## The description
 
@@ -123,8 +105,8 @@ PREVIOUS with the prior tag including its v and X.Y.Z with the new version.
 Go to Settings > Updates to check for and install the update.
 ```
 
-Verify the link matches an asset on the release. Include the badge in the full
-description presented for approval. An explicitly requested description edit to
+Verify the link matches an asset on the release. An explicitly requested
+description edit to
 an already-published release can use `gh release edit --notes-file`; it does not
 require rebuilding or changing the tag or assets.
 
@@ -135,24 +117,7 @@ maintenance. If a change requires an upgrade action, explain it in the relevant
 bullet. Distinguish agent tools from conversation permissions instead of
 referring to both with an ambiguous phrase such as "Full access."
 
-## Manual approval and publication
-
-Save the description in a UTF-8 Markdown file and update the private draft with
-`gh release edit vX.Y.Z --notes-file /absolute/path/to/notes.md`. Present the full
-description to Trey along with the exact commit, validation result, and draft
-URL. If that exact description has not already been approved, stop and wait for
-his explicit approval; leave the release private. Apply requested edits and show
-the revised description for approval. Any later change to the description or
-release commit requires fresh approval.
-
-Only after approval, publish with
-`scripts/publish-release.sh --approved-notes /absolute/path/to/notes.md vX.Y.Z EXPECTED_COMMIT_SHA`.
-This option attests that Trey approved that exact description for this release;
-never supply it preemptively. The script publishes the supplied text and repeats
-artifact verification. Its default invocation only verifies and leaves the draft
-private. Never bypass this gate with direct GitHub publication commands.
-
-## Readback for either path
+## Readback
 
 A running build or background waiter is not proof of publication. After
 publication, read back public state (`isDraft=false`), source provenance, and the

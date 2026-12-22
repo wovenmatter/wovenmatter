@@ -18,9 +18,16 @@ and leaves the prompt unsent.
 
 A scheduled task belongs to a project and has a preferred device. It runs
 there while that device is online, and otherwise on another of the project's
-devices, in the project's folder on that device. A timer or wake-up runs on
-its chat's device. A Linux machine keeps running entries while your Macs are
-off. On a Mac, entries run while its Woven server is running.
+devices, in the project's folder on that device. Before another device takes
+over, it gives the preferred device about 30 seconds to reconnect. A device
+catching up on a shared task after sleep or restart checks the same way. If it
+cannot reach Tailscale, it waits and tries again. An online device that cannot
+sync still counts as online. Update the devices so they can share new tasks,
+edits and run history.
+
+A timer or wake-up runs on its chat's device. A Linux machine keeps running
+entries while your Macs are off. On a Mac, entries run while its Woven server
+is running.
 
 If every device that could run an entry was off when it came due, it runs once
 when one of them is back, then carries on from its next time; missed runs are
@@ -48,9 +55,14 @@ Switch the graph to **API estimate** to see what the same usage would cost at
 public API list prices. This is an estimate for comparison, not your bill.
 Models with no known price show as **Unpriced**.
 
-**Limits** shows each saved account and the limits its provider reports, read
-with this machine's sign-ins. Use **Manage subscriptions and keys** to add or
-manage accounts in **Settings → Subscriptions & API Keys**. A limit the
-provider does not report is never shown as zero or full.
+**Limits** shows the accounts signed in on your online Macs and Linux
+machines. An account signed in on several machines appears once. Each bar
+shows how much you have left. The mark shows how much would be left if you
+used the allowance evenly until it resets.
+
+On iPhone or iPad, tap **Limits** at the top of **Usage**. Connect a Mac or
+Linux machine to see its live limits. Accounts used only for Pi Durable on
+your phone or tablet don't appear here. On Mac, use **Manage subscriptions
+and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
 
 Next: [Channels](channels.md).

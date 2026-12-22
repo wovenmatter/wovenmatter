@@ -317,7 +317,9 @@ public enum ConversationShellOperation: Equatable, Sendable {
     var result: [Word] = []
     var current = ""
     var inWord = false
-    var characters = Array(command)[...]
+    // Most scripts stop at the first redirect or substitution. Leave the
+    // rest untouched instead of making an array of every character.
+    var characters = command[...]
     func flush() {
       if inWord { result.append(.word(current)) }
       current = ""

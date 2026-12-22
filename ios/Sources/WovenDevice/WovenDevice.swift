@@ -6,13 +6,13 @@ import WovenProtocol
 import WovenServerCore
 
 /// The in-app host on an iPhone or iPad: the server's portable core over the
-/// device's library, listening on nothing, with Quick Chat as its one
+/// device's library, listening on nothing, with Pi Durable as its one
 /// runtime. The UI talks to it over in-memory connections exactly as the Mac
 /// UI talks to its own server, and to other machines' servers directly.
 public final class WovenDevice: Sendable {
   public struct Options: Sendable {
     /// Holds the library, its content store and what only this device keeps:
-    /// the machines' addresses, Quick Chat's Pi Durable store, the model catalogs.
+    /// the machines' addresses, Pi Durable’s store, the model catalogs.
     public var dataFolder: URL
     /// The device's name the first time its library is made; it can be renamed later.
     public var deviceName: String
@@ -45,6 +45,7 @@ public final class WovenDevice: Sendable {
     let library: Library
     let core: ServerCore
     let machines: Machines
+    let servers: ModelServers
   }
 
   private let options: Options
@@ -100,12 +101,12 @@ public final class WovenDevice: Sendable {
 
   /// Tells the device whether the app is in the foreground. In the
   /// background it leaves the machines' servers; back in front it dials them
-  /// all again at once. Quick Chat and the UI's connections are unaffected.
+  /// all again at once. Pi Durable and the UI's connections are unaffected.
   public func setActive(_ active: Bool) async {
     await running.withLock { $0.machines }.setActive(active)
   }
 
-  /// Stops Quick Chat and every connection, and closes the library.
+  /// Stops Pi Durable and every connection, and closes the library.
   public func stop() async {
     let current = running.withLock { $0 }
     await Self.end(current)
@@ -121,27 +122,30 @@ public final class WovenDevice: Sendable {
     let folder = options.dataFolder
     try excludeFromBackup(folder)
     let library = try await Library.open(folder: folder, machineName: options.deviceName, platform: options.platform) {
-      for name in ["machines.json", "content-handed.json", "pi-durable", "scratch"] {
+      for name in ["machines.json", "content-handed.json", "pi-durable", "scratch", "folders"] {
         let url = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
       }
     }
+    let credentials = options.credentials ?? InferenceCredentialStore()
+    let servers = ModelServers(library: library, credentials: credentials)
+    _ = try? await servers.open()
     let providers = Providers(
-      credentials: options.credentials ?? InferenceCredentialStore(),
+      credentials: credentials,
       catalog: ProviderModelCatalog(directory: folder.appendingPathComponent("provider-models", isDirectory: true),
                                     transport: options.catalogTransport),
-      servers: ModelServers(file: folder.appendingPathComponent("model-servers.json")),
+      servers: servers,
       inference: options.inference)
-    let quickChat = QuickChatRuntime(directory: folder.appendingPathComponent("pi-durable", isDirectory: true),
+    let piDurable = DeviceChatRuntime(directory: folder.appendingPathComponent("pi-durable", isDirectory: true),
                                      library: library, providers: providers)
     let machines = Machines(library: library, appVersion: options.appVersion, libraryShape: options.libraryShape,
                             folder: folder, dial: options.dial ?? { host, port in try await SocketTransport.connect(.tcp(host: host, port: port)) })
-    let core = try await ServerCore.start(library: library, appVersion: options.appVersion, runtimes: [quickChat],
+    let core = try await ServerCore.start(library: library, appVersion: options.appVersion, runtimes: [piDurable],
                                           dataFolder: folder, peers: machines, titleRuntime: nil,
-                                          piDurableStore: quickChat.store,
+                                          piDurableStore: piDurable.store,
                                           routes: signInRoutes(providers, oauth: { InferenceOAuthSession() }))
-    await machines.start()
-    return Running(library: library, core: core, machines: machines)
+    await machines.start(core: core)
+    return Running(library: library, core: core, machines: machines, servers: servers)
   }
 
   private static func end(_ running: Running) async {
@@ -161,7 +165,7 @@ public final class WovenDevice: Sendable {
   /// When another machine removes this device, its library starts again
   /// empty under a new identifier. What the device kept beside it goes too:
   /// the machines' addresses (so it does not join again by itself), how far
-  /// content was handed over, Quick Chat's store and scratch folders. Its sign-ins stay. The UI's connections close, and it connects
+  /// content was handed over, Pi Durable's store and scratch folders. Its sign-ins stay. The UI's connections close, and it connects
   /// again to the new core.
   private func watchForRemoval() {
     let library = running.withLock { $0.library }
@@ -171,6 +175,7 @@ public final class WovenDevice: Sendable {
       guard library.isRemoved else { return }
       let old = running.withLock { $0 }
       await Self.end(old)
+      await old.servers.forgetPrivateKey()
       guard let fresh = try? await Self.run(options) else {
         closeConnections()
         options.resetFailed?()

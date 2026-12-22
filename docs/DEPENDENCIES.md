@@ -31,7 +31,7 @@ for every package update. Three separate mechanisms do that:
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
 | `default-agent/browser-build.json` | Chrome Headless Shell matched to the locked Playwright runtime for Mac and Linux on Intel and ARM. The build verifies both Linux archives and the Mac one for the architecture it builds, and bundles only that Mac one, with its license. A Linux install downloads its architecture’s archive, checks it against this record and unpacks it with the bundled Playwright. | Refresh all four SHA-256 values from Playwright’s corresponding Chrome for Testing archives with each browser change. The Node test and build check the selected release. Validate the signed Mac helper and a Linux install for each architecture. |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
-| `app/Browser/cef-version.json` | Exact CEF build and archive SHA-1 values per architecture | Maintenance PR |
+| `app/Browser/cef-version.json` | Exact CEF SDK and archive SHA-1 values per architecture, SHA-256 of the Apple silicon media framework and notices bound to that SDK | Maintenance PR |
 | `app/Updater/sparkle-version.json` and the Xcode Sparkle revision | Release, exact commit, and tools archive SHA-256 for the updater | Maintenance PR, both together |
 
 ## Build selections and compatibility boundaries
@@ -91,6 +91,19 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   secure version. No global npm or active Node tree changes.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
+  The upstream SDK omits H.264 and AAC. Chromium recognizes and parses the
+  streams. Only macOS decodes them, using VideoToolbox and AudioToolbox.
+  Keep FFmpeg's Chromium configuration and leave OpenH264 disabled. Do not
+  introduce bundled H.264 or AAC implementations without a separate review
+  of redistribution rights. For each SDK change, review the Mac media patch,
+  build from the exact source commits on the release Mac and commit the
+  resulting checksum in the same maintenance PR. Follow the
+  [browser build and playback checks](design/embedded-browser.md#build-and-maintenance).
+  Release builds require the verified result. Debug builds can use stock CEF
+  without these codecs when the media build is absent. An urgent Chromium
+  security update can explicitly set `mediaSHA256` to `"omitted"` in the
+  reviewed pin. This ships stock CEF and suspends playback until a follow-up
+  maintenance PR restores the media build.
 - **Sparkle** delivers every later fix, so the Xcode project requires the exact
   release commit, and its signing tools come from the same release record.
 - **Cua Driver** runs Woven's `computer` tool. Codex's own Computer Use plugin
@@ -189,7 +202,7 @@ resolution. Static checks and Node suites use the Ubuntu runner directly.
 Both test jobs use the recorded Node release.
 
 Desktop jobs (release signing, desktop validation)
-use the `xcode-27` image with `DEVELOPER_DIR` set to Xcode 27.2, the
+use the `xcode-27` image with `DEVELOPER_DIR` set to Xcode 27.3, the
 toolchain the app is developed with. Review newer stable Xcode releases and
 runner labels during maintenance.
 
@@ -218,14 +231,13 @@ Both modes print a report and use these exit codes.
   a release.
 
 Packaging uses the committed lockfiles, frozen Swift graphs and runtime
-records. Manual releases retain the repository's explicit approvals, including
-approval of the verified private draft and its description before publication.
-A scheduled release requires separate authorization and verification of its
-draft and artifacts. The maintenance schedule grants no such authorization.
+records. A release request or configured release schedule starts the same
+process. It publishes after private verification of the draft and artifacts.
+Dependency maintenance alone never triggers publication.
 
 ## Delivery
 
 Merging source changes updates nothing that is already installed. Node, CEF,
 Sparkle, Cua Driver, the bundled SDK snapshot and the Linux server reach
-installed machines only in a signed app release. Release, publication, and
-deployment keep their explicit-approval requirements.
+installed machines only in a signed app release. Deployment to a machine
+still requires an explicit request.

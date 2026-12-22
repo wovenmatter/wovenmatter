@@ -256,19 +256,7 @@ actor OpenCodeHost {
     process.arguments = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]
     process.currentDirectoryURL = folder
     var environment = environment(password: password)
-    if let tools {
-      // Under the name `woven`, so scripts call `tools.woven.<tool>(…)` in
-      // OpenCode's Code Mode, as Woven's instructions for it say.
-      // The MCP gateway's servers follow under their own names.
-      func local(_ command: String, _ arguments: [String], _ environment: [String: String]) -> JSONValue {
-        .object(["type": .string("local"), "command": .array(([command] + arguments).map(JSONValue.string)),
-                 "environment": .object(environment.mapValues(JSONValue.string))])
-      }
-      var servers: [String: JSONValue] = ["woven": local(tools.command, tools.arguments, tools.environment)]
-      for server in tools.servers { servers[server.name] = local(server.command, server.arguments, server.environment) }
-      let config: JSONValue = .object(["mcp": .object(servers)])
-      environment["OPENCODE_CONFIG_CONTENT"] = String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
-    }
+    environment["OPENCODE_CONFIG_CONTENT"] = String(decoding: try JSONEncoder().encode(Self.config(tools, inherited: environment["OPENCODE_CONFIG_CONTENT"])), as: UTF8.self)
     process.environment = environment
     let input = Pipe()
     let output = Pipe()
@@ -306,6 +294,34 @@ actor OpenCodeHost {
       throw RuntimeError.failed("OpenCode's event stream did not connect.")
     }
     return server
+  }
+
+  /// What Woven adds to the person's OpenCode configuration. `inherited` is
+  /// what the server was started with, which a start without tools keeps.
+  static func config(_ tools: ToolAccess?, inherited: String? = nil) -> JSONValue {
+    var config: [String: JSONValue] = [:]
+    if tools == nil, let inherited {
+      // OpenCode takes comments and trailing commas.
+      let decoder = JSONDecoder()
+      decoder.allowsJSON5 = true
+      config = (try? decoder.decode([String: JSONValue].self, from: Data(inherited.utf8))) ?? [:]
+    }
+    // The question tool's plugin is off. Denying its permission would not do:
+    // an agent's own permissions can allow it again.
+    config["plugins"] = .array((config["plugins"]?.array ?? []) + [.string("-opencode.tool.question")])
+    if let tools {
+      // Under the name `woven`, so scripts call `tools.woven.<tool>(…)` in
+      // OpenCode's Code Mode, as Woven's instructions for it say.
+      // The MCP gateway's servers follow under their own names.
+      func local(_ command: String, _ arguments: [String], _ environment: [String: String]) -> JSONValue {
+        .object(["type": .string("local"), "command": .array(([command] + arguments).map(JSONValue.string)),
+                 "environment": .object(environment.mapValues(JSONValue.string))])
+      }
+      var servers: [String: JSONValue] = ["woven": local(tools.command, tools.arguments, tools.environment)]
+      for server in tools.servers { servers[server.name] = local(server.command, server.arguments, server.environment) }
+      config["mcp"] = .object(servers)
+    }
+    return .object(config)
   }
 
   /// Reads the line OpenCode prints when it listens, then keeps draining its output.

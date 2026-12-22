@@ -273,3 +273,220 @@ private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
   }
   return false
 }
+
+/// A machine joining later can run both servers already configured elsewhere.
+@Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(2)))
+func tailnetModelServersReachNewMachinesAndRemainEditableFromEitherSide() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-sync-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let agent = root.appendingPathComponent("agent")
+  let package = agent.appendingPathComponent("node_modules/@earendil-works/pi-durable")
+  try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+  try #"{"version":"1.0.0"}"#.write(to: package.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+  try offeringAgent.write(to: agent.appendingPathComponent("src/main.mjs"), atomically: true, encoding: .utf8)
+  try #"{"models":["chat"],"contextWindows":{"chat":4096},"maxOutputTokens":{"chat":512}}"#
+    .write(to: agent.appendingPathComponent("src/catalog"), atomically: true, encoding: .utf8)
+
+  let address = [100, 70, 1, 20].map(String.init).joined(separator: ".")
+  let existing = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "http://\(address):8000/v1",
+                                  models: ["existing"], verifiedAt: Date(timeIntervalSince1970: 100),
+                                  contextWindows: ["existing": 4096], maxOutputTokens: ["existing": 512])
+  var loopback = existing
+  loopback.id = "local-server-" + UUID().uuidString.lowercased()
+  loopback.url = "http://localhost:8000/v1"
+  let store = FileSecretStore(file: root.appendingPathComponent("mini/secrets.json"))
+  try store.write("local-model-servers", JSONEncoder().encode([SavedModelServer(server: existing, key: "private-test-value"),
+                                                              SavedModelServer(server: loopback, key: "loopback-only")]))
+  func start(_ name: String, _ tailnet: StandInTailnet) async throws -> (WovenServer, Client) {
+    let folder = root.appendingPathComponent(name)
+    let socket = "/tmp/wvm-\(UUID().uuidString.prefix(8)).sock"
+    var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test",
+                                      machineName: name, tailnet: tailnet, runtimes: [PiDurableRuntime(dataFolder: folder, agent: agent)],
+                                      discoveryInterval: .seconds(3600))
+    options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+    let server = try await WovenServer.start(options)
+    let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+    _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+    return (server, client)
+  }
+
+  let miniNet = StandInTailnet(), airNet = StandInTailnet()
+  let (mini, a) = try await start("mini", miniNet)
+  let added = try await a.call(ConnectLocalModelServer(url: "https://studio.example.ts.net/v1", key: "another-private-value"))
+  let (air, b) = try await start("air", airNet)
+  #expect(try await b.call(ListLocalModelServers()).isEmpty)
+  miniNet.setMachines([TailnetMachine(name: "air", host: "127.0.0.1", port: air.port!)])
+  airNet.setMachines([TailnetMachine(name: "mini", host: "127.0.0.1", port: mini.port!)])
+  await mini.discoverMachines()
+  await air.discoverMachines()
+  #expect(try await eventually { try await b.call(ListLocalModelServers()).count == 2 })
+  let list = try await b.call(ListLocalModelServers())
+  #expect(list.contains(existing))
+  #expect(Set(list.map(\.id)) == [existing.id, added.id])
+  #expect(try await eventually {
+    let options = try await b.call(GetRuntimeConfiguration(runtime: .piDurable))
+    return Set(options?.models.map(\.id) ?? []) == ["\(existing.id)/existing", "\(added.id)/chat"]
+  })
+  #expect(await air.secretsForTests.piCredentials()[existing.id]?["key"] == .string("private-test-value"))
+  #expect(try await air.secretsForTests.apiKeys().isEmpty)
+  let page = try await mini.library.pull(after: 0)
+  for row in page.rows {
+    for value in row.values.values {
+      let data: Data
+      switch value {
+      case .blob(let bytes): data = bytes
+      case .text(let text): data = Data(text.utf8)
+      default: continue
+      }
+      for secret in ["private-test-value", "another-private-value", "loopback-only"] {
+        #expect(data.range(of: Data(secret.utf8)) == nil)
+      }
+    }
+  }
+
+  _ = try await b.call(SetLocalModelLimit(id: added.id, model: "chat", limit: .contextWindow, tokens: 8192))
+  _ = try await b.call(ConnectLocalModelServer(url: "", key: "replaced", replacing: added.id))
+  #expect(try await eventually {
+    let entries = try await mini.secretsForTests.localModelServers()
+    return entries.contains { $0.server.id == added.id && $0.key == "replaced" && $0.server.contextWindows == ["chat": 8192] }
+  })
+  _ = try await b.call(RemoveLocalModelServer(id: existing.id))
+  #expect(try await eventually { try await a.call(ListLocalModelServers()).count == 2 })
+  #expect(await mini.secretsForTests.piCredentials()[existing.id] == nil)
+  #expect(try await mini.library.rows("model_server_keys", where: "server_id", is: .text(existing.id)).isEmpty)
+  await air.stop()
+  await mini.stop()
+}
+
+@Test func onlyUnambiguousTailnetAddressesShareModelServerCredentials() async {
+  let address = [100, 100, 1, 5].map(String.init).joined(separator: ".")
+  #expect(modelServerBase("http://[FD7A:115C:A1E0:0:0:0:0:1]/v1") == "http://[fd7a:115c:a1e0::1]/v1")
+  #expect(modelServerBase("http://\(address):9000/v1/./") == "http://\(address):9000/v1")
+  let short = "http://workstation:8000/v1"
+  #expect(await modelServerAddress(short) { _ in [address] } == "http://\(address):8000/v1")
+  #expect(await modelServerAddress(short) { _ in [address, "127.0.0.1"] } == short)
+  #expect(tailnetModelURL("http://[fd7a:115c:a1e0::1]/v1") != nil)
+  for url in ["http://localhost/v1", "http://127.0.0.1/v1", "http://[::1]/v1", "http://workstation.local/v1",
+              "http://studio.example.ts.net.invalid/v1", "http://studio.example.ts.net/v1?key=test"] {
+    #expect(tailnetModelURL(url) == nil)
+  }
+}
+
+@Test func offlineCatalogChangesCannotUndoModelServerEditsOrReviveADeletedServer() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-sync-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let a = try await Library.open(folder: root.appendingPathComponent("a"), machineName: "A")
+  let b = try await Library.open(folder: root.appendingPathComponent("b"), machineName: "B")
+  let first = try await Secrets.open(library: a, store: FileSecretStore(file: a.folder.appendingPathComponent("secrets.json")))
+  let second = try await Secrets.open(library: b, store: FileSecretStore(file: b.folder.appendingPathComponent("secrets.json")))
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "https://models.example.ts.net/v1",
+                                models: ["chat"], verifiedAt: Date())
+  let entry = SavedModelServer(server: server, key: "original")
+  try await first.updateLocalModelServers { $0.append(entry) }
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+
+  // One machine can be offline or lack access to the shared server.
+  try await second.applyLocalCatalogs([.null], for: [entry])
+  #expect(try await second.localModelServers() == [entry])
+
+  // B sees a different catalog while A has replaced the key and set an override.
+  try await first.updateLocalModelServers {
+    $0[0].server.contextWindows = ["chat": 8192]
+    $0[0].key = "replacement"
+  }
+  try await second.updateLocalModelServers { $0[0].server.models.append("other") }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  let after = try #require(try await second.localModelServers().first)
+  #expect(after.server.contextWindows == ["chat": 8192] && after.key == "replacement")
+  #expect(after.server.models == ["chat", "other"])
+  #expect(try await first.localModelServers() == [after])
+
+  try await first.updateLocalModelServers { $0.removeAll() }
+  try await second.updateLocalModelServers { $0[0].key = "late" }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  #expect(try await first.localModelServers().isEmpty)
+  #expect(try await second.localModelServers().isEmpty)
+  #expect(try await b.rows("model_server_keys").isEmpty)
+  await a.close()
+  await b.close()
+}
+
+/// A failed cleanup must leave the committed server authoritative, including
+/// after it was removed on another machine before the next attempt.
+private struct RefusingCleanup: SecretStore {
+  let store: FileSecretStore
+  func read(_ name: String) throws -> Data? { try store.read(name) }
+  func write(_ name: String, _ data: Data?) throws {
+    if name == "local-model-servers" { throw CocoaError(.fileWriteNoPermission) }
+    try store.write(name, data)
+  }
+}
+
+@Test func savedShortNamesWaitForMagicDNSAndRetryFailedCleanup() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-retry-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder, machineName: "Mini")
+  let store = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "http://studio:8000/v1",
+                                models: ["chat"], verifiedAt: Date())
+  let original = SavedModelServer(server: server, key: "before-sync")
+  try store.write("local-model-servers", JSONEncoder().encode([original]))
+  let first = try await Secrets.open(library: library, store: RefusingCleanup(store: store))
+  #expect(await first.shareModelServers { _ in [] })
+  #expect(try await first.localModelServers() == [original])
+  #expect(try await library.rows("model_servers").isEmpty)
+  let address = [100, 80, 1, 2].map(String.init).joined(separator: ".")
+  #expect(await first.shareModelServers { _ in [address] })
+  let list = try await first.localModelServers()
+  #expect(list.map(\.server.url) == ["http://\(address):8000/v1"])
+  #expect(try store.read("local-model-servers") != nil)
+  try await first.updateLocalModelServers { $0.removeAll() }
+  #expect(try await first.localModelServers().isEmpty)
+  let next = try await Secrets.open(library: library, store: store)
+  #expect(await next.shareModelServers { _ in [address] } == false)
+  #expect(try store.read("local-model-servers") == nil)
+  #expect(try await next.localModelServers().isEmpty)
+  await library.close()
+}
+
+@Test func modelServerKeysCanArriveLastAndConcurrentReplacementsConverge() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-keys-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let a = try await Library.open(folder: folder.appendingPathComponent("a"), machineName: "A")
+  let b = try await Library.open(folder: folder.appendingPathComponent("b"), machineName: "B")
+  let first = try await Secrets.open(library: a, store: FileSecretStore(file: a.folder.appendingPathComponent("secrets.json")))
+  let second = try await Secrets.open(library: b, store: FileSecretStore(file: b.folder.appendingPathComponent("secrets.json")))
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  let server = LocalModelServer(id: "local-server-" + UUID().uuidString.lowercased(), url: "https://studio.example.ts.net/v1",
+                                models: ["chat", "code"], verifiedAt: Date())
+  try await first.updateLocalModelServers { $0.append(SavedModelServer(server: server, key: "original")) }
+  let page = try await a.pull(after: 0)
+  let keys = page.rows.filter { $0.table == "model_server_keys" }
+  try await b.apply(SyncPage(rows: page.rows.filter { $0.table != "model_server_keys" }, next: 1, more: true), from: a.machineID)
+  #expect(try await second.localModelServers().isEmpty)
+  try await b.apply(SyncPage(rows: keys, next: page.next, more: false), from: a.machineID)
+  #expect(try await second.localModelServers().first?.server == server)
+  try await first.updateLocalModelServers {
+    $0[0].server.contextWindows = ["chat": 512]
+    $0[0].key = "from-first"
+  }
+  try await second.updateLocalModelServers {
+    $0[0].server.maxOutputTokens = ["code": 256]
+    $0[0].key = "from-second"
+  }
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  let winner = try #require(try await first.localModelServers().first)
+  #expect(["from-first", "from-second"].contains(winner.key))
+  #expect(winner.server.contextWindows == ["chat": 512])
+  #expect(winner.server.maxOutputTokens == ["code": 256])
+  #expect(try await second.localModelServers() == [winner])
+  #expect(try await eventually { try await a.rows("model_server_keys").count == 2 })
+  #expect(try await eventually { try await b.rows("model_server_keys").count == 2 })
+  await a.close()
+  await b.close()
+}

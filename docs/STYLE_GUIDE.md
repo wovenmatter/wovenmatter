@@ -78,17 +78,16 @@ when an intentional design change is accepted.
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text at footnote
   size, allow wrapping, and open Pi Durable settings in the relevant device
-  scope (on an Apple device, Quick Chat's Subscriptions & API Keys).
+  scope (on an Apple device, Subscriptions & API Keys).
 - **Components:** reuse the shared cards, selectors, search fields, and button
   styles in `WovenStyle.swift` and `DesktopDesign.swift`, and the page/row
   patterns in
   [SettingsComponents.swift](../app/App/Views/SettingsComponents.swift).
   Preserve intentional differences such as borderless Usage sections.
-- **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
-  with **Powered by Pi Durable** in its setup explanation, on the Apple device and
-  on a Mac that shows its chats. Mac/Linux agents retain their harness names.
-  Quick Chat comes first in the New Chat menu, and the devices follow it, each
-  once under its own name. Every Mac and Linux device is listed, online or
+- **Mobile chats.** Use the same chat and harness names on every device.
+  New Chat lists No project and each project. Above the composer, offer
+  the project and its devices, including this iPhone or iPad when linked,
+  each once under its own name. Every Mac and Linux device is listed, online or
   offline; an offline device's agents are off and its saved chats stay readable.
   On a Mac, Settings → Devices keeps every saved device with its connection
   state; each device's page, this Mac's included, shows its status, then
@@ -98,13 +97,13 @@ when an intentional design change is accepted.
   session shows at once with quiet caption progress ("Sending to …",
   "Starting on …"), never a spinner. A chat starts with its first message,
   wherever it is begun; a chat not started yet already offers its model and
-  thinking level. Quick Chat uses only the Apple device's own sign-ins, in
-  Settings → Quick Chat → Subscriptions & API Keys: model providers, web search
-  keys (Exa, Brave Search, Firecrawl) and model servers. Do not add data-sharing
+  thinking level. On-device Pi Durable uses only the Apple device's own sign-ins, in
+  Settings → Subscriptions & API Keys: model providers, web search
+  keys (Exa, Brave Search, Firecrawl) and shared tailnet model servers. Do not add data-sharing
   prompts: connecting a provider is the user's choice to use it. Its composer
-  notice reads "Sign in to a model provider to use Quick Chat", then "Add a web
+  notice reads "Sign in to a model provider to use Pi Durable", then "Add a web
   search key for answers from the web" until a key is saved. With no Mac the app
-  is complete: Quick Chat, the phone's own projects, notes and apps, Settings,
+  is complete: chats, the phone's own projects, notes and apps, Settings,
   and no blocking screens, error banners or "not reachable" wording.
 - **Agent naming:** use **Pi Durable** for the agent in navigation, settings,
   conversation labels, and actions. Use **Pi Durable SDK** for the underlying SDK
@@ -231,6 +230,8 @@ when an intentional design change is accepted.
   Code and Grok Build sign-ins on that machine, so their rows and those agent
   pages show and change the same sign-in; Remove confirms that it signs the
   harness out too. Other harness sign-ins live on their own agent pages.
+  Local model servers show which addresses sync. Removal confirms whether
+  it applies to all devices or just the selected device.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
@@ -419,15 +420,18 @@ when an intentional design change is accepted.
   Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **iOS:** Below the machines on Settings → Devices, label the iPhone and iPad beta
-  as available only through TestFlight. Show this Mac’s QR code on a white tile,
+  as available only through TestFlight. Show only the iOS heading and this
+  description by default. Clicking anywhere on the header expands or collapses
+  the connection details and device list. Show this Mac’s QR code on a white tile,
   Copy connection link, and the selectable short code and tailnet address.
   The QR code and button use the same link, with the development app scheme
   for development builds. Without a tailnet address, explain how to get one.
   List each connected device by name with its kind, last sync and Remove…,
-  which asks before deleting its Quick Chats and folders from every machine.
-  On a Mac a device's Quick Chat appears in All
-  projects and Recents under the device's name with its saved items, and its
-  composer is off under "Continue this Quick Chat on NAME."
+  which asks before deleting its chats and folders from every machine.
+  On a Mac an Apple device's chats show the harness and device name,
+  with saved items and a composer enabled while the device is connected.
+  Offer the same devices in project and chat controls. Apple devices manage
+  their own folders. Hide their container paths and directory pickers.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   the others; do not add per-machine permissions or execution-sharing switches.
 - **Project sidebar:** one Projects heading, collapsing like Recents, holds the
@@ -602,7 +606,9 @@ when an intentional design change is accepted.
   folded, the newest note the agent wrote stays where the reply goes, with the
   running dots under it, until its next note or its answer takes that place;
   the earlier notes go into the fold. Opened, the note shows in its place in
-  the work. A failed turn's
+  the work. Channel chats use that same elapsed header, latest note and dots,
+  but only the channel's progress messages unfold, never thinking or tool calls.
+  The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
   saved time, the same in every view. A turn in which the
@@ -610,15 +616,15 @@ when an intentional design change is accepted.
   separate rows in the conversation; never replace the preceding tool with the
   latest call. A new thinking, commentary,
   or other standalone event condenses only the preceding tool list into a
-  reopenable disclosure. Show supplied subagent rows at their event position.
+  reopenable disclosure. Show a runtime's own delegated work at its event position.
   Preserve the reader's position; follow new work
   or reasoning only from the live edge. Only the reader decides whether the
   transcript follows: scrolling away, opening or selecting something stops it,
   and scrolling back to the end or Latest reply resumes it; layout never does.
   A chat opens at its end, with the end of its last reply clear of the composer. Between a tool and the next visible output,
   use a static Thinking label, also while a delegated task still runs above
-  the last finished row. Thinking is marked with a static brain, in chats
-  and channel chats. While a turn runs, one row of three small dots sits under the
+  the last finished row. Thinking is marked with a static brain. Channel chats
+  omit this row. While a turn runs, one row of three small dots sits under the
   last thing it shows, starting where that thing's text starts, its strong dot
   stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
@@ -626,6 +632,8 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+  While a long command or group summary is being prepared, the same line takes
+  the label's place. Keep any open list or result below it in view.
 - **Chat dividers:** what happened to a chat rather than in it is one
   `ConversationSystemDivider`: a hairline across the column with a label in
   its middle, one size below the reply in muted ink, and danger's ink when it
@@ -647,9 +655,10 @@ when an intentional design change is accepted.
   (Working, Done, Failed, Stopped), or a warning capsule (Needs approval,
   Needs input), and how long its turns have run (12s, 4m, 1.3h, 12h),
   counting each second only while one runs. No spinner. The whole card
-  opens the subagent; hovering a running one offers Stop. A report is one
-  quiet row per subagent with the branch glyph, "‹title› finished" (failed,
-  stopped, needs input) and Open. A subagent's chat opens with
+  opens the subagent; hovering a running one offers Stop. On Mac the card
+  and overview show the outcome. Omit individual completion rows and their
+  spacing. Keep the quiet row with the branch glyph and Open for questions,
+  stop notices and reports from independently managed chats. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -714,8 +723,10 @@ when an intentional design change is accepted.
   rather than scroll sideways. Every harness's tool rows use one grammar: a
   verb and a short object (Read docs/README.md, Listed sample, Searched for
   “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
-  turn's first path (fixed, so a shown row never changes), or else their last
-  two components, and commands without the folder plumbing in front of them. A
+  turn's first path, or else their last two components, and commands without
+  the folder plumbing in front of them. While a long turn's first path is
+  being found, paths may show their last two components. Once its folder is
+  known, use it for the rest of the turn. A
   command shows as written only when its runtime titled the row with it;
   under a tool's name ("Bash") the row names only the program. A
   plain read-only shell search, listing or file read takes the same words as the
@@ -751,17 +762,22 @@ when an intentional design change is accepted.
   as wide as it asked to be; its title, unless the page starts with that same
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
-  on hover, while zoomed, or with focus. Copy takes the whole answer: the
+  on hover, while zoomed, or with focus. On Mac, Expand opens a resizable
+  window over the dimmed chat, filling most of the workspace. Its title bar
+  has its own zoom controls. Click the dimmed area, press Escape or close
+  the window to return to the chat. Copy takes the whole answer: the
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
   edge, as the person's show in their bubble. Under a message in an agent
   chat or channel chat, Copy and the saved timestamp appear on hover or when an
-  action has keyboard focus. Channel chats also show Start Thread between them
-  when the message can start a thread. Both chats use the same icon button
-  and reserve the action row's height even when it is hidden. In agent chats,
-  the reply's file chips stay visible beside the actions in the wrapping row,
-  an entry gap below the reply. A link in the text to one of those files opens
-  it as its chip does, and one to a file without a chip stays plain text.
+  action has keyboard focus. An agent's reply shows the saved end of its
+  turn, even if the turn stopped or failed. Channel chats also show Start
+  Thread between Copy and the timestamp when the message can start a thread.
+  Both chats use the same icon button and reserve the action row's height even
+  when it is hidden. In agent chats, the reply's file chips stay visible
+  beside the actions in the wrapping row, an entry gap below the reply.
+  A link in the text to one of those files opens it as its chip does, and
+  one to a file without a chip stays plain text.
   In channel chats, the pictures and chips of handed-back files
   follow the channel's words. In an agent chat, selecting text in a reply shows a
   small Cite button under the end of the selection, one reply at a time; it
@@ -807,7 +823,10 @@ when an intentional design change is accepted.
   rows scroll up to the top edge, fading out over its last 6 points only, and
   down behind the glass composer, which shows them through it. At the ends of a
   chat the first row clears the floating buttons and the last rests above the
-  composer. The button back to the latest reply is a small round one
+  composer. A channel's title and controls sit in the margins beside the
+  messages. When space is tight, the title scrolls with the first message
+  and the profile and thread buttons stack in the right margin. Model status
+  appears above the composer. The button back to the latest reply is a small round one
   centred above the composer, on its own background. The composer is exactly
   as wide as the messages' column in every chat and channel chat; the
   panel buttons sit centred in the margins beside it, on its bottom row, and
@@ -870,10 +889,9 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   their own heading, its devices and their folders in its "…" menu, and one
   New in its header: a chat, note or app, as the switch shows.
 - **New Chat and New Note:** native pop-out menus, never sheets. New Chat
-  lists Quick Chat, then No project and every project; New Note lists No
-  project and every project. A chat opens at once with the harness last used.
+  and New Note both list No project and every project. A chat opens at once with the harness last used.
 - **Chat:** the open chat, or a new one. The subtitle says where an open chat
-  runs ("Claude Code · Mac name", "Quick Chat"). A new chat has its project and
+  runs ("Claude Code · Mac name", "Pi Durable · This iPhone"). A new chat has its project and
   device above the composer, as menus until its first message, and the model
   popout has the device's harnesses under the models, as the Mac's does; an
   open chat's harness is fixed. The "…" menu starts another new chat in the
@@ -930,16 +948,20 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   full. The device holds none of its own and reads them from a connected
   machine. With no machine connected it says databases live on your machines
   and offers Connect a device.
-- **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
+- **Usage:** a tab with the Analytics and Limits switch fixed under the title.
+  Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
   it, keeping its place with a hollow swatch. A tap on the graph shows a
-  period's values. This device is "This iPhone" and its Pi Durable is "Quick
-  Chat". API estimates use the price list an online machine downloads. Limits
-  stay in Usage on the Mac, and the page says so.
+  period's values. Show “This iPhone” or “This iPad” for this device. Group
+  all Pi Durable usage under Pi Durable. API estimates use the price list an online machine downloads. Limits
+  shows each account once, with its machines, remaining allowances, reset
+  times and any spending the provider reports. Use the Mac's bars and pace
+  marks, with the amounts above and reset times below. Name machines that
+  could not be reached. With none connected, offer Connect a device.
 - **Settings:** the first tab holds a list with an icon, a title and one
   line each: General (name, theme and version), Subscriptions & API Keys,
-  Quick Chat, Devices and Dictation. A link from another page opens its
+  Pi Durable, Devices and Dictation. A link from another page opens its
   Settings page on the tab showing, so back returns. Devices is the connect screen until a
   machine is connected. Offer Scan QR code, Link or code, and Name or IP.
   Once connected, list every machine with its status, Connect another device,

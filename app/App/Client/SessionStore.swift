@@ -38,6 +38,10 @@ final class SessionStore {
         messages.last { $0.role == .user && $0.senderKind == nil }?.id
     }
 
+    /// Resolve reports against the current workspace even when the transcript
+    /// arrived before the list of sessions.
+    var independentSessionIDs: Set<String> { workspace?.independentSessionIDs ?? [] }
+
     /// Send can finish before the live subscription delivers its item.
     /// Keep showing it without holding up the next send.
     var acceptedSend: PendingSend?
@@ -52,7 +56,38 @@ final class SessionStore {
     private(set) var runsByAssistantMessageID: [String: WorkspaceRunRecord] = [:]
     private(set) var taskProgress: ConversationTaskProgress?
     private(set) var hasOlderMessages = false
-    private(set) var isLoadingOlderMessages = false
+    @ObservationIgnored private var olderRead: Task<Bool, Never>?
+
+    /// A phone takes individual messages on its outbound connection.
+    /// Its finished items arrive by sync, without a live subscription.
+    private var connectedDevice: String? {
+        guard let workspace, let id = namedOwnerID ?? ownerID ?? workspace.conversation(id: sessionID)?.machineID,
+              workspace.isRemoteDevice(id), workspace.isReachable(id) else { return nil }
+        return id
+    }
+
+    var canSend: Bool { isOwnerReachable || connectedDevice != nil }
+
+    // Read once on connection or sync. While running, check again so Stop
+    // clears even when an interruption leaves no new transcript items.
+    @ObservationIgnored private var statusDevice: String?
+    private func readDeviceStatus() async {
+        guard let id = connectedDevice, let workspace else {
+            if statusDevice != nil { run = .idle }
+            statusDevice = nil
+            return
+        }
+        guard statusDevice != id || run == .running else { return }
+        statusDevice = id
+        do {
+            let status = try await workspace.command(ReadChatStatus(sessionID: sessionID), on: id)
+            guard connectedDevice == id, !isFollowing, !Task.isCancelled else { return }
+            if run != status.run { run = status.run }
+            applyGoal(status.goal)
+        } catch {
+            statusDevice = nil
+        }
+    }
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     /// A chat shown again from what was kept counts as reached while its live view resumes.
@@ -61,7 +96,7 @@ final class SessionStore {
     /// anything. Unlike `isOwnerReachable`, a live view still on its way from
     /// a connected owner does not count, so a chat being opened never reads
     /// as offline.
-    var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true }
+    var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true && connectedDevice == nil }
     /// A turn is running on the owner.
     var isRunning: Bool { run == .running }
     /// The runtime no longer has this chat's native session: it can only be
@@ -225,7 +260,8 @@ final class SessionStore {
             guard let owner = ownerConnection() else {
                 if self.owner != nil { self.owner = nil }
                 await showSaved()
-                try? await Task.sleep(for: .milliseconds(500))
+                await readDeviceStatus()
+                try? await Task.sleep(for: run == .running ? .seconds(2) : .milliseconds(500))
                 continue
             }
             if self.owner !== owner { self.owner = owner }
@@ -335,6 +371,7 @@ final class SessionStore {
     /// the lists show with messages leaves it loading: its owner's snapshot,
     /// or `showSavedUnlessLive` within a second, shows it instead.
     func refresh() async {
+        statusDevice = nil
         guard let server else { return }
         do {
             let saved = try await server.call(SessionTranscript(sessionID: sessionID))
@@ -355,11 +392,22 @@ final class SessionStore {
     /// items were replaced meanwhile.
     @discardableResult
     func loadOlderMessages() async -> Bool {
+        // Two panels showing this session and a Library jump can all
+        // reach the same boundary. Give each the result of that read.
+        if let olderRead { return await olderRead.value }
+        guard hasOlderMessages else { return false }
+        let task = Task { @MainActor in
+            defer { olderRead = nil }
+            return await readOlderMessages()
+        }
+        olderRead = task
+        return await task.value
+    }
+
+    private func readOlderMessages() async -> Bool {
         let fromOwner = isOwnerReachable
         let oldest = held.start
-        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1, !isLoadingOlderMessages else { return false }
-        isLoadingOlderMessages = true
-        defer { isLoadingOlderMessages = false }
+        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1 else { return false }
         do {
             let older = try await source.call(SessionTranscript(sessionID: sessionID, beforeSequence: oldest))
             // A snapshot that replaced the items meanwhile starts elsewhere: this
@@ -367,7 +415,12 @@ final class SessionStore {
             // pages on from where the items start now.
             guard held.start == oldest else { return true }
             let found = !older.items.isEmpty || !older.work.isEmpty
-            if found { held = older.joined(withNewer: held) }
+            if found {
+                // An offline copy may end before the page we hold. A join
+                // across that gap would keep the same cursor and read forever.
+                guard older.start < oldest, older.end >= oldest - 1 else { return false }
+                held = older.joined(withNewer: held)
+            }
             // Only the owner has them all; this Mac's library may not have them yet.
             if !found && fromOwner { noOlderItems = true }
             project()
@@ -390,6 +443,21 @@ final class SessionStore {
         let refused = refusals.filter { waitedFor.contains($0.key) }.min { $0.key < $1.key }?.value
         refusals = refusals.filter { $0.key >= waitedFor.upperBound }
         if let refused { throw refused }
+        if let id = connectedDevice, let workspace, let server {
+            harnessPick = nil
+            error = nil
+            defer { statusDevice = nil }
+            if let goal = input.goal {
+                applyGoal(try await workspace.command(SetGoal(sessionID: sessionID, goal: goal), on: id).goal)
+                return
+            }
+            let files = try await workspace.attachments(input.attachments, on: server)
+            _ = try await workspace.command(SendTurn(sessionID: sessionID, text: input.text, attachments: files,
+                                                      context: input.visibleWorkspace?.promptContext,
+                                                      fromMachine: server.remote?.machine.id), on: id)
+            error = nil
+            return
+        }
         guard let owner, isOwnerReachable else { throw ClientError.notConnected }
         // `/goal OBJECTIVE` sets the session's goal, which the owner works toward on every runtime.
         if let goal = input.goal {
@@ -431,15 +499,29 @@ final class SessionStore {
         }
     }
 
+    private func chatCommand<R: Request>(_ request: R) async {
+        if let id = connectedDevice, let workspace {
+            do {
+                _ = try await workspace.command(request, on: id)
+                statusDevice = nil
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+        } else {
+            await command { _ = try await $0.call(request) }
+        }
+    }
+
     func stop() async {
-        await command { _ = try await $0.call(InterruptTurn(sessionID: self.sessionID)) }
+        await chatCommand(InterruptTurn(sessionID: sessionID))
     }
 
     /// Continues the chat after the runtime lost its native session: the
     /// same chat goes on in a new one, which the owner points to this chat's
     /// saved conversation.
     func continueSession() async {
-        await command { _ = try await $0.call(ContinueSession(sessionID: self.sessionID)) }
+        await chatCommand(ContinueSession(sessionID: sessionID))
     }
 
     private func canSubmit(_ card: SecretCard) -> Bool {
@@ -586,6 +668,11 @@ final class SessionStore {
     }
 
     func updateGoal(_ mutation: WorkspaceGoalMutation) async throws {
+        if let id = connectedDevice, let workspace {
+            applyGoal(try await workspace.command(SetGoal(sessionID: sessionID, goal: nil), on: id).goal)
+            statusDevice = nil
+            return
+        }
         guard let owner, isOwnerReachable else { throw ClientError.notConnected }
         switch mutation {
         case .clear: applyGoal(try await owner.call(SetGoal(sessionID: sessionID, goal: nil)).goal)
@@ -598,7 +685,13 @@ final class SessionStore {
     }
 
     /// The chat moved to `machineID`: its live view follows that machine's server from now on.
+    func syncedOwner(_ machineID: String) {
+        if let ownerID, ownerID != machineID { moved(to: machineID) }
+    }
+
     func moved(to machineID: String) {
+        statusDevice = nil
+        harnessPick = nil
         namedOwnerID = nil
         ownerID = machineID
     }
@@ -1073,7 +1166,7 @@ final class SessionStore {
         /// message is a turn the runtime started by itself.
         var ended = false
         func currentRun(at date: Date, id: String, live: Bool) -> Int {
-            if ended {
+            if ended || runs.isEmpty {
                 // It is its own run, named and timed by its own first item:
                 // from when this view first saw it, while that item was in
                 // progress, so finishing it does not move the start.
@@ -1083,9 +1176,6 @@ final class SessionStore {
                 closeRun()
                 runs.append(WorkspaceRunRecord(id: runID, conversationID: sessionID, status: .completed,
                                                startedAt: start, completedAt: start))
-            } else if runs.isEmpty {
-                runs.append(WorkspaceRunRecord(id: "run-start-\(sessionID)", conversationID: sessionID, status: .completed,
-                                               startedAt: date, completedAt: date))
             }
             ended = false
             return runs.count - 1
@@ -1112,7 +1202,7 @@ final class SessionStore {
                 continue
             }
             switch content {
-            case .userMessage(let text, let attachments):
+            case .userMessage(let text, let attachments, _):
                 // A goal's turns and a timer's or wake-up's prompts are marked as such.
                 let sender: WorkspaceSessionDeliveryKind? = switch entry.author?.source {
                 case .goal: .goal

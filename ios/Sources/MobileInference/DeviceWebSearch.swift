@@ -1,9 +1,9 @@
 import Foundation
 
-/// The web-search connections Quick Chat can use. These match the desktop's
+/// The web-search connections Pi Durable can use. These match the desktop's
 /// `ProviderConnectionID.searchProviders` and request shapes in
 /// default-agent/src/search.mjs. Brave can search but not read pages.
-public enum QuickChatSearchProvider: String, CaseIterable, Identifiable, Sendable {
+public enum DeviceSearchProvider: String, CaseIterable, Identifiable, Sendable {
   case exa, brave, firecrawl
   public var id: String { rawValue }
   public var name: String {
@@ -11,10 +11,10 @@ public enum QuickChatSearchProvider: String, CaseIterable, Identifiable, Sendabl
   }
   public var canRead: Bool { self != .brave }
   /// Each key is a separate device-only Keychain item, alongside the model connections.
-  public var credentialID: String { "quick-chat-search-" + rawValue }
+  public var credentialID: String { "pi-durable-search-" + rawValue }
 }
 
-public enum QuickChatSearchError: Error, LocalizedError, Equatable {
+public enum DeviceSearchError: Error, LocalizedError, Equatable {
   case unconfigured, readUnavailable, invalidQuery, invalidURL, failed(String), responseTooLarge
   public var errorDescription: String? {
     switch self {
@@ -31,20 +31,20 @@ public enum QuickChatSearchError: Error, LocalizedError, Equatable {
 /// Credentials remain in the device Keychain. Each provider's destination is
 /// fixed, redirects are refused by the transport, and provider error bodies never
 /// enter output.
-public struct QuickChatWebSearch: Sendable {
+public struct DeviceWebSearch: Sendable {
   public static let maximumText = 16_000
-  public let provider: QuickChatSearchProvider
+  public let provider: DeviceSearchProvider
   private let credentials: any InferenceCredentialReading
   private let transport: any InferenceHTTPTransport
-  public init(provider: QuickChatSearchProvider, credentials: any InferenceCredentialReading,
+  public init(provider: DeviceSearchProvider, credentials: any InferenceCredentialReading,
               transport: any InferenceHTTPTransport = InferenceURLSessionTransport()) {
     self.provider = provider; self.credentials = credentials; self.transport = transport
   }
   /// The connected providers, in the user's preferred order: the chosen provider
   /// first, then Exa, Brave Search and Firecrawl.
-  public static func connected(credentials: any InferenceCredentialReading, preferred: String? = nil) async -> [QuickChatSearchProvider] {
-    var result: [QuickChatSearchProvider] = []
-    for provider in QuickChatSearchProvider.allCases {
+  public static func connected(credentials: any InferenceCredentialReading, preferred: String? = nil) async -> [DeviceSearchProvider] {
+    var result: [DeviceSearchProvider] = []
+    for provider in DeviceSearchProvider.allCases {
       if let key = try? await credentials.read(connectionID: provider.credentialID), !key.isEmpty { result.append(provider) }
     }
     if let preferred, let index = result.firstIndex(where: { $0.rawValue == preferred }) { result.insert(result.remove(at: index), at: 0) }
@@ -52,16 +52,16 @@ public struct QuickChatWebSearch: Sendable {
   }
   /// The service for a search or a page read, using the preferred connection that supports it.
   public static func service(reading: Bool, credentials: any InferenceCredentialReading, preferred: String? = nil,
-                             transport: any InferenceHTTPTransport = InferenceURLSessionTransport()) async throws -> QuickChatWebSearch {
+                             transport: any InferenceHTTPTransport = InferenceURLSessionTransport()) async throws -> DeviceWebSearch {
     let connected = await connected(credentials: credentials, preferred: preferred)
-    guard !connected.isEmpty else { throw QuickChatSearchError.unconfigured }
-    guard let provider = reading ? connected.first(where: \.canRead) : connected.first else { throw QuickChatSearchError.readUnavailable }
+    guard !connected.isEmpty else { throw DeviceSearchError.unconfigured }
+    guard let provider = reading ? connected.first(where: \.canRead) : connected.first else { throw DeviceSearchError.readUnavailable }
     return .init(provider: provider, credentials: credentials, transport: transport)
   }
 
   public func search(_ query: String, limit: Int = 5) async throws -> String {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !query.isEmpty, query.count <= 4_000 else { throw QuickChatSearchError.invalidQuery }
+    guard !query.isEmpty, query.count <= 4_000 else { throw DeviceSearchError.invalidQuery }
     let limit = min(10, max(1, limit))
     switch provider {
     case .exa:
@@ -88,7 +88,7 @@ public struct QuickChatWebSearch: Sendable {
       let host = url.host?.lowercased(), url.user == nil, url.password == nil,
       host != "localhost", !host.hasSuffix(".ts.net"), !host.hasSuffix(".local"),
       !host.hasPrefix("127."), !host.hasPrefix("10."), !host.hasPrefix("192.168."), !host.hasPrefix("169.254."),
-      !host.contains(":"), host.split(separator: ".").contains(where: { Int($0) == nil }) else { throw QuickChatSearchError.invalidURL }
+      !host.contains(":"), host.split(separator: ".").contains(where: { Int($0) == nil }) else { throw DeviceSearchError.invalidURL }
     // Page retrieval runs at the provider's fixed endpoint, never against the phone's
     // LAN or Tailnet. This grants no access to local services, cookies or host tokens.
     switch provider {
@@ -101,7 +101,7 @@ public struct QuickChatWebSearch: Sendable {
         let page = data["data"] as? [String: Any]
         return [["title": (page?["metadata"] as? [String: Any])?["title"] ?? "", "url": url.absoluteString, "text": page?["markdown"] ?? ""]]
       }
-    case .brave: throw QuickChatSearchError.readUnavailable
+    case .brave: throw DeviceSearchError.readUnavailable
     }
   }
   private func header(_ key: String) -> (String, String) {
@@ -113,7 +113,7 @@ public struct QuickChatWebSearch: Sendable {
   }
   private func lookup(_ endpoint: String, _ parameters: [String: Any], limit: Int,
                       results: ([String: Any]) -> [[String: Any]]?) async throws -> String {
-    guard let key = try await credentials.read(connectionID: provider.credentialID), !key.isEmpty else { throw QuickChatSearchError.unconfigured }
+    guard let key = try await credentials.read(connectionID: provider.credentialID), !key.isEmpty else { throw DeviceSearchError.unconfigured }
     var request = URLRequest(url: URL(string: endpoint)!)
     request.httpMethod = "POST"; request.timeoutInterval = 30
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -126,15 +126,15 @@ public struct QuickChatWebSearch: Sendable {
         try Task.checkCancellation()
         switch event {
         case .response(let status):
-          guard (200..<300).contains(status) else { throw QuickChatSearchError.failed(provider.name) }
+          guard (200..<300).contains(status) else { throw DeviceSearchError.failed(provider.name) }
           successful = true
         case .line(let line):
-          guard successful, body.utf8.count + line.utf8.count < 4 * 1_048_576 else { throw QuickChatSearchError.responseTooLarge }
+          guard successful, body.utf8.count + line.utf8.count < 4 * 1_048_576 else { throw DeviceSearchError.responseTooLarge }
           body += line + "\n"
         }
       }
       guard successful, let object = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-        object["success"] as? Bool != false, let rows = results(object) else { throw QuickChatSearchError.failed(provider.name) }
+        object["success"] as? Bool != false, let rows = results(object) else { throw DeviceSearchError.failed(provider.name) }
       let safe: [[String: String]] = rows.prefix(limit).compactMap { row in
         guard let address = row["url"] as? String, let url = URL(string: address),
           ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { return nil }
@@ -143,7 +143,7 @@ public struct QuickChatWebSearch: Sendable {
       }
       return String(decoding: try JSONSerialization.data(withJSONObject: ["results": safe], options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     } catch is CancellationError { throw CancellationError() }
-    catch let error as QuickChatSearchError { throw error }
-    catch { throw QuickChatSearchError.failed(provider.name) }
+    catch let error as DeviceSearchError { throw error }
+    catch { throw DeviceSearchError.failed(provider.name) }
   }
 }

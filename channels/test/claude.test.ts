@@ -153,6 +153,7 @@ describe("channels' Claude subscription", () => {
     ];
     const reply = await provider.stream(model, { messages } as never, { apiKey: NATIVE_KEY } as never).result();
     expect(reply.errorMessage).toBeUndefined();
+    expect(reply.stopReason).toBe("toolUse");
     expect(reply.content).toEqual([{ type: "toolCall", id: "toolu_2", name: "run_subagent", arguments: { task: "look" } }]);
     expect(seen?.options.mcpServers).toEqual({});
     const body = JSON.parse(String((seen?.options.env as Record<string, string>).CLAUDE_CODE_EXTRA_BODY));

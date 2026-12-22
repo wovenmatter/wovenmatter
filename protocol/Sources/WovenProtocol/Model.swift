@@ -909,21 +909,23 @@ public struct VisualReply: Codable, Sendable, Hashable {
 
 /// What a session item holds. Encoded with a `type` field.
 public enum ItemContent: Codable, Sendable, Hashable {
-  case userMessage(text: String, attachments: [Attachment] = [])
+  /// In a channel, `steering` means the message joined an already running turn.
+  case userMessage(text: String, attachments: [Attachment] = [], steering: Bool = false)
   /// An agent's words, and the files it handed back with `send_file`.
   case assistantMessage(text: String, attachments: [Attachment] = [])
   case toolCall(ToolCall)
   case notice(Notice)
   case visualReply(VisualReply)
 
-  private enum Key: String, CodingKey { case type, text, attachments, call, notice, visualReply }
+  private enum Key: String, CodingKey { case type, text, attachments, steering, call, notice, visualReply }
 
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: Key.self)
     switch try container.decode(String.self, forKey: .type) {
     case "userMessage":
       self = .userMessage(text: try container.decode(String.self, forKey: .text),
-                          attachments: try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? [])
+                          attachments: try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? [],
+                          steering: try container.decodeIfPresent(Bool.self, forKey: .steering) ?? false)
     case "assistantMessage":
       self = .assistantMessage(text: try container.decode(String.self, forKey: .text),
                                attachments: try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? [])
@@ -938,8 +940,9 @@ public enum ItemContent: Codable, Sendable, Hashable {
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: Key.self)
     switch self {
-    case .userMessage(let text, let attachments):
+    case .userMessage(let text, let attachments, let steering):
       try container.encode("userMessage", forKey: .type)
+      if steering { try container.encode(true, forKey: .steering) }
       try container.encode(text, forKey: .text)
       if !attachments.isEmpty { try container.encode(attachments, forKey: .attachments) }
     case .assistantMessage(let text, let attachments):

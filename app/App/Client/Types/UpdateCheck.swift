@@ -1,0 +1,46 @@
+/// Only a comparison with a published release can confirm that software is current.
+enum UpdateCheck: Hashable, Sendable {
+    case notChecked, checking, unavailable, current, available
+
+    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool) {
+        if !checked { self = .notChecked }
+        else if installed?.isEmpty != false || latest?.isEmpty != false { self = .unavailable }
+        else { self = updateAvailable ? .available : .current }
+    }
+
+    static func canReuse(age: Double?, unavailable: Bool) -> Bool {
+        guard let age, !unavailable else { return false }
+        return (0..<30).contains(age)
+    }
+
+    /// Only an install can change a machine's inventory while a read is in progress.
+    static func preservingInstalls<Status: Equatable, Kind: Equatable>(
+        in reported: [Status], before: [Status], now: [Status], by kind: KeyPath<Status, Kind>
+    ) -> [Status] {
+        var result = reported
+        for installed in now where !before.contains(installed) {
+            result.removeAll { $0[keyPath: kind] == installed[keyPath: kind] }
+            result.append(installed)
+        }
+        return result
+    }
+
+    /// A successful inventory can find nothing to update. A missing inventory cannot say that.
+    static func harnesses(_ checks: [Self]?, checking: Bool, checked: Bool, unavailable: Bool) -> Self {
+        if checking { return .checking }
+        if unavailable { return .unavailable }
+        guard let checks else { return .notChecked }
+        if checks.isEmpty { return checked ? .current : .notChecked }
+        return summary(checks)
+    }
+
+    /// A bulk update waits for every check it covers. Once they finish, a failed
+    /// lookup does not block known updates.
+    static func summary(_ checks: [Self]) -> Self {
+        if checks.contains(.checking) { return .checking }
+        if checks.contains(.available) { return .available }
+        if checks.contains(.unavailable) { return .unavailable }
+        if checks.isEmpty || checks.contains(.notChecked) { return .notChecked }
+        return .current
+    }
+}

@@ -1,10 +1,12 @@
 import Foundation
+import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
 
 private let appVersion = "test"
+private let checkInterval: Duration = .milliseconds(300)
 
 /// A server with the stand-in runtime and a scheduler clock `offset` ahead.
 private struct TestServer {
@@ -13,14 +15,17 @@ private struct TestServer {
   let socket: String
 
   static func start(folder: URL? = nil, store: StandInRuntime.NativeStore, offset: TimeInterval = 0,
-                    tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
+                    tailnet: any Tailnet = StandInTailnet(), listen: Bool = false,
+                    shape: String = Schema.shape, clock: (@Sendable () -> Date)? = nil) async throws -> TestServer {
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: "test", tailnet: tailnet, runtimes: [StandInRuntime(store: store)], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
-    options.schedulerClock = { Date().addingTimeInterval(offset) }
+    options.schedulerClock = clock ?? { Date().addingTimeInterval(offset) }
+    options.schedulerCheckInterval = checkInterval
+    options.libraryShape = shape
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -45,11 +50,12 @@ private func runs(_ client: Client) async throws -> [SessionItem] {
   return found
 }
 
-private func waitFor(_ condition: () async throws -> Bool) async throws {
+private func waitFor(line: Int = #line, _ condition: () async throws -> Bool) async throws {
   for _ in 0..<400 {
     if try await condition() { return }
     try await Task.sleep(for: .milliseconds(25))
   }
+  throw ProtocolError(.failed, "Timed out waiting for the scheduler at line \(line).")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -98,15 +104,101 @@ func runsMissedWhileTheServerWasOffRunOnceLateThenCarryOn() async throws {
   #expect(abs((state.lastFiredAt ?? .distantPast).timeIntervalSince(start)) < 0.01)
 }
 
+/// Network discovery can fail on startup or as a machine wakes.
+private actor WakingTailnet: Tailnet {
+  private let peers: [TailnetMachine]
+  private var available: Bool
+  private(set) var failures = 0
+
+  init(port: Int, available: Bool = false) {
+    peers = [TailnetMachine(name: "peer", host: "127.0.0.1", port: port)]
+    self.available = available
+  }
+
+  init() {
+    peers = []
+    available = true
+  }
+
+  func setAvailable(_ value: Bool) { available = value }
+
+  func machines() throws -> [TailnetMachine] {
+    guard available else {
+      failures += 1
+      throw StandInTailnet.Disconnected()
+    }
+    return peers
+  }
+
+  func caller(at address: String) -> String? { address == "127.0.0.1" ? address : nil }
+  func thisMachine() throws -> TailnetMachine { throw StandInTailnet.Disconnected() }
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func aWakingBackupDoesNotRepeatThePreferredMachinesRun(canSync: Bool) async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-schedule-\(UUID().uuidString)")
+  let a = try await Library.open(folder: root.appendingPathComponent("a"), machineName: "Desktop")
+  let b = try await Library.open(folder: root.appendingPathComponent("b"), machineName: "Laptop")
+  let work = try await a.createFolder(name: "Work", path: a.folder.path)
+  var draft = task(on: a.machineID, startsAt: Date(), recurrence: Recurrence(unit: .day))
+  draft.projectID = work.projectID
+  draft.newSessionEachRun = true
+  let entry = try await a.saveSchedule(id: nil, draft)
+  try await b.apply(a.pull(after: 0), from: a.machineID)
+  _ = try await b.createFolder(name: "Work", path: b.folder.path, projectID: work.projectID)
+  try await a.apply(b.pull(after: 0), from: b.machineID)
+  await a.close()
+  await b.close()
+
+  // Only the desktop was up at the scheduled time. The laptop has the task but missed the run.
+  let store = StandInRuntime.NativeStore()
+  let preferred = try await TestServer.start(folder: a.folder, store: store, listen: true)
+  defer { preferred.server.stopLater() }
+  let onA = try await preferred.connect()
+  try await waitFor { try await runs(onA).count == 1 }
+  let session = try #require(try await onA.call(ListSessions()).first)
+  let tailnet = WakingTailnet(port: try #require(preferred.server.port))
+  let clock = Mutex(draft.startsAt.addingTimeInterval(-60))
+  let backup = try await TestServer.start(folder: b.folder, store: store, tailnet: tailnet,
+                                          shape: canSync ? Schema.shape : "another shape", clock: { clock.withLock { $0 } })
+  defer { backup.server.stopLater() }
+  let onB = try await backup.connect()
+  try await waitFor { try await onB.call(ListSchedules()).first?.state?.nextFireAt != nil }
+  try await waitFor { await tailnet.failures >= 1 }
+
+  // Advance the clock past the sleep threshold, then wake the loop with a change.
+  let late = draft.startsAt.addingTimeInterval(240)
+  clock.withLock { $0 = late }
+  _ = try await backup.server.library.setSetting("wake", to: .bool(true))
+  try await waitFor { await tailnet.failures >= 4 }
+  #expect(try await onB.call(ListSessions()).isEmpty)
+  await tailnet.setAvailable(true)
+  if canSync {
+    try await waitFor { try await onB.call(ListSchedules()).first?.state?.lastSessionID != nil }
+    try await Task.sleep(for: checkInterval * 3)
+    let state = try #require(try await onB.call(ListSchedules()).first { $0.id == entry.id }?.state)
+    #expect(state.lastSessionID == session.id)
+    #expect(try await onB.call(ListSessions()).map(\.machineID) == [a.machineID])
+  } else {
+    // Even without a synced run, seeing the desktop online rules out a takeover.
+    try await waitFor { try await onB.call(ListMachines()).contains { $0.machine.id == a.machineID && $0.online } }
+    try await Task.sleep(for: checkInterval * 3)
+    let status = try #require(try await onB.call(ListMachines()).first { $0.machine.id == a.machineID })
+    #expect(status.online && !status.syncs)
+    #expect(try await onB.call(ListSessions()).isEmpty)
+  }
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aTaskRunsOnAnotherDeviceOfItsProjectWhileThePreferredOneIsOffAndOnlyThere() async throws {
   let store = StandInRuntime.NativeStore()
-  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-  let a = try await TestServer.start(store: store, tailnet: tailnetA, listen: true)
-  let b = try await TestServer.start(store: store, tailnet: tailnetB, listen: true)
+  let tailnetA = StandInTailnet()
+  let a = try await TestServer.start(store: store, offset: -60, tailnet: tailnetA, listen: true)
+  let tailnetB = WakingTailnet(port: try #require(a.server.port), available: true)
+  let clock = Mutex(Date().addingTimeInterval(-60))
+  let b = try await TestServer.start(store: store, tailnet: tailnetB, listen: true, clock: { clock.withLock { $0 } })
   defer { b.server.stopLater() }
   tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
-  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
   await a.server.discoverMachines()
   await b.server.discoverMachines()
   let onA = try await a.connect(), onB = try await b.connect()
@@ -119,27 +211,74 @@ func aTaskRunsOnAnotherDeviceOfItsProjectWhileThePreferredOneIsOffAndOnlyThere()
   let onBFolder = try await onB.call(CreateFolder(name: "Work", path: directories.appendingPathComponent("b").path,
                                                   projectID: work.projectID))
 
-  // A, the preferred device, goes away; B runs the task in its folder of the project.
-  await a.server.stop()
-  try await waitFor { try await onB.call(ListMachines()).first { $0.machine.id == a.server.machineID }?.online == false }
-  var draft = task(on: a.server.machineID, startsAt: Date().addingTimeInterval(1))
+  var draft = task(on: a.server.machineID, startsAt: Date())
   draft.projectID = work.projectID
   _ = try await onB.call(SaveSchedule(draft: draft))
+  try await waitFor { try await onA.call(ListSchedules()).first?.state?.nextFireAt != nil }
+
+  // The backup must be able to look for the preferred device before taking over.
+  await a.server.stop()
+  try await waitFor { try await onB.call(ListMachines()).first { $0.machine.id == a.server.machineID }?.online == false }
+  await tailnetB.setAvailable(false)
+  clock.withLock { $0 = Date() }
+  _ = try await b.server.library.setSetting("wake", to: .bool(true))
+  try await waitFor { await tailnetB.failures >= 2 }
+  #expect(try await runs(onB).isEmpty)
+  await tailnetB.setAvailable(true)
   try await waitFor { try await runs(onB).count == 1 }
   let ran = try await onB.call(ListSessions()).filter { $0.machineID == b.server.machineID }
   #expect(ran.map(\.folderID) == [onBFolder.id])
 
   // Back, A learns of B's run and does not run it again.
-  let tailnetA2 = StandInTailnet()
-  tailnetA2.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  let tailnetA2 = WakingTailnet(port: try #require(b.server.port))
   let again = try await TestServer.start(folder: a.folder, store: store, tailnet: tailnetA2, listen: true)
   defer { again.server.stopLater() }
-  await again.server.discoverMachines()
   let onA2 = try await again.connect()
+  try await waitFor { await tailnetA2.failures >= 2 }
+  #expect(try await onA2.call(ListSessions()).isEmpty)
+  await tailnetA2.setAvailable(true)
   try await waitFor { try await onA2.call(ListSchedules()).first?.state?.lastFiredAt != nil }
   try await Task.sleep(for: .seconds(2))
   #expect(try await runs(onA2).count == 1)
   #expect(try await onA2.call(ListSessions()).allSatisfy { $0.machineID == b.server.machineID })
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBusyBackupRetriesTheRunItAlreadyClaimed() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-busy-\(UUID().uuidString)")
+  let a = try await Library.open(folder: root.appendingPathComponent("a"), machineName: "Desktop")
+  let work = try await a.createFolder(name: "Work", path: a.folder.path)
+  let clock = Mutex(Date().addingTimeInterval(-60))
+  let tailnet = WakingTailnet()
+  let b = try await TestServer.start(store: StandInRuntime.NativeStore(), tailnet: tailnet, clock: { clock.withLock { $0 } })
+  defer { b.server.stopLater() }
+  let client = try await b.connect()
+  try await b.server.library.apply(a.pull(after: 0), from: a.machineID)
+  await a.close()
+  let folder = try await b.server.library.createFolder(name: "Work", path: b.folder.path, projectID: work.projectID)
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Report", folderID: folder.id))
+  var draft = task(on: a.machineID, startsAt: Date())
+  draft.projectID = work.projectID
+  let entry = try await client.call(SaveSchedule(draft: draft))
+  try await waitFor { try await client.call(ListSchedules()).first?.state?.nextFireAt != nil }
+  try await b.server.library.recordRun(entry.id, sessionID: session.id, error: nil)
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "bench calls=1000 pace=50"))
+  clock.withLock { $0 = Date() }
+  _ = try await b.server.library.setSetting("wake", to: .bool(true))
+  try await waitFor {
+    let state = try await client.call(ListSchedules()).first?.state
+    return state?.lastFiredAt != nil && state?.nextFireAt != nil
+  }
+  #expect(try await runs(client).isEmpty)
+  _ = try await client.call(InterruptTurn(sessionID: session.id))
+  try await waitFor { b.server.sessions.board.current.allSatisfy { $0.run != .running } }
+
+  // A busy retry needs no fresh discovery, even if the tailnet has since gone away.
+  await tailnet.setAvailable(false)
+  clock.withLock { $0.addTimeInterval(Scheduler.retry + 1) }
+  _ = try await b.server.library.setSetting("wake", to: .bool(false))
+  try await waitFor { try await runs(client).count == 1 }
+  #expect(await tailnet.failures == 0)
 }
 
 @Test(.timeLimit(.minutes(1)))

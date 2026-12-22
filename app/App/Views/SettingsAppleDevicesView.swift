@@ -3,17 +3,30 @@ import CoreImage
 import SwiftUI
 import WovenProtocol
 
-/// The iOS section on the Devices page. Scanning and pasting use the same link.
+/// The iOS section on the Devices page.
 struct SettingsAppleDevicesView: View {
+    let devices: DevicesStore
+
+    var body: some View {
+        DisclosureGroup {
+            AppleDeviceDetails(devices: devices)
+        } label: {
+            SettingsSection(
+                title: "iOS",
+                detail: "Woven Matter for iPhone and iPad is in beta and available only through TestFlight."
+            ) {}
+        }
+    }
+}
+
+/// Scanning and pasting use the same link.
+private struct AppleDeviceDetails: View {
     let devices: DevicesStore
     @State private var pendingRemoval: DeviceStatus?
     @State private var copiedLink: URL?
 
     var body: some View {
-        SettingsSection(
-            title: "iOS",
-            detail: "Woven Matter for iPhone and iPad is in beta and available only through TestFlight."
-        ) {
+        SettingsSection {
             if let error = devices.errorMessage { SettingsError(error) }
             if let code = devices.connectionCode, devices.errorMessage == nil {
                 connection(code)
@@ -51,7 +64,7 @@ struct SettingsAppleDevicesView: View {
             }
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
         } message: { status in
-            Text("This deletes its Quick Chats and folders from every machine. The \(Self.kind(status.device)) starts again empty.")
+            Text("This deletes its folders and all chats it owns, including chats moved here, from every device. The \(Self.kind(status.device)) starts again empty.")
         }
     }
 

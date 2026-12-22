@@ -27,15 +27,20 @@ final class ChannelChatStore {
     private(set) var stopping = false
     var error: String?
 
-    /// Reading the library's copy, which holds older items than those shown.
-    private(set) var hasEarlierSaved = false
+    /// The runtime and the library number their history differently.
+    private enum Cursor {
+        case live(before: Int)
+        case saved(sessionID: String, before: Int)
+    }
+    private var earlier: Cursor?
+    var hasEarlier: Bool { earlier != nil }
+    @ObservationIgnored private var savedToolEntry: String?
+    @ObservationIgnored private var paging: Task<Bool, Never>?
 
     /// Subscribed to the runtime's conversation, not reading the library's copy.
     private var isLive = false
     /// The library's copy is read a page at a time, newest first, as chats are.
     static let savedPage = 200
-    @ObservationIgnored private var savedSessionID: String?
-    @ObservationIgnored private var oldestSaved: Int?
     @ObservationIgnored private weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -54,13 +59,17 @@ final class ChannelChatStore {
         return key.conversationID.map { $0 == viewedID } ?? (viewedID == mainID)
     }
 
-    /// In a thread, only what was said in the thread. Inherited history stays with its parent.
     /// The id a message shows under here: the runtime's entry while it is
     /// followed, the saved item's place while the library's copy is read.
     func shownID(of target: ChannelMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
 
+    /// Only what was said in this thread. Inherited history stays with its parent.
     var visibleEntries: [ChannelDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
+    }
+
+    var turns: [ChannelTurn] {
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
 
     func attach() {
@@ -70,7 +79,14 @@ final class ChannelChatStore {
 
     func detach() {
         viewers = max(0, viewers - 1)
-        if viewers == 0 { close() }
+        if viewers == 0 {
+            close()
+            // The window keeps this store for an instant reopen. Keep only
+            // a recent page once the last reader has left the conversation.
+            if state.entries.count > Self.savedPage {
+                state.entries = Array(state.entries.suffix(Self.savedPage))
+            }
+        }
     }
 
     /// The runtime came or went: follow it, or read the library's copy.
@@ -105,8 +121,14 @@ final class ChannelChatStore {
         following?.cancel()
         following = nil
         isLive = false
-        hasEarlierSaved = false
-        savedSessionID = nil
+        resetHistory()
+    }
+
+    private func resetHistory() {
+        paging?.cancel()
+        paging = nil
+        earlier = nil
+        savedToolEntry = nil
     }
 
     private func opened(_ reply: ChannelsOpened) {
@@ -114,6 +136,8 @@ final class ChannelChatStore {
         guard let value = reply.opened else { return }
         do {
             let snapshot = try value.decode(ChannelsWire.ConversationSnapshot.self)
+            resetHistory()
+            earlier = snapshot.beforeEntryId.map { .live(before: $0) }
             origin = snapshot.threadOrigin.map(ChannelDisplayEntry.init)
             viewedID = snapshot.conversationId
             mainID = snapshot.mainConversationId
@@ -166,10 +190,10 @@ final class ChannelChatStore {
             guard !Task.isCancelled else { return }
             viewedID = chat.conversationID
             state = ChannelConversationState()
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID)
-            savedSessionID = chat.session.id
-            oldestSaved = items.first?.sequence
-            hasEarlierSaved = (items.first?.sequence ?? 1) > 1
+            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID, continuing: &savedToolEntry)
+            if let oldest = items.first?.sequence, oldest > 1 {
+                earlier = .saved(sessionID: chat.session.id, before: oldest)
+            }
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -177,19 +201,57 @@ final class ChannelChatStore {
         loading = false
     }
 
-    /// Pages in older items of the library's copy.
-    func loadEarlierSaved() async {
-        guard !isLive, hasEarlierSaved, let sessionID = savedSessionID, let oldest = oldestSaved, let viewedID,
-              let server = channels?.library else { return }
-        do {
-            let items = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: oldest, limit: Self.savedPage))
-            guard savedSessionID == sessionID else { return }
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: viewedID) + state.entries
-            oldestSaved = items.first?.sequence ?? oldest
-            hasEarlierSaved = (items.first?.sequence ?? 1) > 1
-        } catch {
-            self.error = error.localizedDescription
+    /// The panes and Library jumps share one read. Reopening replaces the
+    /// snapshot, so even a reply for the same conversation then belongs to
+    /// the previous view and must not change the new cursor.
+    func loadEarlier() async -> Bool {
+        if let paging { return await paging.value }
+        guard hasEarlier, let viewedID, let channels else { return false }
+        let task = Task { @MainActor in
+            defer { if !Task.isCancelled { paging = nil } }
+            do {
+                // Some pages contain only work the chat does not show.
+                while let cursor = earlier, !Task.isCancelled {
+                    let entries: [ChannelDisplayEntry]
+                    let next: Cursor?
+                    switch cursor {
+                    case .live(let before):
+                        let page = try await channels.call("conversation.history", [
+                            "channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
+                            "beforeEntryId": .integer(Int64(before))
+                        ], as: ChannelsWire.ConversationHistory.self)
+                        guard !Task.isCancelled else { return false }
+                        entries = page.entries.map(ChannelDisplayEntry.init)
+                        if let id = page.beforeEntryId, id > 0, id < before {
+                            next = .live(before: id)
+                        } else {
+                            next = nil
+                        }
+                    case .saved(let sessionID, let before):
+                        guard let server = channels.library else { return false }
+                        let items = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: before,
+                                                                        limit: Self.savedPage))
+                        guard !Task.isCancelled else { return false }
+                        entries = ChannelDisplayEntry.saved(items, conversationID: viewedID, continuing: &savedToolEntry)
+                        if let oldest = items.first?.sequence, oldest > 1, oldest < before {
+                            next = .saved(sessionID: sessionID, before: oldest)
+                        } else {
+                            next = nil
+                        }
+                    }
+                    earlier = next
+                    if !entries.isEmpty {
+                        state.entries.insert(contentsOf: entries, at: 0)
+                        return true
+                    }
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+            return false
         }
+        paging = task
+        return await task.value
     }
 
     /// Reports whether the server took the message, so the composer keeps it otherwise.

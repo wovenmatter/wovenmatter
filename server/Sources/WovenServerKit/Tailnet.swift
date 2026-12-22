@@ -2,6 +2,9 @@ import Foundation
 import NIOCore
 import Synchronization
 import WovenProtocol
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// A machine of the tailnet that may run a Woven server.
 public struct TailnetMachine: Sendable, Hashable {
@@ -216,6 +219,14 @@ public final class TailscaleTailnet: Tailnet {
         process.standardError = FileHandle.nullDevice
         do {
           try process.run()
+          // A hung CLI must not hold up discovery or a scheduled takeover forever.
+          let timer = Task {
+            try await Task.sleep(for: .seconds(10))
+            if process.isRunning { process.terminate() }
+            try await Task.sleep(for: .seconds(2))
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+          }
+          defer { timer.cancel() }
           let data = output.fileHandleForReading.readDataToEndOfFile()
           process.waitUntilExit()
           guard process.terminationStatus == 0 else {

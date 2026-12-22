@@ -199,7 +199,9 @@ def mac_section(outdated, vulnerable):
     # The index lists builds by publication time, and CEF patches older branches after newer ones.
     stable = max((v['cef_version'] for v in builds if v['channel'] == 'stable'), key=numeric)
     if numeric(cef['version']) < numeric(stable):
-        outdated.append(f'CEF/Chromium (bundled): {cef["version"]} → {stable} (review security fixes)')
+        outdated.append(f'CEF/Chromium (bundled): {cef["version"]} → {stable} (review security fixes and rebuild the Mac media framework)')
+    elif cef['archives']['arm64'].get('mediaSHA256') == 'omitted':
+        outdated.append('CEF media build omitted. Restore Mac video playback in maintenance.')
 
 def desktop_section(outdated, vulnerable):
     sparkle = record('app/Updater/sparkle-version.json')['version']

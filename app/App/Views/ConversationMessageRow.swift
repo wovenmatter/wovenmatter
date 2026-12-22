@@ -19,7 +19,7 @@ final class ConversationRowActions {
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
     var continueSession: () -> Void = {}
     /// The row held in place while older rows are laid out above it moved to this top.
-    var heldRowMoved: (CGFloat) -> Void = { _ in }
+    var heldRowMoved: (String, CGFloat) -> Void = { _, _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
     #if os(macOS)
     var cite: @MainActor (ConversationCitation) -> Void = { _ in }
@@ -32,7 +32,7 @@ final class ConversationRowActions {
         isRetired = true
         openAttachment = { _ in }
         continueSession = {}
-        heldRowMoved = { _ in }
+        heldRowMoved = { _, _ in }
         transcriptInteraction = {}
         #if os(macOS)
         cite = { _ in }
@@ -75,6 +75,8 @@ struct MessageRow: View, Equatable {
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
 
+    @State private var visibleTurn = AssistantTurnDisplays.VisibleTurn()
+
     /// The same data draws the same row: a pass of the transcript for its
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -85,6 +87,10 @@ struct MessageRow: View, Equatable {
     private var isStreaming: Bool {
         AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status)
     }
+
+    /// A reply can start with a progress note. Show the same saved end
+    /// time used to measure how long the turn ran, even if it stopped or failed.
+    private var replyTime: Date { run?.completedAt ?? message.createdAt }
 
     /// While its turn runs with its work folded, the agent's newest note stays
     /// where the reply goes until the next one takes its place. With the work
@@ -157,7 +163,7 @@ struct MessageRow: View, Equatable {
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
-                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities))
+                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities, visible: visibleTurn))
         }
     }
 
@@ -214,7 +220,7 @@ struct MessageRow: View, Equatable {
                     // An answer that is only a visual reply can be copied too:
                     // the page's readable text, from the same action row.
                     #if os(macOS)
-                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                    ConversationMessageActions(text: nil, createdAt: replyTime)
                         .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                         .padding(.top, ConversationMetrics.entryGap)
                     #else
@@ -248,11 +254,11 @@ struct MessageRow: View, Equatable {
                 try await actions.resolveFile(libraryItemID, source)
             },
             handedFiles: handedFiles,
-            createdAt: message.createdAt
+            createdAt: replyTime
         )
         #else
         return ConversationResponse(content: reply, isStreaming: isStreaming, isCut: isCut, showsRunningDots: showsRunningDots,
-                                    createdAt: message.createdAt)
+                                    createdAt: replyTime)
         #endif
     }
 }

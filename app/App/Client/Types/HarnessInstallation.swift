@@ -47,14 +47,13 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     /// Installed by the system's package manager on that machine.
     var isSystemInstall: Bool
     var path: String?
-    /// False when the latest version could not be checked.
-    var versionCheckAvailable: Bool
+    var versionCheck: UpdateCheck
     /// Install or update attempts that failed in a row.
     var failureCount: Int
     /// Text to paste into an agent when repeated attempts fail.
     var diagnostic: String?
 
-    var updateAvailable: Bool { components.contains { $0.updateVersion != nil } }
+    var updateAvailable: Bool { versionCheck == .available }
 
     /// The CLI is installed but its ACP adapter is not (yet).
     var needsAdapter: Bool { state == .settingUp || state == .adapterRequired }

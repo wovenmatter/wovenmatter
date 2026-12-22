@@ -399,6 +399,24 @@ func aChatOpensWithItsMessagesAndItsWorkComesWhenATurnIsOpened() async throws {
   #expect(echo.input == #"{"text":"live"}"# && echo.output == "live" && echo.abridged == nil)
 }
 
+/// A reader may hold a newer page from the owner when it goes offline.
+/// The local library must report just the sequences it can supply.
+@Test(.timeLimit(.minutes(1)))
+func anOlderPageDoesNotClaimUnsyncedItems() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let request = SessionTranscript(sessionID: session.id, beforeSequence: 5)
+  let empty = try await client.call(request)
+  #expect(empty.isEmpty)
+  let item = try await machine.server.library.appendItem(sessionID: session.id, content: .userMessage(text: "First"))
+  let local = try await client.call(request)
+  #expect(local.end == item.sequence)
+  let newer = SessionPage(start: 5, end: 6)
+  #expect(local.joined(withNewer: newer).start == newer.start)
+}
+
 /// A call that started before the person's next message and finished
 /// after it shows in the turn it started in, so it is that turn's block
 /// that holds it, and the reader shows the block there.
@@ -762,7 +780,7 @@ func continuingALostChatGoesOnInANewNativeSessionPointedToTheSavedConversation()
   #expect(replies[2] == "Turn 2: three")
   // Only what the person wrote is saved, in the same chat.
   let sent = items.compactMap { item -> String? in
-    if case .userMessage(let text, _) = item.content { text } else { nil }
+    if case .userMessage(let text, _, _) = item.content { text } else { nil }
   }
   #expect(sent == ["apples", "two", "three"])
   #expect(store.started == 2)
@@ -923,7 +941,7 @@ func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
   #expect(replies.count == 4 && replies[0] == "Turn 1: apples")
   #expect(replies[2].hasPrefix("Turn 1: This chat was just moved") && replies[2].contains("session \(session.id)"))
   #expect(replies[2].hasSuffix("\n\nContinue where you left off.") && replies[3] == "Turn 2: two")
-  #expect(!items.contains { if case .userMessage(let text, _) = $0.content { text.hasPrefix("Continue") } else { false } })
+  #expect(!items.contains { if case .userMessage(let text, _, _) = $0.content { text.hasPrefix("Continue") } else { false } })
   #expect(storeA.started == 1 && storeB.started == 1 && storeB.lastDirectory == folder.path)
   // The sequence goes on from the old owner's items.
   #expect(items.map(\.sequence) == Array(1...items.count))
@@ -991,7 +1009,7 @@ func aChatWhoseOwnerIsReachableIsNotTakenOver() async throws {
 
 /// Runs git in `directory` as a test's person would, signing nothing.
 @discardableResult
-private func git(_ directory: URL, _ arguments: String...) throws -> String {
+func git(_ directory: URL, _ arguments: String...) throws -> String {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = ["git", "-C", directory.path, "-c", "user.name=Test", "-c", "user.email=test@example.com",

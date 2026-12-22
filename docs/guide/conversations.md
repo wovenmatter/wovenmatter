@@ -82,8 +82,12 @@ when OpenAI’s tool is unavailable.
 When you ask for a chart, a table, a diagram or something interactive, an
 agent can show it in the chat as a visual reply. It appears above the agent's
 text, stays when the work above it folds, and is there when you reopen the
-chat, on any of your machines. Use the buttons beside its title to zoom or
-expand it. A visual reply runs on its own, with no access to Woven Matter, your
+chat, on any of your machines. Use the buttons in the top corner to zoom or
+expand it. On a Mac, the expanded reply opens in a window you can move and
+resize. Its zoom controls leave the chat at its original scale. Click the
+dimmed area, press Escape or close the window to return to the chat.
+
+A visual reply runs on its own, with no access to Woven Matter, your
 files or the chat; a link in it asks before it opens in your browser. It lives only in
 the chat: it is not an app and is not in the Library. For something to keep and
 change later, ask for an app instead.
@@ -136,14 +140,26 @@ saved messages or move the chat to continue from the last synced copy.
 **An offline move leaves all files and unpushed changes behind.**
 
 Use the composer menus or right-click the chat and choose **Move to**, then
-a device under a project or **No project**. With the original machine online,
-Git moves include the branch, unpushed commits and uncommitted changes.
+a device under a project or **No project**.
+
+For a move to or from an iPhone or iPad, keep Woven Matter open on both
+devices until the move finishes. Two phones or tablets need a shared online
+computer. Start that move on the current device or the Mac. The chat keeps
+its history and uses Pi Durable with the destination’s settings. A phone
+has no shell or Git. Stop the chat’s timers, wake-ups and GitHub watches
+before moving it there. When a turn is running, you can choose whether to
+continue it on the phone. Working files stay on the computer. Returning
+to the same folder reopens the original worktree if it still belongs to
+that repository.
+
+Between online computers, Git moves include the branch, unpushed commits
+and uncommitted changes.
 If the destination lacks the repository, Woven Matter asks before cloning.
 Under **No project**, it clones into the device’s projects directory.
 Outside Git, files stay behind. The harness starts a fresh session with
 the conversation so far, so its prompt cache starts over.
 
-If the agent is working when you move the chat to another device of the same
+If the agent is working when you move the chat to another computer of the same
 project, it stops and picks up where it left off on the new device. Moving
 it to another project asks whether to keep it going there or stop it. A
 chat that isn't working waits for your next message. You can also ask the

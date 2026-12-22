@@ -222,8 +222,8 @@ public struct DeleteSchedule: Request {
 }
 
 /// From one server to another of a task's devices: it has taken the occurrence due at
-/// `dueAt` and asks to run it. Granted unless the one asked took it too and has the
-/// lower machine identifier; once granted, the one asked does not run it.
+/// `dueAt` and asks to run it. Refused if already recorded, or if the one asked
+/// took it too and has the lower machine identifier. A grant yields the occurrence.
 public struct ClaimScheduledRun: Request {
   public static let method = "schedules.claimRun"
   public typealias Reply = Bool

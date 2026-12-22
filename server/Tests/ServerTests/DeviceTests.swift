@@ -12,12 +12,13 @@ private struct TestServer {
   let server: WovenServer
   let socket: String
 
-  static func start(name: String, tailnet: StandInTailnet) async throws -> TestServer {
+  static func start(name: String, tailnet: StandInTailnet, runtime: StandInRuntime = StandInRuntime()) async throws -> TestServer {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvd-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: appVersion,
-      machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
+      machineName: name, tailnet: tailnet, runtimes: [runtime], discoveryInterval: .seconds(3600))
+    options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     return TestServer(server: try await WovenServer.start(options), socket: socket)
   }
@@ -38,6 +39,9 @@ private struct TestServer {
 
 /// The servers a device's core has reached, as a test sets them.
 private final class StandInPeers: Peers {
+  private let clients: [String: Client]
+  init(clients: [String: Client] = [:]) { self.clients = clients }
+
   private let statuses = Mutex<[String: PeerStatus]>([:])
   private let watchers = Mutex<[AsyncStream<Void>.Continuation]>([])
 
@@ -53,7 +57,7 @@ private final class StandInPeers: Peers {
     return stream
   }
   func fetchContent(_ digest: String) async -> Bool { false }
-  func client(for machineID: String) async -> Client? { nil }
+  func client(for machineID: String) async -> Client? { clients[machineID] }
 }
 
 /// The protocol error `body` failed with, or nil when it did not fail with one.
@@ -86,7 +90,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   await b.server.discoverMachines()
 
   // The device runs the server's core in the app, listening on nothing; its
-  // UI talks to it over an in-memory connection and holds a Quick Chat there.
+  // UI talks to it over an in-memory connection and holds a chat there.
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-device-\(UUID().uuidString)")
   let phone = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
   let peers = StandInPeers()
@@ -233,6 +237,68 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(try await eventually { phone.isRemoved })
   #expect(try await eventually { try await a.server.library.session(chat.id) == nil })
   #expect(try await onA.call(ListDevices()).isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: ["root", "nested", "unfiled"])
+func aChatReturningFromAPhoneReopensItsOwnWorktree(location: String) async throws {
+  let mac = try await TestServer.start(name: "Studio", tailnet: StandInTailnet(), runtime: StandInRuntime(kind: .piDurable))
+  defer { mac.server.stopLater() }
+  let ui = try await mac.connect()
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-return-\(UUID().uuidString)")
+  let repo = root.appendingPathComponent("repo"), checkout = root.appendingPathComponent("checkout")
+  try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+  try git(repo, "init", "-q")
+  try git(repo, "commit", "--allow-empty", "-qm", "First")
+  try git(repo, "worktree", "add", "-q", "-b", "feature", checkout.path)
+  let file = checkout.appendingPathComponent("draft")
+  try "unedited by the move".write(to: file, atomically: true, encoding: .utf8)
+  let project = try await ui.call(CreateFolder(name: "Work", path: location == "nested" ? root.path : repo.path))
+  let folderID = location == "unfiled" ? nil : project.id
+  let chat = try await mac.server.library.createSession(runtime: .piDurable, title: "Work", folderID: folderID,
+                                                        directory: checkout.path)
+  _ = try await ui.call(SendTurn(sessionID: chat.id, text: "hello"))
+  #expect(try await eventually { try await mac.server.library.items(sessionID: chat.id).count == 4 })
+
+  let folder = root.appendingPathComponent("phone")
+  let phone = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
+  let device = try #require(try await phone.machine(phone.machineID))
+  let link = try await mac.dial(Hello(role: .device, machine: device, appVersion: appVersion, libraryShape: Schema.shape))
+  let peers = StandInPeers(clients: [mac.server.machineID: link])
+  let core = try await ServerCore.start(library: phone, appVersion: appVersion, runtimes: [StandInRuntime(kind: .piDurable)],
+                                        dataFolder: folder, peers: peers)
+  let sync = Task { try await keepLevel(phone, with: link, machineID: mac.server.machineID) }
+  defer {
+    sync.cancel()
+    Task {
+      await link.close()
+      await ui.close()
+      await core.stop()
+      await phone.close()
+      try? FileManager.default.removeItem(at: root)
+    }
+  }
+  #expect(try await eventually { try await mac.server.library.machine(phone.machineID) != nil })
+  try await core.answerDeviceRequests(over: link, from: #require(await link.remote))
+  let move = MoveSession(sessionID: chat.id, machineID: phone.machineID, folderID: nil)
+  let question = await refusal { _ = try await ui.call(move) }
+  #expect(question?.code == .historyOnlyNeeded)
+  #expect(question?.message.contains(checkout.path) == true)
+  #expect(try await mac.server.library.session(chat.id)?.machineID == mac.server.machineID)
+  var confirmed = move
+  confirmed.historyOnly = true
+  // A new turn can start while the person answers. Agreeing to leave
+  // the checkout behind must not interrupt the turn without asking.
+  _ = try await ui.call(SendTurn(sessionID: chat.id, text: "hold this"))
+  let running = await refusal { _ = try await ui.call(confirmed) }
+  #expect(running?.code == .keepGoingNeeded)
+  confirmed.keepGoing = false
+  let away = try await ui.call(confirmed)
+  #expect(away.machineID == phone.machineID)
+  let back = MoveSession(sessionID: chat.id, machineID: mac.server.machineID, folderID: folderID)
+  let home = try await ui.call(OnDevice(phone.machineID, back))
+  #expect(home.directory == checkout.path)
+  #expect(try String(contentsOf: file, encoding: .utf8) == "unedited by the move")
+  #expect(try git(checkout, "branch", "--show-current") == "feature")
 }
 
 /// Keeps a device's library and a server's level, as the device does: pulls

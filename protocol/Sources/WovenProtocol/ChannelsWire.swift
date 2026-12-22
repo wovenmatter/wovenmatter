@@ -228,6 +228,10 @@ public enum ChannelsWire {
     public var text: String
     /// The saved message timestamp, in epoch milliseconds.
     public var createdAt: Int64
+    /// Text in a tool round rather than a final answer.
+    public var commentary: Bool?
+    /// An input that joined the running turn.
+    public var steering: Bool?
     public var error: String?
     /// "signIn" or "limit".
     public var issue: String?
@@ -239,12 +243,18 @@ public enum ChannelsWire {
     public var attachments: [Attachment]?
   }
 
+  public struct ConversationHistory: Codable, Sendable, Hashable {
+    public var entries: [DisplayEntry]
+    public var beforeEntryId: Int?
+  }
+
   public struct ConversationSnapshot: Codable, Sendable, Hashable {
     public var subscriptionId: JSONValue?
     public var channelId: String
     public var conversationId: Int
     public var mainConversationId: Int
     public var threadOrigin: DisplayEntry?
+    public var beforeEntryId: Int?
     public var entries: [DisplayEntry]
     public var running: Bool
     public var streaming: String?

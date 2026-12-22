@@ -86,13 +86,6 @@
     },
     "entries": [
       {
-        "id": 12,
-        "conversationId": 1,
-        "role": "user",
-        "text": "Why does the build fail?",
-        "createdAt": 1795080600000
-      },
-      {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
@@ -109,6 +102,22 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
+      },
+      {
+        "id": 15,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check iOS too.",
+        "createdAt": 1795080603000,
+        "steering": true
       }
     ],
     "running": true,
@@ -716,13 +725,6 @@
     },
     "entries": [
       {
-        "id": 12,
-        "conversationId": 1,
-        "role": "user",
-        "text": "Why does the build fail?",
-        "createdAt": 1795080600000
-      },
-      {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
@@ -739,10 +741,39 @@
             "size": 2048
           }
         ]
+      },
+      {
+        "id": 14,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Checking again.",
+        "createdAt": 1795080602000,
+        "commentary": true
+      },
+      {
+        "id": 15,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check iOS too.",
+        "createdAt": 1795080603000,
+        "steering": true
       }
     ],
     "running": true,
-    "streaming": "Looking at the log"
+    "streaming": "Looking at the log",
+    "beforeEntryId": 13
+  },
+  "reply.conversation.history": {
+    "entries": [
+      {
+        "id": 12,
+        "conversationId": 1,
+        "role": "user",
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
+      }
+    ],
+    "beforeEntryId": 12
   },
   "reply.conversation.close": {
     "closed": true
@@ -1080,6 +1111,7 @@
           "conversationId": 4,
           "createdAt": 1795080600000,
           "kind": "user",
+          "steering": true,
           "text": "The tests pass now.",
           "from": {
             "name": "Fix the build",

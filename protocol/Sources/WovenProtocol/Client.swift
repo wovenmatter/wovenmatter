@@ -22,6 +22,35 @@ public struct ConnectionClosed: Error, Sendable {
   public init() {}
 }
 
+/// A socket can stay connected across sleep without ever delivering the
+/// WebSocket upgrade reply. Count sleep against the deadline and close the
+/// socket on failure: cancelling a task alone cannot wake a pending read.
+public func withHandshakeDeadline<Value: Sendable>(
+  _ deadline: ContinuousClock.Instant, close: @Sendable () -> Void,
+  _ handshake: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+  try await withThrowingTaskGroup(of: Value.self) { group in
+    group.addTask {
+      try Task.checkCancellation()
+      return try await handshake()
+    }
+    group.addTask {
+      try await Task.sleep(until: deadline, clock: .continuous)
+      throw ConnectionClosed()
+    }
+    defer { group.cancelAll() }
+    do {
+      // Both tasks may be ready when the machine wakes.
+      guard let value = try await group.next(), ContinuousClock.now < deadline else { throw ConnectionClosed() }
+      try Task.checkCancellation()
+      return value
+    } catch {
+      close()
+      throw error
+    }
+  }
+}
+
 /// No reply arrived within the call's time limit. The other side may still
 /// have carried the request out.
 public struct CallTimedOut: Error, Sendable {
@@ -44,6 +73,13 @@ public actor Client {
   }
 
   private let transport: any MessageTransport
+  /// A device can answer requests over the same connection it opened for sync.
+  public typealias Responder = @Sendable (String, JSONValue) async -> Result<JSONValue, ProtocolError>
+  private var responder: Responder?
+  private var answering: [String: Task<Void, Never>] = [:]
+
+  public func answerRequests(_ handle: @escaping Responder) { responder = handle }
+
   private var nextID = 0
   private var pending: [String: CheckedContinuation<JSONValue, any Error>] = [:]
   private var sinks: [String: Sink] = [:]
@@ -145,18 +181,32 @@ public actor Client {
       helloWaiter?.resume(returning: hello)
       helloWaiter = nil
     case .reply(let id, let result):
-      guard let continuation = pending.removeValue(forKey: id) else { return }
-      switch result {
-      case .success(let value): continuation.resume(returning: value)
-      case .failure(let error): continuation.resume(throwing: error)
-      }
+      receiveReply(id, result)
     case .event(let subscription, let data):
       sinks[subscription]?.yield(data)
     case .end(let subscription, let error):
       sinks.removeValue(forKey: subscription)?.finish(error)
-    case .request:
-      // Servers never ask clients anything yet.
-      break
+    case .request(let id, let method, let params):
+      guard answering[id] == nil else { return }
+      guard let responder else {
+        let error = ProtocolError(.refused, "This connection does not accept requests.")
+        try? transport.send(Message.reply(id: id, result: .failure(error)).text())
+        return
+      }
+      answering[id] = Task {
+        let result = await responder(method, params)
+        if !Task.isCancelled { try? transport.send(Message.reply(id: id, result: result).text()) }
+        answering[id] = nil
+      }
+    }
+  }
+
+  /// On a connection the other end opened, its server reads the frames.
+  public func receiveReply(_ id: String, _ result: Result<JSONValue, ProtocolError>) {
+    guard let continuation = pending.removeValue(forKey: id) else { return }
+    switch result {
+    case .success(let value): continuation.resume(returning: value)
+    case .failure(let error): continuation.resume(throwing: error)
     }
   }
 
@@ -166,6 +216,9 @@ public actor Client {
     helloWaiter = nil
     for continuation in pending.values { continuation.resume(throwing: error) }
     pending.removeAll()
+    responder = nil
+    for task in answering.values { task.cancel() }
+    answering.removeAll()
     for sink in sinks.values { sink.finish(error) }
     sinks.removeAll()
   }

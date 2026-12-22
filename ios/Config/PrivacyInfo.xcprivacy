@@ -6,14 +6,14 @@
   <key>NSPrivacyTracking</key><false/>
   <key>NSPrivacyTrackingDomains</key><array/>
   <key>NSPrivacyCollectedDataTypes</key><array>
-    <!-- Quick Chat messages, history, notes and tool output, sent to the model provider the user connects. -->
+    <!-- Pi Durable messages, history, notes and tool output, sent to the model provider the user connects. -->
     <dict>
       <key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeOtherUserContent</string>
       <key>NSPrivacyCollectedDataTypeLinked</key><true/>
       <key>NSPrivacyCollectedDataTypeTracking</key><false/>
       <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
     </dict>
-    <!-- Quick Chat web searches, sent to the search provider the user connects (Exa, Brave Search or Firecrawl). -->
+    <!-- Pi Durable web searches, sent to the search provider the user connects (Exa, Brave Search or Firecrawl). -->
     <dict>
       <key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeSearchHistory</string>
       <key>NSPrivacyCollectedDataTypeLinked</key><true/>

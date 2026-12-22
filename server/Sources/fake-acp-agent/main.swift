@@ -73,6 +73,7 @@ var signInSaid = false
   let options = params["configOptions"] as? [[String: String]] ?? []
   if ProcessInfo.processInfo.environment["FAKE_ACP_RECORD_SETUP"] != nil {
     try? JSONEncoder().encode(options).write(to: file(session).appendingPathExtension("setup"))
+    try? JSONSerialization.data(withJSONObject: params["_meta"] ?? [:]).write(to: file(session).appendingPathExtension("meta"))
   }
   for option in options {
     if option["configId"] == ProcessInfo.processInfo.environment["FAKE_ACP_REFUSE"] { continue }
@@ -84,11 +85,13 @@ var signInSaid = false
   }
 }
 
-@MainActor func openingModel() {
+/// Whether the process has a model setting, which it opens on.
+@discardableResult @MainActor func openingModel() -> Bool {
   guard let config = ProcessInfo.processInfo.environment["CODEX_CONFIG"],
         let model = ((try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any])?["model"] as? String,
-        let index = configOptions.firstIndex(where: { $0["id"] as? String == "model" }) else { return }
+        let index = configOptions.firstIndex(where: { $0["id"] as? String == "model" }) else { return false }
   configOptions[index]["currentValue"] = model
+  return true
 }
 
 @MainActor func prompt(_ id: Any, _ session: String, _ text: String) {
@@ -229,8 +232,7 @@ while let line = readLine() {
       continue
     }
     // With a model setting, the model it resumed on, before anything chooses another.
-    openingModel()
-    if ProcessInfo.processInfo.environment["CODEX_CONFIG"] != nil {
+    if openingModel() {
       let resumedOn = configOptions.first { $0["id"] as? String == "model" }?["currentValue"] as? String ?? ""
       try? resumedOn.write(to: file(session).appendingPathExtension("resumed"), atomically: true, encoding: .utf8)
     }

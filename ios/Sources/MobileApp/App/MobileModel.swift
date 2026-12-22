@@ -59,7 +59,7 @@ final class MobileModel {
     }
 
     /// This device's identifier: the machine the local connection's core
-    /// answers as. Quick Chat sessions belong to it.
+    /// answers as. Pi Durable sessions belong to it.
     var deviceID: String? { app.server?.remote?.machine.id }
 
     /// Starts the device's core and connects the stores to it.
@@ -121,12 +121,6 @@ final class MobileModel {
     /// Shows a chat on the showing tab's stack.
     func open(sessionID: String) {
         chat.open(sessionID)
-        showChat()
-    }
-
-    /// Shows a new Quick Chat on this device; its session starts with the first message.
-    func newQuickChat() {
-        chat.startQuickChat()
         showChat()
     }
 

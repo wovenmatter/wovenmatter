@@ -17,12 +17,13 @@ concurrency:
 jobs:
   macos:
     name: Signed Apple Silicon release
-    # Xcode 27.2, the toolchain the app is developed with (macos-26 stops at Xcode 26.6).
+    # Xcode 27.3, the toolchain the app is developed with (macos-26 stops at Xcode 26.6).
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Keep room for both notarizations and upload around the 30-minute assembly limit.
+    timeout-minutes: 75
     environment: release
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       WOVENMATTER_SIGNING_IDENTITY: Developer ID Application
       WOVENMATTER_RELEASE_WORK_DIR: /private/tmp/wovenmatter-release-build
       WOVENMATTER_RELEASE_OUTPUT_DIR: ${{ github.workspace }}/dist

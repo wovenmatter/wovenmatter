@@ -161,6 +161,7 @@ final class MachinesStore {
         var connected = Set(connections.remotes.filter { $0.value.isConnected }.map(\.key))
         if connections.local.isConnected, let thisID = connections.thisMachineID { connected.insert(thisID) }
         for machineID in connected.subtracting(connectedMachineIDs) {
+            releasesReadAt[machineID] = nil
             if joiningMachineIDs[machineID] != nil { joiningMachineIDs[machineID] = nil }
             Task { await readRuntimes(on: machineID, checkForUpdates: false) }
             Task { await refreshProviderSignIns(on: machineID) }
@@ -243,14 +244,16 @@ final class MachinesStore {
     /// Machines whose server was just installed, waiting for harness setup.
     var pendingHarnessSetupMachineIDs: Set<String> = []
 
-    /// The newest release of each harness on each machine, once checked (nil: the check found none).
-    var latestVersions: [String: [AgentRuntimeKind: String?]] = [:]
+    /// A machine has an entry only after a release check. Missing releases then mean lookup failed.
+    var latestVersions: [String: [AgentRuntimeKind: String]] = [:]
     /// Install or update attempts that failed in a row, per machine and harness.
     var harnessFailures: [String: [AgentRuntimeKind: Int]] = [:]
     /// Machines whose runtimes have been read.
     var runtimesRead: Set<String> = []
     /// When each machine's runtimes were last read.
     @ObservationIgnored var runtimesReadAt: [String: Date] = [:]
+    /// A plain inventory refresh does not make release information fresh.
+    @ObservationIgnored var releasesReadAt: [String: Date] = [:]
     /// This Mac's runtimes have been read.
     var hasReadRuntimes: Bool { thisMachine.map { runtimesRead.contains($0.id) } ?? false }
     @ObservationIgnored var runtimeReads: [String: Task<Void, Never>] = [:]

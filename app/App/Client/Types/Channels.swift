@@ -15,14 +15,6 @@ enum ChannelsState: Equatable, Sendable {
     case failed
 }
 
-/// What the user can do about a failed reply.
-enum ChannelReplyIssue: Equatable, Sendable {
-    /// The model's provider isn't signed in, or its key was refused.
-    case signIn
-    /// The model hit a usage limit or ran out of credits.
-    case limit
-}
-
 struct ChannelSummary: Equatable, Identifiable, Sendable {
     struct ModelStatus: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
@@ -184,42 +176,6 @@ struct ChannelSidebarLayout: Equatable, Sendable {
     }
 }
 
-// MARK: - Conversations
-
-struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
-    let id: Int
-    /// The conversation that owns the entry; differs from the viewed one for inherited entries.
-    let conversationId: Int
-    let isUser: Bool
-    let text: String
-    let createdAt: Date
-    let error: String?
-    let issue: ChannelReplyIssue?
-    var isStopped: Bool
-    /// Visual replies the channel published with `render_html`, shown after the text.
-    var visualReplies: [ConversationHTMLRenderReference] = []
-    /// Images the person attached to their message, or the files the channel handed back with `send_file`.
-    var attachments: [Attachment] = []
-
-    var needsSignIn: Bool { issue == .signIn }
-    var hitLimit: Bool { issue == .limit }
-}
-
-/// What one open channel conversation shows.
-struct ChannelConversationState: Equatable, Sendable {
-    struct Pending: Equatable, Identifiable, Sendable {
-        let id: Int
-        let text: String
-    }
-
-    var entries: [ChannelDisplayEntry] = []
-    /// Text of the reply being generated; the final entry replaces it.
-    var streaming: String?
-    var running = false
-    /// Sent messages not yet recorded as entries, queued behind a running reply.
-    var pending: [Pending] = []
-}
-
 /// A text file on its way into a message. Channels take text files as message text,
 /// and images as images (`ChannelDraftStore.Draft.images`).
 struct ChannelAttachmentDraft: Equatable, Identifiable, Sendable {
@@ -341,8 +297,8 @@ struct ChannelModelCatalog: Equatable, Sendable {
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
     /// What `other`, another machine's list, has that this one lacks: a provider connected only
-    /// there, or a model only its list has. A local model server is that machine's own, so its
-    /// name says which machine.
+    /// there, or a model only its list has. For a model server seen only there,
+    /// the name says which machine.
     mutating func add(_ other: ChannelModelCatalog, machine: String) {
         for provider in other.providers {
             if let index = providers.firstIndex(where: { $0.id == provider.id }) {

@@ -25,7 +25,7 @@ enum LibraryIndex {
           let content = try? Wire.decoder.decode(ItemContent.self, from: Data(body.utf8)) else { return [] }
     let text: String, attachments: [Attachment]
     switch content {
-    case .userMessage(let message, let sent):
+    case .userMessage(let message, let sent, _):
       // A message with an author came from someone other than the person.
       guard author == nil else { return [] }
       (text, attachments) = (message, sent)

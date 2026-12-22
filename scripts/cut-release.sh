@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cuts a release from this Mac in two steps.
+# Internal build and upload steps for scripts/release.py.
 #
 #   scripts/cut-release.sh build X.Y.Z
 #     Fresh worktree of current origin/main, production Release app compiled
@@ -10,7 +10,7 @@
 #     Uploads that exact build to the private draft and pushes the tag, which
 #     starts .github/workflows/release.yml to sign, notarize and package it.
 #
-# Publication stays behind scripts/publish-release.sh and explicit release authority.
+# The runner owns the worktree and publishes after verification.
 set -euo pipefail
 
 if [ -z "${WOVEN_RELEASE_FD:-}" ]; then
@@ -24,12 +24,8 @@ version="$2"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 tag="v$version"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-work="${WOVEN_SCHEDULED_WORK:-/private/tmp/wovenmatter-release-$version}"
-if [ -n "${WOVEN_SCHEDULED_WORK:-}" ]; then
-  [[ "$WOVEN_SCHEDULED_SHA" =~ ^[a-f0-9]{40}$ ]] || usage
-else
-  [ -z "${WOVEN_SCHEDULED_SHA:-}" ] || usage
-fi
+work="${WOVEN_RELEASE_WORK:?Run scripts/release.py execute}"
+[[ "${WOVEN_RELEASE_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || usage
 source="$work/source"
 upload="$work/upload"
 started=$SECONDS
@@ -41,9 +37,8 @@ refuse_existing() {
   remote="$(git -C "$repo_root" ls-remote --tags origin "refs/tags/$tag" | cut -f1)"
   [ -z "$remote" ] || { echo "$tag already exists at $remote; delete it first if it was never published." >&2; exit 65; }
   if gh release view "$tag" >/dev/null 2>&1; then
-    [ -z "${WOVEN_SCHEDULED_WORK:-}" ] || { echo "Conflicting release $tag" >&2; exit 65; }
-    gh release view "$tag" --json isDraft --jq .isDraft | grep -qx true \
-      || { echo "$tag is already public." >&2; exit 65; }
+    echo "Conflicting release $tag" >&2
+    exit 65
   fi
 }
 
@@ -62,15 +57,9 @@ build() {
 
   step 'Creating a fresh worktree of origin/main'
   git -C "$repo_root" fetch --no-tags origin main
-  local target="${WOVEN_SCHEDULED_SHA:-origin/main}"
+  local target="$WOVEN_RELEASE_SHA"
   git -C "$repo_root" merge-base --is-ancestor "$target" origin/main
-  if [ -n "${WOVEN_SCHEDULED_WORK:-}" ]; then
-    mkdir -m 700 "$work"
-  else
-    if [ -d "$source" ]; then git -C "$repo_root" worktree remove --force "$source"; fi
-    rm -rf "$work"
-    mkdir -p "$work"
-  fi
+  mkdir -m 700 "$work"
   git -C "$repo_root" worktree add --detach "$source" "$target"
   cd "$source"
   revision="$(git rev-parse HEAD)"
@@ -93,7 +82,7 @@ build() {
   jq -n --arg version "$version" --argjson build "$build_number" --arg revision "$revision" \
     --arg sha "$(shasum -a 256 "$upload/WovenMatter-unsigned.zip" | cut -d' ' -f1)" \
     '{version: $version, build: $build, source_revision: $revision, sha256: $sha}' > "$upload/unsigned-input.json"
-  step "Build ready: $tag from $revision. Ship it with: scripts/cut-release.sh ship $version"
+  step "Build ready: $tag from $revision."
 }
 
 ship() {
@@ -101,7 +90,7 @@ ship() {
     || { echo "No build for $tag; run scripts/cut-release.sh build $version first." >&2; exit 65; }
   local revision
   revision="$(jq -er .source_revision "$upload/unsigned-input.json")"
-  test "$revision" = "${WOVEN_SCHEDULED_SHA:-$revision}"
+  test "$revision" = "$WOVEN_RELEASE_SHA"
   test "$(jq -er .version "$upload/unsigned-input.json")" = "$version"
   test "$(shasum -a 256 "$upload/WovenMatter-unsigned.zip" | cut -d' ' -f1)" = "$(jq -er .sha256 "$upload/unsigned-input.json")" \
     || { echo 'The built app changed since it was checked.' >&2; exit 65; }
@@ -114,31 +103,17 @@ ship() {
     || { echo "$revision is not on origin/main." >&2; exit 65; }
 
   step 'Uploading the app to the private draft'
-  if [ -n "${WOVEN_SCHEDULED_WORK:-}" ]; then
-    # Never adopt an existing draft or overwrite its assets.
-    gh api "repos/wovenmatter/wovenmatter/releases" -f tag_name="$tag" -f target_commitish="$revision" \
-      -f name="Woven Matter $tag" -F draft=true -f body='Signed and notarized Apple Silicon release.' \
-      | jq -er 'select(.draft) | .id' > "$work/draft-id"
-    test "$(gh release view "$tag" --json databaseId --jq .databaseId)" = "$(cat "$work/draft-id")"
-    gh release upload "$tag" "$upload/WovenMatter-unsigned.zip" "$upload/unsigned-input.json"
-  else
-    if ! gh release view "$tag" >/dev/null 2>&1; then
-      gh release create "$tag" --draft --target "$revision" --title "Woven Matter $tag" \
-        --notes 'Signed and notarized Apple Silicon release.'
-    fi
-    gh release upload "$tag" "$upload/WovenMatter-unsigned.zip" "$upload/unsigned-input.json" --clobber
-  fi
+  # Never adopt an existing draft or overwrite its assets.
+  gh api "repos/wovenmatter/wovenmatter/releases" -f tag_name="$tag" -f target_commitish="$revision" \
+    -f name="Woven Matter $tag" -F draft=true -f body='Signed and notarized Apple Silicon release.' \
+    | jq -er 'select(.draft) | .id' > "$work/draft-id"
+  test "$(gh release view "$tag" --json databaseId --jq .databaseId)" = "$(cat "$work/draft-id")"
+  gh release upload "$tag" "$upload/WovenMatter-unsigned.zip" "$upload/unsigned-input.json"
 
   step "Pushing $tag to start signing and notarization"
   git -C "$repo_root" tag -a "$tag" "$revision" -m "Woven Matter $tag"
   git -C "$repo_root" push origin "refs/tags/$tag"
-  sleep 5
-  gh run list --workflow release.yml --branch "$tag" --limit 1 --json url --jq '.[0].url // "Release workflow starting."'
-  if [ -z "${WOVEN_SCHEDULED_WORK:-}" ] && [ -d "$source" ]; then
-    git -C "$repo_root" worktree remove --force "$source"
-  fi
-  step "Shipped $tag ($revision). When the workflow succeeds, verify with:"
-  echo "scripts/publish-release.sh --verify-only $tag $revision"
+  step "Pushed $tag ($revision)."
 }
 
 case "$command" in

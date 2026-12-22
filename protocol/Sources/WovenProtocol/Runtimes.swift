@@ -26,6 +26,8 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
   public var detail: String?
   /// The newest release, when the request asked for it and it could be found.
   public var latestVersion: String?
+  /// The server had to fall back to a previous status or had no answer at all.
+  public var statusTimedOut: Bool?
 
   public init(runtime: RuntimeKind, name: String, installed: Bool, adapterInstalled: Bool? = nil,
               adapterVersion: String? = nil, installingAdapter: Bool = false, version: String? = nil, signedIn: Bool? = nil,
@@ -66,7 +68,7 @@ public struct RuntimeAccount: Codable, Sendable, Hashable {
 extension RuntimeStatus {
   /// A newer release than the installed one is published.
   public var updateAvailable: Bool {
-    guard installed, let version, let latestVersion else { return false }
+    guard statusTimedOut != true, installed, let version, let latestVersion else { return false }
     return Self.isNewer(latestVersion, than: version)
   }
 

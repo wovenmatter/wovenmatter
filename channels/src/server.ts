@@ -1,7 +1,7 @@
 import { chmod, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { hostImages } from "./attachments.ts";
 import type { ChannelManager, ModelStatus } from "./channels.ts";
@@ -13,6 +13,7 @@ import { describeProfile, type ProfileStore } from "./profiles.ts";
 import {
   type ChannelRun,
   type ChannelSummary,
+  type ConversationHistory,
   type ConversationSnapshot,
   type HostReply,
   type OnboardingStatus,
@@ -32,6 +33,26 @@ import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts"
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
+
+/** Advance by raw entries even when a whole page is invisible. A thread's
+ * inherited entries precede its own, so the first inherited entry ends it. */
+function historyPage(
+  conversation: Conversation,
+  page: Awaited<ReturnType<Conversation["entries"]>>,
+): ConversationHistory {
+  const oldest = page.items.at(-1);
+  const entries = page.items
+    .filter((entry) => entry.conversationId === conversation.id)
+    .map(displayEntry)
+    .filter((entry): entry is DisplayEntry => entry !== undefined)
+    .reverse();
+  return {
+    entries,
+    ...(page.next && oldest?.conversationId === conversation.id && oldest.id > 0
+      ? { beforeEntryId: oldest.id }
+      : {}),
+  };
+}
 
 export type ChannelServerOptions = {
   /** The Unix socket to listen on; its directory keeps others out. */
@@ -128,13 +149,15 @@ export function streamEvents(
   const before = previous.docs["pi.live"] as LiveState | undefined;
   const live = current.docs["pi.live"] as LiveState | undefined;
   const out: StreamEvent[] = [];
-  if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
   const oldEntries = new Map(previous.entries.map((entry) => [entry.id, entry]));
   for (const entry of current.entries) {
     if (JSON.stringify(oldEntries.get(entry.id)) === JSON.stringify(entry)) continue;
     const display = displayEntry(entry);
     if (display) out.push({ kind: "entry", entry: display });
   }
+  // Deliver the input before starting the clock. Otherwise a new run can briefly
+  // reopen an earlier turn that stopped without a final assistant entry.
+  if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
@@ -499,6 +522,18 @@ class Connection {
         });
         return { conversationId: conversation.id, name: target.record.name };
       }
+      case "conversation.history": {
+        const target = await manager.get(request.channelId);
+        const conversation = await target.conversation(request.conversationId);
+        let before = request.beforeEntryId;
+        // Skip runs of bookkeeping here, but bound the work of any one request.
+        for (let pages = 1; ; pages++) {
+          const page = await conversation.entries({ maxEntryId: toEntryId(before - 1) }, HISTORY_LIMIT, undefined, ctx);
+          const history = historyPage(conversation, page);
+          if (history.entries.length || !history.beforeEntryId || pages === 4) return history;
+          before = history.beforeEntryId;
+        }
+      }
       case "conversation.abort": {
         const target = await manager.get(request.channelId);
         const conversation = await target.abort(request.conversationId);
@@ -580,11 +615,6 @@ class Connection {
         }
         throw error;
       });
-    const entries = page.items
-      .map(displayEntry)
-      .filter((entry): entry is DisplayEntry => entry !== undefined)
-      .reverse();
-
     const conversationId = conversation.id;
     let previous = stream.value;
     afterReply.push(() => {
@@ -645,7 +675,7 @@ class Connection {
       subscriptionId,
       mainConversationId: main.id,
       ...(origin ? { threadOrigin: origin } : {}),
-      entries,
+      ...historyPage(conversation, page),
       running: (stream.value.docs["pi.live"] as LiveState | undefined)?.run !== undefined,
       ...(streaming ? { streaming } : {}),
     };

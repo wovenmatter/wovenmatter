@@ -6,13 +6,13 @@ import WovenLibrary
 import WovenProtocol
 import WovenServerCore
 
-/// Quick Chat: Pi Durable run in the app through the one adapter interface.
-/// Each session is one SDK conversation, its native handle the session's id,
+/// Pi Durable run in the app through the one adapter interface.
+/// Each session is one SDK conversation, with a fresh handle after a move,
 /// kept as a machine's Pi Durable keeps it, in
 /// `<data folder>/pi-durable/pi-durable.sqlite`, whose usage the core counts;
-/// inference uses the device's own sign-ins. It offers what a machine's Pi
-/// Durable offers, from the same synced settings read for this device's id.
-final class QuickChatRuntime: Runtime {
+/// inference uses the device's own sign-ins. The composer follows the order in
+/// this device's Pi Durable settings.
+final class DeviceChatRuntime: RuntimeOptionSource {
   var kind: RuntimeKind { .piDurable }
 
   let directory: URL
@@ -32,7 +32,7 @@ final class QuickChatRuntime: Runtime {
     let connected = await providers.connected()
     let servers = await providers.servers.list()
     let signedIn = !connected.isEmpty || !servers.isEmpty
-    return RuntimeStatus(runtime: kind, name: "Quick Chat", installed: true, version: ProviderModelCatalog.piVersion,
+    return RuntimeStatus(runtime: kind, name: "Pi Durable", installed: true, version: ProviderModelCatalog.piVersion,
                          signedIn: signedIn, detail: signedIn ? nil : signInFirst)
   }
 
@@ -40,16 +40,34 @@ final class QuickChatRuntime: Runtime {
     get async { await library.piDurableSettings() ?? [:] }
   }
 
+  /// The default need not be first in the composer's list.
+  private func defaultModel(in offered: [InferenceModel], settings: [String: JSONValue]) -> InferenceModel? {
+    offered.first { $0.reference == settings["defaultModel"]?.string } ?? offered.first
+  }
+
+  /// The provider catalogs already describe every model. Opening an SDK
+  /// conversation here would reserve its id permanently in the device's store.
+  func readOptions() async -> SessionConfiguration? {
+    let settings = await settings
+    let (offered, incomplete) = await providers.offered(settings: settings)
+    // A missing catalog is a failed read. Keep the last good list until retry.
+    guard !incomplete else { return nil }
+    guard let model = defaultModel(in: offered, settings: settings) else { return SessionConfiguration() }
+    var options = Self.configuration(model: model, thinking: Self.thinking(nil, for: model), offered: offered)
+    options.modelThinkingLevels = Dictionary(offered.map { ($0.reference, Self.levels(for: $0)) },
+                                             uniquingKeysWith: { first, _ in first })
+    return options
+  }
+
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     let settings = await settings
-    let offered = await providers.offered(settings: settings)
-    guard !offered.isEmpty else { throw RuntimeError.unavailable(signInFirst) }
-    let model = offered.first { $0.reference == start.choices.model }
-      ?? offered.first { $0.reference == settings["defaultModel"]?.string } ?? offered[0]
+    let offered = await providers.offered(settings: settings).models
+    guard let model = offered.first(where: { $0.reference == start.choices.model }) ?? defaultModel(in: offered, settings: settings)
+    else { throw RuntimeError.unavailable("No Pi Durable model is available. Check your providers and models in Settings.") }
     let platform = (try? await library.machine(library.machineID))?.platform ?? .iPhone
-    let session = QuickChatSession(
-      conversationID: start.nativeHandle ?? start.sessionID, runtime: self, tools: start.sessionTools,
-      instructions: QuickChatTools.instructions(device: platform),
+    let session = DeviceChatSession(
+      conversationID: start.nativeHandle ?? UUID().uuidString.lowercased(), runtime: self, tools: start.sessionTools,
+      instructions: DeviceChatTools.instructions(device: platform),
       model: model, thinking: Self.thinking(start.choices.thinking, for: model), offered: offered)
     try await session.open(resume: start.nativeHandle != nil)
     return session
@@ -57,7 +75,7 @@ final class QuickChatRuntime: Runtime {
 
   /// The models offered now, for a change of model.
   func offered() async -> [InferenceModel] {
-    await providers.offered(settings: await settings)
+    await providers.offered(settings: await settings).models
   }
 
   /// The level asked for when the model has it, else medium, else its first.
@@ -65,6 +83,12 @@ final class QuickChatRuntime: Runtime {
     let levels = model.supportedThinkingLevels
     if let asked, levels.contains(asked) { return asked }
     return levels.contains("medium") ? "medium" : levels.first ?? "off"
+  }
+
+  private static func levels(for model: InferenceModel) -> [SessionOption] {
+    let levels = model.supportedThinkingLevels
+    guard levels.count > 1 else { return [] }
+    return levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) }
   }
 
   /// The composer's options, in the shape a machine's Pi Durable reports:
@@ -75,25 +99,25 @@ final class QuickChatRuntime: Runtime {
     if !offered.contains(where: { $0.reference == model.reference }) {
       models.insert(SessionOption(id: model.reference, name: model.name), at: 0)
     }
-    let levels = model.supportedThinkingLevels
+    let levels = levels(for: model)
     return SessionConfiguration(
-      model: model.reference, thinking: levels.count > 1 ? thinking : nil, permission: fullAccess, models: models,
-      thinkingLevels: levels.count > 1 ? levels.map { SessionOption(id: $0, name: $0.prefix(1).uppercased() + $0.dropFirst()) } : [],
+      model: model.reference, thinking: levels.isEmpty ? nil : thinking, permission: fullAccess, models: models,
+      thinkingLevels: levels,
       permissionModes: [SessionOption(id: fullAccess, name: "Full access")])
   }
 
   static let fullAccess = "full"
 }
 
-/// One open Quick Chat conversation. The SDK takes its tools when a
+/// One open Pi Durable conversation. The SDK takes its tools when a
 /// conversation opens, so when the Woven tools the session may use change
 /// between turns, the conversation is opened again on its own log before
 /// the next turn: nothing it holds is lost.
-final class QuickChatSession: RuntimeSession {
+final class DeviceChatSession: RuntimeSession {
   let nativeHandle: String
   let events: AsyncStream<RuntimeEvent>
   private let emit: AsyncStream<RuntimeEvent>.Continuation
-  private let runtime: QuickChatRuntime
+  private let runtime: DeviceChatRuntime
   private let woven: SessionTools?
   private let instructions: String
 
@@ -109,7 +133,7 @@ final class QuickChatSession: RuntimeSession {
 
   private let state: Mutex<State>
 
-  init(conversationID: String, runtime: QuickChatRuntime, tools: SessionTools?, instructions: String,
+  init(conversationID: String, runtime: DeviceChatRuntime, tools: SessionTools?, instructions: String,
        model: InferenceModel, thinking: String, offered: [InferenceModel]) {
     nativeHandle = conversationID
     self.runtime = runtime
@@ -122,16 +146,16 @@ final class QuickChatSession: RuntimeSession {
   var configuration: SessionConfiguration {
     get async {
       let (model, thinking, offered) = state.withLock { ($0.model, $0.thinking, $0.offered) }
-      return QuickChatRuntime.configuration(model: model, thinking: thinking, offered: offered)
+      return DeviceChatRuntime.configuration(model: model, thinking: thinking, offered: offered)
     }
   }
 
   // MARK: Opening
 
-  /// Quick Chat's own tools and the Woven tools the session may use now.
+  /// Pi Durable's own tools and the Woven tools the session may use now.
   private func currentTools() async -> [PiToolDefinition] {
     let offered = await woven?.definitions() ?? []
-    return QuickChatTools.definitions + offered.map {
+    return DeviceChatTools.definitions + offered.map {
       PiToolDefinition(name: $0.name, description: $0.description,
                        parameters: String(decoding: (try? JSONEncoder().encode($0.input)) ?? Data("{}".utf8), as: UTF8.self),
                        replaySafe: $0.readOnly)
@@ -201,7 +225,7 @@ final class QuickChatSession: RuntimeSession {
 
   private var current: PiDurableSession {
     get throws {
-      guard let open = state.withLock({ $0.open }) else { throw RuntimeError.failed("This Quick Chat is not open.") }
+      guard let open = state.withLock({ $0.open }) else { throw RuntimeError.failed("This chat is not open.") }
       return open
     }
   }
@@ -218,8 +242,8 @@ final class QuickChatSession: RuntimeSession {
   }
 
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
-    if let permission = choices.permission, permission != QuickChatRuntime.fullAccess {
-      throw RuntimeError.failed("Quick Chat runs with Full access only.")
+    if let permission = choices.permission, permission != DeviceChatRuntime.fullAccess {
+      throw RuntimeError.failed("Pi Durable runs with Full access only.")
     }
     var (model, thinking, offered) = state.withLock { ($0.model, $0.thinking, $0.offered) }
     if let asked = choices.model, asked != model.reference {
@@ -228,7 +252,7 @@ final class QuickChatSession: RuntimeSession {
         throw RuntimeError.failed("That model is not available on this device.")
       }
       model = chosen
-      thinking = QuickChatRuntime.thinking(choices.thinking ?? thinking, for: chosen)
+      thinking = DeviceChatRuntime.thinking(choices.thinking ?? thinking, for: chosen)
       try await current.configure(modelJSON: try chosen.descriptorJSON(), thinkingLevel: thinking)
     } else if let asked = choices.thinking, asked != thinking {
       guard model.supportedThinkingLevels.contains(asked) else {
@@ -264,15 +288,15 @@ final class QuickChatSession: RuntimeSession {
 
   // MARK: Helpers
 
-  /// Runs a tool call: Quick Chat's own on the device, any other through
+  /// Runs a tool call: Pi Durable's own on the device, any other through
   /// the core, as this session.
   private static func run(_ request: PiToolRequest, woven: SessionTools?, providers: Providers,
                           searchProvider: String?) async throws -> PiToolResult {
-    if let result = try await QuickChatTools.run(request, credentials: providers.credentials, searchProvider: searchProvider,
+    if let result = try await DeviceChatTools.run(request, credentials: providers.credentials, searchProvider: searchProvider,
                                                  transport: providers.transport) {
       return result
     }
-    guard let woven else { return PiToolResult(output: "Quick Chat has no tool \(request.name).", isError: true) }
+    guard let woven else { return PiToolResult(output: "Pi Durable has no tool \(request.name).", isError: true) }
     let arguments = (try? JSONDecoder().decode(JSONValue.self, from: Data(request.arguments.utf8))) ?? .object([:])
     let result = await woven.call(request.name, arguments: arguments)
     let text = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
@@ -287,7 +311,7 @@ final class QuickChatSession: RuntimeSession {
   }
 
   /// What the model is sent for a turn: its text, with each attached text
-  /// file's contents. Quick Chat has no files to point it at.
+  /// file's contents. Pi Durable has no files to point it at.
   static func text(of turn: Turn) -> String {
     var parts = [turn.text]
     for attachment in turn.attachments {
@@ -295,7 +319,7 @@ final class QuickChatSession: RuntimeSession {
          let data = try? Data(contentsOf: attachment.file) {
         parts.append("<file name=\"\(attachment.name)\">\n\(String(decoding: data, as: UTF8.self))\n</file>")
       } else {
-        parts.append("Attached file: \(attachment.name) (\(attachment.mimeType), \(attachment.size) bytes), which Quick Chat cannot open.")
+        parts.append("Attached file: \(attachment.name) (\(attachment.mimeType), \(attachment.size) bytes), which Pi Durable cannot open.")
       }
     }
     return parts.joined(separator: "\n\n")
@@ -325,10 +349,10 @@ struct EventMapping {
       thinking.remove(id)
       return [.tool(callID: id, call: Self.thought(text), finished: true)]
     case .toolStarted(let callID, let name, let input):
-      return [.tool(callID: callID, call: ToolCall(name: name, input: input, kind: QuickChatTools.kind(name)), finished: false)]
+      return [.tool(callID: callID, call: ToolCall(name: name, input: input, kind: DeviceChatTools.kind(name)), finished: false)]
     case .toolFinished(let callID, let name, let input, let output, let failed):
       return [.tool(callID: callID, call: ToolCall(name: name, input: input, output: output, failed: failed,
-                                                   kind: QuickChatTools.kind(name)), finished: true)]
+                                                   kind: DeviceChatTools.kind(name)), finished: true)]
     case .prompt(let id, let question):
       return [.prompt(Prompt(id: id, kind: .question, text: question))]
     case .promptResolved(let id):

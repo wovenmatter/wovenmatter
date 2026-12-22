@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Whether one panel hierarchy shows, or is kept hidden (`ChatPanelContainer`).
-/// Read when something happens, never by a body: a kept hierarchy is not
-/// drawn again for being hidden or shown.
-@MainActor final class ChatPanelPresence {
+/// Only the history loader at the top observes this. Showing or hiding a
+/// kept panel must not redraw the transcript or its rows.
+@MainActor @Observable final class ChatPanelPresence {
     fileprivate(set) var isShown = true
 }
 
