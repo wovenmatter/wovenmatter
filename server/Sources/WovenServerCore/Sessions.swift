@@ -1527,7 +1527,7 @@ package actor SessionHost {
   private var runtimeTurn = false
   /// Output of a tool call in progress past `ToolOutput.limit`: its start,
   /// its latest end and how much fell between, by item.
-  private var overflow: [String: (head: String, tail: String, omitted: Int)] = [:]
+  private var overflow: [String: ToolOutput.Kept] = [:]
   /// Calls seen starting, which numbers each call's `ToolCallStart.order`.
   /// It need not outlive this host: two calls share a start's `after` only
   /// when nothing was saved between them, and a call saved after it
@@ -3266,19 +3266,14 @@ package actor SessionHost {
   /// Past the limit only its start and latest end are kept, and nothing more
   /// is passed on until the call finishes.
   private func appendOutput(_ delta: String, to id: String) {
-    let keep = ToolOutput.limit / 2
-    if var kept = overflow[id] {
-      let tail = (kept.tail + delta).unicodeScalars
-      if tail.count > keep { kept.omitted += tail.count - keep }
-      kept.tail = String(tail.suffix(keep))
-      overflow[id] = kept
+    if overflow[id] != nil {
+      overflow[id]?.append(delta)
       return
     }
     guard let index = inProgress.firstIndex(where: { $0.id == id }), case .toolCall(var call) = inProgress[index].content else { return }
     let output = (call.output ?? "") + delta
-    let scalars = output.unicodeScalars
-    if output.utf8.count > ToolOutput.limit, scalars.count > ToolOutput.limit {
-      overflow[id] = (String(scalars.prefix(keep)), String(scalars.suffix(keep)), scalars.count - 2 * keep)
+    if output.utf8.count > ToolOutput.limit, output.unicodeScalars.count > ToolOutput.limit {
+      overflow[id] = ToolOutput.Kept(output)
       return
     }
     call.output = output
@@ -3309,7 +3304,7 @@ package actor SessionHost {
     var call = call
     if call.output?.isEmpty ?? true {
       if let kept = overflow[id] {
-        call.output = ToolOutput.joined(head: kept.head, tail: kept.tail, omitted: kept.omitted)
+        call.output = kept.text
       } else if let item = inProgress.first(where: { $0.id == id }), case .toolCall(let previous) = item.content,
                 previous.output?.isEmpty == false {
         call.output = previous.output
@@ -3364,7 +3359,7 @@ package actor SessionHost {
     for (_, id) in open {
       guard let item = inProgress.first(where: { $0.id == id }), case .toolCall(let open) = item.content else { continue }
       var call = open
-      if let kept = overflow[id] { call.output = ToolOutput.joined(head: kept.head, tail: kept.tail, omitted: kept.omitted) }
+      if let kept = overflow[id] { call.output = kept.text }
       if call.output == nil && call.kind != .plan { call.failed = true }
       try await finish(.toolCall(call), id: id)
     }
