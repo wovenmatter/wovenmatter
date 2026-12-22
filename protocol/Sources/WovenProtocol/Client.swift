@@ -68,20 +68,20 @@ public struct ClientSubscription<S: Subscription>: Sendable {
 /// replies and events back to whoever asked.
 public actor Client {
   private struct Sink: Sendable {
-    let yield: @Sendable (JSONValue) -> Void
+    let yield: @Sendable (EncodedJSON) -> Void
     let finish: @Sendable ((any Error)?) -> Void
   }
 
   private let transport: any MessageTransport
   /// A device can answer requests over the same connection it opened for sync.
-  public typealias Responder = @Sendable (String, JSONValue) async -> Result<JSONValue, ProtocolError>
+  public typealias Responder = @Sendable (String, EncodedJSON) async -> Result<EncodedJSON, ProtocolError>
   private var responder: Responder?
   private var answering: [String: Task<Void, Never>] = [:]
 
   public func answerRequests(_ handle: @escaping Responder) { responder = handle }
 
   private var nextID = 0
-  private var pending: [String: CheckedContinuation<JSONValue, any Error>] = [:]
+  private var pending: [String: CheckedContinuation<EncodedJSON, any Error>] = [:]
   private var sinks: [String: Sink] = [:]
   private var helloWaiter: CheckedContinuation<Hello, any Error>?
   private var reader: Task<Void, Never>?
@@ -113,7 +113,7 @@ public actor Client {
 
   /// Sends a request and waits for its reply; with `timeout`, for at most that long.
   public func call<R: Request>(_ request: R, timeout: Duration? = nil) async throws -> R.Reply {
-    try await send(R.method, JSONValue(encoding: request), sink: nil, timeout: timeout).value.decode(R.Reply.self)
+    try await send(R.method, EncodedJSON(encoding: request), sink: nil, timeout: timeout).value.decode(R.Reply.self)
   }
 
   /// Opens a subscription. Events that arrive with or right after the reply
@@ -125,7 +125,7 @@ public actor Client {
         do { continuation.yield(try value.decode(S.Event.self)) } catch { continuation.finish(throwing: error) }
       },
       finish: { error in continuation.finish(throwing: error) })
-    let (id, value) = try await send(S.method, JSONValue(encoding: request), sink: sink)
+    let (id, value) = try await send(S.method, EncodedJSON(encoding: request), sink: sink)
     return ClientSubscription(id: id, reply: try value.decode(S.Reply.self), events: events)
   }
 
@@ -139,8 +139,8 @@ public actor Client {
     closed(ConnectionClosed())
   }
 
-  private func send(_ method: String, _ params: JSONValue, sink: Sink?,
-                    timeout: Duration? = nil) async throws -> (id: String, value: JSONValue) {
+  private func send(_ method: String, _ params: EncodedJSON, sink: Sink?,
+                    timeout: Duration? = nil) async throws -> (id: String, value: EncodedJSON) {
     if let failure { throw failure }
     nextID += 1
     let id = String(nextID)
@@ -202,7 +202,7 @@ public actor Client {
   }
 
   /// On a connection the other end opened, its server reads the frames.
-  public func receiveReply(_ id: String, _ result: Result<JSONValue, ProtocolError>) {
+  public func receiveReply(_ id: String, _ result: Result<EncodedJSON, ProtocolError>) {
     guard let continuation = pending.removeValue(forKey: id) else { return }
     switch result {
     case .success(let value): continuation.resume(returning: value)
