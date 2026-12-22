@@ -6,14 +6,21 @@ extension Library {
   /// there are more than `limit` of them.
   public func sessionsChanged(after: Int64, limit: Int) async throws -> [String]? {
     try await read { db in
-      let ids = try db.query("""
-        SELECT id FROM (SELECT DISTINCT session_id AS id FROM session_items WHERE changed > ?1
-          UNION SELECT id FROM sessions WHERE changed > ?1
-          UNION SELECT DISTINCT session_id AS id FROM pull_requests WHERE changed > ?1) LIMIT ?2
-        """, [.integer(after), .integer(Int64(limit) + 1)]).compactMap { $0.text("id") }
+      let ids = try db.query(Self.changedSessions, [.integer(after), .integer(Int64(limit) + 1)]).compactMap { $0.text("id") }
       return ids.count > limit ? nil : ids
     }
   }
+
+  /// Asked for each subscriber as sessions, items or links change. Left to
+  /// choose, SQLite reads each whole table in the order of its ids, so the
+  /// indexes are named. Each is read only until there are enough.
+  static let changedSessions = """
+    SELECT id FROM (
+      SELECT * FROM (SELECT DISTINCT session_id AS id FROM session_items INDEXED BY session_items_changed WHERE changed > ?1 LIMIT ?2)
+      UNION SELECT * FROM (SELECT id FROM sessions INDEXED BY sessions_changed WHERE changed > ?1 LIMIT ?2)
+      UNION SELECT * FROM (SELECT DISTINCT session_id FROM pull_requests INDEXED BY pull_requests_changed WHERE changed > ?1 LIMIT ?2)
+    ) LIMIT ?2
+    """
 
   /// The synced tables with a row whose `changed` is above `after`, read
   /// through each table's `changed` index.
