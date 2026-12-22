@@ -335,6 +335,7 @@ public final class WovenServer: Sendable {
     await usage?.start()
     await analytics.start()
     server.watchLibrary()
+    await secrets.startSharingModelServers()
     return server
   }
 
@@ -397,6 +398,7 @@ public final class WovenServer: Sendable {
   public func stop() async {
     await control.close()
     watcher.withLock { $0?.cancel() }
+    await secrets.stopSharingModelServers()
     await scheduler.stop()
     await subagents.stop()
     await keepAwake.stop()

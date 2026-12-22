@@ -6,8 +6,8 @@ import WovenServerCore
 
 /// The sign-in and model server requests, answered by the device about its
 /// own sign-ins, in the shapes a machine answers them, so the shared settings
-/// store works against the device as against a Mac. Keys and subscriptions go
-/// to the device's Keychain only; nothing is sealed or synced.
+/// store works against the device as against a Mac. Only tailnet model servers share
+/// their credentials. Provider sign-ins stay in the device's Keychain.
 func signInRoutes(_ providers: Providers, oauth: @escaping @Sendable () -> InferenceOAuthSession) -> Router {
   var router = Router()
   let flows = SignInFlows()
@@ -87,10 +87,10 @@ func signInRoutes(_ providers: Providers, oauth: @escaping @Sendable () -> Infer
   }
   router.on(ConnectLocalModelServer.self) { request, _ in
     try await providers.servers.connect(url: request.url, key: request.key, replacing: request.replacing,
-                                        credentials: providers.credentials, transport: providers.transport)
+                                        transport: providers.transport)
   }
   router.on(RemoveLocalModelServer.self) { request, _ in
-    try await providers.servers.remove(request.id, credentials: providers.credentials)
+    try await providers.servers.remove(request.id)
     return Done()
   }
   return router
