@@ -150,11 +150,19 @@ final class ChildProcess: Sendable {
       return (-1, "", String(describing: error))
     }
     let pipes = mergeErrors ? [output] : [output, errors]
+    // Finished once every pipe has been read to its end.
+    let (reading, read) = AsyncStream<Void>.makeStream()
+    let unread = Mutex(pipes.count)
     let collected = Mutex([Data(), Data()])
     let partial = Mutex(Data())
     for (index, pipe) in pipes.enumerated() {
       pipe.fileHandleForReading.readabilityHandler = { handle in
         let data = handle.availableData
+        if data.isEmpty {
+          handle.readabilityHandler = nil
+          if unread.withLock({ $0 -= 1; return $0 == 0 }) { read.finish() }
+          return
+        }
         collected.withLock { if $0[index].count < 1 << 20 { $0[index].append(data) } }
         guard index == 0, let onLine else { return }
         let lines = partial.withLock { buffer -> [String] in
@@ -189,8 +197,14 @@ final class ChildProcess: Sendable {
       break
     }
     if status != -1 { timer.cancel() }
-    // What was written just before the end; a process it left behind may keep the pipe open.
-    try? await Task.sleep(for: .milliseconds(50))
+    // What was written just before the end is read first, for at most this
+    // long: a process it left behind may keep a pipe open.
+    let late = Task {
+      try await Task.sleep(for: .milliseconds(50))
+      read.finish()
+    }
+    for await _ in reading {}
+    late.cancel()
     for pipe in pipes {
       pipe.fileHandleForReading.readabilityHandler = nil
       try? pipe.fileHandleForReading.close()
