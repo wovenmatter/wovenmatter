@@ -499,6 +499,7 @@ actor OpenCodeHost {
     let chats = Array(sessions.keys)
     var directories = Set(calls.values.map(\.directory))
     calls.removeAll()
+    unsure.removeAll()
     movedOn = []
     settled = .now + lateness
     recovery?.cancel()
