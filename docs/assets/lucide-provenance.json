@@ -1,9 +1,9 @@
 {
   "package": "lucide-static",
-  "version": "1.95.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.95.0.tgz",
-  "integrity": "sha512-V6qNSrEYPU6ANk/NTuSy1WLvlpJ9SJr5Bm4G1SniJpW4IgGmb3V8EzyIwbgOe7ROBgizwpSIArF/RVx2OmVetw==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.95.0",
+  "version": "1.96.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz",
+  "integrity": "sha512-xjj8LLed8VFbH0iG45D7SCUkA/kZbGWP0vCwsufIeZE2TaGMJ4b8yKMY6dguauvTaNpliK1ofjAfiIuHY0USzQ==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.96.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
     "app/App/SharedAssets.xcassets/Lucide/lucide-activity-s15.imageset/lucide-activity-s15.svg": {
@@ -164,7 +164,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-bitcoin-s15.imageset/lucide-bitcoin-s15.svg": {
       "upstream": "bitcoin.svg",
-      "sha256": "057565ba93ee22211d486b9c722c62bf9c456d91c9480396039c41e25e222412"
+      "sha256": "3a7524d83039e8d06f9e6933fd67f07c51aef933b4cbb885cf081523bb060fc5"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-blocks-s15.imageset/lucide-blocks-s15.svg": {
       "upstream": "blocks.svg",
@@ -916,7 +916,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-joystick-s15.imageset/lucide-joystick-s15.svg": {
       "upstream": "joystick.svg",
-      "sha256": "3c540af86ff802db58e82ad366fdd94d428ebdc091bf4b5fd0fc79002175ec58"
+      "sha256": "14c8ae72d65cd02b4de5b58e31d33bd6d6c958820f05609c7748b0ecbc46b84e"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-kanban-s15.imageset/lucide-kanban-s15.svg": {
       "upstream": "kanban.svg",
