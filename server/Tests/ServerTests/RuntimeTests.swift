@@ -452,7 +452,7 @@ func groksFormReachesTheChatAndItsAnswerReturns() async throws {
   #expect(try await turn("grok form", answer: .declined).reply.hasSuffix("(decline)"))
   // One its server withdrew closes, and one the chat cannot show is declined.
   let withdrawn = try await turn("grok form withdrawn", answer: nil)
-  #expect(withdrawn.asked.count == 1 && withdrawn.closed == 1)
+  #expect(withdrawn.asked.count == 1 && withdrawn.closed == 1 && withdrawn.reply.hasSuffix("(cancel)"))
   let link = try await turn("grok form link", answer: nil)
   #expect(link.asked.isEmpty && link.reply.hasSuffix("(decline)"))
   await session.stop()

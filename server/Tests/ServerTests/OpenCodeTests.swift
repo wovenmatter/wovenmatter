@@ -369,18 +369,52 @@ private let questionToolForm = try! OpenCodeSSEParser.decode(Data(#"""
 }
 
 /// A stand-in for `opencode serve`, whose MCP servers ask for a colour. A
-/// message is `<server> <what>`: `form` and `link` ask, `busy` only runs.
+/// message is `<server> <what>`: `form` and `link` ask, `late` asks once its
+/// turn is stopped, and `child` from a subagent once its turn is over. The
+/// event stream drops before `missed` asks, before `moved` goes to another
+/// folder and asks there, before `withdrawn` stops asking, and before `unseen`
+/// and `gone` start their call, which asks at the next `nudge`; `gone` also
+/// ends before that. After `missed`, OpenCode at first cannot say what is at
+/// work. `again` has the number of the call before, which then asks. Anything
+/// else only runs.
 private let formServer = #"""
-const http = require('node:http'), fs = require('node:fs');
+const http = require('node:http'), fs = require('node:fs'), { normalize } = require('node:path');
 const sessions = {}, forms = {};
-let stream, count = 0;
-const emit = (type, directory, data) => stream.write(`data: ${JSON.stringify({ type, location: { directory }, data })}
+let stream, count = 0, unseen, caughtUp, refuses;
+const emit = (type, directory, data) => stream?.write(`data: ${JSON.stringify({ type, location: { directory }, data })}
 
 `);
+// What happens until the runtime connects again, it is never told.
+const drop = () => { stream.end(); stream = undefined; return new Promise((resolve) => { caughtUp = resolve; }); };
+const progress = (id, status) => emit('session.tool.progress', sessions[id].directory,
+  { sessionID: id, id: sessions[id].call, metadata: { toolCalls: [{ tool: sessions[id].tool, status }] } });
+function call(id, tool, call = `call_${++count}`) {
+  const { directory } = sessions[id];
+  Object.assign(sessions[id], { call, tool, working: true });
+  emit('session.execution.started', directory, { sessionID: id });
+  emit('session.step.started', directory, { sessionID: id });
+  emit('session.tool.input.started', directory, { sessionID: id, id: call, name: 'execute' });
+  emit('session.tool.called', directory, { sessionID: id, id: call, input: { code: '' } });
+  progress(id, 'running');
+}
+function ask(id, field = { key: 'colour', type: 'string', required: true }) {
+  const { directory, tool } = sessions[id], [server] = tool.split('.');
+  const form = { id: `frm_${++count}`, sessionID: 'global', title: `${server} is requesting input`,
+    metadata: { kind: 'mcp-elicitation', server, message: 'Which colour?' }, fields: [field] };
+  forms[form.id] = { directory, asker: id, form };
+  emit('form.created', directory, { form });
+  return forms[form.id];
+}
 function end(id, output) {
-  const { directory, call } = sessions[id];
+  const { directory, call, parent } = sessions[id];
+  sessions[id].working = false;
+  progress(id, 'completed');
   emit('session.tool.success', directory, { sessionID: id, id: call, content: [{ type: 'text', text: output }] });
   emit('session.execution.succeeded', directory, { sessionID: id });
+  if (!parent) return;
+  // A subagent's result starts its parent again.
+  emit('session.execution.started', directory, { sessionID: parent });
+  emit('session.execution.succeeded', directory, { sessionID: parent });
 }
 http.createServer(async (request, response) => {
   let body = '';
@@ -396,12 +430,20 @@ http.createServer(async (request, response) => {
   if (route !== 'session') return answer({ data: route === 'model' && id ? null : [] });
   if (!id) {
     const made = `ses_${++count}`;
-    sessions[made] = { directory: body.location.directory };
+    // OpenCode tidies a folder's path, and keeps the links in it.
+    sessions[made] = { directory: normalize(body.location.directory) };
     return answer({ data: { id: made } });
   }
+  if (id === 'active') {
+    if (refuses) return answer({ message: 'Busy' }, (refuses = false) || 400);
+    answer({ data: Object.fromEntries(Object.entries(sessions).filter(([, { working }]) => working).map(([id]) => [id, {}])) });
+    return setTimeout(caughtUp, 100);
+  }
   if (action === 'form') {
-    const form = forms[formID];
-    if (id !== 'global' || form?.directory !== url.searchParams.get('location[directory]')) return answer({ message: 'Form not found' }, 404);
+    const form = forms[formID], directory = normalize(url.searchParams.get('location[directory]'));
+    if (id === 'global' && !formID) return answer({ data: Object.values(forms).filter((form) => form.directory === directory).map(({ form }) => form) });
+    if (id !== 'global' || form?.directory !== directory) return answer({ message: 'Form not found' }, 404);
+    if (form.fails) return answer({ message: 'Busy' }, form.fails-- && 503);
     delete forms[formID];
     fs.appendFileSync('forms.log', `${request.method} ${formID} ${JSON.stringify(body.answer ?? null)}
 `);
@@ -415,43 +457,72 @@ http.createServer(async (request, response) => {
     // The form stays open, as OpenCode leaves it.
     for (const form of Object.values(forms)) if (form.asker === id) form.stopped = true;
     answer({});
-    return emit('session.execution.interrupted', directory, { sessionID: id, reason: 'user' });
+    sessions[id].working = false;
+    progress(id, 'interrupted');
+    emit('session.tool.failed', directory, { sessionID: id, id: sessions[id].call, error: { type: 'aborted', message: 'Tool execution interrupted' } });
+    emit('session.execution.interrupted', directory, { sessionID: id, reason: 'user' });
+    if (sessions[id].tool.endsWith('.late')) ask(id).stopped = true;
+    return;
   }
-  if (action !== 'prompt') return answer({ data: { id } });
-  const [server, what] = body.text.split(' '), call = sessions[id].call = `call_${++count}`;
+  if (action !== 'prompt') return answer({ data: { id, location: { directory } } });
+  const tool = body.text.replace(' ', '.'), what = tool.split('.')[1];
   answer({});
-  emit('session.execution.started', directory, { sessionID: id });
-  emit('session.tool.input.started', directory, { sessionID: id, id: call, name: 'execute' });
-  emit('session.tool.called', directory, { sessionID: id, id: call, input: { code: '' } });
-  emit('session.tool.progress', directory, { sessionID: id, id: call, metadata: { toolCalls: [{ tool: `${server}.${what}`, status: 'running' }] } });
-  if (what === 'busy') return;
-  const form = `frm_${++count}`;
-  forms[form] = { directory, asker: id };
-  emit('form.created', directory, { form: { id: form, sessionID: 'global', title: `${server} is requesting input`,
-    metadata: { kind: 'mcp-elicitation', server, message: 'Which colour?' },
-    fields: [what === 'link' ? { key: 'url', type: 'external', url: 'https://example.com' } : { key: 'colour', type: 'string', required: true }] } });
+  if (what === 'child') {
+    const child = `ses_${++count}`;
+    sessions[child] = { directory, parent: id };
+    emit('session.execution.started', directory, { sessionID: id });
+    emit('session.created', directory, { sessionID: child, parentID: id });
+    call(child, tool);
+    emit('session.execution.succeeded', directory, { sessionID: id });
+    return ask(child);
+  }
+  if (what === 'unseen' || what === 'gone') unseen = { id, over: drop() };
+  if (what === 'nudge') await unseen.over;
+  const before = sessions[id].tool;
+  call(id, tool, what === 'again' ? sessions[id].call : undefined);
+  if (what === 'again') {
+    sessions[id].tool = before;
+    ask(id).stopped = true;
+    sessions[id].tool = tool;
+  }
+  if (what === 'form') ask(id);
+  if (what === 'link') ask(id, { key: 'url', type: 'external', url: 'https://example.com' }).fails = 1;
+  if (what === 'missed' || what === 'moved') {
+    drop();
+    if (what === 'moved') sessions[id].directory += '/moved';
+    else refuses = true;
+    ask(id);
+  }
+  if (what === 'withdrawn') { const { form } = ask(id); drop(); delete forms[form.id]; }
+  if (what === 'gone') sessions[id].working = false;
+  if (what === 'nudge') ask(unseen.id).stopped = !sessions[unseen.id].working;
 }).listen(0, '127.0.0.1', function () { console.log(JSON.stringify({ url: `http://127.0.0.1:${this.address().port}` })); });
 process.stdin.resume().on('end', () => process.exit());
 """#
 
 /// OpenCode files an MCP server's form under no chat: it shows in the one
-/// calling that server in that folder, and none stays open unanswered.
+/// calling that server in that folder, never in one that may not have asked,
+/// and none stays open unanswered.
 @Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(1)))
 func openCodeMCPFormReachesTheChatThatAsked() async throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-forms-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
-  let folder = root.appendingPathComponent("a + b"), other = root.appendingPathComponent("other")
-  for folder in [folder, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+  let folder = root.appendingPathComponent("a + b"), other = root.appendingPathComponent("other"), linked = root.appendingPathComponent("c + d")
+  for folder in [linked, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+  for link in [folder, other.appendingPathComponent("moved")] {
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: linked)
+  }
   let script = root.appendingPathComponent("stand-in.cjs"), command = root.appendingPathComponent("stand-in")
   try formServer.write(to: script, atomically: true, encoding: .utf8)
   try "#!/bin/sh\nexec '\(try #require(Resources.node))' '\(script.path)'\n".write(to: command, atomically: true, encoding: .utf8)
   try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
-  let runtime = OpenCodeRuntime(dataFolder: root, executable: command)
+  let lateness = Duration.seconds(1)
+  let runtime = OpenCodeRuntime(dataFolder: root, executable: command, lateness: lateness)
 
   func open(_ folder: URL) async throws -> any RuntimeSession {
-    try await runtime.open(RuntimeStart(sessionID: UUID().uuidString, directory: folder.path, nativeHandle: nil))
+    try await runtime.open(RuntimeStart(sessionID: UUID().uuidString, directory: root.path + "//" + folder.lastPathComponent, nativeHandle: nil))
   }
-  let asking = try await open(folder), busy = try await open(folder), elsewhere = try await open(other)
+  let asking = try await open(folder), busy = try await open(folder), elsewhere = try await open(other), lost = try await open(folder)
   var events = asking.events.makeAsyncIterator(), busyEvents = busy.events.makeAsyncIterator()
   func prompt(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async -> Prompt? {
     while let event = await events.next() { if case .prompt(let prompt) = event { return prompt } }
@@ -471,14 +542,23 @@ func openCodeMCPFormReachesTheChatThatAsked() async throws {
     }
     return (asked, closed, output)
   }
+  func working(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async {
+    while let event = await events.next() { if case .tool = event { return } }
+  }
   func log() -> [String] {
     let log = try? String(contentsOf: root.appendingPathComponent("opencode/forms.log"), encoding: .utf8)
     return (log ?? "").split(separator: "\n").map(String.init)
   }
+  /// Waits for one more form to have been cancelled.
+  func cancelled(after count: Int) async throws -> String? {
+    for _ in 0..<400 where log().count == count { try await Task.sleep(for: .milliseconds(20)) }
+    return log().count == count + 1 && log().last?.hasPrefix("DELETE ") == true ? log().last : nil
+  }
 
-  // Two more chats are at work: one in the folder on another server, one on
-  // the same server in another folder. Neither is asked.
-  try await busy.send(Turn(text: "files busy"))
+  // Two more chats are at work: one in the folder on another server, whose
+  // name starts the same, and one on the same server in another folder.
+  // Neither is asked.
+  try await busy.send(Turn(text: "probe_more busy"))
   try await elsewhere.send(Turn(text: "probe busy"))
   try await asking.send(Turn(text: "probe form"))
   let form = try #require(await prompt(&events))
@@ -487,38 +567,106 @@ func openCodeMCPFormReachesTheChatThatAsked() async throws {
   let answered = await rest(&events)
   #expect(answered.closed == [form.id] && answered.output == "Blue")
 
-  // A form of a turn that was stopped is cancelled.
+  // A form of a turn that was stopped is cancelled, and so is one its server
+  // asks for after that.
   try await asking.send(Turn(text: "probe form"))
   let stopped = try #require(await prompt(&events))
   try await asking.interrupt()
   #expect(await rest(&events).closed == [stopped.id])
-  let cancelled = "DELETE \(stopped.id) null"
-  for _ in 0..<200 where log().last != cancelled { try await Task.sleep(for: .milliseconds(20)) }
-  #expect(log().last == cancelled)
+  #expect(try await cancelled(after: 1) == "DELETE \(stopped.id) null")
+  try await asking.send(Turn(text: "probe late"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  #expect(try await cancelled(after: 2) != nil)
 
-  // A link is not a form the chat can show.
+  // A link is not a form the chat can show. Cancelling it is tried again
+  // when it fails.
   try await asking.send(Turn(text: "probe link"))
   let link = await rest(&events)
   #expect(link.asked == 0 && link.output == "cancelled")
 
-  // With two chats on the server it shows in both, and an answer closes both.
+  // A subagent still at work can ask once the turn that started it is over.
+  try await asking.send(Turn(text: "probe child"))
+  #expect(await rest(&events).asked == 0)
+  let childs = try #require(await prompt(&events))
+  try await asking.answer(promptID: childs.id, with: .values(["colour": .string("Green")]))
+  #expect(await rest(&events).closed == [childs.id])
+  #expect(log().last == #"POST \#(childs.id) {"colour":"Green"}"#)
+
+  // With two chats calling the server in the folder, either could be asking:
+  // neither is shown the other's form, nor one whose server asks although its
+  // turn was stopped.
   try await busy.interrupt()
   #expect(await rest(&busyEvents).asked == 0)
   try await busy.send(Turn(text: "probe busy"))
-  while let event = await busyEvents.next() { if case .tool = event { break } }
+  await working(&busyEvents)
   try await asking.send(Turn(text: "probe form"))
-  let first = try #require(await prompt(&events)), second = try #require(await prompt(&busyEvents))
-  #expect(first.id == second.id)
-  try await busy.answer(promptID: second.id, with: .values(["colour": .string("Red")]))
-  let both = await rest(&events)
-  #expect(both.closed == [first.id] && both.output == "Red")
-  #expect(log().filter { $0.hasPrefix("POST") }.count == 2)
+  let unclear = await rest(&events)
+  #expect(unclear.asked == 0 && unclear.output == "cancelled")
+  let before = log().count
+  try await asking.send(Turn(text: "probe busy"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await asking.send(Turn(text: "files again"))
+  #expect(try await cancelled(after: before) != nil)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await elsewhere.interrupt()
 
-  await elsewhere.stop()
-  var seen = 0
-  for await event in elsewhere.events { if case .prompt = event { seen += 1 } }
-  #expect(seen == 0)
-  for session in [asking, busy] { await session.stop() }
+  // What was asked while the event stream was down is cancelled, also when
+  // the chat was moved, and what was withdrawn closes. By then the calls
+  // stopped above can ask no more.
+  let still = log().count
+  try await elsewhere.send(Turn(text: "probe moved"))
+  #expect(try await cancelled(after: still) != nil)
+  try await asking.send(Turn(text: "probe missed"))
+  let missed = await rest(&events)
+  #expect(missed.asked == 0 && missed.output == "cancelled")
+  try await Task.sleep(for: lateness * 1.5)
+  try await asking.send(Turn(text: "probe withdrawn"))
+  let withdrawn = try #require(await prompt(&events))
+  while let event = await events.next() { if case .promptResolved(let id) = event { #expect(id == withdrawn.id); break } }
+  try await asking.interrupt()
+  #expect(await rest(&events).closed.isEmpty)
+
+  // A call the stream never told of can ask much later while it runs, and for
+  // a while once it was stopped. Another chat is not shown it.
+  try await asking.send(Turn(text: "probe unseen"))
+  try await Task.sleep(for: lateness * 1.5)
+  try await busy.send(Turn(text: "probe nudge"))
+  let unseen = await rest(&events)
+  #expect(unseen.asked == 0 && unseen.output == "cancelled")
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await Task.sleep(for: lateness)
+  try await lost.send(Turn(text: "probe busy"))
+  try await lost.send(Turn(text: "probe gone"))
+  let count = log().count
+  try await busy.send(Turn(text: "probe nudge"))
+  #expect(try await cancelled(after: count) != nil)
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+
+  // Once none of those can ask any more, nor a call stopped since, the only
+  // chat calling the server is asked again.
+  try await asking.send(Turn(text: "probe busy"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await Task.sleep(for: lateness * 1.5)
+  try await busy.send(Turn(text: "probe form"))
+  let again = try #require(await prompt(&busyEvents))
+  try await busy.answer(promptID: again.id, with: .values(["colour": .string("Grey")]))
+  #expect(await rest(&busyEvents).output == "Grey")
+
+  for session in [asking, busy, elsewhere, lost] { await session.stop() }
+  for session in [elsewhere, lost] {
+    for await event in session.events { if case .prompt = event { Issue.record("Another chat was asked.") } }
+  }
 }
 
 /// An elicitation's `enumNames` give labels apart from the values, and the
