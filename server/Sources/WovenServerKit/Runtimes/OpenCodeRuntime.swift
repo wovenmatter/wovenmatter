@@ -184,7 +184,7 @@ actor OpenCodeHost {
   private var unsure = Set<String>()
   /// The sessions seen to go on since then, while `unsure` is being read.
   private var movedOn: Set<String>?
-  /// Until when a call that was stopped before the stream came back can ask.
+  /// Until when a call the stream did not tell of can ask, once stopped.
   private var settled = ContinuousClock.now
   private var recovery: Task<Void, Never>?
   private let lateness: Duration
@@ -398,7 +398,7 @@ actor OpenCodeHost {
     let data = event["data"] ?? .null
     let type = event["type"]?.string ?? ""
     if type == "server.connected" {
-      if connected, let client = server?.client { recover(client) }
+      if connected, let server { recover(server) }
       connected = true
       return
     }
@@ -461,11 +461,10 @@ actor OpenCodeHost {
 
   /// Keeps `calls` as the events of `session` tell.
   private func track(_ type: String, _ data: JSONValue, of session: String, in directory: String) {
-    let key = session + "/" + (data["id"]?.string ?? "")
+    // Some models number their calls anew each turn.
+    let key = [session, data["assistantMessageID"]?.string ?? "", data["id"]?.string ?? ""].joined(separator: "/")
     switch type {
     case "session.tool.input.started":
-      // Some models number their calls anew each turn: a stopped one stays.
-      if let earlier = calls[key], earlier.stopped != nil { calls[key + "/" + UUID().uuidString] = earlier }
       calls[key] = Call(session: session, directory: directory, tools: [data["name"]?.string ?? ""])
     case "session.tool.progress":
       guard let made = data["metadata"]?["toolCalls"]?.array else { return }
@@ -480,8 +479,7 @@ actor OpenCodeHost {
     case "session.execution.started", "session.step.started", "session.execution.succeeded", "session.execution.failed",
          "session.execution.interrupted", "session.deleted":
       // The calls of the step before are over.
-      unsure.remove(session)
-      movedOn?.insert(session)
+      if unsure.remove(session) != nil || movedOn?.insert(session).inserted == true { settled = .now + lateness }
       for (key, call) in calls where call.session == session && call.stopped == nil { calls[key]?.stopped = .now }
     default: break
     }
@@ -490,14 +488,14 @@ actor OpenCodeHost {
   /// Cancels an MCP server's form that no chat shows. OpenCode keeps it open
   /// when the turn that asked is stopped.
   func withdrawMCPForm(_ id: String, in directory: String) {
-    guard let client = server?.client else { return }
-    Task { await insist(client, "DELETE", Self.formPath + "/" + OpenCodeClient.segment(id), in: directory) }
+    guard let server else { return }
+    Task { await insist(server, "DELETE", Self.formPath + "/" + OpenCodeClient.segment(id), in: directory) }
   }
 
   /// OpenCode does not send again what a dropped event stream missed: closes
   /// the forms withdrawn meanwhile, and cancels those asked meanwhile, whose
   /// chat is not known.
-  private func recover(_ client: OpenCodeClient) {
+  private func recover(_ server: Server) {
     let chats = Array(sessions.keys)
     var directories = Set(calls.values.map(\.directory))
     calls.removeAll()
@@ -507,12 +505,12 @@ actor OpenCodeHost {
     recovery = Task {
       // It lists a folder's forms only by its own name for the folder.
       for chat in chats {
-        let session = await insist(client, "GET", "/api/session/" + OpenCodeClient.segment(chat))
+        let session = await insist(server, "GET", "/api/session/" + OpenCodeClient.segment(chat))
         if let directory = session?["data"]?["location"]?["directory"]?.string { directories.insert(directory) }
       }
       for directory in directories {
         let shown = shownMCPForms
-        guard let listed = await insist(client, "GET", Self.formPath, in: directory)?["data"]?.array else { continue }
+        guard let listed = await insist(server, "GET", Self.formPath, in: directory)?["data"]?.array else { continue }
         let open = listed.compactMap { $0["id"]?.string }
         for (id, folder) in shown where folder == directory && !open.contains(id) {
           routeMCPForm(.object(["type": .string("form.cancelled"), "data": .object(["id": .string(id)])]))
@@ -520,7 +518,7 @@ actor OpenCodeHost {
         for id in open where shownMCPForms[id] == nil { withdrawMCPForm(id, in: directory) }
       }
       while !Task.isCancelled {
-        if let active = await insist(client, "GET", "/api/session/active")?["data"]?.objectValue {
+        if let active = await insist(server, "GET", "/api/session/active")?["data"]?.objectValue {
           unsure = Set(active.keys).subtracting(movedOn ?? [])
           movedOn = nil
           return
@@ -535,20 +533,21 @@ actor OpenCodeHost {
     sessions.values.reduce(into: [:]) { $0.merge($1.mcpForms) { first, _ in first } }
   }
 
-  /// Calls OpenCode again while the call fails, for what nothing else would
-  /// ask again. Nil when OpenCode refuses (a form is settled or gone), and
-  /// once its task is cancelled.
+  /// Calls OpenCode until it answers, for what nothing else would ask again.
+  /// Nil when it refuses (a form is settled or gone), and once its process has
+  /// ended or the task is cancelled.
   @discardableResult
-  private func insist(_ client: OpenCodeClient, _ method: String, _ path: String, in directory: String? = nil) async -> JSONValue? {
-    for wait in [0, 1, 2, 4, 8] {
-      try? await Task.sleep(for: .seconds(wait))
-      guard !Task.isCancelled else { return nil }
+  private func insist(_ server: Server, _ method: String, _ path: String, in directory: String? = nil) async -> JSONValue? {
+    var wait = 1
+    while !Task.isCancelled, server.generation == self.server?.generation {
       do {
-        let answer = try await client.call(method, path, query: directory.map { ["location[directory]": $0] } ?? [:])
+        let answer = try await server.client.call(method, path, query: directory.map { ["location[directory]": $0] } ?? [:])
         return Task.isCancelled ? nil : answer
       } catch let error as OpenCodeHTTPError where (400...499).contains(error.status) {
         return nil
       } catch {}
+      try? await Task.sleep(for: .seconds(wait))
+      wait = min(wait * 2, 15)
     }
     return nil
   }

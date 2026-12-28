@@ -376,7 +376,8 @@ private let questionToolForm = try! OpenCodeSSEParser.decode(Data(#"""
 /// and `gone` start their call, which asks at the next `nudge`; `gone` also
 /// ends before that. After `missed`, OpenCode at first cannot say what is at
 /// work. `again` has the number of the call before, which then asks. Anything
-/// else only runs.
+/// else only runs. An `unseen` call that is stopped does not tell its server,
+/// as a call outside a script does not.
 private let formServer = #"""
 const http = require('node:http'), fs = require('node:fs'), { normalize } = require('node:path');
 const sessions = {}, forms = {};
@@ -386,15 +387,16 @@ const emit = (type, directory, data) => stream?.write(`data: ${JSON.stringify({ 
 `);
 // What happens until the runtime connects again, it is never told.
 const drop = () => { stream.end(); stream = undefined; return new Promise((resolve) => { caughtUp = resolve; }); };
-const progress = (id, status) => emit('session.tool.progress', sessions[id].directory,
-  { sessionID: id, id: sessions[id].call, metadata: { toolCalls: [{ tool: sessions[id].tool, status }] } });
+const step = (id, type, data) => emit(`session.tool.${type}`, sessions[id].directory,
+  { sessionID: id, assistantMessageID: sessions[id].message, id: sessions[id].call, ...data });
+const progress = (id, status) => step(id, 'progress', { metadata: { toolCalls: [{ tool: sessions[id].tool, status }] } });
 function call(id, tool, call = `call_${++count}`) {
   const { directory } = sessions[id];
-  Object.assign(sessions[id], { call, tool, working: true });
+  Object.assign(sessions[id], { call, tool, message: `msg_${++count}`, working: true });
   emit('session.execution.started', directory, { sessionID: id });
   emit('session.step.started', directory, { sessionID: id });
-  emit('session.tool.input.started', directory, { sessionID: id, id: call, name: 'execute' });
-  emit('session.tool.called', directory, { sessionID: id, id: call, input: { code: '' } });
+  step(id, 'input.started', { name: 'execute' });
+  step(id, 'called', { input: { code: '' } });
   progress(id, 'running');
 }
 function ask(id, field = { key: 'colour', type: 'string', required: true }) {
@@ -406,10 +408,10 @@ function ask(id, field = { key: 'colour', type: 'string', required: true }) {
   return forms[form.id];
 }
 function end(id, output) {
-  const { directory, call, parent } = sessions[id];
+  const { directory, parent } = sessions[id];
   sessions[id].working = false;
   progress(id, 'completed');
-  emit('session.tool.success', directory, { sessionID: id, id: call, content: [{ type: 'text', text: output }] });
+  step(id, 'success', { content: [{ type: 'text', text: output }] });
   emit('session.execution.succeeded', directory, { sessionID: id });
   if (!parent) return;
   // A subagent's result starts its parent again.
@@ -458,8 +460,8 @@ http.createServer(async (request, response) => {
     for (const form of Object.values(forms)) if (form.asker === id) form.stopped = true;
     answer({});
     sessions[id].working = false;
-    progress(id, 'interrupted');
-    emit('session.tool.failed', directory, { sessionID: id, id: sessions[id].call, error: { type: 'aborted', message: 'Tool execution interrupted' } });
+    if (!sessions[id].tool.endsWith('.unseen')) progress(id, 'interrupted');
+    step(id, 'failed', { error: { type: 'aborted', message: 'Tool execution interrupted' } });
     emit('session.execution.interrupted', directory, { sessionID: id, reason: 'user' });
     if (sessions[id].tool.endsWith('.late')) ask(id).stopped = true;
     return;
@@ -634,12 +636,21 @@ func openCodeMCPFormReachesTheChatThatAsked() async throws {
   #expect(await rest(&events).closed.isEmpty)
 
   // A call the stream never told of can ask much later while it runs, and for
-  // a while once it was stopped. Another chat is not shown it.
+  // a while once it was stopped, then or later. Another chat is not shown it.
   try await asking.send(Turn(text: "probe unseen"))
   try await Task.sleep(for: lateness * 1.5)
   try await busy.send(Turn(text: "probe nudge"))
   let unseen = await rest(&events)
   #expect(unseen.asked == 0 && unseen.output == "cancelled")
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await asking.send(Turn(text: "probe unseen"))
+  try await Task.sleep(for: lateness * 1.5)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  let later = log().count
+  try await busy.send(Turn(text: "probe nudge"))
+  #expect(try await cancelled(after: later) != nil)
   try await busy.interrupt()
   #expect(await rest(&busyEvents).asked == 0)
   try await Task.sleep(for: lateness)
