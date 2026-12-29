@@ -1553,9 +1553,10 @@ keeps it for all its channels.
   server, for every machine's channels, whether or not the app is open or the
   channel's machine is online. A server reads, checks and writes the layout in
   one transaction, and changes nothing while part of what is stored cannot be
-  read. The app saves with the value its change was made from (`replacing` of
+  read. The app saves what the person did, not the layout it shows
+  (`ChannelsLayoutEdit`), with the value it was made on (`replacing` of
   `settings.set`): when the layout changed meanwhile the server writes nothing
-  and answers with the stored one, and the app makes its change again on that.
+  and answers with the stored one, and the app does the same again on that.
   It is one synced setting, so of two changes made on machines that have not
   synced, the later one stays. A runtime that kept them on its own
   machine in an earlier release saves them there once. The icon the person

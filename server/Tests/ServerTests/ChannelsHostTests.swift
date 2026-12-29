@@ -1436,10 +1436,36 @@ func channelGroupsReadAsTheSidebarShowsThem() async throws {
   #expect(try await savedLayout(client) == ChannelsLayout(order: ["new"], groupOf: ["lost": "removed"]))
 }
 
-/// A dragged group's new order, made before another group was, keeps that one.
-@Test func orderingGroupsKeepsOneItDoesNotName() {
-  func group(_ id: String) -> ChannelsLayout.Group { .init(id: id, name: id) }
-  var layout = ChannelsLayout(groups: [group("a"), group("b"), group("made")])
-  layout.orderGroups(["b", "gone", "a"])
-  #expect(layout.groups == [group("b"), group("a"), group("made")])
+/// A sidebar change that meets others is made again on what they left; one that always does ends.
+@Test(.timeLimit(.minutes(1)))
+func aSettingChangeIsMadeAgainOnWhatOthersLeft() async throws {
+  let host = try await TestServer.start(name: "Studio", runtime: StandInChannelsRuntime())
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  let key = "test.list"
+  func adding(_ item: String) -> (JSONValue) -> JSONValue {
+    { .array(($0.array ?? []) + [.string(item)]) }
+  }
+  // Another change lands before each of the first two saves, the first on a setting not yet set.
+  var others = ["a", "b"]
+  let saved = try await SetSetting.change(key, from: .null, adding("mine")) { request in
+    if !others.isEmpty {
+      let other = others.removeFirst()
+      _ = try await SetSetting.change(key, from: .null, adding(other)) { try await client.call($0) }
+    }
+    return try await client.call(request)
+  }
+  #expect(saved?.value == json(#"["a", "b", "mine"]"#))
+  let kept = try await client.call(ListSettings()).first { $0.key == key }
+  #expect(kept?.value == saved?.value)
+
+  var sent = 0
+  let never = try await SetSetting.change(key, from: .null, adding("mine")) { request in
+    sent += 1
+    _ = try await client.call(SetSetting(key: key, value: .integer(Int64(sent))))
+    return try await client.call(request)
+  }
+  #expect(never == nil && sent == SetSetting.attempts)
+  let stored = try await client.call(ListSettings()).first { $0.key == key }
+  #expect(stored?.value == JSONValue.integer(Int64(sent)))
 }

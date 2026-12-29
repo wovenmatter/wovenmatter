@@ -751,6 +751,26 @@ public struct SetSetting: Request {
     // A `null` here says the setting was unset, which is not the same as leaving it out.
     replacing = container.contains(.replacing) ? try container.decode(JSONValue.self, forKey: .replacing) : nil
   }
+
+  /// How many times `change` tries, so a setting others never stop changing holds nothing up.
+  public static let attempts = 20
+
+  /// Changes a setting from `value`, the one last read (`null`: unset). Where it was changed
+  /// meanwhile, `change` is made again on what it is now. Returns the setting as it is then, or
+  /// nil when every attempt met another change, and then nothing was written.
+  public static func change(
+    _ key: String, from value: JSONValue, isolation: isolated (any Actor)? = #isolation,
+    _ change: (JSONValue) throws -> JSONValue, send: (SetSetting) async throws -> Setting
+  ) async throws -> Setting? {
+    var before = value
+    for _ in 0..<attempts {
+      let after = try change(before)
+      let setting = try await send(SetSetting(key: key, value: after, replacing: before))
+      if setting.value == after { return setting }
+      before = setting.value
+    }
+    return nil
+  }
 }
 
 // MARK: Library and sync

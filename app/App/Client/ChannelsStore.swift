@@ -238,8 +238,8 @@ final class ChannelsStore {
     private var savedLoaded = false
     /// The sidebar's layout, shown before its write comes back.
     private var pendingLayout: ChannelsLayout?
-    /// The last layout change being saved; the next waits for it, so they are saved in order.
-    @ObservationIgnored private var layoutSave: Task<Void, Never>?
+    /// The layout changes not saved yet, oldest first, each the edits made at once.
+    @ObservationIgnored private var layoutEdits: [[ChannelsLayoutEdit]] = []
     /// Each channel's chosen icon (nil: none) while it is being saved.
     private var pendingIcons: [String: String?] = [:]
 
@@ -249,7 +249,9 @@ final class ChannelsStore {
     var hasChannels: Bool { !channels.isEmpty || savedChannels.contains { !$0.trashed } }
 
     /// Every channel, in the sidebar's order, with its group.
-    var channels: [ChannelSummary] {
+    var channels: [ChannelSummary] { ChannelSidebarLayout.placed(unplacedChannels, by: layoutSetting) }
+
+    private var unplacedChannels: [ChannelSummary] {
         var all: [ChannelSummary] = []
         for machine in channelMachines {
             if isReady(machine), let live = liveChannels[machine] {
@@ -259,23 +261,11 @@ final class ChannelsStore {
             }
         }
         // A channel two machines list while it moves shows once, where it runs.
-        all = all.filter { channel in all.filter { $0.id == channel.id }.count == 1 || channel.machineID == machineID(of: channel.id) }
-        let layout = self.layoutSetting
-        let place = Dictionary(layout.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let groups = Set(layout.groups.map(\.id))
-        return all.sorted { lhs, rhs in
-            (place[lhs.id] ?? .max, lhs.createdAt, lhs.id) < (place[rhs.id] ?? .max, rhs.createdAt, rhs.id)
-        }.map { channel in
-            var channel = channel
-            channel.groupId = layout.groupOf[channel.id].flatMap { groups.contains($0) ? $0 : nil }
-            return channel
-        }
+        return all.filter { channel in all.filter { $0.id == channel.id }.count == 1 || channel.machineID == machineID(of: channel.id) }
     }
 
     /// The groups, in their order.
-    var groups: [ChannelGroup] {
-        layoutSetting.groups.enumerated().map { ChannelGroup(id: $1.id, name: $1.name, position: $0) }
-    }
+    var groups: [ChannelGroup] { ChannelSidebarLayout.groups(of: layoutSetting) }
 
     /// Each channel's threads, once loaded.
     private(set) var threadsByChannel: [String: [ChannelThread]] = [:]
@@ -680,105 +670,78 @@ final class ChannelsStore {
         if let machine = machineID(of: channelID) { await loadChannels(on: machine) }
     }
 
-    /// Shows the layout change at once, then saves it; a failed save shows the stored one again.
-    /// Only `change` is saved, onto the layout as it is stored then: what an agent changed
-    /// meanwhile stays. So `change` may run more than once.
-    private func changeLayout(_ change: @escaping (inout ChannelsLayout) -> Void) {
-        // Every channel shown has its place, so moving one keeps the rest where they are.
-        let order = channels.map(\.id)
-        func changed(_ layout: ChannelsLayout) -> ChannelsLayout {
-            var layout = layout
-            layout.order = order
-            change(&layout)
-            return layout
+    /// Shows the edits at once, then saves them together, after those made before; a failed save
+    /// shows the stored layout again. They are made on the layout as it is stored then, so what an
+    /// agent or another window changed meanwhile stays.
+    private func editLayout(_ edits: ChannelsLayoutEdit...) {
+        let shown = layoutSetting
+        do {
+            let layout = try edited(shown, edits)
+            guard layout != shown else { return }
+            pendingLayout = layout
+        } catch {
+            return notice = error.localizedDescription
         }
-        let layout = changed(layoutSetting)
-        pendingLayout = layout
-        let earlier = layoutSave
-        layoutSave = Task {
-            await earlier?.value
-            await attempt {
-                guard let settings else { throw ChannelsCallError.notConnected }
-                try await settings.change(channelsLayoutSetting) { try JSONValue(encoding: changed(Self.layout($0))) }
+        layoutEdits.append(edits)
+        guard layoutEdits.count == 1 else { return }
+        Task {
+            while let edits = layoutEdits.first {
+                await attempt {
+                    guard let settings else { throw ChannelsCallError.notConnected }
+                    try await settings.change(channelsLayoutSetting) { try JSONValue(encoding: edited(Self.layout($0), edits)) }
+                }
+                layoutEdits.removeFirst()
             }
-            if pendingLayout == layout { pendingLayout = nil }
+            pendingLayout = nil
         }
+    }
+
+    private func edited(_ layout: ChannelsLayout, _ edits: [ChannelsLayoutEdit]) throws -> ChannelsLayout {
+        var layout = layout
+        for edit in edits { try edit.apply(to: &layout, channels: unplacedChannels) }
+        return layout
     }
 
     func createGroup(name: String, adding channelID: String? = nil) async {
         let id = UUID().uuidString.lowercased()
-        changeLayout { layout in
-            layout.groups.append(.init(id: id, name: name))
-            if let channelID { layout.groupOf[channelID] = id }
+        if let channelID {
+            editLayout(.createGroup(id: id, name: name), .setGroup(channelID: channelID, groupID: id))
+        } else {
+            editLayout(.createGroup(id: id, name: name))
         }
     }
 
-    func renameGroup(id: String, name: String) async {
-        changeLayout { layout in
-            if let index = layout.groups.firstIndex(where: { $0.id == id }) { layout.groups[index].name = name }
-        }
-    }
+    func renameGroup(id: String, name: String) async { editLayout(.renameGroup(id: id, name: name)) }
 
-    func deleteGroup(id: String) async {
-        changeLayout { layout in
-            layout.groups.removeAll { $0.id == id }
-            layout.groupOf = layout.groupOf.filter { $0.value != id }
-        }
-    }
+    func deleteGroup(id: String) async { editLayout(.deleteGroup(id: id)) }
 
-    private var groupOrder: [String] { groups.map(\.id) }
-
-    func moveGroup(id: String, by offset: Int) {
-        var ids = groupOrder
-        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
-        ids.swapAt(index, index + offset)
-        reorderGroups(ids)
-    }
+    func moveGroup(id: String, by offset: Int) { editLayout(.stepGroup(id: id, by: offset)) }
 
     func canMoveGroup(id: String, to targetID: String, _ placement: DropPlacement) -> Bool {
-        groupOrder.moving(id, to: targetID, placement) != nil
+        groups.map(\.id).moving(id, to: targetID, placement) != nil
     }
 
     /// Puts a dragged group on the other side of the one it was dropped on, at once.
     func moveGroup(id: String, to targetID: String, _ placement: DropPlacement) {
-        guard let order = groupOrder.moving(id, to: targetID, placement) else { return }
-        reorderGroups(order)
-    }
-
-    private func reorderGroups(_ ids: [String]) {
-        changeLayout { $0.orderGroups(ids) }
+        editLayout(.placeGroup(id: id, beside: targetID, placement))
     }
 
     /// Moves a channel one place up (-1) or down (1) in its list in the sidebar, at once.
-    func moveChannel(id: String, by offset: Int) {
-        guard let ids = layout.order(moving: id, by: offset) else { return }
-        changeLayout { $0.order = ids }
-    }
+    func moveChannel(id: String, by offset: Int) { editLayout(.stepChannel(id: id, by: offset)) }
 
     /// Puts a dragged channel on the other side of the one it was dropped on, at once. Dropped
     /// beside a channel in another group, or outside any group, it moves to that list first.
     func moveChannel(id: String, to targetID: String, _ placement: DropPlacement) {
-        let group = layout.dropGroup(moving: id, beside: targetID)
-        var moved = layout
-        if let group {
-            moved = ChannelSidebarLayout(channels: channels.map { channel in
-                var channel = channel
-                if channel.id == id { channel.groupId = group?.id }
-                return channel
-            }, groups: groups)
-        }
-        let ids = moved.order(moving: id, to: targetID, placement)
-        guard group != nil || ids != nil else { return }
-        changeLayout { layout in
-            if let group { layout.groupOf[id] = group?.id }
-            if let ids { layout.order = ids }
+        let place = ChannelsLayoutEdit.placeChannel(id: id, beside: targetID, placement)
+        if let group = layout.dropGroup(moving: id, beside: targetID) {
+            editLayout(.setGroup(channelID: id, groupID: group?.id), place)
+        } else {
+            editLayout(place)
         }
     }
 
     /// Moves at once, then saves.
-    func setGroup(channelID: String, groupID: String?) {
-        changeLayout { $0.groupOf[channelID] = groupID }
-    }
+    func setGroup(channelID: String, groupID: String?) { editLayout(.setGroup(channelID: channelID, groupID: groupID)) }
 
     /// The Lucide name of a channel's icon; nil when it has none and shows `bot`.
     func icon(of channelID: String) -> String? {

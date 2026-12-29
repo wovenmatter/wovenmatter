@@ -150,14 +150,6 @@ public struct ChannelsLayout: Codable, Sendable, Hashable {
     return reads(.groups, [Group].self) && reads(.order, [String].self) && reads(.groupOf, [String: String].self)
   }
 
-  /// Puts the groups in the order of `ids`; one it does not name stays, after them.
-  public mutating func orderGroups(_ ids: [String]) {
-    let place = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-    groups = groups.enumerated().sorted { lhs, rhs in
-      (place[lhs.element.id] ?? .max, lhs.offset) < (place[rhs.element.id] ?? .max, rhs.offset)
-    }.map(\.element)
-  }
-
   /// The channel's group; nil when it has none, or one that is gone.
   public func group(of channelID: String) -> Group? {
     groupOf[channelID].flatMap { id in groups.first { $0.id == id } }

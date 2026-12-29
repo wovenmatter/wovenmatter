@@ -127,6 +127,28 @@ struct ChannelSidebarLayout: Equatable, Sendable {
     /// Every row from top to bottom: the order Settings → Channels lists them in too.
     var rows: [Row] { ungrouped + groups.flatMap(\.rows) }
 
+    /// `channels`, in any order, as `layout` places them.
+    init(_ layout: ChannelsLayout, channels: [ChannelSummary]) {
+        self.init(channels: Self.placed(channels, by: layout), groups: Self.groups(of: layout))
+    }
+
+    /// `channels` in the sidebar's order, each with its group.
+    static func placed(_ channels: [ChannelSummary], by layout: ChannelsLayout) -> [ChannelSummary] {
+        let place = Dictionary(layout.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = Set(layout.groups.map(\.id))
+        return channels.sorted { lhs, rhs in
+            (place[lhs.id] ?? .max, lhs.createdAt, lhs.id) < (place[rhs.id] ?? .max, rhs.createdAt, rhs.id)
+        }.map { channel in
+            var channel = channel
+            channel.groupId = layout.groupOf[channel.id].flatMap { groups.contains($0) ? $0 : nil }
+            return channel
+        }
+    }
+
+    static func groups(of layout: ChannelsLayout) -> [ChannelGroup] {
+        layout.groups.enumerated().map { ChannelGroup(id: $1.id, name: $1.name, position: $0) }
+    }
+
     init(channels: [ChannelSummary], groups: [ChannelGroup]) {
         let known = Set(groups.map(\.id))
         self.groups = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map { group in
@@ -176,6 +198,59 @@ struct ChannelSidebarLayout: Equatable, Sendable {
     }
 }
 
+/// One thing the person did to the sidebar's groups or order. It says what they did, not the
+/// layout that made, so it can be done again on a layout an agent or another window changed.
+enum ChannelsLayoutEdit: Equatable, Sendable {
+    /// The group the edit is about was removed.
+    struct GroupGone: LocalizedError, Equatable {
+        var errorDescription: String? { "That channel group is no longer there." }
+    }
+
+    case createGroup(id: String, name: String)
+    case renameGroup(id: String, name: String)
+    case deleteGroup(id: String)
+    /// One place up (-1) or down (1).
+    case stepGroup(id: String, by: Int)
+    case placeGroup(id: String, beside: String, DropPlacement)
+    /// To a group, or with nil out of its group.
+    case setGroup(channelID: String, groupID: String?)
+    /// One place up (-1) or down (1) in its list.
+    case stepChannel(id: String, by: Int)
+    /// Beside a channel of the same list; it does nothing once they are in different ones.
+    case placeChannel(id: String, beside: String, DropPlacement)
+
+    /// Changes only what the person did; `channels` are those the sidebar shows, in any order.
+    func apply(to layout: inout ChannelsLayout, channels: [ChannelSummary]) throws {
+        func index(_ id: String) -> Int? { layout.groups.firstIndex { $0.id == id } }
+        switch self {
+        case .createGroup(let id, let name):
+            layout.groups.append(.init(id: id, name: name))
+        case .renameGroup(let id, let name):
+            guard let index = index(id) else { throw GroupGone() }
+            layout.groups[index].name = name
+        case .deleteGroup(let id):
+            layout.groups.removeAll { $0.id == id }
+            layout.groupOf = layout.groupOf.filter { $0.value != id }
+        case .stepGroup(let id, let offset):
+            guard let index = index(id), layout.groups.indices.contains(index + offset) else { return }
+            layout.groups.swapAt(index, index + offset)
+        case .placeGroup(let id, let target, let placement):
+            guard let from = index(id), let to = index(target),
+                  let groups = layout.groups.moving(layout.groups[from], to: layout.groups[to], placement) else { return }
+            layout.groups = groups
+        case .setGroup(let channelID, let groupID):
+            // Its group stays when the one it was to go to is gone.
+            if let groupID, index(groupID) == nil { throw GroupGone() }
+            layout.groupOf[channelID] = groupID
+        // Every channel shown then has its place, so moving one keeps the rest where they are.
+        case .stepChannel(let id, let offset):
+            if let order = ChannelSidebarLayout(layout, channels: channels).order(moving: id, by: offset) { layout.order = order }
+        case .placeChannel(let id, let target, let placement):
+            if let order = ChannelSidebarLayout(layout, channels: channels).order(moving: id, to: target, placement) { layout.order = order }
+        }
+    }
+}
+
 /// A text file on its way into a message. Channels take text files as message text,
 /// and images as images (`ChannelDraftStore.Draft.images`).
 struct ChannelAttachmentDraft: Equatable, Identifiable, Sendable {
@@ -219,24 +294,6 @@ struct ChannelAttachmentDraft: Equatable, Identifiable, Sendable {
 
     /// What the file chooser offers: images and the text files channels read.
     static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-
-    /// Files dropped, pasted or chosen in a channel's composer:
-    /// images go into the content store of the channel's machine, to reach the model as images;
-    /// text files become message text.
-    @MainActor
-    static func stage(_ urls: [URL], server: ServerConnection?) async throws
-        -> (text: [ChannelAttachmentDraft], images: [AgentFileAttachmentDraft]) {
-        var text: [ChannelAttachmentDraft] = []
-        var images: [AgentFileAttachmentDraft] = []
-        for url in urls {
-            if MessageAttachmentStaging.isImage(url) {
-                images.append(try await MessageAttachmentStaging.stage(url, server: server))
-            } else {
-                text.append(try read(url))
-            }
-        }
-        return (text, images)
-    }
 
     /// The message text for a draft and its attachments.
     static func message(draft: String, attachments: [ChannelAttachmentDraft]) -> String {
