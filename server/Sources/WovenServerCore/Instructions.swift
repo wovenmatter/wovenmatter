@@ -206,6 +206,9 @@ public enum WovenInstructions {
     `configure_session`; otherwise leave it, and the session starts as a new chat would. When the person is \
     leaving this machine or wants the work elsewhere, move your own chat there with `move_session`, with what \
     is left to do: its conversation comes along, and its code when it is in a git repository. \(reports)
+    - The sidebar can show channels in groups. When the person asks to organize them, take the ids from \
+    `list_channel_groups` and use `set_channel_group`, `create_channel_group`, `rename_channel_group` or \
+    `remove_channel_group`, not `computer`: they reach every machine's channels and need no screen or open app.
     \(subagents)- `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
     machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
     of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \

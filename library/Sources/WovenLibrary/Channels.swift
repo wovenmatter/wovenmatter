@@ -339,12 +339,7 @@ extension Library {
   /// machines are away.
   public func savedChannels() async throws -> SavedChannels {
     let rows = try await read { db in
-      (try db.query("SELECT * FROM channels WHERE deleted = 0 ORDER BY created_at, id"),
-       try db.query("SELECT * FROM channel_chats WHERE deleted = 0"))
-    }
-    let channels = rows.0.map { row in
-      SavedChannel(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-               trashed: row.bool("trashed"), createdAt: row.date("created_at"))
+      (try Self.savedChannels(db), try db.query("SELECT * FROM channel_chats WHERE deleted = 0"))
     }
     let sessions = Dictionary(try await self.sessions(includeArchived: true).filter { $0.runtime == .channels }.map { ($0.id, $0) },
                               uniquingKeysWith: { first, _ in first })
@@ -355,6 +350,42 @@ extension Library {
                           conversationID: Int(row.integer("conversation_id") ?? 0), kind: kind,
                           parentConversationID: row.integer("parent_conversation_id").map { Int($0) })
     }.sorted { $0.session.createdAt == $1.session.createdAt ? $0.session.id < $1.session.id : $0.session.createdAt < $1.session.createdAt }
-    return SavedChannels(channels: channels, chats: chats)
+    return SavedChannels(channels: rows.0, chats: chats)
+  }
+
+  /// Every channel, oldest first, in the Trash or not.
+  private static func savedChannels(_ db: Connection) throws -> [SavedChannel] {
+    try db.query("SELECT * FROM channels WHERE deleted = 0 ORDER BY created_at, id").map { row in
+      SavedChannel(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
+               trashed: row.bool("trashed"), createdAt: row.date("created_at"))
+    }
+  }
+
+  /// The sidebar's layout, and every machine's channels, in one read.
+  public func channelsLayout() async throws -> (layout: ChannelsLayout, channels: [SavedChannel]) {
+    try await read { db in (try Self.channelsLayout(db), try Self.savedChannels(db)) }
+  }
+
+  /// Changes the sidebar's layout (`channels.layout`) on the library's one write lane: `change` gets
+  /// the layout and the channels as they are then, so changes made here at once all stay. One that
+  /// throws, or changes nothing, writes nothing.
+  public func changeChannelsLayout<T: Sendable>(
+    _ change: @escaping @Sendable (inout ChannelsLayout, [SavedChannel]) throws -> T
+  ) async throws -> T {
+    try await write { writer in
+      let before = try Self.channelsLayout(writer.db)
+      var layout = before
+      let result = try change(&layout, Self.savedChannels(writer.db))
+      if layout != before {
+        try writer.put("settings", id: channelsLayoutSetting,
+                       ["value": .text(String(decoding: Wire.encoder.encode(layout), as: UTF8.self))])
+      }
+      return result
+    }
+  }
+
+  /// As the app reads it: a layout that is unset or not as written is empty.
+  private static func channelsLayout(_ db: Connection) throws -> ChannelsLayout {
+    (try setting(channelsLayoutSetting, db)).flatMap { try? $0.value.decode(ChannelsLayout.self) } ?? ChannelsLayout()
   }
 }

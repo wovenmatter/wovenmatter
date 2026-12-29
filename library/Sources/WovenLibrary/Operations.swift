@@ -641,7 +641,7 @@ extension Library {
     try await read { db in try Self.setting(key, db) }
   }
 
-  private static func setting(_ key: String, _ db: Connection) throws -> Setting? {
+  static func setting(_ key: String, _ db: Connection) throws -> Setting? {
     try db.query("SELECT id, value FROM settings WHERE id = ? AND deleted = 0 AND value != 'null'", [.text(key)]).first
       .map(Self.setting)
   }

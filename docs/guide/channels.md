@@ -29,6 +29,10 @@ On Mac, right-click a channel to rename, reorder, group, move or delete it.
 Restore deleted channels in **Settings → Channels → Channels**.
 
 Drag channels to reorder or group them. The order syncs across machines.
+You can also ask a channel or session to do it: “put Eli in the same group
+as Cleo” or “make a group called Work”. It can move channels on any of your
+machines, and create, rename and remove groups, even while your Mac is locked.
+Removing a group keeps its channels.
 Saved chats remain readable offline. Inbox includes unsettled channel chats.
 
 ### Your name

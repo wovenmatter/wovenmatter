@@ -15,7 +15,8 @@ import Foundation
 /// (profiles, models, extraction…) with the person's `userName` and
 /// `accountNotes`. Written by the runtimes; each applies a change at once.
 public let channelsSettingsSetting = "channels.settings"
-/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the app.
+/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the
+/// app, and by any server for its agents' channel group tools.
 public let channelsLayoutSetting = "channels.layout"
 /// The synced setting that holds the icon the person gave a channel: a Lucide
 /// icon's name, such as `rocket`. Without one the channel shows `bot`.
@@ -136,6 +137,19 @@ public struct ChannelsLayout: Codable, Sendable, Hashable {
     groups = (try? container.decodeIfPresent([Group].self, forKey: .groups)) ?? []
     order = (try? container.decodeIfPresent([String].self, forKey: .order)) ?? []
     groupOf = (try? container.decodeIfPresent([String: String].self, forKey: .groupOf)) ?? [:]
+  }
+
+  /// The channel's group; nil when it has none, or one that is gone.
+  public func group(of channelID: String) -> Group? {
+    groupOf[channelID].flatMap { id in groups.first { $0.id == id } }
+  }
+
+  /// `channels` in the sidebar's order: those it orders, then the rest, oldest first.
+  public func ordered(_ channels: [SavedChannel]) -> [SavedChannel] {
+    let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    return channels.sorted { lhs, rhs in
+      (place[lhs.id] ?? .max, lhs.createdAt, lhs.id) < (place[rhs.id] ?? .max, rhs.createdAt, rhs.id)
+    }
   }
 }
 
