@@ -77,9 +77,10 @@ enum SessionActivity: Hashable, Sendable {
 
     /// What a thread does as the Inbox places it: its own turn's activity,
     /// else its subagents', however deep, as it goes on once they report.
-    /// `.blocked` while one of them waits for the person's approval; a question
-    /// is its parent's to answer, so that one still works. `.idle` while
-    /// neither the thread nor a subagent of it runs a turn.
+    /// `.blocked` while one of them waits for an approval, which the person may
+    /// have to give, though some parents may too; a question is its parent's to
+    /// answer, so that one still works. `.idle` while neither the thread nor a
+    /// subagent of it runs a turn.
     static func inInbox(own: SessionActivity, subagents: [WorkspaceConversationRecord]) -> SessionActivity {
         switch own {
         case .working, .blocked: return own

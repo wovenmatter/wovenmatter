@@ -20,7 +20,7 @@ struct InboxActivityTests {
         // Between its turns, a subagent's keeps it under Working.
         precondition(inbox(.idle, [subagent(.idle), subagent(.working)]) == .working)
         precondition(inbox(.failed("x"), [subagent(.working)]) == .working)
-        // The person gives an approval; its parent answers a question.
+        // An approval may need the person; its parent answers a question.
         precondition(inbox(.idle, [subagent(.working), subagent(.blocked, awaiting: .approval)]) == .blocked)
         precondition(inbox(.idle, [subagent(.blocked, awaiting: .question)]) == .working)
         // Nothing runs.
