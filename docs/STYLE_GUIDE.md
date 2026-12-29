@@ -798,13 +798,15 @@ when an intentional design change is accepted.
   A link in the text to one of those files opens it as its chip does, and
   one to a file without a chip stays plain text.
   In channel chats, the pictures and chips of handed-back files
-  follow the channel's words. In an agent chat, selecting text in a reply shows a
-  small Cite button under the end of the selection, one reply at a time; it
-  opens a popover under it with an optional comment, Cancel and Save. Each
-  saved citation waits as a chip before the composer's attachments (the cited
-  words, then the comment, on one line each); clicking the chip opens the same
-  popover with the cited text above the comment, both editable. It is sent as
-  a quote, with its comment under it, before the message's text. A reply's
+  follow the channel's words. In agent chats and channel chats, selecting text
+  in a reply shows a small Cite button under the end of the selection, one
+  reply at a time; it opens a popover under it with an optional comment, Cancel
+  and Save. Each saved citation waits as a chip before the composer's
+  attachments (the cited words, then the comment, on one line each); clicking
+  the chip opens the same popover with the cited text above the comment, both
+  editable. It is sent as a quote, with its comment under it, before the
+  message's text. A main chat and the thread beside it each keep their own
+  citations. A reply's
   selection covers only the selected text, line by line, each line as tall as
   its text with half the line spacing above and below; a press between lines
   lands on the line whose text is nearer. Over a control drawn on a reply,

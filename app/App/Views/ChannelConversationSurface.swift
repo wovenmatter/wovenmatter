@@ -325,6 +325,9 @@ private struct ChannelConversationPane: View {
     @State private var heldID: ChannelTurn.ID?
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
+    /// Counts this pane's citations: each puts the typing focus in its own
+    /// composer, not in that of the chat beside it in the same panel.
+    @State private var citeFocusRequest = 0
     @State private var dismissedStatus: String?
     /// The message the Library asked to show, marked for a moment.
     @State private var highlightedID: Int?
@@ -463,6 +466,7 @@ private struct ChannelConversationPane: View {
             }
             .coordinateSpace(.named("channel-content"))
             .frame(minHeight: height, alignment: .top)
+            .conversationCiting(owner: controller, perform: cite)
         }
         .scrollIndicators(.never)
         // Opening or selecting something is the reader taking over: the
@@ -740,6 +744,8 @@ private struct ChannelConversationPane: View {
             draft: draftBinding,
             attachedNoteTitle: nil,
             attachments: composerAttachments,
+            citations: channels.drafts[key].citations,
+            onChangeCitation: changeCitation,
             agentTools: nil,
             sessionID: nil,
             supportsGoals: false,
@@ -752,6 +758,7 @@ private struct ChannelConversationPane: View {
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
             focusRequestGeneration: focusGeneration,
+            ownFocusRequest: citeFocusRequest,
             onActivate: onActivate,
             onSelectModel: nil,
             onSelectThinking: nil,
@@ -769,6 +776,24 @@ private struct ChannelConversationPane: View {
             directAttachmentLabel: "Attach images, text or code files",
             onEscapeKey: escapeAction
         )
+    }
+
+    /// Adds text cited from a reply to this conversation's next message, and
+    /// puts the typing focus in its composer for anything to say with it.
+    private func cite(_ citation: ConversationCitation) {
+        onActivate()
+        channels.drafts[key].citations.append(citation)
+        citeFocusRequest += 1
+    }
+
+    /// Puts an edited citation in the place of the one with its id, or with none removes it.
+    private func changeCitation(_ id: String, to edited: ConversationCitation?) {
+        guard let index = channels.drafts[key].citations.firstIndex(where: { $0.id == id }) else { return }
+        if let edited {
+            channels.drafts[key].citations[index] = edited
+        } else {
+            channels.drafts[key].citations.remove(at: index)
+        }
     }
 
     private func chooseFiles() {
@@ -803,7 +828,8 @@ private struct ChannelConversationPane: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
+        let text = ChannelAttachmentDraft.message(draft: ConversationCitation.message(draft.text, citing: draft.citations),
+                                                  attachments: draft.attachments)
         guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
@@ -814,9 +840,10 @@ private struct ChannelConversationPane: View {
             let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
             if !sent {
                 var restored = drafts[key]
-                restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
+                restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
                 restored.attachments = draft.attachments + restored.attachments
                 restored.images = draft.images + restored.images
+                restored.citations = draft.citations + restored.citations
                 drafts[key] = restored
             }
         }
@@ -921,6 +948,8 @@ private struct ChannelMessageRow: View {
                     } else {
                         ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
                                              showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply)
+                            // Its Cite button reaches over what follows, and takes the press there.
+                            .zIndex(1)
                     }
                 }
                 // The files the channel handed back with `send_file`.
