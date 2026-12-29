@@ -404,7 +404,8 @@ public enum Schema {
       .integer("quiet_wakes", 0),
       // The chat's agent merged or closed it, so no news of that wakes it.
       .integer("closed_by_agent", 0),
-      // The chat settles once the turn its news started ends.
+      // Unused: earlier releases settled the chat by it. It stays declared
+      // because removing it changes `shape`, and they would no longer sync.
       .integer("settles", 0),
     ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
 

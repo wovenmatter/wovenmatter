@@ -197,7 +197,7 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   #expect(try await machine.server.library.session(chat)?.pullRequests?.first?.watching == true)
 }
 
-@Test func aMergeEndsTheWatchAndSettlesTheChatOnlyWhenSomeoneElseMerged() async throws {
+@Test func aMergeEndsTheWatchAndWakesTheChatOnlyWhenSomeoneElseMerged() async throws {
   let github = FakeGitHub(), gate = StandInRuntime.Gate()
   let machine = try await Machine.start(github, StandInRuntime(gate: gate))
   defer { machine.server.stopLater() }
@@ -209,9 +209,6 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
     #expect(try await eventually { try await machine.rows(chat).count == 1 })
     _ = try await machine.call("watch_pull_request", as: chat, url: url)
   }
-
-  let manual = try await machine.chat()
-  let before = try #require(try await machine.server.library.updateSession(manual, settled: true).settledOrder)
 
   // News for a chat at work waits for its turn to end.
   _ = try await machine.client.call(SendTurn(sessionID: theirs, text: "Tidy up."))
@@ -225,15 +222,13 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   try await settle()
   #expect(try await machine.updates(theirs).isEmpty)
 
-  // Then it is woken once to go back to main, and settles after that turn.
+  // Then it is woken once to go back to main, and stays in the Inbox after that turn.
   await gate.open()
   #expect(try await eventually { try await machine.updates(theirs).count == 1 })
   #expect(try await machine.updates(theirs).first?.text == "#8 was merged into main by sam")
-  #expect(try await eventually { try await machine.server.library.session(theirs)?.settled == true })
-  let automatic = try #require(try await machine.server.library.session(theirs)?.settledOrder)
-  let after = try #require(try await machine.server.library.updateSession(manual, settled: true).settledOrder)
-  #expect(before < automatic && automatic < after)
-  #expect(try await machine.server.library.row("sessions", id: theirs)?.values["settled_order"] == .text(automatic))
+  #expect(try await eventually { !machine.isRunning(theirs) })
+  try await settle()
+  #expect(try await machine.server.library.session(theirs)?.settled == false)
   #expect(try await machine.rows(theirs).first?.watching == false)
 
   // A pull request the agent merged itself ends its watch in silence.
@@ -242,4 +237,45 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   #expect(try await eventually { try await machine.rows(ours).first?.watching == false })
   #expect(try await machine.updates(ours).isEmpty)
   #expect(try await machine.server.library.session(ours)?.settled == false)
+}
+
+/// One closed by someone else says so with no turn. The chat stays in the
+/// Inbox and goes on watching its others, until the person settles it.
+@Test func aPullRequestClosedByAnotherLeavesSettlingToThePerson() async throws {
+  let github = FakeGitHub()
+  let machine = try await Machine.start(github, StandInRuntime())
+  defer { machine.server.stopLater() }
+  let chat = try await machine.chat()
+  for number in [10, 11] {
+    let url = "https://github.com/acme/widgets/pull/\(number)"
+    github.set("acme/widgets#\(number)", open())
+    try await machine.ran(chat, "gh pr create --fill", output: url)
+    #expect(try await eventually { try await machine.rows(chat).contains { $0.number == number } })
+    _ = try await machine.call("watch_pull_request", as: chat, url: url)
+  }
+  #expect(try await eventually { !machine.isRunning(chat) })
+
+  // What an earlier release left to settle the chat by settles nothing either.
+  let kept = try #require(try await machine.rows(chat).first { $0.number == 11 })
+  try await machine.server.library.put("pull_requests", id: kept.id, ["settles": .integer(1)])
+
+  var closed = open()
+  closed.state = .closed
+  github.set("acme/widgets#10", closed)
+  try await machine.readSoon(chat)
+  #expect(try await eventually { try await machine.rows(chat).first { $0.number == 10 }?.watching == false })
+  try await settle()
+  #expect(try await machine.updates(chat).isEmpty)
+  #expect(try await machine.server.library.session(chat)?.settled == false)
+  #expect(try await machine.rows(chat).first { $0.number == 11 }?.watching == true)
+
+  // Nor does a turn that ends after it.
+  try await machine.ran(chat, "true")
+  #expect(try await eventually { !machine.isRunning(chat) })
+  try await settle()
+  #expect(try await machine.server.library.session(chat)?.settled == false)
+
+  // The person settles it, which ends its other watch.
+  #expect(try await machine.client.call(UpdateSession(sessionID: chat, read: true, settled: true)).settled)
+  #expect(try await machine.rows(chat).allSatisfy { !$0.watching })
 }
