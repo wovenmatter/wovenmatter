@@ -646,16 +646,23 @@ extension Library {
       .map(Self.setting)
   }
 
-  /// Sets a setting everywhere; setting `null` unsets it.
+  /// Sets a setting everywhere; setting `null` unsets it. With `replacing`, only while that is
+  /// still its value (`null`: unset). Returns the setting as it is then.
   @discardableResult
-  public func setSetting(_ key: String, to value: JSONValue) async throws -> Setting {
-    if value == .null {
-      try await delete("settings", id: key)
-      return Setting(key: key, value: .null)
-    }
+  public func setSetting(_ key: String, to value: JSONValue, replacing: JSONValue? = nil) async throws -> Setting {
     let text = String(decoding: try Wire.encoder.encode(value), as: UTF8.self)
-    try await put("settings", id: key, ["value": .text(text)])
-    return Setting(key: key, value: value)
+    return try await write { writer in
+      if let replacing {
+        let current = try Self.setting(key, writer.db) ?? Setting(key: key, value: .null)
+        guard current.value == replacing else { return current }
+      }
+      if value == .null {
+        try writer.delete("settings", id: key)
+      } else {
+        try writer.put("settings", id: key, ["value": .text(text)])
+      }
+      return Setting(key: key, value: value)
+    }
   }
 
   // MARK: Native sessions (this machine only)

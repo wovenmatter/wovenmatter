@@ -1552,8 +1552,12 @@ keeps it for all its channels.
   `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
   server, for every machine's channels, whether or not the app is open or the
   channel's machine is online. A server reads, checks and writes the layout in
-  one transaction. It is one synced setting, so of two changes made on
-  machines that have not synced, the later one stays. A runtime that kept them on its own
+  one transaction, and changes nothing while part of what is stored cannot be
+  read. The app saves with the value its change was made from (`replacing` of
+  `settings.set`): when the layout changed meanwhile the server writes nothing
+  and answers with the stored one, and the app makes its change again on that.
+  It is one synced setting, so of two changes made on machines that have not
+  synced, the later one stays. A runtime that kept them on its own
   machine in an earlier release saves them there once. The icon the person
   gave a channel, a Lucide icon's name, is a setting of its own,
   `channels.icon.<channel>`, which the app writes: it is the same on every

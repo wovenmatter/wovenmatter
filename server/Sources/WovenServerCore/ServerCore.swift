@@ -517,7 +517,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     guard request.key != gatewaySetting else {
       throw ProtocolError(.badRequest, "MCP gateway servers are changed in Settings → MCP → MCP Gateway.")
     }
-    return try await library.setSetting(request.key, to: request.value)
+    return try await library.setSetting(request.key, to: request.value, replacing: request.replacing)
   }
 
   router.subscription(SubscribeLibrary.self) { _, _ in

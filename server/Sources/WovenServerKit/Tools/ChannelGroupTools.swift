@@ -27,7 +27,7 @@ private let longestGroupName = 80
 let channelGroupTools: [WovenTool] = [
   WovenTool(
     name: "list_channel_groups",
-    description: "The sidebar's channel groups in order, each with its id, name and `channels`, then the `ungrouped` channels.\nCovers the channels of every machine, each with its id, name and the machine it runs on.",
+    description: "The sidebar's channel groups in order, each with its id, name and `channels`, and the `ungrouped` channels, which the sidebar shows above them.\nCovers the channels of every machine, each with its id, name and the machine it runs on.",
     input: schema([:]),
     output: groupsShape.schema,
     readOnly: true,

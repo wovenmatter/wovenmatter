@@ -238,6 +238,8 @@ final class ChannelsStore {
     private var savedLoaded = false
     /// The sidebar's layout, shown before its write comes back.
     private var pendingLayout: ChannelsLayout?
+    /// The last layout change being saved; the next waits for it, so they are saved in order.
+    @ObservationIgnored private var layoutSave: Task<Void, Never>?
     /// Each channel's chosen icon (nil: none) while it is being saved.
     private var pendingIcons: [String: String?] = [:]
 
@@ -314,7 +316,11 @@ final class ChannelsStore {
     /// The sidebar's layout: the setting, or the change being saved.
     private var layoutSetting: ChannelsLayout {
         if let pendingLayout { return pendingLayout }
-        return (settings?.values[channelsLayoutSetting]).flatMap { try? $0.decode(ChannelsLayout.self) } ?? ChannelsLayout()
+        return Self.layout(settings?.values[channelsLayoutSetting])
+    }
+
+    private static func layout(_ value: JSONValue?) -> ChannelsLayout {
+        value.flatMap { try? $0.decode(ChannelsLayout.self) } ?? ChannelsLayout()
     }
 
     /// Reads every machine's channels again, and the library's.
@@ -675,24 +681,33 @@ final class ChannelsStore {
     }
 
     /// Shows the layout change at once, then saves it; a failed save shows the stored one again.
-    private func changeLayout(_ change: (inout ChannelsLayout) -> Void) {
-        var layout = layoutSetting
+    /// Only `change` is saved, onto the layout as it is stored then: what an agent changed
+    /// meanwhile stays. So `change` may run more than once.
+    private func changeLayout(_ change: @escaping (inout ChannelsLayout) -> Void) {
         // Every channel shown has its place, so moving one keeps the rest where they are.
-        layout.order = channels.map(\.id)
-        change(&layout)
+        let order = channels.map(\.id)
+        func changed(_ layout: ChannelsLayout) -> ChannelsLayout {
+            var layout = layout
+            layout.order = order
+            change(&layout)
+            return layout
+        }
+        let layout = changed(layoutSetting)
         pendingLayout = layout
-        Task {
+        let earlier = layoutSave
+        layoutSave = Task {
+            await earlier?.value
             await attempt {
                 guard let settings else { throw ChannelsCallError.notConnected }
-                try await settings.set(channelsLayoutSetting, to: try JSONValue(encoding: layout))
+                try await settings.change(channelsLayoutSetting) { try JSONValue(encoding: changed(Self.layout($0))) }
             }
             if pendingLayout == layout { pendingLayout = nil }
         }
     }
 
     func createGroup(name: String, adding channelID: String? = nil) async {
+        let id = UUID().uuidString.lowercased()
         changeLayout { layout in
-            let id = UUID().uuidString.lowercased()
             layout.groups.append(.init(id: id, name: name))
             if let channelID { layout.groupOf[channelID] = id }
         }
@@ -731,10 +746,7 @@ final class ChannelsStore {
     }
 
     private func reorderGroups(_ ids: [String]) {
-        changeLayout { layout in
-            let byID = Dictionary(layout.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            layout.groups = ids.compactMap { byID[$0] }
-        }
+        changeLayout { $0.orderGroups(ids) }
     }
 
     /// Moves a channel one place up (-1) or down (1) in its list in the sidebar, at once.

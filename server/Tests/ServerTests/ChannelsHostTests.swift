@@ -1309,6 +1309,15 @@ func channelGroupChangesFollowTheChannelsToolAccess() async throws {
   #expect(refused.textContent == "Session management is disabled for this channel.")
   _ = try await client.call(SetSetting(key: channelsWovenToolsSetting, value: json(#"{"denied": ["b1"]}"#)))
   #expect(try await channelCall(runtime, "b1", "list_channel_groups").isError)
+
+  // And a session's own tool groups.
+  _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: json(#"["notes"]"#)))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Tidy"))
+  let tools = try #require(await host.server.channels.toolsForTests)
+  let caller = ToolCaller(machineID: host.server.machineID, sessionID: session.id)
+  #expect(await !tools.call("list_channel_groups", arguments: .object([:]), caller: caller).isError)
+  #expect(await tools.call("create_channel_group", arguments: json(#"{"name": "Work"}"#), caller: caller).textContent
+          == "Session management is disabled for this session.")
   #expect(try await savedLayout(client) == nil)
 }
 
@@ -1331,4 +1340,106 @@ func channelGroupChangesMadeAtOnceAllStay() async throws {
     for await failed in group { #expect(!failed) }
   }
   #expect(try await savedLayout(client)?.groups.count == 20)
+}
+
+/// The sidebar saves the whole layout, made from the one it last read. One an agent changed since
+/// is not written over: the reply is what is stored, and the change is made again on that.
+@Test(.timeLimit(.minutes(1)))
+func aSidebarSaveMadeBeforeAnAgentsChangeKeepsIt() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  try await addChannel(host, "b1", "Ada", day: 1)
+
+  // Nothing was stored when the sidebar read it, and an agent made the first group since.
+  var sidebar = ChannelsLayout(groups: [.init(id: "g1", name: "Home")])
+  let made = try await channelCall(runtime, "b1", "create_channel_group", ["name": .string("Work")])
+  let work = try #require(made.structuredContent?["groupID"]?.string)
+  var stored = try await client.call(SetSetting(key: channelsLayoutSetting, value: try JSONValue(encoding: sidebar), replacing: .null))
+  sidebar = try stored.value.decode(ChannelsLayout.self)
+  #expect(sidebar == ChannelsLayout(groups: [.init(id: work, name: "Work")]))
+  #expect(try await savedLayout(client) == sidebar)
+
+  // A rename made before the agent moved the channel.
+  sidebar.groups[0].name = "Studio"
+  _ = try await channelCall(runtime, "b1", "set_channel_group", ["channelID": .string("b1"), "groupID": .string(work)])
+  stored = try await client.call(SetSetting(key: channelsLayoutSetting, value: try JSONValue(encoding: sidebar), replacing: stored.value))
+  sidebar = try stored.value.decode(ChannelsLayout.self)
+  #expect(sidebar.groupOf == ["b1": work] && sidebar.groups[0].name == "Work")
+  sidebar.groups[0].name = "Studio"
+  let renamed = try JSONValue(encoding: sidebar)
+  #expect(try await client.call(SetSetting(key: channelsLayoutSetting, value: renamed, replacing: stored.value)).value == renamed)
+  #expect(try await savedLayout(client) == ChannelsLayout(groups: [.init(id: work, name: "Studio")], groupOf: ["b1": work]))
+
+  // Unsetting is checked too, and a save that names nothing is written as before.
+  #expect(try await client.call(SetSetting(key: channelsLayoutSetting, value: .null, replacing: .null)).value == renamed)
+  #expect(try await client.call(SetSetting(key: channelsLayoutSetting, value: .null, replacing: renamed)).value == .null)
+  #expect(try await savedLayout(client) == nil)
+  _ = try await client.call(SetSetting(key: channelsLayoutSetting, value: renamed))
+  #expect(try await savedLayout(client) == sidebar)
+}
+
+/// What cannot be read is not dropped by a change to the rest.
+@Test(.timeLimit(.minutes(1)))
+func aLayoutThatCannotBeReadInFullIsNotWrittenOver() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  try await addChannel(host, "b1", "Ada", day: 1)
+  for broken in [
+    #"{"groups": [{"id": "g1", "name": "Home"}], "order": [], "groupOf": {"b1": "g1", "gone": null}}"#,
+    #"{"groups": [{"id": "g1", "name": "Home"}], "order": ["b1", 2], "groupOf": {"b1": "g1"}}"#,
+    #"{"groups": [{"id": "g1", "name": "Home"}, {"id": "g2"}], "order": [], "groupOf": {"b1": "g2"}}"#,
+    #"["g1"]"#,
+  ] {
+    _ = try await client.call(SetSetting(key: channelsLayoutSetting, value: json(broken)))
+    for (name, arguments) in [("rename_channel_group", #"{"groupID": "g1", "name": "Work"}"#),
+                              ("set_channel_group", #"{"channelID": "b1", "ungroup": true}"#),
+                              ("create_channel_group", #"{"name": "Work"}"#),
+                              ("remove_channel_group", #"{"groupID": "g1"}"#)] {
+      let result = try await channelCall(runtime, "b1", name, json(arguments).objectValue ?? [:])
+      #expect(result.isError && result.textContent.contains("cannot be read in full"), "\(name): \(result.textContent)")
+    }
+    #expect(try await client.call(ListSettings()).first { $0.key == channelsLayoutSetting }?.value == json(broken))
+  }
+  // A part left out loses nothing.
+  _ = try await client.call(SetSetting(key: channelsLayoutSetting, value: json(#"{"groups": [{"id": "g1", "name": "Home"}]}"#)))
+  #expect(try await !channelCall(runtime, "b1", "set_channel_group", ["channelID": .string("b1"), "groupID": .string("g1")]).isError)
+  #expect(try await savedLayout(client) == ChannelsLayout(groups: [.init(id: "g1", name: "Home")], groupOf: ["b1": "g1"]))
+}
+
+/// A group that is gone leaves its channel ungrouped, a channel with no place comes after those
+/// with one, and removing a group ungroups the channels in the Trash too, which it does not name.
+@Test(.timeLimit(.minutes(1)))
+func channelGroupsReadAsTheSidebarShowsThem() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  for (day, id) in ["old", "lost", "new"].enumerated() { try await addChannel(host, id, id, day: day + 1) }
+  try await addChannel(host, "trash", "trash", day: 9, trashed: true)
+  let layout = ChannelsLayout(groups: [.init(id: "g1", name: "Home")], order: ["new"],
+                              groupOf: ["new": "g1", "old": "g1", "trash": "g1", "lost": "removed"])
+  _ = try await client.call(SetSetting(key: channelsLayoutSetting, value: try JSONValue(encoding: layout)))
+  let listed = try await channelCall(runtime, "b1", "list_channel_groups").structuredContent
+  let ungrouped = listed?["ungrouped"]?.array?.compactMap { $0["id"]?.string } ?? []
+  #expect(listed?["groups"]?.array?.first?["channels"]?.array?.compactMap { $0["id"]?.string } == ["new", "old"])
+  #expect(ungrouped.first == "lost" && !ungrouped.contains("trash"))
+
+  let removed = try await channelCall(runtime, "b1", "remove_channel_group", ["groupID": .string("g1")])
+  #expect(removed.structuredContent?["ungrouped"]?.array?.compactMap { $0["id"]?.string } == ["new", "old"])
+  #expect(try await savedLayout(client) == ChannelsLayout(order: ["new"], groupOf: ["lost": "removed"]))
+}
+
+/// A dragged group's new order, made before another group was, keeps that one.
+@Test func orderingGroupsKeepsOneItDoesNotName() {
+  func group(_ id: String) -> ChannelsLayout.Group { .init(id: id, name: id) }
+  var layout = ChannelsLayout(groups: [group("a"), group("b"), group("made")])
+  layout.orderGroups(["b", "gone", "a"])
+  #expect(layout.groups == [group("b"), group("a"), group("made")])
 }

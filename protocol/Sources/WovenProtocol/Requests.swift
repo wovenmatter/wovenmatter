@@ -725,14 +725,31 @@ public struct ListSettings: Request {
   public init() {}
 }
 
+/// Sets a setting everywhere; `null` unsets it. The reply is the setting as it is then.
 public struct SetSetting: Request {
   public static let method = "settings.set"
   public typealias Reply = Setting
   public var key: String
   public var value: JSONValue
-  public init(key: String, value: JSONValue) {
+  /// The value this was made from (`null`: unset). When the setting has another by now,
+  /// nothing is written and the reply is that one, to make the change again from.
+  /// Without it the value is written whatever was there.
+  public var replacing: JSONValue?
+
+  public init(key: String, value: JSONValue, replacing: JSONValue? = nil) {
     self.key = key
     self.value = value
+    self.replacing = replacing
+  }
+
+  private enum CodingKeys: String, CodingKey { case key, value, replacing }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    key = try container.decode(String.self, forKey: .key)
+    value = try container.decode(JSONValue.self, forKey: .value)
+    // A `null` here says the setting was unset, which is not the same as leaving it out.
+    replacing = container.contains(.replacing) ? try container.decode(JSONValue.self, forKey: .replacing) : nil
   }
 }
 

@@ -368,11 +368,15 @@ extension Library {
 
   /// Changes the sidebar's layout (`channels.layout`) on the library's one write lane: `change` gets
   /// the layout and the channels as they are then, so changes made here at once all stay. One that
-  /// throws, or changes nothing, writes nothing.
+  /// throws, or changes nothing, writes nothing, and neither does any while part of the saved
+  /// layout cannot be read, which writing it back would drop.
   public func changeChannelsLayout<T: Sendable>(
     _ change: @escaping @Sendable (inout ChannelsLayout, [SavedChannel]) throws -> T
   ) async throws -> T {
     try await write { writer in
+      if let saved = try Self.setting(channelsLayoutSetting, writer.db), !ChannelsLayout.reads(saved.value) {
+        throw LibraryError(.invalid, "The sidebar's saved channel groups cannot be read in full, so nothing was changed.")
+      }
       let before = try Self.channelsLayout(writer.db)
       var layout = before
       let result = try change(&layout, Self.savedChannels(writer.db))
