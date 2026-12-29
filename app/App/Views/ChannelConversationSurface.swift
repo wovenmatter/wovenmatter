@@ -466,12 +466,12 @@ private struct ChannelConversationPane: View {
             }
             .coordinateSpace(.named("channel-content"))
             .frame(minHeight: height, alignment: .top)
+            .conversationCiting(owner: controller, perform: cite)
         }
         .scrollIndicators(.never)
         // Opening or selecting something is the reader taking over: the
         // newest reply no longer pulls the view down.
         .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
-        .environment(\.conversationCite, ConversationCiteAction(owner: controller, perform: cite))
         .defaultScrollAnchor(isNewThread ? .top : .bottom, for: .initialOffset)
         .defaultScrollAnchor(.top, for: .sizeChanges)
         .scrollPosition($position)
@@ -840,7 +840,7 @@ private struct ChannelConversationPane: View {
             let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
             if !sent {
                 var restored = drafts[key]
-                restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
+                restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
                 restored.attachments = draft.attachments + restored.attachments
                 restored.images = draft.images + restored.images
                 restored.citations = draft.citations + restored.citations
