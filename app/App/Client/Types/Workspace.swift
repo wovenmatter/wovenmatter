@@ -74,6 +74,20 @@ enum SessionActivity: Hashable, Sendable {
     /// The turn waits on the person: a question, an approval, a form.
     case blocked
     case failed(String)
+
+    /// What a thread does as the Inbox places it: its own turn's activity,
+    /// else its subagents', however deep, as it goes on once they report.
+    /// `.blocked` while one of them waits for the person's approval; a question
+    /// is its parent's to answer, so that one still works. `.idle` while
+    /// neither the thread nor a subagent of it runs a turn.
+    static func inInbox(own: SessionActivity, subagents: [WorkspaceConversationRecord]) -> SessionActivity {
+        switch own {
+        case .working, .blocked: return own
+        case .idle, .failed: break
+        }
+        if subagents.contains(where: { $0.activity == .blocked && $0.awaiting == .approval }) { return .blocked }
+        return subagents.contains { $0.activity == .working || $0.activity == .blocked } ? .working : .idle
+    }
 }
 
 /// A session as the sidebar lists it. The transcript lives in its `SessionStore`.
