@@ -67,6 +67,8 @@ struct ConversationComposer: View {
     let startsCollapsed: Bool
     @Binding var collapseOverride: Bool?
     let focusRequestGeneration: Int?
+    /// Grows when the composer's own pane asks for the typing focus, where two share a panel.
+    var ownFocusRequest = 0
     let onActivate: () -> Void
     let onSelectModel: ((String) -> Void)?
     let onSelectThinking: ((String) -> Void)?
@@ -350,6 +352,7 @@ struct ConversationComposer: View {
         .onChange(of: focusRequestGeneration, initial: true) { _, generation in
             focus.requestOnce(generation)
         }
+        .onChange(of: ownFocusRequest) { _, _ in focus.request(true) }
         .onChange(of: focused) { _, isFocused in
             if isFocused {
                 onActivate()
