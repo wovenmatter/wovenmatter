@@ -17,7 +17,7 @@ import {
 } from "./config.ts";
 import { type ChannelEnvironmentAdapter, LocalChannelEnvironment } from "./env.ts";
 import { gatewayTools } from "./gateway-tools.ts";
-import { HostLink } from "./host/link.ts";
+import { HOST_TIMEOUT_MS, HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
@@ -159,12 +159,9 @@ export async function startRuntime(
     const localServers = live ? channelLocalServers(live) : undefined;
     loadLocalServers = async () => {
       if (!live || !localServers || !host.connected) return;
-      const load = {};
-      host.loading(load);
       await localServers
         .load(() => host.call("localServers", {}))
-        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`))
-        .finally(() => host.loaded(load));
+        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`));
       for (const provider of live.getProviders()) if (isLocalServer(provider.id)) credentials.invalidate(provider.id);
     };
     stopLocalServers.push(
@@ -251,7 +248,10 @@ export async function startRuntime(
     const listening = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
-      ready: () => listening.promise.then(() => host.ready()),
+      ready: async (channelId) => {
+        await listening.promise;
+        await Promise.all([host.ready(channelId), localServers?.ready(options.hostTimeoutMs ?? HOST_TIMEOUT_MS)]);
+      },
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -276,7 +276,7 @@ export async function startRuntime(
               sendingMachine: async (conversationId) =>
                 (await self.get(channel.id)).sendingMachine(conversationId),
             }),
-          gatewayTools: (install) => gatewayTools(host, install),
+          gatewayTools: (install) => gatewayTools(channel.id, host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
           onSubagent: (event) =>

@@ -93,7 +93,7 @@ export function wovenTools(
     retry = undefined;
     if (closed || !host.connected) return;
     const asked = ++asks;
-    host.loading(ask);
+    host.loading(ask, channelId);
     try {
       const reply = await host.call("tools.list", { channelId });
       if (closed || asked !== asks) return;

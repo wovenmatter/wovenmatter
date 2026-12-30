@@ -783,7 +783,7 @@ describe("the host interface", () => {
     const lookup = { servers: [{ server: "probe", tools: [tool("lookup")] }] };
     type Gateway = NonNullable<HostHandlers["gateway.list"]>;
     /** A runtime whose model calls the gateway's tool, then replies; or, `held`, never answers. */
-    const running = async (dir: string, gateway: Gateway, held = false) => {
+    const running = async (dir: string, gateway: Gateway, held = false, list: HostHandlers["tools.list"] = () => ({ allowed: false })) => {
       const asked: string[] = [];
       const faux = fauxProvider({ tokensPerSecond: 2000 });
       faux.setResponses(Array.from({ length: 10 }, () => async (context, options) => {
@@ -798,7 +798,7 @@ describe("the host interface", () => {
       models.setProvider(faux.provider);
       const runtime = await startTestRuntime(dir, { models });
       const server = await FakeServer.open(runtime.socket, {
-        "tools.list": () => ({ allowed: false }),
+        "tools.list": list,
         "gateway.list": gateway,
         "gateway.call": () => ({ content: [{ type: "text", text: "the answer" }] }),
         "mirror.checkpoints": () => ({ channels: {} }),
@@ -810,10 +810,10 @@ describe("the host interface", () => {
     const cutOff = async (dir: string) => {
       const { runtime, server, asked } = await running(dir, () => lookup, true);
       const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
-      await runtime.host.ready();
+      await runtime.host.ready(channel.id);
       await server.request("message.send", { channelId: channel.id, text: "Look it up" });
       await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
-      return { runtime, server, channel };
+      return { runtime, server, channel, asked };
     };
     const goesOn = async (asked: string[]) => {
       await vi.waitFor(() => expect(asked.length).toBeGreaterThan(1), { timeout: 5000 });
@@ -848,6 +848,22 @@ describe("the host interface", () => {
       app = runtime;
       await goesOn(asked);
       expect(asks).toBe(2);
+      await server.close();
+    });
+
+    it("does not wait for another channel's tools", async () => {
+      const first = await cutOff(dir.path);
+      const { channel: bo } = await first.server.request<{ channel: ChannelSummary }>("channels.create", { name: "Bo" });
+      await first.server.request("message.send", { channelId: bo.id, text: "Look it up" });
+      await vi.waitFor(() => expect(first.asked).toHaveLength(2), { timeout: 5000 });
+      await first.server.close();
+      await first.runtime.close();
+      // Ada's Woven tools never come; Bo's do.
+      const { runtime, server, asked } = await running(dir.path, () => lookup, false, ({ channelId }) =>
+        channelId === bo.id ? { allowed: false } : new Promise(() => {}));
+      app = runtime;
+      await goesOn(asked);
+      for (const request of asked) expect(request).toContain("You are Bo");
       await server.close();
     });
 

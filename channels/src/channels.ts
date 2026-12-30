@@ -542,7 +542,7 @@ export type ChannelManagerOptions = {
   /** Harness options for one channel (models, registry, default agent). */
   readonly harnessOptions: (channel: ChannelRecord, manager: ChannelManager) => ChannelHarnessOptions;
   /** Work a restart or a move interrupted goes on after this; at once without it. */
-  readonly ready?: () => Promise<void>;
+  readonly ready?: (channelId: string) => Promise<void>;
   readonly onChannelClosed?: (channel: ChannelRecord, reason: string) => void;
   /** A channel's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onChannelOpened?: (channel: Channel) => void;
@@ -1019,7 +1019,7 @@ export class ChannelManager {
       for (const [conversationId, first] of untitled) this.titles?.request(channel.id, conversationId, first);
     };
     // The channel may close while it waits: a closed harness does not resume.
-    if (this.#options.ready) void this.#options.ready().then(go).catch(() => {});
+    if (this.#options.ready) void this.#options.ready(channel.id).then(go).catch(() => {});
     else go();
     return { ...threads, resumedConversations: [...resumed], retitledThreads: [...untitled.keys()] };
   }

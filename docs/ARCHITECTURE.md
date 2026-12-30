@@ -1673,8 +1673,9 @@ keeps it for all its channels.
   The runtime's database (its channels, chats, memories) is in the server's
   data folder (`channels/`); what runs the runtime (sockets, logs, which channel a
   move holds) is kept outside it. Work a restart or a move interrupted goes on
-  once the server is connected and no list of tools or local models is still to
-  come, a refreshed or retried one included, or after 20 seconds: files, credentials and tools all come from the server.
+  once the server is connected and has listed that channel's tools and the local
+  models, or after 20 seconds: files, credentials and tools all come from the
+  server.
 - **Moving a channel** takes one channel to another machine, in this order:
   its machine stops the channel (running turns are interrupted; Pi Durable
   picks them up wherever it starts next); writes out its rows and its folder

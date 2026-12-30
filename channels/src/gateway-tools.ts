@@ -28,7 +28,7 @@ const CALL_TIMEOUT_MS = 3_700_000;
  * connects and on `tools.refresh` (the gateway or a server's tools changed); what it lists replaces
  * what the channel was offered. Returns what stops it, for when the channel's harness closes.
  */
-export function gatewayTools(host: HostLink, install: (extension: Extension) => void): () => void {
+export function gatewayTools(channelId: string, host: HostLink, install: (extension: Extension) => void): () => void {
   let offered = "";
   let asks = 0;
   let closed = false;
@@ -38,7 +38,7 @@ export function gatewayTools(host: HostLink, install: (extension: Extension) => 
     retry = undefined;
     if (closed || !host.connected) return;
     const asked = ++asks;
-    host.loading(ask);
+    host.loading(ask, channelId);
     const again = () => {
       const delay = RETRY_MS[attempt];
       if (delay === undefined) return;

@@ -30,7 +30,7 @@ export class HostLink {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
   readonly #connected = new Set<() => void>();
-  readonly #loading = new Set<unknown>();
+  readonly #loading = new Map<unknown, string>();
   readonly #waiting = new Set<() => void>();
   readonly #toolsChanged = new Set<() => void>();
   readonly #localServersChanged = new Set<() => void>();
@@ -67,9 +67,9 @@ export class HostLink {
     };
   }
 
-  /** `what` (tools, local models) is being asked for, until `loaded`: it is here, or given up on. */
-  loading(what: unknown): void {
-    this.#loading.add(what);
+  /** The channel's tools `what` are being asked for, until `loaded`: they are here, or given up on. */
+  loading(what: unknown, channelId: string): void {
+    this.#loading.set(what, channelId);
   }
 
   loaded(what: unknown): void {
@@ -77,29 +77,28 @@ export class HostLink {
     this.#checkReady();
   }
 
-  get #isReady(): boolean {
-    return this.connected && this.#loading.size === 0;
-  }
-
   #checkReady(): void {
-    if (this.#isReady) for (const done of [...this.#waiting]) done();
+    for (const check of [...this.#waiting]) check();
   }
 
   /**
-   * Resolves once the server is connected and nothing is `loading`, or after `limitMs`: a call made
-   * before then fails, which must not pass for the server's answer.
+   * Resolves once the server is connected and none of the channel's tools are `loading`, or when a call
+   * would time out: a call made before then fails, which must not pass for the server's answer.
    */
-  async ready(limitMs = this.#timeoutMs): Promise<void> {
-    if (this.#isReady) return;
-    await new Promise<void>((resolve) => {
+  ready(channelId: string): Promise<void> {
+    return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
-        this.#waiting.delete(done);
+        this.#waiting.delete(check);
         resolve();
       };
-      const timer = setTimeout(done, limitMs);
+      const check = () => {
+        if (this.connected && ![...this.#loading.values()].includes(channelId)) done();
+      };
+      const timer = setTimeout(done, this.#timeoutMs);
       timer.unref?.();
-      this.#waiting.add(done);
+      this.#waiting.add(check);
+      check();
     });
   }
 
