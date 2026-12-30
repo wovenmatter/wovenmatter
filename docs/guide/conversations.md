@@ -121,8 +121,8 @@ side by side in panels while others keep running. Open a note beside a chat to
 work on it with your agent. Answer questions and permission requests in the
 conversation; the choices come from the harness.
 
-**Recents** in the sidebar returns you to recent work. Right-click a chat to
-**Rename** it.
+**Recents** in the sidebar returns you to recent chats, channels, threads and
+notes. Right-click a chat to **Rename** it.
 
 ### Subagents
 

@@ -87,6 +87,9 @@ final class ChannelsStore {
     /// Machines that can run channels: this Mac first, then the others.
     var machineChoices: [Machine] { machines?.machines ?? [] }
 
+    /// Machines a new channel can start on now.
+    var newChannelMachines: [Machine] { machineChoices.filter(\.isOnline) }
+
     func machine(_ id: String?) -> Machine? { id.flatMap { id in machines?.machines.first { $0.id == id } } }
 
     /// "This Mac", or the machine's name.
@@ -561,6 +564,7 @@ final class ChannelsStore {
                 sessionID: record.id, target: target, kind: chat.kind, title: title,
                 channelName: channelName, preview: record.lastMessagePreview,
                 lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
+                hasMessages: record.hasMessages, isPinned: record.isPinned,
                 settledOrder: record.settledOrder, inboxPinOrder: record.inboxPinOrder)
         }
         .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }

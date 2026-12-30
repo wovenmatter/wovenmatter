@@ -296,7 +296,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Channel chats show only in the channels' own surfaces and the Inbox.
+            // Channel chats show only in the channels' own surfaces, Recents and the Inbox.
             let sessions = listed.filter { $0.runtime != .channels }
             let channelChats = listed.filter { $0.runtime == .channels }
             let notes = await listedNotes

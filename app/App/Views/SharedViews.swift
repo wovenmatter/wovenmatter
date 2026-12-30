@@ -206,6 +206,7 @@ struct RailRow: View {
                     Text(trailing)
                         .font(.system(size: 10))
                         .monospacedDigit()
+                        .lineLimit(1)
                         .foregroundStyle(WovenPalette.foreground)
                 }
             }

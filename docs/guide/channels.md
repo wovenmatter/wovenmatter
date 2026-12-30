@@ -6,7 +6,8 @@ memory and a folder. Give it ongoing work, like tracking a project.
 ## Create a channel
 
 1. Open **Channels** in the Mac sidebar or from **Home** on
-   [iPhone or iPad](../../ios/README.md). Choose **New channel**.
+   [iPhone or iPad](../../ios/README.md). Choose **New channel**, or press
+   **⌥⌘N** on a Mac.
 2. Name it and choose an online Mac or Linux machine when prompted.
 3. Finish first-time setup on a Mac. In **Subscriptions & API Keys**,
    connect a provider for the channel’s machine. In the channel’s setup

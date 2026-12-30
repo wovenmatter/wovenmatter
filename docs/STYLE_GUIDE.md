@@ -4,7 +4,7 @@ Match the existing app and reuse its shared components. Keep this guide current
 when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
-  menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
+  menu. File contains New Chat, New Channel (⌥⌘N), New Note, New Browser Tab, Start/Stop Dictation,
   and Refresh. Route creation through the selected project's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
@@ -184,7 +184,8 @@ when an intentional design change is accepted.
   sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
-  the list's only row, and the channel it makes greets the person.
+  the list's only row, and the channel it makes greets the person. File > New Channel asks
+  the same in a sheet, whatever the sidebar shows.
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
@@ -453,7 +454,9 @@ when an intentional design change is accepted.
   chat. In a Git repository, Local or New worktree follows the device. It starts
   as Settings → GitHub says for the project, and changing it changes only that chat. Recents
   remains global and leaves out quiet subagents. A subagent waiting for approval
-  still appears. Recents rows show the unread dot chat rows show. Never add an
+  still appears. Recents lists main chats and threads among the chats, once they have a
+  message: a main chat with its channel's icon and menu, a thread with its channel's name at
+  the right and a thread's menu. Recents rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
@@ -904,7 +907,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
-  level; then Recents, the newest chats and notes, in a 760-point column.
+  level; then Recents, the newest chats, channel chats and notes, in a 760-point column.
   Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under

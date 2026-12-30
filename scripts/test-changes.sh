@@ -116,6 +116,10 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift app/App/Views/RecentItem.swift \
+        scripts/test-support/RecentItemTests.swift -o "$products/check-recents"
+      "$products/check-recents"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
       "$products/check-vault"

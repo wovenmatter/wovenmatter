@@ -77,6 +77,7 @@ extension EnvironmentValues {
     }
     private lazy var forwardedMenu = WorkspaceMenuActions(
         newChat: { [weak self] in self?.menu?.newChat() },
+        newChannel: { [weak self] in self?.menu?.newChannel() },
         newNote: { [weak self] in self?.menu?.newNote() },
         newBrowserTab: { [weak self] in self?.menu?.newBrowserTab() },
         refresh: { [weak self] in self?.menu?.refresh() })
@@ -125,6 +126,7 @@ struct WorkspaceView: View {
     @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
+    @State private var creatingChannel = false
     /// The pictures shown over the window, when any are.
     @State private var imageViewer: ImageViewerRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -239,6 +241,7 @@ struct WorkspaceView: View {
         .environment(\.openImageViewer, windowActions.forwarding(openImageViewer: { imageViewer = $0 }))
         .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
+            newChannel: { creatingChannel = true },
             newNote: { createNote() },
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
@@ -287,6 +290,8 @@ struct WorkspaceView: View {
         .debugCommand("new:", startDebugChat)
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
+        // `new-channel` asks for a new channel, as File > New Channel does.
+        .debugRequest("new-channel") { creatingChannel = true }
         // `channel:ID` opens a channel's chat; `channels-settings` Settings > Channels;
         // `channels` the channel list in the sidebar; `project:ID` a project (`project:` All projects).
         .debugCommand("channel:") { selectChannel(ChannelTarget(machineID: model.channels.machineID(of: $0) ?? "", channelID: $0)) }
@@ -474,6 +479,9 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented: $showsWorkspaceTrash) {
             WorkspaceTrashSheet(model: model)
+        }
+        .sheet(isPresented: $creatingChannel) {
+            NewChannelPrompt(channels: model.channels, onClose: { creatingChannel = false }, onCreate: selectChannel)
         }
         .sheet(item: $archivedLibrarySource) { item in
             LibrarySourceSheet(item: item, model: model)

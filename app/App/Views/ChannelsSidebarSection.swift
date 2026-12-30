@@ -107,14 +107,6 @@ struct ChannelsSidebarSection: View {
 
     @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
     @State private var creatingChannel = false
-    @State private var newChannelName = ""
-    @State private var newChannelMachineID = ""
-    @State private var renamingChannelID: String?
-    @State private var renamedChannelName = ""
-    @State private var choosingIconChannelID: String?
-    @State private var deletingChannel: ChannelSummary?
-    @State private var creatingGroupForChannelID: String?
-    @State private var newGroupName = ""
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
     @State private var deletingGroup: ChannelGroup?
@@ -179,43 +171,12 @@ struct ChannelsSidebarSection: View {
         return texts
     }
 
-    /// Machines a new channel can start on: this Mac first.
-    private var newChannelMachines: [Machine] { channels.machineChoices.filter(\.isOnline) }
-
     private var newChannelRow: some View {
-        RailRow(icon: .plus, title: "New channel", hoverID: "channels:new") {
-            newChannelName = ""
-            newChannelMachineID = newChannelMachines.first?.id ?? ""
-            creatingChannel = true
-        }
-        .disabled(newChannelMachines.isEmpty)
-        .popover(isPresented: $creatingChannel, arrowEdge: .trailing) {
-            ChannelNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $newChannelName,
-                           onCancel: { creatingChannel = false }) {
-                let name = trimmed(newChannelName)
-                let machineID = newChannelMachineID
-                // The person's first channel greets them and helps choose a model.
-                let first = channels.hasLoadedChannels && !channels.hasChannels
-                creatingChannel = false
-                Task {
-                    if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
-                        onSelect(ChannelTarget(machineID: machineID, channelID: channel.id))
-                    }
-                }
-            } accessory: {
-                HStack {
-                    Text("Runs on").font(.system(size: 12.5))
-                    Spacer()
-                    Picker("Runs on", selection: $newChannelMachineID) {
-                        ForEach(newChannelMachines) { machine in
-                            Text(channels.displayName(of: machine.id)).tag(machine.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
+        RailRow(icon: .plus, title: "New channel", hoverID: "channels:new") { creatingChannel = true }
+            .disabled(channels.newChannelMachines.isEmpty)
+            .popover(isPresented: $creatingChannel, arrowEdge: .trailing) {
+                NewChannelPrompt(channels: channels, onClose: { creatingChannel = false }, onCreate: onSelect)
             }
-        }
     }
 
     /// A group moves as its heading and its channels together.
@@ -343,43 +304,8 @@ struct ChannelsSidebarSection: View {
             ) {
                 onSelect(main)
             }
-            .contextMenu { channelMenu(channel) }
+            .modifier(ChannelRowMenu(channels: channels, channel: channel))
             .dragHandle(.channel(channel.id))
-            .popover(isPresented: Binding(get: { renamingChannelID == channel.id },
-                                          set: { if !$0, renamingChannelID == channel.id { renamingChannelID = nil } }), arrowEdge: .trailing) {
-                ChannelNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $renamedChannelName,
-                               onCancel: { renamingChannelID = nil }) {
-                    let name = trimmed(renamedChannelName)
-                    renamingChannelID = nil
-                    Task { await channels.rename(channelID: channel.id, name: name) }
-                }
-            }
-            .popover(isPresented: Binding(get: { choosingIconChannelID == channel.id },
-                                          set: { if !$0, choosingIconChannelID == channel.id { choosingIconChannelID = nil } }), arrowEdge: .trailing) {
-                ChannelIconPicker(channelName: channel.name, selected: channels.icon(of: channel.id)) { name in
-                    channels.setIcon(channelID: channel.id, name: ChannelIcon.stored(name))
-                }
-            }
-            .popover(isPresented: Binding(get: { creatingGroupForChannelID == channel.id },
-                                          set: { if !$0, creatingGroupForChannelID == channel.id { creatingGroupForChannelID = nil } }), arrowEdge: .trailing) {
-                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
-                               onCancel: { creatingGroupForChannelID = nil }) {
-                    let name = trimmed(newGroupName)
-                    creatingGroupForChannelID = nil
-                    Task { await channels.createGroup(name: name, adding: channel.id) }
-                }
-            }
-            .confirmationDialog("Delete \(channel.name)?", isPresented: Binding(
-                get: { deletingChannel?.id == channel.id }, set: { if !$0 { deletingChannel = nil } }
-            ), titleVisibility: .visible) {
-                Button("Delete channel", role: .destructive) {
-                    deletingChannel = nil
-                    Task { await channels.delete(channelID: channel.id) }
-                }
-                Button("Cancel", role: .cancel) { deletingChannel = nil }
-            } message: {
-                Text("You can restore it from Settings → Channels.")
-            }
             if expanded { threadRows(channel) }
         })
     }
@@ -414,13 +340,62 @@ struct ChannelsSidebarSection: View {
         }
         .padding(.leading, 8)
     }
+}
+
+/// A channel's menu, on its row in the list and in Recents, with what its commands ask.
+struct ChannelRowMenu: ViewModifier {
+    @Bindable var channels: ChannelsStore
+    let channel: ChannelSummary
+
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var choosingIcon = false
+    @State private var creatingGroup = false
+    @State private var newGroupName = ""
+    @State private var deleting = false
+
+    private var layout: ChannelSidebarLayout { channels.layout }
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu { channelMenu(channel) }
+            .popover(isPresented: $renaming, arrowEdge: .trailing) {
+                ChannelNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $newName,
+                               onCancel: { renaming = false }) {
+                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    renaming = false
+                    Task { await channels.rename(channelID: channel.id, name: name) }
+                }
+            }
+            .popover(isPresented: $choosingIcon, arrowEdge: .trailing) {
+                ChannelIconPicker(channelName: channel.name, selected: channels.icon(of: channel.id)) { name in
+                    channels.setIcon(channelID: channel.id, name: ChannelIcon.stored(name))
+                }
+            }
+            .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
+                ChannelNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                               onCancel: { creatingGroup = false }) {
+                    let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    creatingGroup = false
+                    Task { await channels.createGroup(name: name, adding: channel.id) }
+                }
+            }
+            .confirmationDialog("Delete \(channel.name)?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete channel", role: .destructive) {
+                    Task { await channels.delete(channelID: channel.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You can restore it from Settings → Channels.")
+            }
+    }
 
     @ViewBuilder private func channelMenu(_ channel: ChannelSummary) -> some View {
         Button("Rename") {
-            renamedChannelName = channel.name
-            renamingChannelID = channel.id
+            newName = channel.name
+            renaming = true
         }
-        Button("Change icon") { choosingIconChannelID = channel.id }
+        Button("Change icon") { choosingIcon = true }
         Button("Move up") { channels.moveChannel(id: channel.id, by: -1) }
             .disabled(layout.order(moving: channel.id, by: -1) == nil)
         Button("Move down") { channels.moveChannel(id: channel.id, by: 1) }
@@ -429,7 +404,7 @@ struct ChannelsSidebarSection: View {
         moveToGroupMenu(channel)
         moveToMachineMenu(channel)
         Divider()
-        Button("Delete…", role: .destructive) { deletingChannel = channel }
+        Button("Delete…", role: .destructive) { deleting = true }
     }
 
     @ViewBuilder private func moveToGroupMenu(_ channel: ChannelSummary) -> some View {
@@ -441,7 +416,7 @@ struct ChannelsSidebarSection: View {
             if !channels.groups.isEmpty { Divider() }
             Button("New group…") {
                 newGroupName = ""
-                creatingGroupForChannelID = channel.id
+                creatingGroup = true
             }
             if channel.groupId != nil {
                 Divider()
@@ -465,7 +440,9 @@ struct ChannelsSidebarSection: View {
     }
 
     private func isMoving(_ channel: ChannelSummary) -> Bool { channel.moving || channels.moving(channel.id) != nil }
+}
 
+extension ChannelsSidebarSection {
     private func statusLabel(_ channel: ChannelSummary) -> String? {
         if let move = channels.moving(channel.id) {
             if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
@@ -585,6 +562,52 @@ private struct ChannelListRow: View {
         .padding(.trailing, 4)
         .help(threadsExpanded ? "Hide threads" : "Show threads")
         .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")
+    }
+}
+
+/// Asks a new channel's name and which online machine it runs on, then makes it: what New
+/// channel in the list and File > New Channel open.
+struct NewChannelPrompt: View {
+    let channels: ChannelsStore
+    let onClose: () -> Void
+    /// Opens the channel once it is made.
+    let onCreate: (ChannelTarget) -> Void
+    @State private var name = ""
+    @State private var machineID: String
+
+    init(channels: ChannelsStore, onClose: @escaping () -> Void, onCreate: @escaping (ChannelTarget) -> Void) {
+        self.channels = channels
+        self.onClose = onClose
+        self.onCreate = onCreate
+        // This Mac first.
+        _machineID = State(initialValue: channels.newChannelMachines.first?.id ?? "")
+    }
+
+    var body: some View {
+        ChannelNamePopover(title: "New channel", placeholder: "Channel name", actionTitle: "Create", name: $name,
+                           onCancel: onClose) {
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines), machineID = machineID
+            // The person's first channel greets them and helps choose a model.
+            let first = channels.hasLoadedChannels && !channels.hasChannels
+            onClose()
+            Task {
+                if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                    onCreate(ChannelTarget(machineID: machineID, channelID: channel.id))
+                }
+            }
+        } accessory: {
+            HStack {
+                Text("Runs on").font(.system(size: 12.5))
+                Spacer()
+                Picker("Runs on", selection: $machineID) {
+                    ForEach(channels.newChannelMachines) { machine in
+                        Text(channels.displayName(of: machine.id)).tag(machine.id)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
     }
 }
 

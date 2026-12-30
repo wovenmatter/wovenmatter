@@ -83,7 +83,7 @@ struct ChannelThread: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A channel's main chat or own thread, as the Inbox lists it.
+/// A channel's main chat or own thread, as the Inbox and Recents list it.
 struct ChannelChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String
     let target: ChannelTarget
@@ -93,6 +93,10 @@ struct ChannelChatSummary: Identifiable, Equatable, Sendable {
     let preview: String?
     let lastActivityAt: Date
     let unread: Bool
+    /// Someone or something has sent it a message. Recents leaves out a chat with none yet.
+    let hasMessages: Bool
+    /// A thread's pin among its channel's threads.
+    let isPinned: Bool
     /// Sort key for the latest settle action, or nil when the chat is unsettled.
     let settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
