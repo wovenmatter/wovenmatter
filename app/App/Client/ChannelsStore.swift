@@ -286,6 +286,24 @@ final class ChannelsStore {
 
     func threads(for channelID: String) -> [ChannelThread] { ChannelThread.sorted(threadsByChannel[channelID] ?? []) }
 
+    /// The channels and threads that match a search, on every machine; nil with no words in it.
+    /// Threads not read from their channel's machine yet, and those of one that is away, are
+    /// found as the library holds them.
+    func search(_ query: String) -> ChannelSearchResults? {
+        guard let words = ChannelSearchResults.words(query) else { return nil }
+        let previews = Dictionary((workspace?.workspaceOverview?.channelChats ?? []).map { ($0.id, $0.lastMessagePreview) },
+                                  uniquingKeysWith: { first, _ in first })
+        let saved = Dictionary(grouping: savedChats, by: \.channelID)
+        return ChannelSearchResults(words, channels: channels, groups: groups) { channelID in
+            // Until they are read there, the list may be what was saved before its machine answered.
+            if threadsByChannel[channelID] != nil, loadedThreads.contains(channelID) { return threads(for: channelID) }
+            return ChannelThread.sorted((saved[channelID] ?? []).filter { $0.kind == .thread }.map(ChannelThread.init(saved:)))
+        } lastMessage: { channelID, conversationID in
+            let chat = saved[channelID]?.first { chat in conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main) }
+            return chat.flatMap { previews[$0.session.id] ?? nil }
+        }
+    }
+
     /// Channel chats as the library holds them, each saved by its channel's machine.
     private(set) var savedChats: [SavedChannelChat] = []
     /// Each channel's chats with a turn running, while its runtime is live.

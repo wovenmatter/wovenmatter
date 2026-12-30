@@ -339,7 +339,8 @@ enum RailRowDetails {
 
 struct DisclosureHeading: View {
     let title: String
-    let expanded: Bool
+    /// Nil for one that cannot fold now: it has no chevron.
+    let expanded: Bool?
     let action: () -> Void
 
     var body: some View {
@@ -347,8 +348,10 @@ struct DisclosureHeading: View {
             HStack(spacing: 6) {
                 Text(title)
                 Spacer()
-                LucideIcon(glyph: .chevronDown, size: 12)
-                    .rotationEffect(.degrees(expanded ? 0 : -90))
+                if let expanded {
+                    LucideIcon(glyph: .chevronDown, size: 12)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                }
             }
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(WovenPalette.foreground)

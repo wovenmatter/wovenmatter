@@ -35,6 +35,9 @@ machines, and create, rename and remove groups, even while your Mac is locked.
 Removing a group keeps its channels.
 Saved chats remain readable offline. Inbox includes unsettled channel chats.
 
+Search above the list to find channels by name and threads by title, or either
+by its last message. It also finds those on a machine that is offline.
+
 ### Your name
 
 Channels call you "the user" until they know your name. Set it in **Settings →

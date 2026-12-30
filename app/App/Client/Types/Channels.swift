@@ -198,6 +198,40 @@ struct ChannelSidebarLayout: Equatable, Sendable {
     }
 }
 
+/// What the Channels page shows for a search: the channels and threads whose name or last
+/// message has the words, as chat lists search, in the sidebar's order. A thread that matches
+/// brings its channel with it, and a group shows only with a channel in it.
+struct ChannelSearchResults: Equatable, Sendable {
+    let layout: ChannelSidebarLayout
+    /// The threads that match, by channel, in the order given.
+    let threads: [String: [ChannelThread]]
+
+    var isEmpty: Bool { layout.rows.isEmpty }
+
+    /// The words searched for; nil when there are none, and the whole list shows.
+    static func words(_ query: String) -> String? {
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? nil : words
+    }
+
+    /// `lastMessage` is that of a channel's main chat (nil) or of its thread.
+    init(_ words: String, channels: [ChannelSummary], groups: [ChannelGroup], threads: (String) -> [ChannelThread],
+         lastMessage: (_ channelID: String, _ conversationID: Int?) -> String?) {
+        func matches(_ fields: String?...) -> Bool {
+            fields.contains { $0?.localizedCaseInsensitiveContains(words) == true }
+        }
+        var found: [String: [ChannelThread]] = [:]
+        let shown = channels.filter { channel in
+            let matching = threads(channel.id).filter { matches($0.label, lastMessage(channel.id, $0.conversationId)) }
+            if !matching.isEmpty { found[channel.id] = matching }
+            return !matching.isEmpty || matches(channel.name, lastMessage(channel.id, nil))
+        }
+        let held = Set(shown.compactMap(\.groupId))
+        layout = ChannelSidebarLayout(channels: shown, groups: groups.filter { held.contains($0.id) })
+        self.threads = found
+    }
+}
+
 /// One thing the person did to the sidebar's groups or order. It says what they did, not the
 /// layout that made, so it can be done again on a layout an agent or another window changed.
 enum ChannelsLayoutEdit: Equatable, Sendable {
