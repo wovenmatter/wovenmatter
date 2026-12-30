@@ -343,6 +343,13 @@ struct ChannelTurnTests {
                 """, exported)
         }
 
+        // A reply's paths are clickable only where its files are: when the channel runs on this machine.
+        do {
+            let entries = try state([input, first, answer], running: false).entries
+            precondition(entries.map { $0.namesFiles(of: "mac", on: "mac") } == [false, false, true])
+            precondition(!entries.contains { $0.namesFiles(of: "studio", on: "mac") || $0.namesFiles(of: "studio", on: nil) })
+        }
+
         print("Channel turn checks passed")
     }
 }

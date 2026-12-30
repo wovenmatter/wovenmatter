@@ -145,6 +145,11 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
+
+    /// Whether the paths in its text name files here: those of a reply are on the channel's machine.
+    func namesFiles(of machineID: String, on thisMachineID: String?) -> Bool {
+        !isUser && !isCommentary && machineID == thisMachineID
+    }
 }
 
 /// What one open channel conversation shows.

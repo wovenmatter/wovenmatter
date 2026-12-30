@@ -307,11 +307,6 @@ final class ChannelChatStore {
             let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
             if let files, stops == self.stops {
                 if !files.isEmpty {
-                    // A note or chat has its size only now.
-                    for file in files {
-                        try AgentMessageAttachmentLimits.check(file.name, size: file.size, maximumBytes: AgentMessageAttachmentLimits.maximumFileBytes)
-                    }
-                    try AgentMessageAttachmentLimits.check(sizes: files.map(\.size))
                     fields["attachments"] = try JSONValue(encoding: files)
                     if let index = state.pending.firstIndex(where: { $0.id == pendingID }) { state.pending[index].files = files }
                 }

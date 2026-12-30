@@ -665,11 +665,11 @@ private struct ChannelConversationPane: View {
         }
     }
 
-    /// A path in a reply is one on the channel's machine, so it opens only from a channel on this Mac, as a chat's.
-    private func fileRow(for entry: ChannelDisplayEntry) -> ConversationFileRow {
-        let isOnThisMac = channel.machineID == channels.thisMachineID
+    /// The files a reply's paths name, when they are on this Mac: with no row, nothing in it looks clickable.
+    private func fileRow(for entry: ChannelDisplayEntry) -> ConversationFileRow? {
+        guard entry.namesFiles(of: channel.machineID, on: channels.thisMachineID) else { return nil }
         return ConversationFileRow(messageID: "\(channel.id):\(entry.id)") {
-            try ConversationFileRow.localFile($0, isOnThisMac: isOnThisMac)
+            try ConversationFileRow.localFile($0, isOnThisMac: true)
         }
     }
 
@@ -952,8 +952,8 @@ private struct ChannelMessageRow: View {
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
-    /// The files its text links to, as chips under it.
-    let fileRow: ConversationFileRow
+    /// The files its text links to, as chips under it; nil when they are not on this Mac.
+    let fileRow: ConversationFileRow?
     @Environment(\.conversationCopyScope) private var copyScope
 
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
@@ -971,7 +971,7 @@ private struct ChannelMessageRow: View {
                 } else if !entry.text.isEmpty {
                     ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
                                          showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply,
-                                         fileRow: entry.isCommentary ? nil : fileRow)
+                                         fileRow: fileRow)
                         // Its Cite button reaches over what follows, and takes the press there.
                         .zIndex(1)
                 }
@@ -1036,7 +1036,7 @@ private struct ChannelThreadReplies: View {
 
 private struct ChannelThreadOrigin: View {
     let entry: ChannelDisplayEntry
-    let fileRow: ConversationFileRow
+    let fileRow: ConversationFileRow?
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
