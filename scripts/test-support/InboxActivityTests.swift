@@ -39,6 +39,14 @@ struct InboxActivityTests {
         precondition(started == [ChannelChatKey(channelID: "b1", conversationID: 1): ["main"],
                                  ChannelChatKey(channelID: "b1", conversationID: 7): ["thread", "before the move"],
                                  ChannelChatKey(channelID: "b2", conversationID: 7): ["other"]])
+        // Its card says where a session stands once a turn runs or has ended: only then can a report leave it to the card.
+        var ended = session("ended", by: "channel:studio:b1:1", archived: true), working = session("working", by: "channel:studio:b1:7")
+        ended.subagent = SubagentStanding(outcome: .failed)
+        working.activity = .working
+        var chats = session("chat's", by: "s-1")
+        chats.subagent = SubagentStanding(outcome: .finished)
+        precondition(ChannelChatKey.standing([ended, working, chats, session("new", by: "channel:studio:b1:1")]) == ["ended": "m", "working": "m"])
+        precondition(SubagentStatus(ended, reachable: false) == nil)
         print("Inbox activity tests passed.")
     }
 }

@@ -120,8 +120,10 @@ struct ChannelTurnTests {
             #"{"id":\#(id),"conversationId":4,"role":"user","text":"Report","createdAt":\#(id)000,"from":{"name":"Tests","sessionId":"\#(session)","source":"subagent","outcome":"\#(outcome)"}}"#
         }
         let woken = #"{"id":21,"conversationId":4,"role":"assistant","text":"It passed","createdAt":21000}"#
-        func quiet(started: Set<String> = [], hasEarlier: Bool = false, threadStarts: Set<Int> = []) -> Set<Int> {
-            ChannelDisplayEntry.quietReports(chat.entries, started: started, hasEarlier: hasEarlier, threadStarts: threadStarts)
+        func quiet(started: Set<String> = [], hasEarlier: Bool = false, standing: Set<String> = ["s-1", "s-2"],
+                   threadStarts: Set<Int> = []) -> Set<Int> {
+            ChannelDisplayEntry.quietReports(chat.entries, started: started, hasEarlier: hasEarlier,
+                                             showsStanding: standing.contains, threadStarts: threadStarts)
         }
         func ids(_ quiet: Set<Int>) -> [ChannelTurn.ID] {
             ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet).map(\.id)
@@ -138,9 +140,20 @@ struct ChannelTurnTests {
         let turn = ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet())[2]
         precondition(turn.startedAt == Date(timeIntervalSince1970: 20))
         precondition(quiet(threadStarts: [20]).isEmpty)
+        // A session deleted, or on a machine out of reach: its card says neither its name nor its outcome.
+        precondition(quiet(standing: []).isEmpty && ids(quiet(standing: [])).contains(.user(20)))
         // Without its card, a report keeps its row unless the card is among messages not loaded yet.
         chat = try state([report(20, "failed"), woken, report(23, "stopped", session: "s-2")], running: false)
         precondition(quiet(started: ["s-1"]).isEmpty && quiet(started: ["s-1"], hasEarlier: true) == [20])
+
+        // A message steered in after a session started shows after its card. The turn keeps its clock and notes.
+        let steer = #"{"id":4,"conversationId":4,"role":"user","text":"And the docs","createdAt":2600,"steering":true}"#
+        for running in [true, false] {
+            chat = try state([input, first, started, steer] + (running ? [] : [answer]), running: running)
+            precondition(rows().map(\.id) == [.user(1), .published(3), .user(4), running ? .working(1) : .reply(6)])
+            precondition(rows().flatMap(\.messages).map(\.id) == [1, 3, 4] + (running ? [] : [6]))
+            precondition(rows()[3].commentary.map(\.text) == ["One"] && rows()[3].startedAt == Date(timeIntervalSince1970: 1))
+        }
 
         // The checklist follows the running turn, a reopened chat has it at once, and it
         // goes when the turn ends or another begins, whatever is left open.

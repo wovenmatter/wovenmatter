@@ -87,7 +87,7 @@ final class ChannelChatStore {
         #if os(macOS)
         guard let viewedID, let channels else { return [] }
         return ChannelDisplayEntry.quietReports(visibleEntries, started: channels.startedSessionIDs(key.channelID, viewedID),
-                                                hasEarlier: hasEarlier,
+                                                hasEarlier: hasEarlier, showsStanding: channels.showsStanding,
                                                 threadStarts: Set(channels.threads(for: key.channelID).compactMap(\.forkedAt)))
         #else
         return []

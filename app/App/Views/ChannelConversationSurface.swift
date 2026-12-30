@@ -877,6 +877,7 @@ private struct ChannelHistoryRows<Content: View>: View {
             case .user(let id): self.id = "user:\(id)"
             case .working(let id): self.id = "working:\(id)"
             case .reply(let id): self.id = "reply:\(id)"
+            case .published(let id): self.id = "published:\(id)"
             }
         }
     }

@@ -8,6 +8,8 @@ struct ChannelTurn: Identifiable {
         case user(Int)
         case working(Int)
         case reply(Int)
+        /// What a turn started or published before a message steered into it.
+        case published(Int)
     }
 
     let id: ID
@@ -59,6 +61,11 @@ struct ChannelTurn: Identifiable {
                 if !entry.isSteering { finish() }
                 if input == nil { input = entry }
                 if quiet.contains(entry.id) { continue }
+                // A session stays where it was started, before what was said after it. The turn goes on below.
+                if let last = output.last, output.contains(where: { !$0.sessions.isEmpty }) {
+                    rows.append(Self(id: .published(last.id), startedAt: nil, commentary: [], messages: output))
+                    output = []
+                }
                 rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
             } else if entry.isCommentary {
                 notes.append(entry)
@@ -288,14 +295,16 @@ extension ChannelDisplayEntry {
 extension ChannelDisplayEntry {
     /// The reports whose news a started session's card or the overview shows already: what its turn came to, not
     /// a question. One keeps its row when this chat has no card for its session. While `hasEarlier` messages, the
-    /// card may be among them, as it is for a session this chat `started`. So does one with a thread (`threadStarts`).
-    static func quietReports(_ entries: [Self], started: Set<String>, hasEarlier: Bool, threadStarts: Set<Int>) -> Set<Int> {
+    /// card may be among them, as it is for a session this chat `started`. So does one whose card cannot say where
+    /// its session stands (`showsStanding`), which would leave its name or outcome nowhere, and one with a thread (`threadStarts`).
+    static func quietReports(_ entries: [Self], started: Set<String>, hasEarlier: Bool, showsStanding: (String) -> Bool,
+                             threadStarts: Set<Int>) -> Set<Int> {
         var carded = hasEarlier ? started : []
         for entry in entries { carded.formUnion(entry.sessions.flatMap { $0.subagents ?? [] }.map(\.sessionID)) }
         guard !carded.isEmpty else { return [] }
-        return Set(entries.lazy.filter { entry in
+        return Set(entries.filter { entry in
             guard let sender = entry.sender, let report = sender.report, report != .question, let id = sender.sessionID else { return false }
-            return carded.contains(id) && !threadStarts.contains(entry.id)
+            return carded.contains(id) && !threadStarts.contains(entry.id) && showsStanding(id)
         }.map(\.id))
     }
 }

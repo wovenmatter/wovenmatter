@@ -26,6 +26,8 @@ final class WorkspaceStore {
             if started != channelSessions { channelSessions = started }
             let startedIDs = started.mapValues { Set($0.map(\.id)) }
             if startedIDs != channelSessionIDs { channelSessionIDs = startedIDs }
+            let standing = ChannelChatKey.standing(workspaceOverview?.conversations ?? [])
+            if standing != standingChannelSessions { standingChannelSessions = standing }
             let independent = Set((workspaceOverview?.conversations ?? []).lazy
                 .filter { $0.managerID != nil && $0.parentID == nil }.map(\.id))
             if independent != independentSessionIDs { independentSessionIDs = independent }
@@ -40,6 +42,8 @@ final class WorkspaceStore {
     private(set) var channelSessions: [ChannelChatKey: [WorkspaceConversationRecord]] = [:]
     /// Their ids, observed apart as a channel's transcript reads them.
     private(set) var channelSessionIDs: [ChannelChatKey: Set<String>] = [:]
+    /// The machine of each one whose card says where it stands, observed apart too.
+    private(set) var standingChannelSessions: [String: String] = [:]
     /// Sessions whose reports have no card. A preview or activity change alone
     /// must not rebuild the transcript of every chat with reports.
     private(set) var independentSessionIDs: Set<String> = []

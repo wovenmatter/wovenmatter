@@ -699,7 +699,7 @@ when an intentional design change is accepted.
   stop notices and reports from independently managed chats. On Mac, channel
   chats show the same card and overview for the sessions they started, called
   sessions, not subagents. They use the quiet row for those sessions' questions, and
-  for a report whose card the chat does not have. On iPhone and iPad, chats and
+  for a report whose card the chat does not have or cannot say where the session stands. On iPhone and iPad, chats and
   channels show a started session as one muted line, "Started “‹title›”.", and
   channels use the quiet row for every report and question. Channel chats also put
   "From ‹name›" above the bubble of any other message the person did not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with

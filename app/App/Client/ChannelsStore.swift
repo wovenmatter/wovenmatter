@@ -677,6 +677,13 @@ final class ChannelsStore {
     func startedSessionIDs(_ channelID: String, _ conversationID: Int) -> Set<String> {
         workspace?.channelSessionIDs[ChannelChatKey(channelID: channelID, conversationID: conversationID)] ?? []
     }
+
+    /// Whether the card of a session a channel started says where it stands: not once it is deleted, nor
+    /// while its machine cannot be reached.
+    func showsStanding(of sessionID: String) -> Bool {
+        guard let workspace, let machineID = workspace.standingChannelSessions[sessionID] else { return false }
+        return (try? workspace.server(for: machineID)) != nil
+    }
     #endif
 
     /// The session that holds a channel's main chat or own thread.
