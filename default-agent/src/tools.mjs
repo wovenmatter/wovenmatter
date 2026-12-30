@@ -1,21 +1,9 @@
 import { AgentDoc, AssistantEntry, UsageDoc, configure, defineExtension, defineTool } from '@earendil-works/pi-durable';
 import { McpClient, StdioTransport, StreamableHttpTransport, createMcpToolName, limitMcpContent, mcpNamespace, mcpServerSummary, normalizeMcpInputSchema, toLlmContent } from '@earendil-works/pi-mcp';
-import { arr, int, lit, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
+import { arr, int, lit, obj, opt, str, union } from '@earendil-works/pi-schema';
+import { checklistTool } from './checklist.mjs';
 
-export const checklistName = 'update_checklist';
 export const subagentName = 'subagent';
-
-// The work checklist, shown to the client as an ACP plan.
-const checklist = defineTool({
-  name: checklistName,
-  description: 'Replace the checklist for the current task. Use stable IDs and report only actual progress; mark an item completed only after the work is done. Send every item on each update, or an empty list to clear it.',
-  parameters: obj({ todos: arr(obj({ id: str({ minLength: 1 }), content: str({ minLength: 1 }), status: oneOf(['pending', 'in_progress', 'completed']) }), { maxItems: 64 }) }),
-  replay: 'safe',
-  execute: async ({ todos }) => {
-    if (new Set(todos.map(item => item.id)).size !== todos.length) throw new Error('Checklist IDs must be unique.');
-    return { output: [{ type: 'text', text: 'Checklist updated.' }], details: { checklist: todos } };
-  },
-});
 
 // A foreground subagent: a child conversation owned by this call, answering one task.
 // Several calls in one turn run at the same time. Children cannot start their own.
@@ -55,7 +43,7 @@ function sumUsage(state) {
   return total;
 }
 
-export const Workflow = defineExtension({ name: 'woven-workflow', tools: [checklist] });
+export const Workflow = defineExtension({ name: 'woven-workflow', tools: [defineTool(checklistTool)] });
 export const Subagents = defineExtension({ name: 'woven-subagents', tools: [subagent] });
 
 // Web search through the chosen provider, else whichever search key the server supplied.

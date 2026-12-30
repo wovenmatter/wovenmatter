@@ -121,7 +121,7 @@ struct HomeTab: View {
 
     /// A channel's main chat or thread. A thread's menu is the one it has in Channels.
     @ViewBuilder private func channelRow(_ chat: ChannelChatSummary) -> some View {
-        let row = HomeChannelRow(chat: chat, running: app.channels.isRunning(chat.target)) {
+        let row = HomeChannelRow(chat: chat, running: app.channels.isRunning(chat.target), waiting: app.channels.isWaiting(chat.target)) {
             // Opening a channel chat reads it, as from the Inbox.
             app.channels.markRead(chat.target)
             model.open(channel: chat.target)

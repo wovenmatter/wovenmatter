@@ -123,7 +123,7 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
-    /// Images the person attached to their message, or the files the channel handed back with `send_file`.
+    /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
@@ -144,6 +144,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var running = false
     /// Fallback for a hidden greeting or a turn that began outside the snapshot.
     var startedAt: Date?
+    /// The running turn's checklist; it goes when the turn ends, finished or not, as a chat's does.
+    var plan: [PlanEntry] = []
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
 }
@@ -181,8 +183,8 @@ extension ChannelDisplayEntry {
     private mutating func attribute(to from: ChannelMessageSender) {
         if from.report != nil {
             text = ""
-        } else if from.channelID != nil, text.hasPrefix("[Message from "), let line = text.range(of: "]\n") {
-            text = String(text[line.upperBound...])
+        } else if from.channelID != nil {
+            text = ItemAuthor.withoutChannelLine(text)
         }
         sender = from
     }
@@ -281,6 +283,7 @@ extension ChannelConversationState {
         running = snapshot.running
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
+        plan = snapshot.plan ?? []
         let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
         self.pending = pending.filter { !recorded.contains($0.text) }
     }
@@ -290,6 +293,7 @@ extension ChannelConversationState {
         case .run(let started):
             if started != running { startedAt = started ? Date() : nil }
             running = started
+            plan = []
             if !started { streaming = nil }
         case .assistantStart(let text):
             streaming = text
@@ -302,6 +306,8 @@ extension ChannelConversationState {
             }
             entries = Self.merge(entries, [entry])
             if !entry.isUser { streaming = nil }
+        case .plan(let entries):
+            plan = entries
         case .error:
             break
         }

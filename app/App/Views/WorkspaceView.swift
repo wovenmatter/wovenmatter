@@ -489,6 +489,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showsWorkspaceTrash) {
             WorkspaceTrashSheet(model: model)
         }
+        .holdsHoverCards(while: creatingChannel)
         .sheet(isPresented: $creatingChannel) {
             NewChannelPrompt(channels: model.channels, onClose: { creatingChannel = false }, onCreate: selectChannel)
         }
@@ -1636,35 +1637,11 @@ struct WorkspaceView: View {
         _ attachment: AgentMessageAttachmentDraft,
         conversationID: String
     ) {
-        var current = attachmentDraftsByConversation[conversationID] ?? []
-        let duplicate = current.contains { existing in
-            switch (existing, attachment) {
-            case (.file(let lhs), .file(let rhs)): lhs.contentHash == rhs.contentHash
-            case (.reference(let lhs), .reference(let rhs)):
-                lhs.kind == rhs.kind && lhs.resourceID == rhs.resourceID
-            default: false
-            }
+        do {
+            try attachmentDraftsByConversation[conversationID, default: []].attach(attachment)
+        } catch {
+            showNotice(error.localizedDescription)
         }
-        guard !duplicate else { return }
-        let files = (current + [attachment]).compactMap { draft -> AgentFileAttachmentDraft? in
-            guard case .file(let file) = draft else { return nil }
-            return file
-        }
-        guard files.count <= AgentMessageAttachmentLimits.maximumCount else {
-            showNotice(AgentMessageAttachmentError.tooManyFiles(
-                maximum: AgentMessageAttachmentLimits.maximumCount
-            ).localizedDescription)
-            return
-        }
-        guard files.reduce(Int64(0), { $0 + $1.sizeBytes })
-                <= AgentMessageAttachmentLimits.maximumTotalBytes else {
-            showNotice(AgentMessageAttachmentError.totalTooLarge(
-                maximumBytes: AgentMessageAttachmentLimits.maximumTotalBytes
-            ).localizedDescription)
-            return
-        }
-        current.append(attachment)
-        attachmentDraftsByConversation[conversationID] = current
     }
 
     /// Adds text cited from a reply to the panel's next message, and puts

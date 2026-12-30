@@ -100,6 +100,7 @@ struct ChannelsMenu: ViewModifier {
                     Task { await channels.createGroup(name: name) }
                 }
             }
+            .holdsHoverCards(while: creatingGroup)
     }
 }
 
@@ -168,6 +169,7 @@ struct ChannelThreadPrompts: ViewModifier {
     func body(content: Content) -> some View {
         let deleting = shows(.delete)
         content
+            .holdsHoverCards(while: action != nil)
             .sheet(item: shows(.rename)) { thread in
                 RenameSheet(heading: "Rename thread", placeholder: "Thread name", initialTitle: thread.title) { title in
                     try await channels.renameThread(thread.target, title: title)
@@ -199,11 +201,19 @@ struct ChannelsSidebarSection: View {
     let onThreadAction: (ChannelThreadAction) -> Void
     let onOpenSettings: () -> Void
 
+    @Environment(\.workspaceApplicationModel) private var appModel
     @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
     @State private var creatingChannel = false
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
     @State private var deletingGroup: ChannelGroup?
+    /// The row whose hover card shows, by its details' id.
+    @State private var presentedCardID: String?
+
+    /// A popover or question of the list is open, besides those of a channel's menu (`ChannelRowMenu`).
+    private var isAsking: Bool {
+        creatingChannel || renamingGroupID != nil || deletingGroup != nil
+    }
 
     private var layout: ChannelSidebarLayout { channels.layout }
     /// The rows that show: every one, or those the search found.
@@ -214,6 +224,7 @@ struct ChannelsSidebarSection: View {
         VStack(alignment: .leading, spacing: 0) {
             content
         }
+        .holdsHoverCards(while: isAsking)
         .task(id: selectedTarget) {
             // A thread opened from chat must be visible in the sidebar.
             guard let target = selectedTarget, let thread = target.conversationID else { return }
@@ -397,6 +408,7 @@ struct ChannelsSidebarSection: View {
         let found = search?.threads[channel.id]
         // While its threads are hidden, or some are in a search, the channel's row also shows theirs.
         let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? []))
+        let waiting = channels.isWaiting(main) || (!expanded && channels.isAnyThreadWaiting(channelID: channel.id, besides: found ?? []))
         let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? []))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
@@ -408,8 +420,13 @@ struct ChannelsSidebarSection: View {
                 selected: onMain,
                 isRunning: running,
                 isUnread: unread,
+                hasTimer: appModel?.hasActiveTimer(channelID: channel.id, includingThreads: !expanded, besides: found ?? []) == true,
+                isWaiting: waiting,
                 threadsExpanded: search == nil ? expanded : nil,
-                onToggleThreads: { toggleThreads(channel.id) }
+                onToggleThreads: { toggleThreads(channel.id) },
+                details: ChannelHoverDetails(target: main, title: channel.name, includesThreads: search == nil && !expanded,
+                                              timersBesides: expanded ? nil : found ?? []),
+                presentedCardID: $presentedCardID
             ) {
                 onSelect(main)
             }
@@ -438,9 +455,13 @@ struct ChannelsSidebarSection: View {
                     title: thread.label,
                     hoverID: "channel-thread:\(channel.id):\(thread.conversationId)",
                     showsPin: thread.isPinned,
+                    showsTimer: appModel?.hasActiveTimer(channelID: channel.id, conversationID: thread.conversationId) == true,
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
-                    isUnread: channels.isUnread(target)
+                    isUnread: channels.isUnread(target),
+                    isWaiting: channels.isWaiting(target),
+                    details: .channel(ChannelHoverDetails(target: target, title: thread.label)),
+                    presentedDetailsID: $presentedCardID
                 ) {
                     onSelect(target)
                 }
@@ -472,6 +493,7 @@ struct ChannelRowMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu { channelMenu(channel) }
+            .holdsHoverCards(while: renaming || choosingIcon || creatingGroup || deleting)
             .popover(isPresented: $renaming, arrowEdge: .trailing) {
                 ChannelNamePopover(title: "Rename channel", placeholder: "Channel name", actionTitle: "Rename", name: $newName,
                                onCancel: { renaming = false }) {
@@ -604,6 +626,8 @@ extension ChannelsSidebarSection {
 private struct ChannelListRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+    @State private var overChevron = false
+    @State private var opened = false
     let icon: LucideGlyph
     let name: String
     let hoverID: String
@@ -613,25 +637,39 @@ private struct ChannelListRow: View {
     let selected: Bool
     let isRunning: Bool
     let isUnread: Bool
+    let hasTimer: Bool
+    let isWaiting: Bool
     /// Nil while a search shows only the threads it found: there is no chevron.
     let threadsExpanded: Bool?
     let onToggleThreads: () -> Void
+    let details: ChannelHoverDetails
+    @Binding var presentedCardID: String?
     let action: () -> Void
 
     private static let chevronWidth: CGFloat = 24
 
     var body: some View {
-        Button(action: action) { label }
+        Button {
+            // As on a chat's row, the card waits for the pointer to come back.
+            opened = hovered
+            action()
+        } label: { label }
             .buttonStyle(RailButtonStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(name)
-            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+            .accessibilityValue([isWaiting ? "Needs approval" : nil, isUnread ? "Unread" : nil, hasTimer ? "Active timer" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) {
                 if let threadsExpanded { chevron(threadsExpanded) }
             }
             .scrollAwareHover($hovered, token: hoverID)
+            .onChange(of: hovered) { _, hovered in if !hovered { opened = false } }
+            .modifier(ChannelHoverPreview(details: details, resting: hovered && !overChevron && !opened, isPresented: Binding(
+                get: { presentedCardID == details.id },
+                set: { shows in
+                    if shows { presentedCardID = details.id } else if presentedCardID == details.id { presentedCardID = nil }
+                })))
     }
 
     private var label: some View {
@@ -643,6 +681,7 @@ private struct ChannelListRow: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if hasTimer { ActiveTimerIcon() }
                 if isUnread { UnreadDot() }
                 if let status {
                     Text(status)
@@ -658,10 +697,16 @@ private struct ChannelListRow: View {
                         .fixedSize()
                 }
             }
-            if let lastMessage {
-                Text(lastMessage.text)
-                    .font(.system(size: 11.5))
-                    .lineLimit(1)
+            if lastMessage != nil || isWaiting {
+                HStack(spacing: 6) {
+                    if let lastMessage {
+                        Text(lastMessage.text)
+                            .font(.system(size: 11.5))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if isWaiting { WaitingLabel().fixedSize() }
+                }
             }
         }
         .foregroundStyle(WovenPalette.foreground)
@@ -681,6 +726,8 @@ private struct ChannelListRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
+        .onHover { overChevron = $0 }
+        .onDisappear { overChevron = false }
         .padding(.trailing, 4)
         .help(threadsExpanded ? "Hide threads" : "Show threads")
         .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")

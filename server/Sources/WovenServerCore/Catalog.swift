@@ -1292,12 +1292,26 @@ private func linkDatabase(_ call: ToolRequest, into document: inout NoteDocument
 // MARK: Goals
 
 extension ToolRequest {
-  /// The calling session, which timers, wake-ups and goals are for.
+  /// The calling session, which goals are for.
   package func callingSession() async throws -> Session {
     guard let sessionID = caller.sessionID, let session = try await tools.library.session(sessionID) else {
       throw ToolFailure("Only an agent session can use this.")
     }
     return session
+  }
+
+  /// The chat timers and wake-ups are for: the calling session, or the channel's main chat or
+  /// thread that called. A thread just begun is saved a moment after it first speaks, so it is waited for.
+  package func callingChat() async throws -> Session {
+    guard caller.sessionID == nil, let channelID = caller.channelID else { return try await callingSession() }
+    let deadline = ContinuousClock.now + .seconds(10)
+    repeat {
+      if let id = try await tools.library.channelChatSession(channelID: channelID, conversationID: caller.channelConversation?.id,
+                                                             unsaved: true),
+         let session = try await tools.library.session(id) { return session }
+      try await Task.sleep(for: .milliseconds(200))
+    } while ContinuousClock.now < deadline
+    throw ToolFailure("This chat is not saved yet. Try again in a moment.")
   }
 }
 

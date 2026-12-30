@@ -142,6 +142,8 @@ struct HomeChatRow: View {
 struct HomeChannelRow: View {
     let chat: ChannelChatSummary
     let running: Bool
+    /// It waits on the person.
+    let waiting: Bool
     let action: () -> Void
     @Environment(\.wovenTheme) private var theme
 
@@ -153,7 +155,11 @@ struct HomeChannelRow: View {
             } trailing: {
                 HStack(spacing: 6) {
                     if chat.isPinned { LucideIcon(glyph: .pin, size: 12).foregroundStyle(WovenPalette.mutedForeground) }
-                    if running { ConversationRunningDots() }
+                    if waiting {
+                        LucideIcon(glyph: .alertCircle, size: 13).foregroundStyle(theme.palette.themeAccent)
+                    } else if running {
+                        ConversationRunningDots()
+                    }
                     if chat.unread { Circle().fill(theme.palette.themeAccent).frame(width: 8, height: 8) }
                     Text(homeRowTime(chat.lastActivityAt))
                         .font(.caption).monospacedDigit().foregroundStyle(WovenPalette.mutedForeground)
@@ -162,7 +168,7 @@ struct HomeChannelRow: View {
         }
         .buttonStyle(HomeRowButtonStyle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue([running ? "Running" : nil, chat.unread ? "Unread" : nil, chat.isPinned ? "Pinned" : nil]
+        .accessibilityValue([waiting ? "Waiting for you" : running ? "Running" : nil, chat.unread ? "Unread" : nil, chat.isPinned ? "Pinned" : nil]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("home-channel-\(chat.sessionID)")
     }

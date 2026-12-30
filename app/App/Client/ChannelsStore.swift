@@ -10,6 +10,10 @@ struct ChannelsCallError: LocalizedError, Equatable {
     static let notConnected = ChannelsCallError(message: "Channels are not connected.")
 }
 
+extension ServerConnection: ChannelCardLink {
+    var connectedMachineID: String? { remote?.machine.id }
+}
+
 /// The channels on every machine: each machine's server runs its own channels, and the
 /// UI follows each one directly. A channel on a machine that is away shows what this Mac's
 /// library holds. Groups and order are the synced setting `channels.layout`; what every channel
@@ -44,6 +48,7 @@ final class ChannelsStore {
         self.machines = machines
         self.settings = settings
         self.workspace = workspace
+        _ = ContentFiles.uploads // Clears the copies an upload left when the app ended.
         followConnections()
         connections.whenChanged { [weak self] in self?.followConnections() }
     }
@@ -68,6 +73,7 @@ final class ChannelsStore {
             let task = Task { [weak self] in
                 await connection.follow(SubscribeChannels(), reply: { [weak self] opened in
                     self?.machineOfConnection[id] = opened.status.machineID
+                    self?.cards.opened(opened.prompts ?? [], on: opened.status.machineID, over: connection)
                     self?.apply(opened.status, reload: true)
                 }, event: { [weak self] event in
                     self?.receive(event, from: id)
@@ -144,6 +150,30 @@ final class ChannelsStore {
         #else
         connections?.connection(for: machineID(of: channelID)) ?? library
         #endif
+    }
+
+    /// A message's files as the channel's machine takes them, put in its content store
+    /// first when it is another machine, as a chat's are. They go as they were attached,
+    /// from this device's content store: the originals may have changed or gone since.
+    func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
+        guard let workspace, let server = server(for: channelID), server.isConnected else { throw ChannelsCallError.notConnected }
+        var attachments: [Attachment] = []
+        for var draft in drafts {
+            try Task.checkCancellation()
+            // A copy only this upload has: one made to be opened can be edited in another app.
+            var copy: URL?
+            defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
+            if case .file(let file) = draft, server !== library {
+                let staged = try await ContentFiles.file(digest: file.contentHash, name: UUID().uuidString, server: library,
+                                                          in: ContentFiles.uploads)
+                copy = staged
+                draft = .file(AgentFileAttachmentDraft(id: file.id, kind: file.kind, fileName: file.fileName, mimeType: file.mimeType,
+                                                       sizeBytes: file.sizeBytes, contentHash: file.contentHash, localURL: staged))
+                try Task.checkCancellation()
+            }
+            attachments += try await workspace.attachments([draft], on: server)
+        }
+        return attachments
     }
 
     /// The channel's machine's runtime is connected.
@@ -368,6 +398,7 @@ final class ChannelsStore {
     /// A machine's server is gone.
     private func forget(_ machine: String) {
         statuses[machine] = nil
+        cards.forget(machine)
         refreshLiveness()
         lists.drop(machine)
         readMissingThreads()
@@ -397,7 +428,9 @@ final class ChannelsStore {
             machineOfConnection[connection] = status.machineID
             apply(status)
         case .message(let value):
-            guard let message = try? value.decode(ChannelsWire.Message.self), let machine = machineOfConnection[connection] else { return }
+            guard let machine = machineOfConnection[connection] else { return }
+            if let chat = ChannelPrompts(message: value) { return cards.changed(chat, on: machine) }
+            guard let message = try? value.decode(ChannelsWire.Message.self) else { return }
             receive(message, from: machine)
         }
     }
@@ -510,6 +543,51 @@ final class ChannelsStore {
         return !threads.subtracting(shown.map(\.conversationId)).isEmpty
     }
 
+    /// The chats that wait on the person, on every machine.
+    private var cards = ChannelCards<ServerConnection>()
+
+    /// A channel's main chat or own thread waits on the person.
+    func isWaiting(_ target: ChannelTarget) -> Bool {
+        isLive(target.channelID) && cards.chat(channelID: target.channelID, conversationID: target.conversationID,
+                                               on: machineID(of: target.channelID)) != nil
+    }
+
+    /// One of the channel's own threads, besides those that show, waits on the person.
+    func isAnyThreadWaiting(channelID: String, besides shown: [ChannelThread] = []) -> Bool {
+        isLive(channelID) && cards.chats(of: channelID, on: machineID(of: channelID)).contains { chat in
+            !chat.main && !shown.contains { $0.conversationId == chat.conversationID }
+        }
+    }
+
+    /// The private card a chat shows above its composer.
+    func interaction(for key: ChannelConversationKey) -> SessionInteraction? {
+        let machine = machineID(of: key.channelID)
+        guard let prompt = cards.chat(channelID: key.channelID, conversationID: key.conversationID, on: machine)?.prompts.first,
+              let card = prompt.secret,
+              let link = cards.link(answering: prompt.id, channelID: key.channelID, conversationID: key.conversationID, on: machine)?.link
+        else { return nil }
+        let isLocal = if case .unix = link.endpoint { true } else { false }
+        return SessionInteraction(id: prompt.id, sessionID: "", request: .secret(card, canSubmit: isLocal || !card.localOnly))
+    }
+
+    /// Answers a chat's private card, over the connection it came by and no
+    /// other; no `values` declines it.
+    func answerSecret(_ promptID: String, in key: ChannelConversationKey, values: [String: String]?) async throws {
+        // Nothing is awaited between this and the call, which takes the connection as it is now.
+        guard let (link, chat) = cards.link(answering: promptID, channelID: key.channelID, conversationID: key.conversationID,
+                                            on: machineID(of: key.channelID)) else {
+            throw ChannelsCallError(message: "Not sent. This request has closed, or the channel's machine is not connected.")
+        }
+        do {
+            _ = try await link.call(AnswerChannelSecret(channelID: chat.channelID, conversationID: chat.conversationID,
+                                                        promptID: promptID, values: values))
+        } catch let error as ProtocolError {
+            throw ChannelsCallError(message: "Not saved. \(error.message)")
+        } catch {
+            throw ChannelsCallError(message: "The connection was lost before the channel's machine confirmed this. It may not have been saved.")
+        }
+    }
+
     /// A channel's main chat or own thread has a reply the person has not seen.
     func isUnread(_ target: ChannelTarget) -> Bool {
         let unread = chatIndex
@@ -568,6 +646,7 @@ final class ChannelsStore {
             let channelID = chat.channelID
             let isThread = chat.kind == .thread
             if isThread {
+                // The library may hold a deleted thread a little longer.
                 guard !deleted.contains(chat.conversationID, in: channelID) else { continue }
                 index.savedThreads[channelID, default: []].append(ChannelThread(saved: chat, record: records[chat.session.id]))
             }

@@ -135,11 +135,15 @@ struct RailRow: View {
     let hoverID: String
     var trailing: String? = nil
     var showsPin = false
+    /// A channel thread's timer; a row with a `conversationID` shows its own.
+    var showsTimer = false
     var selected = false
     var isRunningConversation = false
     var conversationID: String? = nil
     /// A reply the person has not seen: the dot chat rows show.
     var isUnread = false
+    /// The chat waits on the person.
+    var isWaiting = false
     var iconColor: Color? = nil
     var pinMenuTitle: String? = nil
     var onTogglePin: (() -> Void)? = nil
@@ -196,6 +200,8 @@ struct RailRow: View {
                     WorkspaceSessionIndicators(sessionID: conversationID, showsSubagents: false, showsPullRequest: true)
                         .layoutPriority(1)
                 }
+                if showsTimer { ActiveTimerIcon() }
+                if isWaiting { WaitingLabel().fixedSize() }
                 if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
@@ -238,7 +244,7 @@ struct RailRow: View {
             if isHovered, let details {
                 detailsHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(440))
-                    guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
+                    guard !Task.isCancelled, hovered, HoverCardPointer.isFree else { return }
                     presentedDetailsID.wrappedValue = details.id
                 }
             } else {
@@ -255,6 +261,7 @@ struct RailRow: View {
                     case .project(let project): ProjectHoverCard(details: project)
                     case .conversation(let presentation): ConversationHoverCard(presentation: presentation)
                     case .document(let document): DocumentHoverCard(details: document)
+                    case .channel(let channel): ChannelHoverCard(details: channel)
                     }
                 }
             }
@@ -315,24 +322,26 @@ struct RailRow: View {
     }
 }
 
-/// What a rail row's hover pop-out shows: a project, or a chat, note or app as their rows show it.
+/// What a rail row's hover pop-out shows: a project, or a chat, note, app or channel thread as their rows show it.
 enum RailRowDetails {
     case project(ProjectHoverDetails)
     case conversation(ConversationRowPresentation)
     case document(DocumentHoverDetails)
+    case channel(ChannelHoverDetails)
 
     var id: String {
         switch self {
         case .project(let details): "project:\(details.id)"
         case .conversation(let presentation): "conversation:\(presentation.id)"
         case .document(let details): "document:\(details.id)"
+        case .channel(let details): details.id
         }
     }
 
     var accessibilityValue: String {
         switch self {
         case .project(let details): details.accessibilityValue
-        case .conversation: ""
+        case .conversation, .channel: ""
         case .document(let details): details.accessibilityValue
         }
     }
@@ -603,6 +612,8 @@ struct ConversationRowLabel: View {
     let glyph: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
     var sessionID: String? = nil
+    /// A channel chat's timer; a row with a `sessionID` shows its own.
+    var showsTimer = false
     let unread: Bool
     let selected: Bool
     let hovered: Bool
@@ -611,6 +622,8 @@ struct ConversationRowLabel: View {
     /// Its subagents' count and chevron, which the row overlays here.
     var fold: SubagentFold? = nil
     var isSubagent = false
+    /// A channel's chat waits on the person.
+    var isWaiting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -638,6 +651,8 @@ struct ConversationRowLabel: View {
                 if let sessionID {
                     WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: fold == nil)
                 }
+                if showsTimer { ActiveTimerIcon() }
+                if isWaiting { WaitingLabel() }
                 if let fold { fold.placeholder }
                 Group {
                     if let harnessLogo {
@@ -679,15 +694,19 @@ extension View {
 /// A channel's main chat or own thread, listed like a chat.
 struct ChannelChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
+    @State private var opened = false
     let chat: ChannelChatSummary
     let device: String
     let selected: Bool
     let isRunning: Bool
+    let isWaiting: Bool
     /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
+    @Binding var showsCard: Bool
     /// Rename and Delete…, for a thread.
     var threadMenu: ChannelThreadMenuButtons? = nil
     let action: () -> Void
@@ -700,7 +719,12 @@ struct ChannelChatRow: View {
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
         let time = shortTime(chat.lastActivityAt)
         let hoverAction = hovered ? inboxAction : nil
-        Button(action: action) {
+        let hasTimer = appModel?.hasActiveTimer(channelID: chat.target.channelID, conversationID: chat.target.conversationID) == true
+        Button {
+            // As on a chat's row, the card waits for the pointer to come back.
+            opened = hovered
+            action()
+        } label: {
             ConversationRowLabel(
                 title: title,
                 project: subtitle,
@@ -708,11 +732,13 @@ struct ChannelChatRow: View {
                 harness: "Channels",
                 time: time,
                 glyph: glyph,
+                showsTimer: hasTimer,
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
                 activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
-                hoverAction: hoverAction
+                hoverAction: hoverAction,
+                isWaiting: isWaiting
             )
         }
         .buttonStyle(RailButtonStyle())
@@ -731,12 +757,15 @@ struct ChannelChatRow: View {
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, device, time,
+        .accessibilityValue(([isWaiting ? "Needs approval" : nil, chat.unread ? "Unread" : nil, hasTimer ? "Active timer" : nil, subtitle, device, time,
                               chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
         .scrollAwareHover($hovered, token: "channel-chat:\(chat.sessionID)")
+        .onChange(of: hovered) { _, hovered in if !hovered { opened = false } }
+        .modifier(ChannelHoverPreview(details: ChannelHoverDetails(target: chat.target, title: chat.title.isEmpty ? untitled : chat.title),
+                                      resting: hovered && !opened, isPresented: $showsCard))
     }
 }
 

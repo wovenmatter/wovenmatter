@@ -455,6 +455,9 @@ public struct ChannelConversation: Codable, Sendable, Hashable {
   public var id: Int
   public var threadTitle: String?
 
+  /// The channel's main chat: the runtime gives every thread a title, if only "Untitled thread".
+  public var isMain: Bool { threadTitle == nil }
+
   public init(id: Int, threadTitle: String? = nil) {
     self.id = id
     self.threadTitle = threadTitle
@@ -485,6 +488,14 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
     self.source = source
     self.channelConversation = channelConversation
     self.outcome = outcome
+  }
+
+  /// What a channel said to another, without the line that names it to the model
+  /// (`channels/src/tools.ts`). Only for a message whose author has a `channelID`: the
+  /// person may write the same words.
+  public static func withoutChannelLine(_ text: String) -> String {
+    guard text.hasPrefix("[Message from "), let line = text.range(of: "]\n") else { return text }
+    return String(text[line.upperBound...])
   }
 }
 

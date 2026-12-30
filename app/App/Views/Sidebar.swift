@@ -800,6 +800,7 @@ struct SidebarNavigationPage: View {
     private func recentChannelRow(_ chat: ChannelChatSummary, channel: ChannelSummary?) -> some View {
         let channels = model.channels
         let target = chat.target
+        let hasTimer = model.hasActiveTimer(channelID: target.channelID, conversationID: target.conversationID)
         if target.conversationID != nil {
             let title = chat.title.isEmpty ? "Untitled thread" : chat.title
             RailRow(
@@ -807,22 +808,29 @@ struct SidebarNavigationPage: View {
                 title: title,
                 hoverID: "recent-channel:\(chat.sessionID)",
                 trailing: chat.channelName,
+                showsTimer: hasTimer,
                 selected: selectedChannelTarget?.isSameChat(as: target) == true,
                 isRunningConversation: channels.isRunning(target),
-                isUnread: chat.unread
+                isUnread: chat.unread,
+                details: .channel(ChannelHoverDetails(target: target, title: title)),
+                presentedDetailsID: $presentedDetailsID
             ) {
                 actions.onSelectChannel(target)
             }
             .modifier(ChannelThreadRowMenu(channels: channels, target: target, title: title, isPinned: chat.isPinned,
                                            onAction: actions.onThreadAction))
         } else {
+            let title = chat.title.isEmpty ? "Channel" : chat.title
             let row = RailRow(
                 icon: ChannelIcon.glyph(channels.icon(of: target.channelID)),
-                title: chat.title.isEmpty ? "Channel" : chat.title,
+                title: title,
                 hoverID: "recent-channel:\(chat.sessionID)",
+                showsTimer: hasTimer,
                 selected: selectedChannelTarget?.isSameChat(as: target) == true,
                 isRunningConversation: channels.isRunning(target),
-                isUnread: chat.unread
+                isUnread: chat.unread,
+                details: .channel(ChannelHoverDetails(target: target, title: title)),
+                presentedDetailsID: $presentedDetailsID
             ) {
                 actions.onSelectChannel(target)
             }
@@ -1605,6 +1613,7 @@ struct RailFilterButton<Content: View>: View {
             .frame(maxHeight: 440)
             .fixedSize(horizontal: false, vertical: true)
         }
+        .holdsHoverCards(while: presented)
         .accessibilityLabel("Filter")
         .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
         .help(help)
