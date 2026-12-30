@@ -264,6 +264,8 @@ public enum ChannelsWire {
     /// Files the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?
+    /// The name the app that sent a user message gave it (`clientId` of `message.send`).
+    public var clientId: String?
   }
 
   public struct ConversationHistory: Codable, Sendable, Hashable {

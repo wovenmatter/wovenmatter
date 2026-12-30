@@ -331,6 +331,10 @@ private struct ChannelConversationPane: View {
     @State private var dismissedStatus: String?
     /// The message the Library asked to show, marked for a moment.
     @State private var highlightedID: Int?
+    /// What the composer is choosing to attach: a note or another chat.
+    @State private var attachmentPicker: AttachmentPickerKind?
+    @Environment(\.workspaceApplicationModel) private var model
+    @Environment(\.openDocumentPreview) private var openPreview
 
     private var key: ChannelConversationKey { controller.key }
     private var threads: [ChannelThread] { channels.threads(for: channel.id) }
@@ -447,7 +451,7 @@ private struct ChannelConversationPane: View {
         ScrollView {
             VStack(spacing: 0) {
                 if let startingMessage {
-                    ChannelThreadOrigin(entry: startingMessage)
+                    ChannelThreadOrigin(entry: startingMessage, fileRow: fileRow(for: startingMessage))
                         .padding(.bottom, 20)
                 }
                 VStack(spacing: 0) { transcriptContent }
@@ -631,7 +635,8 @@ private struct ChannelConversationPane: View {
                             replies: replies(to: entry),
                             canStartThread: controller.isReady,
                             onStartThread: { startThread(from: entry) },
-                            onOpenThread: onOpenThread
+                            onOpenThread: onOpenThread,
+                            fileRow: fileRow(for: entry)
                         )
                         .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
                                     in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
@@ -651,12 +656,20 @@ private struct ChannelConversationPane: View {
                     }
                 }
                 ForEach(state.pending) { item in
-                    ChannelPendingMessage(text: item.text)
+                    ChannelPendingMessage(message: item)
                 }
                 if !state.pending.isEmpty && !state.running && state.streaming == nil {
                     ChannelPendingWork()
                 }
             }
+        }
+    }
+
+    /// A path in a reply is one on the channel's machine, so it opens only from a channel on this Mac, as a chat's.
+    private func fileRow(for entry: ChannelDisplayEntry) -> ConversationFileRow {
+        let isOnThisMac = channel.machineID == channels.thisMachineID
+        return ConversationFileRow(messageID: "\(channel.id):\(entry.id)") {
+            try ConversationFileRow.localFile($0, isOnThisMac: isOnThisMac)
         }
     }
 
@@ -758,17 +771,35 @@ private struct ChannelConversationPane: View {
             onSelectModel: nil,
             onSelectThinking: nil,
             onSelectPermission: nil,
-            onAttachmentAction: { _ in chooseFiles() },
+            onAttachmentAction: { action in
+                onActivate()
+                switch action {
+                case .upload: chooseFiles()
+                case .note: attachmentPicker = .note
+                case .conversation: attachmentPicker = .conversation
+                }
+            },
             onRemoveAttachment: { id in channels.drafts[key].attachments.removeAll { $0.id == id } },
-            onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
+            onOpenAttachment: openDraftFile,
             onDropFiles: attach,
             onCommandNavigation: { _ in false },
             onSend: send,
             onStop: stopAction,
-            directAttachmentLabel: "Add files or photos",
             onEscapeKey: escapeAction
         )
         .environment(\.conversationTaskProgress, channels.interaction(for: key) == nil ? controller.taskProgress : nil)
+        .channelReferencePicker($attachmentPicker) { reference in
+            do { try channels.drafts[key].attachments.attach(.reference(reference)) } catch { controller.error = error.localizedDescription }
+        }
+    }
+
+    private func openDraftFile(_ file: AgentFileAttachmentDraft) {
+        let controller = controller
+        Task {
+            do {
+                try await ChannelMessageFile.open(digest: file.contentHash, name: file.fileName, model: model, preview: openPreview)
+            } catch { controller.error = error.localizedDescription }
+        }
     }
 
     /// Adds text cited from a reply to this conversation's next message, and
@@ -921,22 +952,9 @@ private struct ChannelMessageRow: View {
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
+    /// The files its text links to, as chips under it.
+    let fileRow: ConversationFileRow
     @Environment(\.conversationCopyScope) private var copyScope
-    @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openDocumentPreview) private var openPreview
-    @State private var openError: String?
-
-    /// Opens a file the person sent, fetched by its content the first time, as the channel's own files open.
-    private func open(_ attachment: SessionMessageAttachment) {
-        guard let digest = attachment.contentHash else { return }
-        openError = nil
-        Task {
-            do {
-                let url = try await ContentFiles.file(digest: digest, name: attachment.fileName, server: model?.server)
-                if let openPreview { openPreview(url, "content:" + digest) } else { NSWorkspace.shared.open(url) }
-            } catch { openError = error.localizedDescription }
-        }
-    }
 
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
@@ -946,20 +964,16 @@ private struct ChannelMessageRow: View {
         ConversationMessageRowLayout(trailing: trailing) {
             VStack(alignment: trailing ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
                 if let sender = entry.sender { ChannelSenderHeader(sender: sender) }
-                if entry.isUser, !entry.attachments.isEmpty {
-                    ConversationUserMessage(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            attachments: entry.attachments.map(SessionMessageAttachment.init), references: [],
-                                            onOpenAttachment: open)
-                    if let openError { InlineError(text: openError) }
-                } else if !entry.text.isEmpty {
-                    if entry.isUser {
-                        ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
-                    } else {
-                        ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
-                                             showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply)
-                            // Its Cite button reaches over what follows, and takes the press there.
-                            .zIndex(1)
+                if entry.isUser {
+                    if !entry.text.isEmpty || !entry.attachments.isEmpty {
+                        ChannelUserMessage(text: entry.text, files: entry.attachments)
                     }
+                } else if !entry.text.isEmpty {
+                    ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
+                                         showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply,
+                                         fileRow: entry.isCommentary ? nil : fileRow)
+                        // Its Cite button reaches over what follows, and takes the press there.
+                        .zIndex(1)
                 }
                 // The files the channel handed back with `send_file`.
                 if !entry.isUser, !entry.attachments.isEmpty {
@@ -1022,6 +1036,7 @@ private struct ChannelThreadReplies: View {
 
 private struct ChannelThreadOrigin: View {
     let entry: ChannelDisplayEntry
+    let fileRow: ConversationFileRow
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -1036,7 +1051,7 @@ private struct ChannelThreadOrigin: View {
                         .font(.system(size: 13))
                         .textSelection(.enabled)
                 } else {
-                    ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+                    ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false, fileRow: fileRow)
                 }
             }
             if !entry.attachments.isEmpty { ConversationHandedFiles(files: entry.attachments) }
@@ -1044,18 +1059,6 @@ private struct ChannelThreadOrigin: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(theme.palette.themeWhisper, in: RoundedRectangle(cornerRadius: WovenMetrics.cardRadius, style: .continuous))
-    }
-}
-
-struct ChannelPendingMessage: View {
-    let text: String
-
-    var body: some View {
-        ConversationMessageRowLayout {
-            ConversationUserBubble(content: text) { EmptyView() }
-                .opacity(0.6)
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

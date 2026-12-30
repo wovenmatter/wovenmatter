@@ -168,6 +168,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     text: z.string().max(100_000),
     /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
+    /** The app's own name for the message, which its entry carries: the app shows it as waiting until that entry comes. */
+    clientId: z.string().min(1).max(128).optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
     fromMachine: machineId.optional(),

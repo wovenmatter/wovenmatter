@@ -266,6 +266,8 @@ export class Channel {
       readonly fromMachine?: string;
       /** Reads the files the person attached: what the model gets, and the references the entry keeps. */
       readonly files?: () => Promise<MessageFiles>;
+      /** The app's own name for the message, kept in its entry. */
+      readonly clientId?: string;
     } = {},
   ) {
     // A message's files are read before its turn: that can take a while, and a deletion does not wait for it.
@@ -305,6 +307,7 @@ export class Channel {
             ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
             // The chat and the library copy show these, in place of the blocks the model gets.
             ...(files ? { attachments: files.attachments.map((attachment) => ({ ...attachment })) } : {}),
+            ...(options.clientId ? { clientId: options.clientId } : {}),
           },
         },
       };

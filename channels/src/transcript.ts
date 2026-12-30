@@ -53,6 +53,8 @@ export type DisplayEntry = {
   readonly visualReplies?: readonly VisualReply[];
   /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
+  /** user: the name the app that sent it gave it (`message.send`). */
+  readonly clientId?: string;
 };
 
 /** The visual reply a successful `render_html` call published, from its result's details. */
@@ -115,6 +117,13 @@ export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   const data = entry.data;
   if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
   return filesOf(data.attachments);
+}
+
+/** The name the app that sent a chat message gave it, as its entry records it (`Channel.send`). */
+function inputClientId(entry: EntryRecord): string | undefined {
+  const data = entry.data;
+  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  return typeof data.clientId === "string" ? data.clientId : undefined;
 }
 
 /** Who sent a chat message, as its entry records them (`Channel.send`). */
@@ -189,6 +198,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       message.content.some((block) => block.type === "toolCall");
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     const from = message.role === "user" ? messageSender(entry) : undefined;
+    const clientId = message.role === "user" ? inputClientId(entry) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
@@ -203,6 +213,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
       ...(attachments.length ? { attachments } : {}),
+      ...(clientId ? { clientId } : {}),
       ...shown,
     };
   }

@@ -131,6 +131,30 @@ struct ChannelTurnTests {
         chat.apply(.plan([]))
         precondition(chat.plan.isEmpty)
 
+        // A message waits, with what is attached to it, until its own entry comes: not one with the same words or none.
+        func waiting(_ id: String, _ text: String, _ files: [String] = []) -> ChannelConversationState.Pending {
+            .init(id: id, text: text, attachments: files.map {
+                .file(AgentFileAttachmentDraft(kind: .file, fileName: $0, mimeType: "application/pdf", sizeBytes: 1, contentHash: $0,
+                                               localURL: URL(filePath: "/" + $0)))
+            })
+        }
+        let queued = [waiting("a", "", ["a.pdf"]), waiting("b", "", ["b.pdf"]), waiting("c", "Check"), waiting("d", "Check")]
+        chat = try state([input], running: true)
+        chat.pending = queued
+        // Someone else's message, or one sent earlier.
+        try receive(#"{"id":2,"conversationId":4,"role":"user","text":"Check","createdAt":2000,"clientId":"other"}"#)
+        try receive(#"{"id":3,"conversationId":4,"role":"user","text":"","createdAt":2000}"#)
+        precondition(chat.pending == queued)
+        try receive(#"{"id":4,"conversationId":4,"role":"user","text":"Check","createdAt":3000,"clientId":"d"}"#)
+        try receive(#"{"id":5,"conversationId":4,"role":"user","text":"","createdAt":3000,"clientId":"b"}"#)
+        precondition(chat.pending == [queued[0], queued[2]])
+        // Opened again, it is the same.
+        let again = try JSONDecoder().decode(ChannelsWire.ConversationSnapshot.self, from: Data(#"""
+            {"channelId":"a","conversationId":4,"mainConversationId":1,"running":true,"entries":[\#(input),
+             {"id":6,"conversationId":4,"role":"user","text":"","createdAt":4000,"clientId":"a"}]}
+            """#.utf8))
+        precondition(ChannelConversationState(snapshot: again, pending: chat.pending).pending == [queued[2]])
+
         // The library can split a tool round across pages. Thinking on its own isn't a call.
         func item(_ n: Int, _ key: String, _ content: ItemContent) -> SessionItem {
             SessionItem(id: "channel:studio:4:\(key)", sessionID: "channel:studio:4", sequence: n,

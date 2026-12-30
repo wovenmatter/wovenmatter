@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
-import { displayEntry } from "../src/transcript.ts";
+import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
 import type { ChannelSummary, ConversationSnapshot, MirrorChannel, ThreadSummary } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
@@ -317,6 +317,37 @@ describe("a channel's turns in the library", () => {
       ["look it up", undefined], ["Checking.", true], ["Here it is.", undefined],
     ]);
     expect((await open()).entries).toEqual(live);
+  });
+
+  it("names each message by the id its app gave it once the channel has it, not while it waits", async () => {
+    const { id: channelId } = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const names = (entries: readonly DisplayEntry[]) =>
+      entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.clientId]);
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    await open();
+    try {
+      await server.request("message.send", { channelId, text: "look it up", clientId: "a" });
+      await server.until(() => server.calls("tools.call").length > 0);
+      // The same words twice, waiting for the running tool, and the same again from an agent.
+      await server.request("message.send", { channelId, text: "again", clientId: "b" });
+      await server.request("message.send", { channelId, text: "again", clientId: "c" });
+      await server.request("message.send", { channelId, text: "again", outsideAgent: "an agent" });
+      expect(names((await open()).entries)).toEqual([["look it up", "a"]]);
+    } finally {
+      gate.resolve();
+    }
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    const { entries } = await open();
+    expect(names(entries)).toEqual([["look it up", "a"], ["again", "b"], ["again", "c"], ["again", undefined]]);
+    const live = new Map(server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "entry" ? [[message.event.entry.id, message.event.entry] as const] : []));
+    expect(names([...live.values()])).toEqual(names(entries));
   });
 
   it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {
