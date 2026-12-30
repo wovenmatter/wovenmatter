@@ -133,6 +133,8 @@ public enum ChannelsWire {
     public var name: String
     public var main: String
     public var reasoning: String
+    /// Nil for the standard speed.
+    public var speed: String?
     public var fallbacks: [String]?
     public var memoryModel: String?
     public var memoryReasoning: String
@@ -200,6 +202,8 @@ public enum ChannelsWire {
     public var maxTokens: Double?
     public var input: [String]?
     public var unsupportedReasoning: [String]?
+    /// The speeds it offers, standard first, when there is a choice.
+    public var speeds: [String]?
     public var pricing: ModelPricing
     public var limit: Limit?
   }

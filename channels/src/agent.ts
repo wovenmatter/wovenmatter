@@ -1,8 +1,10 @@
 import {
+  type Api,
   type AssistantMessage,
   contentText,
   type FetchFunction,
   type Message,
+  type Model,
   type Models,
 } from "@earendil-works/pi-ai";
 import {
@@ -25,6 +27,7 @@ import {
   parseModelRef,
   type RawSettings,
   type Reasoning,
+  STANDARD_SPEED,
 } from "./config.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
@@ -35,6 +38,7 @@ import {
   type LimitEntry,
   observeLimits,
 } from "./limits.ts";
+import type { ChannelSpeeds } from "./speeds.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import { type SubagentLog, subagentExtension } from "./subagent.ts";
 import { type ChannelPlatform, channelTools } from "./tools.ts";
@@ -99,6 +103,8 @@ export type ChannelAgentOptions = {
    * `run_subagent` runs on the conversation's own current model or a pool model. Never hardcoded.
    */
   readonly profile: Profile | (() => Profile);
+  /** A request's body at the profile's speed (`ChannelSpeeds.payload`); omitted: always Standard. */
+  readonly atSpeed?: ChannelSpeeds["payload"];
   /** Server-side log of model choices (subagent runs). */
   readonly onSubagent?: SubagentLog;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the subagent model list. */
@@ -211,7 +217,7 @@ You also take care of setup when the user asks: creating, renaming and organizin
 Before you change model profiles, say exactly what you will change and ask the user to confirm, unless the user already asked for that change: their request is the go-ahead. Do not ask twice.
 Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, local model servers, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring channels is done by the user in the Channels settings.
 Links: when you point the user to a page, say where it is in words (for example "Settings → Channels → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Channel profiles](wovenmatter://settings/channels/profiles). They open those pages in Woven Matter.
-Models work through profiles. A profile has a main model, which runs a channel's main chat and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory; unset, the channel's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the channel switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every channel runs one profile; new channels get the default profile, and editing a profile changes every channel on it from its next reply.
+Models work through profiles. A profile has a main model, which runs a channel's main chat and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). It can also set a faster speed for them (Fast or Ultrafast), which ChatGPT subscriptions offer on some models; a model that does not offer it runs at Standard. The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory; unset, the channel's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the channel switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every channel runs one profile; new channels get the default profile, and editing a profile changes every channel on it from its next reply.
 Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a channel without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which channel runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
 
 /** Who the user is. */
@@ -246,6 +252,26 @@ async function roles(options: ChannelAgentOptions): Promise<string> {
   text += "\nIn message_channel, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the channel wrote from.";
   return text;
 }
+
+/**
+ * Runs a conversation's requests at the profile's speed. The main chat and threads have it; a
+ * subagent has it or not from its start, whatever the channel falls back to meanwhile.
+ */
+const speedExtension = (profile: () => Profile, atSpeed: ChannelAgentOptions["atSpeed"]): Extension =>
+  defineExtension({
+    name: "speed",
+    hooks: [
+      {
+        task: "pi.generation",
+        handlers: {
+          beforeProviderRequest: async ({ model, payload }: { model: Model<Api>; payload: unknown }) => {
+            const changed = await atSpeed?.(model, profile().speed ?? STANDARD_SPEED, payload);
+            return changed === undefined ? undefined : { payload: changed };
+          },
+        },
+      },
+    ],
+  });
 
 /**
  * Harness options for one channel, following the pi-durable-chat composition: one registry and
@@ -329,6 +355,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const childTools = [...(options.env ? [coding] : []), ...(web ? [web] : [])].flatMap(
     (installed) => (installed.tools ?? []).map((tool) => tool.name),
   );
+  const speed = speedExtension(profile, options.atSpeed);
   const subagent = subagentExtension({
     childTools,
     profile,
@@ -342,11 +369,14 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
     ],
+    // The profile's speed is its main model's: a subagent on "self" keeps it.
+    removeFromPoolChild: [speed],
     ...(options.onSubagent ? { log: options.onSubagent } : {}),
   });
   const extensions = [
     identity,
     extension,
+    speed,
     ...(options.env ? [coding] : []),
     ...(tools ? [tools] : []),
     ...(woven ? [woven] : []),

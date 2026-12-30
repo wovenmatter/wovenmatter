@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type FileAttachment, messageAttachments } from "./attachments.ts";
-import { REASONING } from "./config.ts";
+import { REASONING, SPEEDS } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import { type DisplayEntry, type MessageSender, REPORT_OUTCOMES } from "./transcript.ts";
@@ -72,6 +72,11 @@ export const requestSchema = z.discriminatedUnion("type", [
       main: modelRefText,
       /** The main model's and fallbacks' reasoning level; omitted: unchanged (new: high). */
       reasoning: z.enum(REASONING).optional(),
+      /**
+       * The main model's and fallbacks' speed; omitted: unchanged, or standard when the main model
+       * changes to one that doesn't offer it (new: standard).
+       */
+      speed: z.enum(SPEEDS).optional(),
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
@@ -282,6 +287,8 @@ export type ProfileSummary = {
   main: string;
   /** The main model's and fallbacks' reasoning level. */
   reasoning: string;
+  /** The main model's and fallbacks' speed, on a machine whose sign-in offers it (absent: standard). */
+  speed?: string;
   /** Ordered main-model fallbacks for usage limits (absent: none). */
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
@@ -413,6 +420,8 @@ export type ModelOption = {
   maxTokens?: number;
   input?: string[];
   unsupportedReasoning?: string[];
+  /** The speeds it offers this machine's sign-in, standard first, when there is a choice. */
+  speeds?: string[];
   pricing: ModelPricing;
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };
