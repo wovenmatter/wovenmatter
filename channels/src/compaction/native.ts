@@ -6,6 +6,7 @@ import type {
   Models,
   UserMessage,
 } from "@earendil-works/pi-ai";
+import type { WindowFile } from "../attachments.ts";
 import type { Reasoning } from "../config.ts";
 
 /**
@@ -28,7 +29,8 @@ export type NativeStrategy =
 
 /** The opaque provider window that replaces the covered messages in later requests. */
 export type NativeWindow =
-  | { readonly kind: "responses"; readonly output: readonly Json[] }
+  /** `files`: the messages' file blocks among what the provider kept as it was, to name each file where it is. */
+  | { readonly kind: "responses"; readonly output: readonly Json[]; readonly files?: readonly WindowFile[] }
   | { readonly kind: "anthropic"; readonly block: Json }
   /** Claude Code's `/compact` summary (the SDK's PostCompact `compact_summary`). */
   | { readonly kind: "summary"; readonly text: string };

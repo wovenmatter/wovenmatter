@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// A channel chat's composer: the chat page's surface, text area and
 /// dictation microphone, with one row beneath of attach, stop and send.
-/// Photos and files are staged in the content store of the channel's
-/// machine (`server`).
+/// Photos and files are staged in this device's content store (`server`)
+/// and reach the channel's machine with the message.
 /// There are no model controls.
 struct ChannelComposer: View {
     @Binding var draft: ChannelDraftStore.Draft
@@ -76,7 +76,7 @@ struct ChannelComposer: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls): attach { urls }
+            case .success(let urls): attach { try urls.map(MobileFiles.copy) }
             case .failure(let error): onAttachFailed(error.localizedDescription)
             }
         }
@@ -120,11 +120,7 @@ struct ChannelComposer: View {
             defer { staging = false }
             do {
                 let urls = try await files()
-                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-                defer {
-                    for url in scoped { url.stopAccessingSecurityScopedResource() }
-                    if temporary { MobilePhotos.remove(urls) }
-                }
+                defer { if temporary { MobilePhotos.remove(urls) } }
                 for attachment in try await MessageAttachmentStaging.stage(urls, server: server) {
                     try draft.attachments.attach(attachment)
                 }

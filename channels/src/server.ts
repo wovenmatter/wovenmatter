@@ -495,9 +495,6 @@ class Connection {
           throw new Error("invalid request: a message needs text or a file");
         }
         const submit = async () => {
-          const files = attachments.length
-            ? await messageFiles(this.#server.host.call, attachments)
-            : undefined;
           const { conversation, submission } = await target.send(
             request.text,
             request.conversationId,
@@ -507,7 +504,7 @@ class Connection {
               routing: request.routing,
               from: request.from,
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
-              ...(files ? { files } : {}),
+              ...(attachments.length ? { files: () => messageFiles(this.#server.host.call, attachments) } : {}),
             },
           );
           return { conversationId: conversation.id, submissionId: submission.id };

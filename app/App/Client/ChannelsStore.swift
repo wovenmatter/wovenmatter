@@ -147,6 +147,14 @@ final class ChannelsStore {
         #endif
     }
 
+    /// A message's files as the channel's machine takes them, put in its content store
+    /// first when it is another machine, as a chat's are.
+    func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
+        guard !drafts.isEmpty else { return [] }
+        guard let workspace, let server = server(for: channelID), server.isConnected else { throw ChannelsCallError.notConnected }
+        return try await workspace.attachments(drafts, on: server)
+    }
+
     /// The channel's machine's runtime is connected.
     func isLive(_ channelID: String) -> Bool { machineID(of: channelID).map(isReady) ?? false }
     /// The channel's machine is away: it shows what the library holds.

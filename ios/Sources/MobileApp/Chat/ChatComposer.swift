@@ -145,17 +145,7 @@ struct ChatComposer: View {
             defer { staging = false }
             var files: [URL] = []
             for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                // A copy the app owns, since the picked file is readable only now.
-                let copy = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: url.lastPathComponent)
-                do {
-                    try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try FileManager.default.copyItem(at: url, to: copy)
-                    files.append(copy)
-                } catch {
-                    chat.error = error.localizedDescription
-                }
+                do { files.append(try MobileFiles.copy(of: url)) } catch { chat.error = error.localizedDescription }
             }
             await chat.attach(files, to: key)
         }
@@ -174,6 +164,20 @@ struct ChatComposer: View {
                 chat.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// Picked files are readable only while they are picked, and a message to
+/// another machine is read again as it goes.
+enum MobileFiles {
+    /// A copy the app owns.
+    static func copy(of url: URL) throws -> URL {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let copy = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: url.lastPathComponent)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: url, to: copy)
+        return copy
     }
 }
 

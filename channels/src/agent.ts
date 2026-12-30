@@ -263,6 +263,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
       ? { onUsage: (conversationId: number, usage: ModelCallUsage) => options.recordUsage?.(conversationId, "compaction", usage) }
       : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.locateFile ? { locateFile: options.locateFile } : {}),
     ...(options.onReport ? { onReport: options.onReport } : {}),
   });
   const profile = () =>
@@ -282,10 +283,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     ? async (request, api: HookApi, ctx) => {
         const local = locateFile ? await withLocalFiles(request.messages, locateFile) : undefined;
         const noted = withFallbackNote(
-          local ?? request.messages,
+          local?.messages ?? request.messages,
           await fallbackNote?.(Number(api.conversationId)),
         );
-        const messages = noted ?? local;
+        const messages = noted ?? local?.messages;
         const next = messages ? { messages } : request;
         return (await native.beforeRequest(next, api, ctx)) ?? (messages ? next : undefined);
       }

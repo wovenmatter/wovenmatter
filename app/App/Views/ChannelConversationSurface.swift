@@ -800,7 +800,7 @@ private struct ChannelConversationPane: View {
         let drafts = channels.drafts
         let key = key
         let controller = controller
-        let server = channels.server(for: channel.id)
+        let server = channels.library
         Task {
             do {
                 for attachment in try await MessageAttachmentStaging.stage(urls, server: server) {
@@ -825,7 +825,7 @@ private struct ChannelConversationPane: View {
         let drafts = channels.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, attachments: draft.attachments.files.map(\.attachment), context: context)
+            let sent = await controller.send(text: text, attachments: draft.attachments, context: context)
             if !sent {
                 var restored = drafts[key]
                 restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -1023,13 +1023,16 @@ private struct ChannelThreadOrigin: View {
             Text("Started from")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(WovenPalette.mutedForeground)
-            if entry.isUser {
-                Text(entry.text)
-                    .font(.system(size: 13))
-                    .textSelection(.enabled)
-            } else {
-                ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+            if !entry.text.isEmpty {
+                if entry.isUser {
+                    Text(entry.text)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                } else {
+                    ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
+                }
             }
+            if !entry.attachments.isEmpty { ConversationHandedFiles(files: entry.attachments) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

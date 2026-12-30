@@ -2,8 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 import WovenProtocol
 
-/// Files attached in a composer, put into the content store of the server
-/// that runs what they are sent to: a session's owner, or a channel's machine.
+/// Files attached in a composer, put into this device's server's content store.
+/// A send to another machine puts them in that machine's (`WorkspaceStore.attachments`).
 @MainActor
 enum MessageAttachmentStaging {
     /// The largest image read to be made ready for models; it is sent far smaller.

@@ -47,7 +47,10 @@ struct ChannelChatView: View {
             ChannelTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
                 if let startingMessage {
                     ChannelThreadOrigin {
-                        ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        if !startingMessage.text.isEmpty {
+                            ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        }
+                        ChannelFiles(files: startingMessage.attachments)
                     }
                 }
                 transcript(proxy)
@@ -152,7 +155,7 @@ struct ChannelChatView: View {
                              error: channels.isLive(channel.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
-            ChannelComposer(draft: draftBinding, server: channels.server(for: channel.id), identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
+            ChannelComposer(draft: draftBinding, server: channels.library, identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
@@ -183,7 +186,7 @@ struct ChannelChatView: View {
         let key = key
         let controller = controller
         Task {
-            if !(await controller.send(text: text, attachments: draft.attachments.files.map(\.attachment), context: nil)) {
+            if !(await controller.send(text: text, attachments: draft.attachments, context: nil)) {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments

@@ -12,11 +12,14 @@ import {
   type JsonObject,
   type Registry,
 } from "@earendil-works/pi-durable";
+import { type FileLocator, windowFiles, withLocalFiles, withLocalWindowFiles } from "../attachments.ts";
 import { isReasoning, type Reasoning } from "../config.ts";
 import { type ModelCallUsage, providerUsage, replyUsage } from "../usage.ts";
 import {
   applyWindow,
+  type CompactRequest,
   compactNative,
+  type NativeOutcome,
   type NativeRoute,
   type NativeWindow,
   nativeStrategy,
@@ -73,6 +76,8 @@ export type CompactionOptions = {
   readonly onUsage?: (conversationId: number, usage: ModelCallUsage) => void;
   /** Fetch for native compaction and generation requests; tests inject a fake. */
   readonly fetch?: FetchFunction;
+  /** Where a file attached to a covered message is on this machine. */
+  readonly locateFile?: FileLocator;
   readonly onReport?: (error: unknown, info: unknown) => void;
 };
 
@@ -246,6 +251,34 @@ export class NativeCompaction {
     };
   }
 
+  /** `messages` with their files where they are on this machine. */
+  async #local(messages: readonly Message[]) {
+    const locate = this.#options.locateFile;
+    return (locate && (await withLocalFiles(messages, locate))) ?? { messages, blocks: [] };
+  }
+
+  /** `window` with the files of the messages it kept where they are on this machine. */
+  async #localWindow(window: NativeWindow) {
+    const locate = this.#options.locateFile;
+    if (!locate || window.kind !== "responses" || !window.files?.length) return { window, blocks: [] };
+    const { output, blocks } = await withLocalWindowFiles(window.output, window.files, locate);
+    return { window: { ...window, output }, blocks };
+  }
+
+  /** `compactNative` over files as they are on this machine, noting which of them the window keeps. */
+  async #compactNative(request: CompactRequest): Promise<NativeOutcome> {
+    const covered = await this.#local(request.messages);
+    const prior = request.prior && (await this.#localWindow(request.prior));
+    const outcome = await compactNative({
+      ...request,
+      messages: covered.messages,
+      ...(prior ? { prior: prior.window } : {}),
+    });
+    if ("unsupported" in outcome || outcome.window.kind !== "responses") return outcome;
+    const files = windowFiles(outcome.window.output, [...(prior?.blocks ?? []), ...covered.blocks]);
+    return files.length ? { ...outcome, window: { ...outcome.window, files } } : outcome;
+  }
+
   /** The portable summary, at the conversation's own reasoning level. */
   async #portable(
     conversation: Conversation,
@@ -260,7 +293,7 @@ export class NativeCompaction {
       model,
       {
         messages: [
-          ...messages,
+          ...(await this.#local(messages)).messages,
           {
             role: "user",
             content: [
@@ -335,7 +368,7 @@ export class NativeCompaction {
             ]
           : delta;
       try {
-        const outcome = await compactNative({
+        const outcome = await this.#compactNative({
           onUsage: this.#usage(api.conversationId as unknown as number, model),
           models: this.models(),
           model,
@@ -464,7 +497,7 @@ export class NativeCompaction {
     if (!first || !current.window) return undefined;
     // A fresh object identifies this request's message list to the models proxy.
     const key = { ...first } as Message;
-    this.#windows.set(key, current.window);
+    this.#windows.set(key, (await this.#localWindow(current.window)).window);
     return { messages: [key, ...rest] };
   };
 
@@ -483,7 +516,7 @@ export class NativeCompaction {
     const messages = [...(system ? [system] : []), ...original];
     let next: ActiveWindow | undefined;
     if (this.#native(model)) {
-      const outcome = await compactNative({
+      const outcome = await this.#compactNative({
         onUsage: this.#usage(conversation.id as unknown as number, model),
         models: this.models(),
         model,

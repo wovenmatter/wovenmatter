@@ -83,6 +83,8 @@ export class Channel {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
+  /** How often each conversation was stopped, so a message still reading its files then is not sent. */
+  readonly #stops = new Map<number, number>();
   constructor(
     record: ChannelRecord,
     harness: Harness,
@@ -218,19 +220,21 @@ export class Channel {
       readonly from?: { readonly name: string; readonly sessionId: string };
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
-      /** Files the person attached: what the model gets, and the references the entry keeps. */
-      readonly files?: MessageFiles;
+      /** Reads the files the person attached: what the model gets, and the references the entry keeps. */
+      readonly files?: () => Promise<MessageFiles>;
     } = {},
   ) {
     const conversation = await this.conversation(conversationId, options.routing);
+    const stops = this.#stops.get(conversation.id);
     if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
     // A just-chosen model reaches each channel's conversations a moment after the profile saves.
     if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
+    const files = await options.files?.();
+    if (this.#stops.get(conversation.id) !== stops) throw new Error("Stopped before the message was sent.");
     const note = this.#note();
     const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
       .filter(Boolean)
       .join("\n\n");
-    const files = options.files;
     // Before the turn can call a tool.
     if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
     else this.#sendingMachines.delete(conversation.id);
@@ -238,7 +242,7 @@ export class Channel {
       {
         type: "input",
         content: files
-          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...files.images, ...files.notes]
+          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...files.images, ...files.blocks]
           : words,
         whenBusy: "steer",
         // Hidden inputs reach the model but never the chat (transcript.ts).
@@ -249,9 +253,8 @@ export class Channel {
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
             ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
-            // The chat and the library copy show these, in place of the model's notes.
+            // The chat and the library copy show these, in place of the blocks the model gets.
             ...(files ? { attachments: files.attachments.map((attachment) => ({ ...attachment })) } : {}),
-            ...(files?.notes.length ? { fileNotes: files.notes.length } : {}),
           },
         },
       },
@@ -276,12 +279,17 @@ export class Channel {
    * follow-ups are withdrawn (settled unanswered, never placed), the run and its tools and
    * subagents are aborted, and this resolves once the conversation is idle. A committed partial
    * reply stays in the transcript as an aborted assistant entry. Background work (compaction) is
-   * left alone. A no-op on an idle conversation.
+   * left alone. A message still reading its files is not sent. A no-op on an idle conversation.
    */
   async abort(conversationId?: number): Promise<Conversation> {
     const conversation = await this.conversation(conversationId);
-    await conversation.abort(ctx);
+    await this.#stop(conversation);
     return conversation;
+  }
+
+  async #stop(conversation: Conversation): Promise<void> {
+    this.#stops.set(conversation.id, (this.#stops.get(conversation.id) ?? 0) + 1);
+    await conversation.abort(ctx);
   }
 
   /**
@@ -294,7 +302,7 @@ export class Channel {
     if (conversationId === main.id) throw new ChannelRuleError("the main chat cannot be deleted");
     const conversation = await this.conversation(conversationId);
     await this.#registry.deleteThread(this.id, conversationId);
-    await conversation.abort(ctx);
+    await this.#stop(conversation);
   }
 
   /**

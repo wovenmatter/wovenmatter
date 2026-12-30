@@ -25,6 +25,8 @@ final class ChannelChatStore {
     private(set) var loading = true
     private(set) var sending = false
     private(set) var stopping = false
+    /// How often the person pressed Stop, so a message whose files are still on their way then is not sent.
+    @ObservationIgnored private var stops = 0
     var error: String?
 
     /// The runtime and the library number their history differently.
@@ -258,14 +260,14 @@ final class ChannelChatStore {
     private static let maximumCharacters = 100_000
 
     /// Reports whether the server took the message, so the composer keeps it otherwise.
-    func send(text: String, attachments: [Attachment] = [], context: String?) async -> Bool {
+    func send(text: String, attachments: [AgentMessageAttachmentDraft] = [], context: String?) async -> Bool {
         guard isReady, let viewedID, let channels else { return false }
         if text.count > Self.maximumCharacters {
             error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
             return false
         }
         // One put back after a failed send can have more than one message takes.
-        do { try AgentMessageAttachmentLimits.check(sizes: attachments.map(\.size)) } catch {
+        do { try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes)) } catch {
             self.error = error.localizedDescription
             return false
         }
@@ -277,22 +279,27 @@ final class ChannelChatStore {
         state.pending.append(.init(id: pendingID, text: text))
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text)]
-        if !attachments.isEmpty { fields["attachments"] = try? JSONValue(encoding: attachments) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
+        let stops = stops
         do {
-            _ = try await channels.call("message.send", fields)
-            return true
+            let files = try await channels.attachments(attachments, for: key.channelID)
+            if stops == self.stops {
+                if !files.isEmpty { fields["attachments"] = try JSONValue(encoding: files) }
+                _ = try await channels.call("message.send", fields)
+                return true
+            }
         } catch {
-            state.pending.removeAll { $0.id == pendingID }
-            self.error = error.localizedDescription
-            return false
+            if stops == self.stops { self.error = error.localizedDescription }
         }
+        state.pending.removeAll { $0.id == pendingID }
+        return false
     }
 
     func stop() async {
         guard !stopping, let viewedID, let channels else { return }
         stopping = true
+        stops += 1
         defer { stopping = false }
         error = nil
         do {

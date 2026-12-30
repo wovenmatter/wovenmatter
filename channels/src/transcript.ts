@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { type FileAttachment, filesOf } from "./attachments.ts";
+import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -49,17 +49,14 @@ export function handedFile(
   return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
-/**
- * The chat text of a user or assistant message (notes for the model removed). `fileNotes`: how many
- * blocks at a user message's end give the model its files (`fileNotes`).
- */
-export function messageText(message: Message, fileNotes = 0): string {
+/** The chat text of a user or assistant message (notes and files for the model removed). */
+export function messageText(message: Message): string {
   if (message.role === "user") {
     const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
     return stripContextNote(
       stripFallbackNote(
-        typeof content === "string" ? content : contentText(content.slice(0, content.length - fileNotes)),
+        typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
       ),
     );
   }
@@ -96,13 +93,6 @@ export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   return filesOf(data.attachments);
 }
 
-/** How many blocks at the end of a chat message are its files for the model, as its entry records them. */
-export function fileNotes(entry: EntryRecord): number {
-  const data = entry.data;
-  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return 0;
-  return typeof data.fileNotes === "number" ? data.fileNotes : 0;
-}
-
 // Pi appends an idle input at submission, but a queued steer is appended by the
 // running task at a round boundary. Task IDs themselves change between rounds.
 export function isSteering(entry: EntryRecord): boolean {
@@ -133,7 +123,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   const shown = visualReplies.length ? { visualReplies } : {};
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
-    const text = messageText(message, fileNotes(entry));
+    const text = messageText(message);
     const stopReason = message.role === "assistant" ? message.stopReason : undefined;
     const error =
       stopReason === "error"

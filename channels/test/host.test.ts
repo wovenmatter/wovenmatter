@@ -255,10 +255,10 @@ describe("the host interface", () => {
       expect(seen[0]?.[0]).toContain("Compare these");
       expect(seen[0]?.slice(1)).toEqual(notes);
 
-      // A file alone is a message.
-      await send({ text: "", attachments: [report] });
+      // A file alone is a message, and the notes the person has open stay the model's.
+      await send({ text: "", context: "a note", attachments: [report] });
       await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5000 });
-      expect(seen[1]).toEqual([notes[1]]);
+      expect(seen[1]).toEqual(['[Woven Matter context: "a note"]', notes[1]]);
 
       const ada = await app.manager.get(channel.id);
       const shown: DisplayEntry[] = [];
@@ -277,7 +277,47 @@ describe("the host interface", () => {
       const large = { ...report, size: 25 * 1024 * 1024 };
       await expect(send({ text: "", attachments: [large, large, large] })).rejects.toThrow(/too large together/);
       await expect(send({ text: "", attachments: Array.from({ length: 9 }, () => report) })).rejects.toThrow(/invalid request/);
+      // Nor when a file is not the size the message says, or an image holds nothing.
+      await expect(send({ text: "", attachments: [{ ...report, size: 1 }] })).rejects.toThrow(/not the file that was attached/);
+      const empty = { ...report, mimeType: "image/png", size: 0 };
+      await expect(send({ text: "", attachments: [empty] })).rejects.toThrow(/an image is empty/);
       expect(seen).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("does not send a message stopped while its file was still being read", async () => {
+    const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+    const store = await contentStore(dir.path, [zip]);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    const asked = Promise.withResolvers<void>();
+    const found = Promise.withResolvers<void>();
+    const server = await FakeServer.open(app.socket, {
+      "content.file": async (params) => {
+        asked.resolve();
+        await found.promise;
+        return store.handler(params);
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const fields = { channelId: channel.id, text: "Open it", attachments: [attached("site.zip", "application/zip", zip)] };
+      const sent = expect(server.request("message.send", fields)).rejects.toThrow(/Stopped before/);
+      await asked.promise;
+      await server.request("conversation.abort", { channelId: channel.id });
+      found.resolve();
+      await sent;
+      const main = await (await app.manager.get(channel.id)).main();
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen).toEqual([]);
+
+      // The next one goes.
+      await server.request("message.send", fields);
+      await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
     } finally {
       await server.close();
     }
@@ -287,8 +327,12 @@ describe("the host interface", () => {
     const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
     const file = attached("site: draft.zip", "application/zip", zip);
     const stores = { here: await contentStore(join(dir.path, "Application Support"), [zip]), away: await contentStore(join(dir.path, "b"), [zip]) };
+    let arrived = false;
     const handlers = (store: typeof stores.here): HostHandlers => ({
-      "content.file": store.handler,
+      "content.file": (params) => {
+        if (store === stores.away && !arrived) throw new Error("That attachment is not on this machine.");
+        return store.handler(params);
+      },
       "mirror.checkpoints": () => ({ channels: {} }),
       "mirror.channel": () => ({}),
       "mirror.purge": () => ({}),
@@ -302,6 +346,10 @@ describe("the host interface", () => {
       const { channel } = await here.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
       await here.request("message.send", { channelId: channel.id, text: "", attachments: [file] });
       await vi.waitFor(() => expect(first.seen).toEqual([[`Attached files:\n- site: draft.zip: ${stores.here.path(file.digest)}`]]), { timeout: 5000 });
+      // A person's own words can look like the list, and stay as they are.
+      const typed = `Attached files:\n- mine.zip: ${stores.here.path(file.digest)}`;
+      await here.request("message.send", { channelId: channel.id, text: typed });
+      await vi.waitFor(() => expect(first.seen).toHaveLength(2), { timeout: 5000 });
       await (await (await app.manager.get(channel.id)).main()).waitForIdle(BACKGROUND_CONTEXT);
 
       const out = join(dir.path, "move");
@@ -310,10 +358,17 @@ describe("the host interface", () => {
       await here.request("channels.export", { channelId: channel.id, dir: out });
       await away.request("channels.import", { dir: out });
 
-      // The model is told where the earlier message's file is now.
+      // Until the file has followed, the model is told so and never where it was.
       await away.request("message.send", { channelId: channel.id, text: "Open it again" });
       await vi.waitFor(() => expect(second.all).toHaveLength(1), { timeout: 5000 });
-      expect(second.all[0]).toEqual([`Attached files:\n- site: draft.zip: ${stores.away.path(file.digest)}`, "Open it again"]);
+      expect(second.all[0]).toEqual(["Attached files:\n- site: draft.zip: not available on this machine yet", typed, "Open it again"]);
+      await (await (await there.manager.get(channel.id)).main()).waitForIdle(BACKGROUND_CONTEXT);
+
+      // The next request after it arrives says where it is now.
+      arrived = true;
+      await away.request("message.send", { channelId: channel.id, text: "And now?" });
+      await vi.waitFor(() => expect(second.all).toHaveLength(2), { timeout: 5000 });
+      expect(second.all[1]?.slice(0, 2)).toEqual([`Attached files:\n- site: draft.zip: ${stores.away.path(file.digest)}`, typed]);
     } finally {
       await here.close();
       await away.close();

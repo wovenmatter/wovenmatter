@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import type { HostCall } from "./host/link.ts";
@@ -38,6 +38,7 @@ const isImage = (file: FileAttachment) => IMAGES.has(file.mimeType);
 export const messageAttachments = z
   .array(fileAttachment)
   .max(MAX_ATTACHMENTS)
+  .refine((files) => files.every((file) => !isImage(file) || file.size > 0), "an image is empty")
   .refine((files) => files.every((file) => !isImage(file) || file.size <= MAX_IMAGE_BYTES), "an image is too large")
   .refine((files) => files.reduce((size, file) => size + file.size, 0) <= MAX_MESSAGE_BYTES, "the files are too large together");
 
@@ -50,16 +51,42 @@ export function filesOf(value: unknown): FileAttachment[] {
   });
 }
 
+/** Which files a block of a message gives the model, for `localText` to write it again. */
+export type FileSource = {
+  readonly files: readonly { readonly name: string; readonly digest: string }[];
+  /** The block holds the one file's text, not a list of paths. */
+  readonly inline?: true;
+};
+
+/**
+ * A block the runtime wrote to give the model files. `source` marks it: a person's own words are never
+ * one, whatever they say. It is saved with the message, and taken off before a request.
+ */
+export type FileBlock = TextContent & { readonly source: FileSource };
+
+export function isFileBlock(block: { readonly type: string }): block is FileBlock {
+  return block.type === "text" && typeof (block as Partial<FileBlock>).source === "object";
+}
+
 /** A message's files: the references its entry keeps, and what the model gets after the person's words. */
 export type MessageFiles = {
   readonly attachments: readonly FileAttachment[];
   readonly images: readonly ImageContent[];
   /** Text files whole, then the paths of the others. The chat shows the attachments instead. */
-  readonly notes: readonly TextContent[];
+  readonly blocks: readonly FileBlock[];
 };
 
-const LIST = "Attached files:\n";
 const oneLine = (name: string) => name.replace(/[\r\n"]+/g, " ");
+
+/** What the model reads for `source`, with each file's path on this machine; one without a path is not here yet. */
+function fileText(source: FileSource, paths: readonly (string | undefined)[], text = ""): string {
+  if (source.inline) {
+    const path = paths[0] ? ` path="${paths[0]}"` : "";
+    return `<file name="${oneLine(source.files[0]?.name ?? "")}"${path}>\n${text}\n</file>`;
+  }
+  const lines = source.files.map(({ name }, index) => `- ${oneLine(name)}: ${paths[index] ?? "not available on this machine yet"}`);
+  return `Attached files:\n${lines.join("\n")}`;
+}
 
 function textOf(bytes: Buffer): string | undefined {
   try {
@@ -72,92 +99,125 @@ function textOf(bytes: Buffer): string | undefined {
 /**
  * Reads what the model gets for the files on a message, as Pi Durable chats give it (`ACP.swift`): an
  * image as an image, a text file as its text, any other file by its path in this machine's content store,
- * where the channel's tools read it.
+ * where the channel's tools read it. Every file must be the size the message says, which is what
+ * `messageAttachments` held to the limits.
  */
 export async function messageFiles(call: HostCall, attachments: readonly FileAttachment[]): Promise<MessageFiles> {
   const images: ImageContent[] = [];
-  const notes: TextContent[] = [];
-  const listed: string[] = [];
+  const blocks: FileBlock[] = [];
+  const listed: { name: string; digest: string; path: string }[] = [];
   for (const file of attachments) {
-    const { path } = await call("content.file", { digest: file.digest });
-    const name = oneLine(file.name);
-    const inline = file.mimeType.startsWith("text/") && file.size < MAX_INLINE_TEXT_BYTES;
-    if (isImage(file) || inline) {
-      const bytes = await readFile(path);
-      if (bytes.length !== file.size) throw new Error(`${file.name} is not the file that was attached`);
-      if (isImage(file)) {
-        images.push({ type: "image", data: bytes.toString("base64"), mimeType: file.mimeType });
-        continue;
-      }
-      const text = textOf(bytes);
-      if (text !== undefined) {
-        notes.push({ type: "text", text: `<file name="${name}" path="${path}">\n${text}\n</file>` });
-        continue;
-      }
+    const { name, digest } = file;
+    const { path } = await call("content.file", { digest });
+    if ((await stat(path)).size !== file.size) throw new Error(`${name} is not the file that was attached`);
+    if (isImage(file)) {
+      images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: file.mimeType });
+      continue;
     }
-    listed.push(`- ${name}: ${path}`);
+    const inline = file.mimeType.startsWith("text/") && file.size < MAX_INLINE_TEXT_BYTES;
+    const text = inline ? textOf(await readFile(path)) : undefined;
+    if (text === undefined) {
+      listed.push({ name, digest, path });
+      continue;
+    }
+    const source: FileSource = { files: [{ name, digest }], inline: true };
+    blocks.push({ type: "text", text: fileText(source, [path], text), source });
   }
-  if (listed.length) notes.push({ type: "text", text: LIST + listed.join("\n") });
-  return { attachments, images, notes };
+  if (listed.length) {
+    const source: FileSource = { files: listed.map(({ name, digest }) => ({ name, digest })) };
+    blocks.push({ type: "text", text: fileText(source, listed.map(({ path }) => path)), source });
+  }
+  return { attachments, images, blocks };
 }
 
-/** Where a digest's file is on this machine, or undefined while it cannot be had. */
+/** Where a digest's file is on this machine, or undefined while it is not here. */
 export type FileLocator = (digest: string) => Promise<string | undefined>;
 
-/** Asks the server once for each file; one it could not give is asked for again a minute later. */
+/** Asks the server for each file until it has it. One not here yet is asked for again by the next request. */
 export function fileLocator(call: HostCall): FileLocator {
-  const asked = new Map<string, Promise<string | undefined>>();
-  return (digest) => {
-    const known = asked.get(digest);
-    if (known) return known;
-    const path = call("content.file", { digest }).then(
-      (file) => file.path,
-      () => {
-        setTimeout(() => asked.delete(digest), 60_000).unref();
-        return undefined;
-      },
-    );
-    asked.set(digest, path);
-    return path;
+  const known = new Map<string, string>();
+  const asking = new Map<string, Promise<string | undefined>>();
+  return async (digest) => {
+    const here = known.get(digest);
+    if (here) return here;
+    let answer = asking.get(digest);
+    if (!answer) {
+      answer = call("content.file", { digest })
+        .then(({ path }) => {
+          known.set(digest, path);
+          return path;
+        })
+        .catch(() => undefined)
+        .finally(() => asking.delete(digest));
+      asking.set(digest, answer);
+    }
+    return answer;
   };
 }
 
-/** A path in a content store (`ContentStore.swift`) at the end of a line of `LIST`, or in a `<file>` tag. */
-const LISTED = /(?<=: )\/.*\/([0-9a-f]{64})$/gm;
-const TAGGED = /(?<=^<file name="[^"\n]*" path=")\/[^"\n]*\/([0-9a-f]{64})(?=">\n)/g;
+/** A file block's text as it reads on this machine: one that moved here was written where its channel ran before. */
+async function localText(source: FileSource, text: string, locate: FileLocator): Promise<string> {
+  const paths = await Promise.all(source.files.map(({ digest }) => locate(digest)));
+  return fileText(source, paths, source.inline ? text.slice(text.indexOf("\n") + 1, -"\n</file>".length) : "");
+}
 
 /**
- * The messages with their files' paths as they are on this machine: a channel that moved here has
- * messages that name them where it ran before. Undefined when every path is right already.
+ * Messages for a request, their file blocks naming each file where it is on this machine, and those
+ * blocks. Undefined when no message has any.
  */
 export async function withLocalFiles(
   messages: readonly Message[],
   locate: FileLocator,
-): Promise<readonly Message[] | undefined> {
-  let changed = false;
+): Promise<{ readonly messages: readonly Message[]; readonly blocks: readonly FileBlock[] } | undefined> {
+  const blocks: FileBlock[] = [];
   const local = await Promise.all(
     messages.map(async (message) => {
-      if (message.role !== "user" || typeof message.content === "string") return message;
-      let moved = false;
+      if (message.role !== "user" || typeof message.content === "string" || !message.content.some(isFileBlock)) return message;
       const content = await Promise.all(
         message.content.map(async (block) => {
-          if (block.type !== "text") return block;
-          const paths = block.text.startsWith(LIST) ? LISTED : block.text.startsWith("<file name=") ? TAGGED : undefined;
-          if (!paths) return block;
-          const now = new Map<string, string>();
-          for (const [path, digest] of block.text.matchAll(paths)) {
-            const here = digest && (await locate(digest));
-            if (here && here !== path) now.set(path, here);
-          }
-          if (!now.size) return block;
-          moved = true;
-          return { ...block, text: block.text.replace(paths, (path) => now.get(path) ?? path) };
+          if (!isFileBlock(block)) return block;
+          const text = await localText(block.source, block.text, locate);
+          blocks.push({ type: "text", text, source: block.source });
+          return { type: "text" as const, text };
         }),
       );
-      if (!moved) return message;
-      changed = true;
       return { ...message, content };
     }),
   );
-  return changed ? local : undefined;
+  return blocks.length ? { messages: local, blocks } : undefined;
+}
+
+/** Where a provider's compaction window kept file blocks (`NativeWindow`): the item, its part, and the files. */
+export type WindowFile = { readonly item: number; readonly part: number; readonly source: FileSource };
+type WindowItems = readonly Record<string, unknown>[];
+type WindowPart = { readonly text?: unknown };
+const partsOf = (item: Record<string, unknown> | undefined): readonly WindowPart[] =>
+  item?.role === "user" && Array.isArray(item.content) ? item.content : [];
+
+/** Finds the file blocks of the messages a window was made from among the messages it kept as they were. */
+export function windowFiles(output: WindowItems, blocks: readonly FileBlock[]): WindowFile[] {
+  return output.flatMap((entry, item) =>
+    partsOf(entry).flatMap((value, part) => {
+      const block = blocks.find(({ text }) => text === value.text);
+      return block ? [{ item, part, source: block.source }] : [];
+    }),
+  );
+}
+
+/** A window's items with their file blocks as `withLocalFiles` gives them, and those blocks. */
+export async function withLocalWindowFiles(
+  output: WindowItems,
+  files: readonly WindowFile[],
+  locate: FileLocator,
+): Promise<{ readonly output: WindowItems; readonly blocks: readonly FileBlock[] }> {
+  const blocks: FileBlock[] = [];
+  const local = [...output];
+  for (const { item, part, source } of files) {
+    const parts = [...partsOf(local[item])];
+    const text = await localText(source, String(parts[part]?.text), locate);
+    parts[part] = { ...parts[part], text };
+    local[item] = { ...local[item], content: parts };
+    blocks.push({ type: "text", text, source });
+  }
+  return { output: local, blocks };
 }
