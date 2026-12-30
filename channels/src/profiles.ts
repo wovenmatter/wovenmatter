@@ -15,15 +15,6 @@ import {
 
 export class ProfileError extends Error {}
 
-/** An edit needs to know which speeds `main` offers, which it cannot wait for. */
-class SpeedsUnread extends Error {
-  readonly main: string;
-  constructor(main: string) {
-    super(`the speeds of ${main} are not read yet`);
-    this.main = main;
-  }
-}
-
 const isSpeed = (value: string): value is Speed => (SPEEDS as readonly string[]).includes(value);
 
 /** The most main-model fallbacks a profile may list. */
@@ -62,8 +53,8 @@ export type ProfileStoreOptions = {
   readonly persist?: (set: ProfileWrite) => Promise<void>;
   /** Throws for a model this server does not know (Settings' model check). */
   readonly checkModel?: (ref: string) => void;
-  /** The speeds a model offers on this machine's sign-in; omitted: Standard alone. */
-  readonly speeds?: (ref: string) => Promise<readonly Speed[]>;
+  /** The speeds a model offers on this machine's sign-in; undefined: not known yet. */
+  readonly speeds?: (ref: string) => readonly Speed[] | undefined;
 };
 
 /**
@@ -76,8 +67,6 @@ export class ProfileStore {
   readonly #options: ProfileStoreOptions;
   readonly #listeners = new Set<(previous: ProfileSet) => void | Promise<void>>();
   #queue: Promise<unknown> = Promise.resolve();
-  /** This machine's edits, in the order they were asked for. */
-  #edits: Promise<unknown> = Promise.resolve();
 
   constructor(set: ProfileSet, options: ProfileStoreOptions = {}) {
     this.#set = set;
@@ -115,9 +104,9 @@ export class ProfileStore {
 
   /** Create (`create: true`, the id must be new) or replace a profile. */
   save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
-    return this.#edit((set, offered) => {
+    return this.#change((set) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
-      const profile = this.#withSpeed(this.#validate(input, current), input.speed, current, offered);
+      const profile = this.#withSpeed(this.#validate(input, current), input.speed, current);
       const exists = current !== undefined;
       if (options.create && exists)
         throw new ProfileError(`profile "${profile.id}" already exists`);
@@ -134,7 +123,7 @@ export class ProfileStore {
    * pick, applied to the default profile as it is when the change runs.
    */
   setDefaultMain(model: string): Promise<Profile> {
-    return this.#edit((set, offered) => {
+    return this.#change((set) => {
       const current = set.profiles.find((entry) => entry.id === set.defaultId);
       if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
       // Only the pick is checked: the rest was checked when saved, and a model that has left a
@@ -143,7 +132,7 @@ export class ProfileStore {
       const { fallbacks: _, ...rest } = current;
       const fallbacks = (current.fallbacks ?? []).filter((ref) => ref !== model);
       const picked: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
-      const profile = this.#withSpeed(picked, undefined, current, offered);
+      const profile = this.#withSpeed(picked, undefined, current);
       const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
       return { next: { ...set, profiles }, result: profile };
     });
@@ -151,7 +140,7 @@ export class ProfileStore {
 
   /** Delete a profile. The default cannot be deleted; channels on it fall back to the default. */
   remove(id: string): Promise<void> {
-    return this.#edit((set) => {
+    return this.#change((set) => {
       if (id === set.defaultId) throw new ProfileError("the default profile cannot be deleted");
       if (!set.profiles.some((entry) => entry.id === id))
         throw new ProfileError(`no profile "${id}"`);
@@ -163,7 +152,7 @@ export class ProfileStore {
   }
 
   setDefault(id: string): Promise<void> {
-    return this.#edit((set) => {
+    return this.#change((set) => {
       if (!set.profiles.some((entry) => entry.id === id))
         throw new ProfileError(`no profile "${id}"`);
       return { next: { ...set, defaultId: id }, result: undefined };
@@ -181,22 +170,18 @@ export class ProfileStore {
 
   /**
    * `profile` at the speed `asked` for, else the one it had. As in chats, a speed carries over to a
-   * new main model that offers it, and goes back to Standard on one that doesn't.
+   * new main model that offers it, and goes back to Standard on one that doesn't. No edit waits to
+   * know: until it is known the speed is kept, and a request runs at it only where it is offered.
    */
-  #withSpeed(
-    profile: Profile,
-    asked: string | undefined,
-    current: Profile | undefined,
-    offered: readonly Speed[] | undefined,
-  ): Profile {
+  #withSpeed(profile: Profile, asked: string | undefined, current: Profile | undefined): Profile {
     const { speed: _, ...rest } = profile;
     if (asked !== undefined && !isSpeed(asked)) {
       throw new ProfileError(`unknown speed "${asked}": ${SPEEDS.join(", ")}`);
     }
     let speed: Speed = asked ?? current?.speed ?? STANDARD_SPEED;
     if (asked === undefined && speed !== STANDARD_SPEED && rest.main !== current?.main) {
-      if (rest.main && !offered) throw new SpeedsUnread(rest.main);
-      if (!offered?.includes(speed)) speed = STANDARD_SPEED;
+      const offered = rest.main ? this.#options.speeds?.(rest.main) : [STANDARD_SPEED];
+      if (offered && !offered.includes(speed)) speed = STANDARD_SPEED;
     }
     return speed === STANDARD_SPEED ? rest : { ...rest, speed };
   }
@@ -264,27 +249,6 @@ export class ProfileStore {
   /** The shared settings changed on another machine: take its profiles, without writing them back. */
   replace(set: ProfileSet): Promise<void> {
     return this.#change(() => ({ next: set, result: undefined }), false);
-  }
-
-  /**
-   * One edit made here, after those asked for before it. When it needs a model's speeds they are read
-   * outside the change, which then runs again on the profiles as they are by then: another machine's
-   * edit may have arrived meanwhile.
-   */
-  #edit<T>(
-    compute: (set: ProfileSet, offered?: readonly Speed[]) => { next: ProfileSet; result: T },
-  ): Promise<T> {
-    const run = this.#edits.then(async () => {
-      try {
-        return await this.#change((set) => compute(set));
-      } catch (error) {
-        if (!(error instanceof SpeedsUnread)) throw error;
-        const offered = (await this.#options.speeds?.(error.main)) ?? [];
-        return this.#change((set) => compute(set, offered));
-      }
-    });
-    this.#edits = run.catch(() => {});
-    return run;
   }
 
   /** Serialize changes: compute, persist, swap, notify. */

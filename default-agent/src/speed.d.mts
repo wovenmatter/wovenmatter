@@ -20,6 +20,7 @@ export declare class Speeds {
     fetch?: typeof globalThis.fetch;
     codexRelease?: () => Promise<string>;
   });
+  get known(): boolean;
   offered(model: { provider: string; id: string } | undefined): Speed[];
   ready(model: { provider: string; id: string } | undefined): Promise<void>;
   refresh(): Promise<boolean>;

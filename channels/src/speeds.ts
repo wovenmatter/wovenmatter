@@ -46,6 +46,18 @@ export class ChannelSpeeds {
     return this.#speeds.offered(model);
   }
 
+  /** The speeds `ref` offers, if known; undefined: not yet, and they are read in the background. */
+  known(ref: string): readonly Speed[] | undefined {
+    const { provider, modelId } = parseModelRef(ref);
+    if (provider !== codexProvider) return [standard];
+    if (this.#speeds.known) {
+      this.#check();
+      return this.#speeds.offered({ provider, id: modelId });
+    }
+    void this.refresh();
+    return undefined;
+  }
+
   /** The speeds `ref` offers, read first when nothing is known yet. */
   async offeredFor(ref: string): Promise<readonly Speed[]> {
     const { provider, modelId } = parseModelRef(ref);
@@ -68,7 +80,7 @@ export class ChannelSpeeds {
     return this.#speeds.apply(model, speed, none)?.onPayload?.(body, model as never);
   }
 
-  /** A changed plan is noticed while the runtime runs, without a request waiting for it. */
+  /** A changed plan is noticed while the runtime runs, without a request or an edit waiting for it. */
   #check(): void {
     if (performance.now() - this.#checkedAt < CHECK_AFTER_MS) return;
     void this.refresh();

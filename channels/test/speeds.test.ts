@@ -101,7 +101,7 @@ describe("profile speeds", () => {
     const speeds = new ChannelSpeeds({ directory: dir.path, models, ...source });
     const profiles = new ProfileStore(
       { defaultId: "a", profiles: [first] },
-      { speeds: (ref) => speeds.offeredFor(ref) },
+      { speeds: (ref) => speeds.known(ref) },
     );
     const availability = new ModelAvailability();
     const db = await openSharedDatabase(join(dir.path, "channels.sqlite"));
@@ -247,36 +247,53 @@ describe("profile speeds", () => {
     }
   });
 
-  it("keeps another machine's edit that arrives while a new main model's speeds are read", async () => {
-    let read = (_speeds: Profile["speed"][]): void => {};
-    const saved: ProfileSet[] = [];
-    const first = profile({ speed: "fast" });
-    const profiles = new ProfileStore(
-      { defaultId: "a", profiles: [first] },
-      {
-        speeds: () => new Promise((resolve) => { read = resolve as typeof read; }),
-        persist: async (set) => { saved.push(set); },
+  it("waits for no speed list to save, and keeps another machine's edit that arrives meanwhile", async () => {
+    let answer = (): void => {};
+    const fetch = (() =>
+      new Promise((resolve) => {
+        answer = () => resolve(new Response(JSON.stringify(catalog)));
+      })) as unknown as typeof globalThis.fetch;
+    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline, fetch });
+    const first: ProfileSet = { defaultId: "a", profiles: [profile({ speed: "fast" }), profile({ id: "b" })] };
+    // What every machine has: the last write.
+    let library = first;
+    const profiles = new ProfileStore(first, {
+      speeds: (ref) => speeds.known(ref),
+      persist: async ({ previous: _, ...set }) => {
+        library = set;
       },
-    );
-    const saving = profiles.save({ id: "a", name: "A", main: `${CODEX}/astra` });
-    await new Promise((resolve) => setImmediate(resolve));
-    const added = profile({ id: "b", name: "From the other machine" });
-    void profiles.replace({ defaultId: "a", profiles: [first, added] });
-    await new Promise((resolve) => setImmediate(resolve));
-    read(["standard", "fast"]);
-    expect(await saving).toMatchObject({ main: `${CODEX}/astra`, speed: "fast" });
-    expect(saved.at(-1)?.profiles).toContainEqual(added);
-    expect(profiles.list()).toEqual(saved.at(-1)?.profiles);
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const edits = Promise.all([
+      profiles.save({ id: "a", name: "A", main: `${CODEX}/luna` }),
+      profiles.setDefault("b"),
+      profiles.remove("a"),
+    ]);
+    await settle();
+    const remote = { ...first, profiles: [...first.profiles, profile({ id: "c", name: "From the other machine" })] };
+    library = remote;
+    void profiles.replace(remote);
+    await settle();
+    expect(profiles.snapshot()).toEqual(remote);
+    // The list has not come, and every edit is done: the speed is kept while it is not known.
+    expect((await profiles.save({ id: "a", name: "A", main: `${CODEX}/luna` })).speed).toBe("fast");
+    answer();
+    expect((await edits)[0].speed).toBe("fast");
+    await settle();
+    expect(library.profiles.map((each) => each.id)).toEqual(["a", "b", "c"]);
+    expect(profiles.snapshot()).toEqual(library);
+    // Known now: Luna offers no faster speed.
+    await profiles.save({ id: "a", name: "A", main: `${CODEX}/astra` });
+    expect((await profiles.save({ id: "a", name: "A", main: `${CODEX}/luna` })).speed).toBeUndefined();
   });
 
   it.each(["save", "setDefaultMain"])("gives overlapping edits the result they have one after the other (%s)", async (how) => {
     const settle = () => new Promise((resolve) => setImmediate(resolve));
     let persisted = (): void => {};
-    let read = (_speeds: Profile["speed"][]): void => {};
     const profiles = new ProfileStore(
       { defaultId: "a", profiles: [profile({})] },
       {
-        speeds: () => new Promise((resolve) => { read = resolve as typeof read; }),
+        speeds: () => ["standard", "fast"],
         persist: () => new Promise((resolve) => { persisted = resolve; }),
       },
     );
@@ -284,25 +301,23 @@ describe("profile speeds", () => {
     const faster = profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, speed: "fast" });
     const switched = how === "save" ? profiles.save({ id: "a", name: "A", main: astra }) : profiles.setDefaultMain(astra);
     const renamed = profiles.save({ id: "a", name: "Last", main: astra });
-    await settle();
-    persisted();
-    expect((await faster).speed).toBe("fast");
-    await settle();
-    read(["standard", "fast"]);
-    await settle();
-    persisted();
-    expect(await switched).toMatchObject({ main: astra, speed: "fast" });
-    await settle();
-    persisted();
-    await renamed;
-    expect(profiles.get("a")).toMatchObject({ name: "Last", main: astra, speed: "fast" });
+    for (const [edit, result] of [
+      [faster, { name: "A", main: `${CODEX}/sol`, speed: "fast" }],
+      [switched, { name: "A", main: astra, speed: "fast" }],
+      [renamed, { name: "Last", main: astra, speed: "fast" }],
+    ] as const) {
+      await settle();
+      persisted();
+      expect(await edit).toMatchObject(result);
+    }
   });
 
   it("carries a speed to a new main model that offers it, and goes back to Standard on one that doesn't", async () => {
     const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline });
+    await speeds.refresh();
     const profiles = new ProfileStore(
       { defaultId: "a", profiles: [profile({ speed: "fast" })] },
-      { speeds: (ref) => speeds.offeredFor(ref) },
+      { speeds: (ref) => speeds.known(ref) },
     );
     const save = (main: string, speed?: string) =>
       profiles.save({ id: "a", name: "A", main: `${CODEX}/${main}`, ...(speed ? { speed } : {}) });

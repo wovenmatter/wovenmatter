@@ -210,7 +210,7 @@ export async function startRuntime(
     const profiles = new ProfileStore(profileSet, {
       persist: (set) => settings.update((current) => ({ ...current, ...profilesToRaw(set) })).then(() => {}),
       checkModel: (ref) => settingsService?.checkModel(ref),
-      speeds: (ref) => speeds.offeredFor(ref),
+      speeds: (ref) => speeds.known(ref),
     });
     const availability = new ModelAvailability({
       store: registry,
