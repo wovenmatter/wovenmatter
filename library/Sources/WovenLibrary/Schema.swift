@@ -152,6 +152,7 @@ public enum Schema {
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),
+      // The name the chat started with. Later names sync independently.
       .text("title", ""),
       .text("folder_id"),
       // Where the runtime works on the owning machine.
@@ -191,6 +192,12 @@ public enum Schema {
       // The scheduled task that started it.
       .text("schedule_id"),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
+    // One row per source and chat (SessionTitle), so a rename and a title
+    // the owner generates while the person is offline both reach every copy.
+    Table("session_titles", .newestWins, [
+      .text("session_id", ""),
+      .text("title", ""),
+    ], parents: [Parent(column: "session_id", table: "sessions")]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),

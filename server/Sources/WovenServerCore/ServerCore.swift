@@ -528,7 +528,8 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       var last = first
       for await changed in changes {
         let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
-        let named = tables.contains("sessions") || tables.contains("session_items") || tables.contains("pull_requests")
+        let named = tables.contains("sessions") || tables.contains("session_titles")
+          || tables.contains("session_items") || tables.contains("pull_requests")
           ? try? await library.sessionsChanged(after: last, limit: LibraryEvent.fewSessions) : []
         last = changed
         deliver(LibraryEvent(changed: changed, tables: tables, sessions: named), to: continuation)

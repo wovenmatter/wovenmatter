@@ -51,19 +51,22 @@ package final class Titles: Sendable {
   }
 
   private func name(_ sessionID: String, from text: String) async {
-    guard var session = try? await library.session(sessionID), session.runtime != .channels else { return }
-    if ConversationTitles.isUntitled(session.title), let words = ConversationTitles.firstWords(text),
-       let named = try? await library.updateSession(sessionID, title: words) {
-      session = named
+    guard let session = try? await library.session(sessionID), session.runtime != .channels else { return }
+    if ConversationTitles.isUntitled(session.title), let words = ConversationTitles.firstWords(text) {
+      await save(words, for: sessionID)
     }
-    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime) else { return }
-    let before = session.title
-    guard let title = try? await generate(text, with: runtime), !title.isEmpty,
-          let current = try? await library.session(sessionID), current.title == before else { return }
-    _ = try? await library.updateSession(sessionID, title: title)
+    if let generated = await title(for: text) { await save(generated, for: sessionID) }
   }
 
-  /// A title for a channel's thread from its first message, made as a chat's is; nil when
+  private func save(_ title: String, for sessionID: String) async {
+    do {
+      try await library.setAutomaticTitle(title, for: sessionID)
+    } catch {
+      FileHandle.standardOutput.write(Data("woven-server: could not save automatic title for \(sessionID)\n".utf8))
+    }
+  }
+
+  /// A title for a chat or channel thread from its first message. Nil when
   /// titles are off, the title runtime is missing, or it made none.
   package func title(for text: String) async -> String? {
     guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime),
