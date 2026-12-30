@@ -39,14 +39,13 @@ struct InboxActivityTests {
         precondition(started == [ChannelChatKey(channelID: "b1", conversationID: 1): ["main"],
                                  ChannelChatKey(channelID: "b1", conversationID: 7): ["thread", "before the move"],
                                  ChannelChatKey(channelID: "b2", conversationID: 7): ["other"]])
-        // Its card says where a session stands once a turn runs or has ended: only then can a report leave it to the card.
-        var ended = session("ended", by: "channel:studio:b1:1", archived: true), working = session("working", by: "channel:studio:b1:7")
-        ended.subagent = SubagentStanding(outcome: .failed)
-        working.activity = .working
-        var chats = session("chat's", by: "s-1")
-        chats.subagent = SubagentStanding(outcome: .finished)
-        precondition(ChannelChatKey.standing([ended, working, chats, session("new", by: "channel:studio:b1:1")]) == ["ended": "m", "working": "m"])
-        precondition(SubagentStatus(ended, reachable: false) == nil)
+        // Its card says how it ended from its report once it is deleted, or while its machine is out of reach.
+        var ended = session("ended", by: "channel:studio:b1:1")
+        ended.subagent = SubagentStanding(outcome: .finished)
+        precondition(SubagentStatus(ended, reachable: true, reported: .failed) == .done)
+        precondition(SubagentStatus(ended, reachable: false, reported: .failed) == .failed)
+        precondition(SubagentStatus(nil, reachable: false, reported: .interrupted) == .stopped)
+        precondition(SubagentStatus(nil, reachable: false, reported: .question) == nil && SubagentStatus(ended, reachable: false, reported: nil) == nil)
         print("Inbox activity tests passed.")
     }
 }

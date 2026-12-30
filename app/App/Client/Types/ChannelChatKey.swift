@@ -26,13 +26,4 @@ struct ChannelChatKey: Hashable, Sendable {
         }
         return found
     }
-
-    /// The sessions channels started whose card says where they stand while their machine can be
-    /// reached, archived ones too, each with its machine. A deleted one is not among them.
-    static func standing(_ conversations: [WorkspaceConversationRecord]) -> [String: String] {
-        var found: [String: String] = [:]
-        for conversation in conversations where conversation.managerID.flatMap(Self.init(sessionID:)) != nil
-            && SubagentStatus(conversation, reachable: true) != nil { found[conversation.id] = conversation.machineID }
-        return found
-    }
 }

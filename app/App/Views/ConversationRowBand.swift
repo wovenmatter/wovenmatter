@@ -272,13 +272,6 @@ final class ConversationRowBand {
         return pieces
     }
 
-    /// Each row's top in the last pass, in order; none until every row is measured.
-    var rowTops: [CGFloat] {
-        guard unmeasured.isEmpty else { return [] }
-        if topsAreStale { layOut() }
-        return tops.map(\.top)
-    }
-
     /// Each row's top from the heights measured so far; one not measured yet takes none.
     private func layOut() {
         var tops: [(id: String, top: CGFloat)] = []

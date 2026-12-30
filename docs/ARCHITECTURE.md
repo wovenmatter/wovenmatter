@@ -911,9 +911,9 @@ for permissions and waits.
   the call and saves it after the call in the library's copy, so the card stays
   where the session was started, live, in a saved copy and after a move. The
   overview is found by channel and conversation, which a move keeps. A report
-  takes no row while its chat has the session's card and the card can say where
-  the session stands; it keeps one once the session is deleted, and while its
-  machine cannot be reached. Lists read where a
+  takes no row once its chat has the session's card. The card shows the name
+  and outcome the report gave once the session is deleted, and the outcome while
+  its machine cannot be reached. Lists read where a
   channel's sessions stand (`Session.subagent`) as they do for subagents.
   Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each

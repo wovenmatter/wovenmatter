@@ -21,13 +21,25 @@ enum SubagentStatus: Equatable {
                 self = .working
                 return
             }
-            switch chat.subagent?.outcome {
-            case .finished?: self = .done
-            case .failed?: self = .failed
-            case .stopped?, .interrupted?: self = .stopped
-            default: return nil
-            }
+            guard let ended = chat.subagent?.outcome.flatMap(Self.init) else { return nil }
+            self = ended
         }
+    }
+
+    /// How a turn ended; nil for what is not an end.
+    init?(_ outcome: SubagentMark.Outcome) {
+        switch outcome {
+        case .finished: self = .done
+        case .failed: self = .failed
+        case .stopped, .interrupted: self = .stopped
+        case .question, .unreachable: return nil
+        }
+    }
+
+    /// As its card shows it: as its last report said once the session is gone, or while it cannot tell.
+    init?(_ chat: WorkspaceConversationRecord?, reachable: Bool, reported: SubagentMark.Outcome?) {
+        guard let status = chat.flatMap({ Self($0, reachable: reachable) }) ?? reported.flatMap(Self.init) else { return nil }
+        self = status
     }
 
     var label: String {

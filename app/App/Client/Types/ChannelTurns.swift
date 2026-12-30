@@ -31,43 +31,18 @@ struct ChannelTurn: Identifiable {
         return expanded ? nil : commentary.last?.text
     }
 
-    /// The entry a row is found by, once it has one. Its id is not enough: a report's row comes and goes,
-    /// and a message steered into a turn divides its row while it shows.
-    var place: Int? { messages.first?.id ?? commentary.last?.id }
-    private var end: Int { (isRunning ? nil : messages.last?.id ?? commentary.last?.id) ?? .max }
-
-    /// The row that has the entry `place`, else the next one.
-    static func index(of place: Int, in turns: [Self]) -> Int? { turns.firstIndex { $0.end >= place } }
-
-    /// Each pane pins the first turn it has shown, by its place. A reply extends
+    /// Each pane pins the first turn it has shown. A reply extends
     /// the window without pushing older turns off the top.
-    static func shown(_ turns: [Self], from place: Int?, newest: Int) -> ArraySlice<Self> {
-        if let place, let index = index(of: place, in: turns) { return turns[index...] }
+    static func shown(_ turns: [Self], from first: ID?, newest: Int) -> ArraySlice<Self> {
+        if let first, let index = turns.firstIndex(where: { $0.id == first }) {
+            return turns[index...]
+        }
         return turns.suffix(newest)
     }
 
-    /// What to keep where it was as the rows change.
-    enum Hold: Equatable {
-        /// No row came or went at or above the one being read.
-        case unchanged
-        case row(ID, top: CGFloat)
-        /// None of what shows, or comes after it, is left.
-        case none
-    }
-
-    /// Holds the row at the top of what shows (`visible`) as `rows`, with these `tops`, become `turns`, or the
-    /// next one left when it goes. The channel's machine leaving or coming back numbers the entries anew.
-    static func hold(_ rows: ArraySlice<Self>, tops: [CGFloat], visible: CGFloat, in turns: ArraySlice<Self>) -> Hold {
-        guard !rows.isEmpty, rows.count == tops.count else { return .unchanged }
-        let reading = tops.lastIndex { $0 <= visible } ?? 0
-        if turns.prefix(reading + 1).map(\.id) == rows.prefix(reading + 1).map(\.id) { return .unchanged }
-        for (row, top) in zip(rows, tops).dropFirst(reading) {
-            guard let entry = row.messages.first ?? row.commentary.last else { continue }
-            if let now = turns.first(where: { turn in (turn.messages + turn.commentary).contains { $0.isSame(as: entry) } }) {
-                return .row(now.id, top: top)
-            }
-        }
-        return .none
+    /// Where the first row still there of those `shown` is in `turns`: a report's row goes as its session's card loads.
+    static func firstLeft(of shown: ArraySlice<Self>, in turns: [Self]) -> Int? {
+        shown.lazy.compactMap { row in turns.firstIndex { $0.id == row.id } }.first
     }
 
     /// The entries in `quiet` (`ChannelDisplayEntry.quietReports`) time their turns as the others do, without a row.
@@ -144,6 +119,8 @@ struct ChannelMessageSender: Equatable, Sendable {
 
     /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
     var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+    /// The report says how the session's turn ended.
+    var reportsEnd: Bool { report.map { $0 != .question && $0 != .unreachable } ?? false }
     /// A timer or wake-up of the channel's own sent it.
     var isTimer: Bool { source == .timer || source == .wakeUp }
 }
@@ -182,12 +159,6 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sessions: [Notice] = []
     /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
-
-    /// The same message, whether the runtime or the library numbered it.
-    func isSame(as other: Self) -> Bool {
-        isUser == other.isUser && abs(createdAt.timeIntervalSince(other.createdAt)) < 0.001 && text == other.text
-            && sender?.sessionID == other.sender?.sessionID && sessions == other.sessions
-    }
 
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty || !sessions.isEmpty }
     /// Nothing but the sessions it started: no words to copy or to start a thread from.
@@ -329,19 +300,25 @@ extension ChannelDisplayEntry {
 }
 
 extension ChannelDisplayEntry {
-    /// The reports whose news a started session's card or the overview shows already: what its turn came to, not
-    /// a question. One keeps its row when this chat has no card for its session. While `hasEarlier` messages, the
-    /// card may be among them, as it is for a session this chat `started`. So does one whose card cannot say where
-    /// its session stands (`showsStanding`), which would leave its name or outcome nowhere, and one with a thread (`threadStarts`).
-    static func quietReports(_ entries: [Self], started: Set<String>, hasEarlier: Bool, showsStanding: (String) -> Bool,
-                             threadStarts: Set<Int>) -> Set<Int> {
-        var carded = hasEarlier ? started : []
-        for entry in entries { carded.formUnion(entry.sessions.flatMap { $0.subagents ?? [] }.map(\.sessionID)) }
+    /// The reports a started session's card stands for: how its turns ended. One keeps its row while the card is
+    /// not loaded, and when a thread starts from it (`threadStarts`). A report follows its card, and newer
+    /// messages are always loaded, so a card that shows has its reports.
+    static func quietReports(_ entries: [Self], threadStarts: Set<Int>) -> Set<Int> {
+        let carded = Set(entries.lazy.flatMap(\.sessions).flatMap { $0.subagents ?? [] }.map(\.sessionID))
         guard !carded.isEmpty else { return [] }
-        return Set(entries.filter { entry in
-            guard let sender = entry.sender, let report = sender.report, report != .question, let id = sender.sessionID else { return false }
-            return carded.contains(id) && !threadStarts.contains(entry.id) && showsStanding(id)
+        return Set(entries.lazy.filter { entry in
+            guard let sender = entry.sender, sender.reportsEnd, let id = sender.sessionID else { return false }
+            return carded.contains(id) && !threadStarts.contains(entry.id)
         }.map(\.id))
+    }
+
+    /// Each session's newest report of how a turn ended, else its newest, for the card that stands for it.
+    static func reports(_ entries: [Self]) -> [String: ChannelMessageSender] {
+        var reports: [String: ChannelMessageSender] = [:]
+        for case let sender? in entries.lazy.map(\.sender) where sender.report != nil {
+            if let id = sender.sessionID, sender.reportsEnd || reports[id]?.reportsEnd != true { reports[id] = sender }
+        }
+        return reports
     }
 }
 

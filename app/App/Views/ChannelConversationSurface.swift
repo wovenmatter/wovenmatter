@@ -316,8 +316,7 @@ private struct ChannelConversationPane: View {
     /// The newest content is out of view or behind the composer stack.
     @State private var endObscured = false
     @State private var isUserScrolling = false
-    /// The place of the first turn shown.
-    @State private var firstShown: Int?
+    @State private var firstShownID: ChannelTurn.ID?
     @State private var expanded: Set<ChannelTurn.ID> = []
     @State private var nearHistoryStart = false
     @State private var rowBand = ConversationRowBand()
@@ -504,10 +503,11 @@ private struct ChannelConversationPane: View {
         .onChange(of: entries.last?.id, initial: true) { _, _ in
             // Pin a row, not a count. New replies must not push the row
             // the reader is looking at off the top of the window.
-            if !controller.loading { firstShown = shownTurns.first?.place }
+            if !controller.loading { firstShownID = shownTurns.first?.id }
         }
         .onChange(of: controller.loading) { _, loading in
-            firstShown = loading ? nil : controller.turns.suffix(Self.messagePage).first?.place
+            heldID = nil
+            firstShownID = loading ? nil : controller.turns.suffix(Self.messagePage).first?.id
             guard !loading, following, !isNewThread else { return }
             jumpToEnd()
         }
@@ -531,24 +531,19 @@ private struct ChannelConversationPane: View {
     private func showPendingMessage() async {
         guard targetsMessage, let target = channels.pendingMessage, !controller.loading else { return }
         defer { if channels.pendingMessage == target { channels.pendingMessage = nil } }
-        guard var id = controller.shownID(of: target) else { return }
+        guard let id = controller.shownID(of: target) else { return }
         while entries.first.map({ $0.id > id }) ?? true, controller.hasEarlier, !Task.isCancelled {
             guard await controller.loadEarlier() else { break }
         }
         guard !Task.isCancelled else { return }
         let turns = controller.turns
-        // A report without a row: the row after it.
         guard let index = turns.firstIndex(where: { turn in
             turn.messages.contains { $0.id == id } || turn.commentary.contains { $0.id == id }
-        }) ?? ChannelTurn.index(of: id, in: turns) else { return }
-        if !(turns[index].messages + turns[index].commentary).contains(where: { $0.id == id }) {
-            guard let next = turns[index].messages.first else { return }
-            id = next.id
-        }
+        }) else { return }
         if turns[index].commentary.contains(where: { $0.id == id }) { expanded.insert(turns[index].id) }
         following = false
         heldID = nil
-        if index < shownTurns.startIndex { firstShown = turns[index].place }
+        if index < shownTurns.startIndex { firstShownID = turns[index].id }
         anchor.jump = id
         highlightedID = id
         try? await Task.sleep(for: .seconds(2))
@@ -568,7 +563,7 @@ private struct ChannelConversationPane: View {
     }
 
     private var shownTurns: ArraySlice<ChannelTurn> {
-        ChannelTurn.shown(controller.turns, from: firstShown, newest: Self.messagePage)
+        ChannelTurn.shown(controller.turns, from: firstShownID, newest: Self.messagePage)
     }
 
     private func prependEarlier() async -> ConversationHistoryLoader.Step {
@@ -580,8 +575,8 @@ private struct ChannelConversationPane: View {
         }
         let turns = controller.turns
         // A report's row goes as its session's card loads: hold the next row instead.
-        guard let index = shown.lazy.compactMap({ row in turns.firstIndex { $0.id == row.id } }).first else {
-            firstShown = turns.suffix(Self.messagePage).first?.place
+        guard let index = ChannelTurn.firstLeft(of: shown, in: turns) else {
+            firstShownID = turns.suffix(Self.messagePage).first?.id
             return .advanced
         }
         if !following || isUserScrolling {
@@ -590,7 +585,7 @@ private struct ChannelConversationPane: View {
             heldID = turns[index].id
             anchor.top = ConversationHistoryLoader.height
         }
-        firstShown = turns[max(0, index - Self.messagePage)].place
+        firstShownID = turns[max(0, index - Self.messagePage)].id
         return .advanced
     }
 
@@ -620,15 +615,13 @@ private struct ChannelConversationPane: View {
             )
         } else {
             let shown = shownTurns
+            let reports = ChannelDisplayEntry.reports(entries)
             if shown.startIndex > 0 || controller.hasEarlier {
                 ConversationHistoryLoader(nearTop: nearHistoryStart && !controller.loading && !targetsMessage,
                                           load: prependEarlier)
             }
             VStack(spacing: ConversationMetrics.turnGap) {
-                ChannelHistoryRows(turns: shown, band: rowBand, anchor: anchor, heldID: heldID, highlightedID: highlightedID, hold: { id, top in
-                    heldID = following ? nil : id
-                    anchor.top = top
-                }, moved: { id, top in
+                ChannelHistoryRows(turns: shown, band: rowBand, heldID: heldID, highlightedID: highlightedID, moved: { id, top in
                     guard id == heldID, !following else { return }
                     let delta = top - anchor.top
                     anchor.top = top
@@ -638,6 +631,7 @@ private struct ChannelConversationPane: View {
                         ChannelMessageRow(
                             entry: entry,
                             replies: replies(to: entry),
+                            reports: reports,
                             canStartThread: controller.isReady,
                             onStartThread: { startThread(from: entry) },
                             onOpenThread: onOpenThread
@@ -862,22 +856,6 @@ private final class ChannelHistoryAnchor {
     var offset: CGFloat = 0
     var top: CGFloat = 0
     var jump: Int?
-    /// The rows as last drawn, and where they and what shows of them start.
-    var rows: ArraySlice<ChannelTurn> = []
-    var rowsTop: CGFloat = 0
-    var visible: CGFloat = 0
-    /// The row to hold as the rows change, and its top until then.
-    var hold: ChannelTurn.Hold = .unchanged
-
-    /// Called with the next rows before they are laid out.
-    @MainActor func passes(_ turns: ArraySlice<ChannelTurn>, _ band: ConversationRowBand) {
-        if turns.map(\.id) != rows.map(\.id) {
-            // Changed twice before they are laid out, the first change has where they were.
-            let next = ChannelTurn.hold(rows, tops: band.rowTops, visible: visible, in: turns)
-            if case .row(let id, let top) = next { hold = .row(id, top: top + rowsTop) } else if next == .none { hold = .none }
-        }
-        rows = turns
-    }
 }
 
 /// The same measured stand-ins as a regular chat. Only this view observes
@@ -885,10 +863,8 @@ private final class ChannelHistoryAnchor {
 private struct ChannelHistoryRows<Content: View>: View {
     let turns: ArraySlice<ChannelTurn>
     let band: ConversationRowBand
-    let anchor: ChannelHistoryAnchor
     let heldID: ChannelTurn.ID?
     let highlightedID: Int?
-    let hold: (ChannelTurn.ID?, CGFloat) -> Void
     let moved: (ChannelTurn.ID, CGFloat) -> Void
     let content: (ChannelTurn) -> Content
     @Environment(\.conversationTranscriptInteraction) private var interaction
@@ -911,7 +887,6 @@ private struct ChannelHistoryRows<Content: View>: View {
     var body: some View {
         let _ = band.chatInteraction = interaction
         let _ = band.passes
-        let _ = anchor.passes(turns, band)
         // A pane has its own band, reset when it changes conversation.
         let pieces = band.pieces(turns.map(Row.init), of: "channel", gap: { _ in ConversationMetrics.turnGap }) { row in
             let turn = row.turn
@@ -945,26 +920,13 @@ private struct ChannelHistoryRows<Content: View>: View {
             let rect = geometry.bounds(of: .scrollView) ?? .zero
             return ((rect.minY / 64).rounded(.down) * 64)...((rect.maxY / 64).rounded(.up) * 64)
         } action: { band.shows($0) }
-        .onGeometryChange(for: CGPoint.self) { geometry in
-            CGPoint(x: geometry.frame(in: .named("channel-history")).minY, y: geometry.bounds(of: .scrollView)?.minY ?? 0)
-        } action: { starts in
-            anchor.rowsTop = starts.x
-            anchor.visible = starts.y
-        }
-        .onChange(of: turns.map(\.id)) { _, _ in
-            defer { anchor.hold = .unchanged }
-            switch anchor.hold {
-            case .unchanged: break
-            case .row(let id, let top): hold(id, top)
-            case .none: hold(nil, 0)
-            }
-        }
     }
 }
 
 private struct ChannelMessageRow: View {
     let entry: ChannelDisplayEntry
     let replies: [ChannelThread]
+    let reports: [String: ChannelMessageSender]
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
@@ -1015,7 +977,7 @@ private struct ChannelMessageRow: View {
                 ForEach(entry.visualReplies, id: \.id) { reply in
                     ConversationHTMLRenderView(reference: reply)
                 }
-                ForEach(entry.sessions, id: \.self) { ConversationSubagentNotice(notice: $0, opensMissing: false) }
+                ForEach(entry.sessions, id: \.self) { ConversationSubagentNotice(notice: $0, reports: reports) }
                 if let error = entry.error {
                     InlineError(text: error)
                     if entry.needsSignIn { ChannelIssueButtons(issue: .signIn) }

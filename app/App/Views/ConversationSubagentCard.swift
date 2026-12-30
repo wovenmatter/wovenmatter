@@ -35,13 +35,13 @@ struct SubagentSummary {
     let since: Date?
     let preview: String?
 
-    init(_ id: String, started: SubagentMark? = nil, in model: ApplicationModel?, noun: String = "subagent") {
+    init(_ id: String, started: SubagentMark? = nil, report: ChannelMessageSender? = nil, in model: ApplicationModel?, noun: String = "subagent") {
         let chat = model?.workspace.conversation(id: id)
         let reachable = chat.flatMap { try? model?.workspace.server(for: $0.machineID) } != nil
         self.id = id
-        title = chat?.title ?? noun.capitalized
+        title = chat?.title ?? report?.name ?? noun.capitalized
         runtime = chat?.runtime ?? started?.started?.runtime
-        status = chat.flatMap { SubagentStatus($0, reachable: reachable) }
+        status = SubagentStatus(chat, reachable: reachable, reported: report?.report)
         worked = chat?.subagent?.worked ?? 0
         since = status?.runs == true ? chat?.subagent?.since : nil
         preview = chat?.lastMessagePreview
