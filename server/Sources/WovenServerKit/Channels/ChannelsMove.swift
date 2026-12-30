@@ -574,6 +574,9 @@ extension ChannelsHost {
     try answerableAfterConversion()
     heard(id)
     if committed(id) { return .committed }
+    // That it was given back is final once saved: the source then asks for that, which waits for the cleanup, or
+    // for as long as `giveUp` allows.
+    if let marker = readMarker(incomingMarker, as: IncomingStep.self), marker.id == id, marker.step == .gaveBack { return .none }
     return incoming?.id == id || ending != nil ? .pending : .none
   }
 

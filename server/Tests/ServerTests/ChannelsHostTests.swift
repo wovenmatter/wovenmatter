@@ -33,6 +33,8 @@ private final class StandInChannelsRuntime: Sendable {
     var answer: JSONValue?
     /// A channel that did not stay cannot be removed.
     var failsRemovals = false
+    /// Nor is a request to remove one answered until this ends.
+    var hangsRemovals = false
     var process: StandInProcess?
     /// The messages it took: one with a delivery id, once; a repeat is told when that was, by `clock`.
     var taken: [JSONValue] = []
@@ -78,6 +80,7 @@ private final class StandInChannelsRuntime: Sendable {
     }
   }
   func set(answer: JSONValue?) { state.withLock { $0.answer = answer } }
+  func set(hangsRemovals: Bool) { state.withLock { $0.hangsRemovals = hangsRemovals } }
   func set(failsRemovals: Bool) { state.withLock { $0.failsRemovals = failsRemovals } }
   /// It ends at once: what it was still doing is lost, what it saved stays. The server starts it again.
   func crash() async { await state.withLock { $0.process }?.stop() }
@@ -276,6 +279,7 @@ private final class StandInChannelsRuntime: Sendable {
       Task { await replay(incoming) }
       return .object(["channelId": .string(id)])
     case "channels.remove":
+      while state.withLock({ $0.hangsRemovals }) { try await Task.sleep(for: .milliseconds(10)) }
       if state.withLock({ $0.failsRemovals }) { throw RuntimeError.failed("The channel could not be removed.") }
       try Self.save(Self.pushes(folder).filter { Self.channelID($0) != channelID }, folder)
       try? manager.removeItem(at: files.appendingPathComponent(channelID))
@@ -1591,6 +1595,58 @@ func aMoveIsGivenBackOnlyOnceThatIsSavedAndTheChannelThenRunsWhereItWas() async 
   try await scheduler(a) { runtimeA.timerMessages.count == 1 }
   #expect(await b.server.channels.heldChannels == ["b1"])
   #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil && $0["type"]?.string != "channels.resume" })
+}
+
+/// `restarted`: the new machine's server, after the cleanup failed, with the old machine asking whether its commit was taken.
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func aMoveSavedAsGivenBackSaysSoWhileItsCleanupHangsAndTheOldMachineWaits(restarted: Bool) async throws {
+  let clock = TestClock(), importing = Gate(), runtimeB = StandInChannelsRuntime(importing: importing)
+  let machines = try await TwoMachines.start(channels: [adaWithThread()], runtimeB: runtimeB, clock: clock)
+  defer { machines.finishLater() }
+  defer { runtimeB.set(hangsRemovals: false); importing.open() }
+  let (a, b, runtimeA) = (machines.a, machines.b, machines.runtimeA)
+  let own = b.folder.appendingPathComponent("channels-runtime")
+  try await chatsSettle([machines.onA, machines.onB], "b1", count: 2, on: a.server.machineID)
+  _ = try await setTimer(runtimeA, afterSeconds: 60, repeatMinutes: 60)
+  func resumed() -> Bool { runtimeA.received.contains { $0["type"]?.string == "channels.resume" } }
+  func removals() -> Int { runtimeB.received.filter { $0["type"]?.string == "channels.remove" }.count }
+  runtimeB.set(hangsRemovals: true)
+
+  var id = "m1"
+  if restarted {
+    try await b.startChannels(machines.onB, runtimeB)
+    func marker(_ machine: String, _ step: String) -> Data {
+      Data(#"{"id": "m1", "channelID": "b1", "machineID": "\#(machine)", "step": "\#(step)"}"#.utf8)
+    }
+    try marker(a.server.machineID, "gaveBack").write(to: own.appendingPathComponent("move-in.json"))
+    await b.server.channels.recoverMove()
+    while removals() < 1 { try await Task.sleep(for: .milliseconds(10)) }
+    try marker(b.server.machineID, "committing").write(to: a.folder.appendingPathComponent("channels-runtime/move-out.json"))
+    await a.server.channels.recoverMove()
+  } else {
+    let moving = Task { try await move(machines.onA, "b1", to: b) }
+    defer { moving.cancel() }
+    try await importing.reached()
+    id = try #require(await b.server.channels.incoming?.id)
+    let given = id
+    Task { try await b.server.channels.abortReceived(given) }
+    while await b.server.channels.incoming != nil { try await Task.sleep(for: .milliseconds(10)) }
+    importing.open()
+    while removals() < 1 { try await Task.sleep(for: .milliseconds(10)) }
+  }
+  #expect(await b.server.channels.ending != nil)
+  #expect(try await b.server.channels.receivedState(id) == ReceivedChannelsOutcome.none)
+  // The old machine does not go on asking about its commit, and starts nothing before the copy is gone.
+  try await Task.sleep(for: .seconds(1))
+  #expect(await a.server.channels.moving?.message == nil)
+  #expect(!resumed())
+  #expect(try incomingStep(own) == "gaveBack")
+  runtimeB.set(hangsRemovals: false)
+  while !resumed() { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(!FileManager.default.fileExists(atPath: own.appendingPathComponent("move-in.json").path))
+  clock.advance(61)
+  try await scheduler(a) { runtimeA.timerMessages.count == 1 }
+  #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil })
 }
 
 @Test(.timeLimit(.minutes(1)))
