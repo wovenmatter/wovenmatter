@@ -302,8 +302,6 @@ final class ChannelsStore {
     }
     /// Channels whose threads have been asked for, so a change reads them again.
     @ObservationIgnored private var loadedThreads: Set<String> = []
-    /// Those `readMissingThreads` is reading.
-    @ObservationIgnored private var readingThreads: Set<ChannelLists.Threads> = []
     /// The machines whose runtime was live when last looked at; a change reopens their open chats.
     @ObservationIgnored private var liveMachines: Set<String> = []
 
@@ -418,15 +416,10 @@ final class ChannelsStore {
     /// Reads the threads asked for that their channel's machine has not listed yet. Called wherever a
     /// channel's machine can change: with the lists, and with the machine the library names.
     private func readMissingThreads() {
-        let missing = lists.missingThreads(of: loadedThreads, machineID: machineID(of:)).filter { !readingThreads.contains($0) }
+        let missing = lists.missingThreads(of: loadedThreads, machineID: machineID(of:))
         guard !missing.isEmpty else { return }
-        readingThreads.formUnion(missing)
-        Task {
-            for threads in missing {
-                await loadThreads(channelID: threads.channelID)
-                readingThreads.remove(threads)
-            }
-        }
+        for channel in missing { lists.setTried(channel) }
+        Task { for channel in missing { await loadThreads(channelID: channel.id) } }
     }
 
     private func listChannels(on machine: String) async {
@@ -811,10 +804,17 @@ final class ChannelsStore {
     func loadThreads(channelID: String) async {
         loadedThreads.insert(channelID)
         // One its machine does not list was deleted, or is read once it does.
-        guard let machine = machineID(of: channelID), isReady(machine), lists.lists(channelID, on: machine) else { return }
-        let asked = lists.asking(machine)
+        guard let machine = machineID(of: channelID), isReady(machine), let channel = lists.listed(channelID, on: machine) else { return }
+        let asked = lists.asking(threadsOf: channelID, on: machine)
         await load { [self] in
-            let list = try await call(on: machine, "threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
+            let list: ChannelsWire.ThreadsList
+            do {
+                list = try await call(on: machine, "threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
+            } catch {
+                // Refused: asked for again once the channel changes, or when the person opens it.
+                if !Task.isCancelled, asked == lists.asking(threadsOf: channelID, on: machine) { lists.setTried(channel) }
+                throw error
+            }
             if isReady(machine) { lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine, asked: asked) }
         }
     }

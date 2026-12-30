@@ -36,8 +36,8 @@ struct RecentItemTests {
         // A settled channel chat stays, as a settled chat does.
         precondition(recents([], [channelChat("main", 1, settled: true)]) == ["channel:main"])
 
-        func channel(_ id: String, name: String? = nil) -> ChannelSummary {
-            ChannelSummary(id: id, name: name ?? id, machineID: "m", createdAt: at(0), profileId: nil, profileName: nil,
+        func channel(_ id: String, name: String? = nil, on machine: String = "m") -> ChannelSummary {
+            ChannelSummary(id: id, name: name ?? id, machineID: machine, createdAt: at(0), profileId: nil, profileName: nil,
                            defaultProfile: false, modelStatus: nil)
         }
         func saved(_ id: String, _ channelID: String, thread: Int? = nil) -> SavedChannelChat {
@@ -98,9 +98,9 @@ struct RecentItemTests {
         func pin(on machine: String) -> Bool? {
             summaries(threads: lists.threads(of: "c", on: machine).map { ["c": $0] } ?? [:]).last?.isPinned
         }
-        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking("m"))
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
         precondition(pin(on: "m") == true && pin(on: "other") == false)
-        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "other", asked: lists.asking("other"))
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "other", asked: lists.asking(threadsOf: "c", on: "other"))
         precondition(pin(on: "other") == true)
         // Its old machine lets it go, and the threads it listed with it.
         lists.set(channels: [channel("restored")], on: "m", asked: lists.asking("m"))
@@ -110,22 +110,60 @@ struct RecentItemTests {
 
         // Threads asked for are missing until the channel's machine has listed them, wherever it moved.
         func missing(_ asked: Set<String>, saved machine: String) -> [String] {
-            lists.missingThreads(of: asked) { lists.machineID(of: $0, saved: machine) }.map { "\($0.channelID) on \($0.machineID)" }
+            lists.missingThreads(of: asked) { lists.machineID(of: $0, saved: machine) }.map { "\($0.id) on \($0.machineID)" }
         }
         lists = ChannelLists()
         precondition(missing(["c"], saved: "m").isEmpty)
         lists.set(channels: [channel("c")], on: "m", asked: lists.asking("m"))
         precondition(missing([], saved: "m").isEmpty && missing(["c"], saved: "m") == ["c on m"])
-        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking("m"))
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
         precondition(missing(["c"], saved: "m").isEmpty)
         // Both list it while it moves; it is on the one the library names, or the one left listing it.
-        lists.set(channels: [channel("c")], on: "other", asked: lists.asking("other"))
+        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.asking("other"))
         precondition(missing(["c"], saved: "m").isEmpty && missing(["c"], saved: "other") == ["c on other"])
         lists.set(channels: [], on: "m", asked: lists.asking("m"))
         precondition(missing(["c"], saved: "m") == ["c on other"])
         // A trashed channel, which the library still names a machine for, is asked for nothing.
         lists.set(channels: [], on: "other", asked: lists.asking("other"))
         precondition(lists.machineID(of: "c", saved: "other") == "other" && missing(["c"], saved: "other").isEmpty)
+
+        // A channel leaves a machine while its threads are read there: that answer is old once it is back,
+        // and they are missing again though the reading had not ended.
+        func relist(_ channels: [ChannelSummary]) { lists.set(channels: channels, on: "m", asked: lists.asking("m")) }
+        lists = ChannelLists()
+        relist([channel("c"), channel("d")])
+        lists.setTried(channel("c"))
+        let beforeLeaving = lists.asking(threadsOf: "c", on: "m"), other = lists.asking(threadsOf: "d", on: "m")
+        precondition(missing(["c"], saved: "m").isEmpty)
+        relist([channel("d")])
+        relist([channel("c"), channel("d")])
+        lists.set(threads: [thread(7, pinned: false)], of: "c", on: "m", asked: beforeLeaving)
+        precondition(lists.threads(of: "c", on: "m") == nil && missing(["c"], saved: "m") == ["c on m"])
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
+        precondition(lists.threads(of: "c", on: "m")?.first?.isPinned == true)
+        // One that stayed keeps its answer.
+        lists.set(threads: [], of: "d", on: "m", asked: other)
+        precondition(lists.threads(of: "d", on: "m") == [])
+
+        // Refused threads are not asked for again at a change to another channel, only at one to theirs,
+        // on another machine, or once their machine is back.
+        lists = ChannelLists()
+        relist([channel("c")])
+        lists.setTried(channel("c"))
+        relist([channel("c"), channel("d")])
+        precondition(missing(["c"], saved: "m").isEmpty)
+        relist([channel("c", name: "Renamed")])
+        precondition(missing(["c"], saved: "m") == ["c on m"])
+        // A refusal of what was asked before that change says nothing about it.
+        lists.setTried(channel("c"))
+        precondition(missing(["c"], saved: "m") == ["c on m"])
+        lists.setTried(channel("c", name: "Renamed"))
+        precondition(missing(["c"], saved: "m").isEmpty)
+        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.asking("other"))
+        precondition(missing(["c"], saved: "other") == ["c on other"])
+        lists.drop("m")
+        relist([channel("c", name: "Renamed")])
+        precondition(missing(["c"], saved: "m") == ["c on m"])
 
         // The row of the open chat stays selected beside the main chat, and once its channel moved.
         let row = ChannelTarget(machineID: "m", channelID: "c", conversationID: 7)
