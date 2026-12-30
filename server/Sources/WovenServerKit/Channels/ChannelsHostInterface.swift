@@ -90,8 +90,10 @@ struct ChannelsHostInterface: Sendable {
       let push = try params.decode(MirrorChannel.self)
       let channelID = push.channel.id
       // Its copy here could not be removed yet. This library may not know its machine.
-      if receiving.gaveBack(channelID) { return .object([:]) }
-      let moving = receiving.contains(channelID)
+      // Read once: a move given back between two reads would be neither.
+      let step = receiving.step(channelID)
+      if step == .gaveBack { return .object([:]) }
+      let moving = step == .receiving
       // A late push for a channel that has moved on is not this machine's to save.
       if !moving, let owner = try await library.channelHost(channelID), owner != host { return .object([:]) }
       var mirror = ChannelsMirrorMapping.channel(push, host: tenure.sessions(channelID))
@@ -297,13 +299,13 @@ final class ChannelsTenure: Sendable {
 
 /// The channels a move brings to this machine, before the switch, and those it gave back.
 final class ChannelsReceiving: Sendable {
-  private enum Step { case receiving, gaveBack }
+  enum Step { case receiving, gaveBack }
   private let steps = Mutex<[String: Step]>([:])
   func add(_ channelID: String) { steps.withLock { $0[channelID] = .receiving } }
   func remove(_ channelID: String) { steps.withLock { $0[channelID] = nil } }
   func giveBack(_ channelID: String) { steps.withLock { $0[channelID] = .gaveBack } }
-  func contains(_ channelID: String) -> Bool { steps.withLock { $0[channelID] == .receiving } }
-  func gaveBack(_ channelID: String) -> Bool { steps.withLock { $0[channelID] == .gaveBack } }
+  func step(_ channelID: String) -> Step? { steps.withLock { $0[channelID] } }
+  func contains(_ channelID: String) -> Bool { step(channelID) == .receiving }
 }
 
 /// `Titles.title(for:)`, for a channel's thread.

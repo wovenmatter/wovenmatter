@@ -1428,8 +1428,12 @@ func aChannelsRuntimeAloneSaysWhetherItsTimersMayFireWhateverBecomesOfOtherReque
   #expect(try await library.schedule(id)?.state?.lastError == nil)
   runtime.announce()
   try await scheduler(host) { attempts() == 3 }
-  clock.advance(61)
-  try await scheduler(host) { attempts() == 4 }
+  // The minute counts from its answer, which can still be on its way.
+  for _ in 0..<5 where attempts() < 4 {
+    clock.advance(61)
+    try await schedulerLooks(host)
+  }
+  #expect(attempts() == 4)
   #expect(runtime.timerMessages.count == 1)
 
   // Restored, it fires once, while changes keep being announced.
