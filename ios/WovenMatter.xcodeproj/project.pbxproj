@@ -29,6 +29,7 @@
 		1A43A239BEAE2D9A282D1E28 /* MachineDirectoryListing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6858DA90025A8BE8663CB44D /* MachineDirectoryListing.swift */; };
 		1BBA0B331E7808537230D3D5 /* DatabasesTablesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98AC887D9F26FC85D2EFBA07 /* DatabasesTablesPage.swift */; };
 		1F67B5611D094E7742F48691 /* ChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43927EFAF5F8062248684AEF /* ChatModel.swift */; };
+		212697F0FF802260BD3E6AAC /* ChannelChatList.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE4AF0B4D3EE220A4CE9483 /* ChannelChatList.swift */; };
 		23F61C9C55DEA40863432BA5 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67BFDB99E62AAA0EAA041780 /* WorkspaceStore.swift */; };
 		24FD1FC05E9A9120E880ABFC /* HarnessSetupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 499FF2F64595D5EA93155E72 /* HarnessSetupPresentation.swift */; };
 		2515601233EC287ADFDD6D29 /* MobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61EEABB8578B0F0C06DB6DC /* MobileApp.swift */; };
@@ -344,6 +345,7 @@
 		AC084C60DC069FAB8202EBA7 /* MobileShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileShell.swift; sourceTree = "<group>"; };
 		ACB6ABD20F5E100B6721FAF7 /* ChannelPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelPage.swift; sourceTree = "<group>"; };
 		AD55E257FB11729100AD1B77 /* InboxList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxList.swift; sourceTree = "<group>"; };
+		AEE4AF0B4D3EE220A4CE9483 /* ChannelChatList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelChatList.swift; sourceTree = "<group>"; };
 		AF66A4BC30F11BA2A3FE70CE /* ConversationHTMLRenderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHTMLRenderView.swift; sourceTree = "<group>"; };
 		AFD172AFAD5083C6C68698ED /* UsagePageParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsagePageParts.swift; sourceTree = "<group>"; };
 		B2619DF36BC66146958BD509 /* ArtifactScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactScreen.swift; sourceTree = "<group>"; };
@@ -558,6 +560,7 @@
 				9BC47829107187CC29B0922A /* AssistantStreamingText.swift */,
 				54E4B20E57921A04A56E803E /* AssistantTranscriptProjection.swift */,
 				167BC88BB4F86E6807F47C9B /* AssistantTurnDisplay.swift */,
+				AEE4AF0B4D3EE220A4CE9483 /* ChannelChatList.swift */,
 				D7DA573DE05840C3648A829A /* Channels.swift */,
 				794F078E6FB9806E2E4097D4 /* ChannelTurns.swift */,
 				59D4A13091A1B5E052044C43 /* ChatPanelLayout.swift */,
@@ -969,6 +972,7 @@
 				A11CA77C538DADE0932DA6E8 /* AssistantStreamingText.swift in Sources */,
 				4B3BF68EBCE2B980C2D684C5 /* AssistantTranscriptProjection.swift in Sources */,
 				96BB9279B1F7AAC67B935CE6 /* AssistantTurnDisplay.swift in Sources */,
+				212697F0FF802260BD3E6AAC /* ChannelChatList.swift in Sources */,
 				86DA75BA6719DDF669213B02 /* ChannelChatStore.swift in Sources */,
 				82852401EF3E0E257E3C1402 /* ChannelChatView.swift in Sources */,
 				FD43D1A9E7516D966D2E981E /* ChannelComposer.swift in Sources */,

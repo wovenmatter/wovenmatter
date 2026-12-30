@@ -129,7 +129,11 @@ struct HomeTab: View {
         if let thread = chat.target.conversationID {
             row.contextMenu {
                 Button(chat.isPinned ? "Unpin thread" : "Pin thread") {
-                    Task { await app.channels.setPinned(channelID: chat.target.channelID, conversationID: thread, pinned: !chat.isPinned) }
+                    Task {
+                        do {
+                            try await app.channels.pinThread(channelID: chat.target.channelID, conversationID: thread, pinned: !chat.isPinned)
+                        } catch { actions.error = error.localizedDescription }
+                    }
                 }
                 .disabled(!app.channels.isLive(chat.target.channelID))
             }

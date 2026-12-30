@@ -547,27 +547,16 @@ final class ChannelsStore {
         savedChat(channelID: target.channelID, conversationID: target.conversationID)?.session.id
     }
 
+    @ObservationIgnored private var chatList = ChannelChatList()
+
     /// Every channel's main chat and own threads, newest first.
     var chatSummaries: [ChannelChatSummary] {
         guard let workspace else { return [] }
-        let names = Dictionary(channels.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let records = Dictionary((workspace.workspaceOverview?.channelChats ?? []).map { ($0.id, $0) },
-                                 uniquingKeysWith: { first, _ in first })
-        return savedChats.compactMap { chat -> ChannelChatSummary? in
-            // A deleted channel's chats stay in the library, but not here.
-            guard let record = records[chat.session.id], !hasLoadedChannels || names[chat.channelID] != nil else { return nil }
-            let target = ChannelTarget(machineID: chat.session.machineID, channelID: chat.channelID,
-                                   conversationID: chat.kind == .thread ? chat.conversationID : nil)
-            let channelName = names[chat.channelID]
-            let title = chat.kind == .main ? (channelName ?? record.title) : record.title
-            return ChannelChatSummary(
-                sessionID: record.id, target: target, kind: chat.kind, title: title,
-                channelName: channelName, preview: record.lastMessagePreview,
-                lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
-                hasMessages: record.hasMessages, isPinned: record.isPinned,
-                settledOrder: record.settledOrder, inboxPinOrder: record.inboxPinOrder)
-        }
-        .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
+        let channels = self.channels
+        let ready = Set(statuses.keys.filter(isReady))
+        let read = Set(channels.filter { loadedThreads.contains($0.id) && ready.contains($0.machineID) }.map(\.id))
+        return chatList.summaries(chats: savedChats, records: workspace.workspaceOverview?.channelChats ?? [], channels: channels,
+                                  threads: threadsByChannel.filter { read.contains($0.key) })
     }
 
     /// A channel's saved conversation: its main chat when `conversationID` is nil.
@@ -771,9 +760,17 @@ final class ChannelsStore {
     }
 
     func setPinned(channelID: String, conversationID: Int, pinned: Bool) async {
-        await attempt {
+        await attempt { try await pinThread(channelID: channelID, conversationID: conversationID, pinned: pinned) }
+    }
+
+    /// `setPinned`, for a page that shows a failure itself.
+    func pinThread(channelID: String, conversationID: Int, pinned: Bool) async throws {
+        do {
             _ = try await call("thread.setPinned", ["channelId": .string(channelID), "conversationId": .integer(Int64(conversationID)),
                                                     "pinned": .bool(pinned)])
+        } catch {
+            await loadThreads(channelID: channelID)
+            throw error
         }
         await loadThreads(channelID: channelID)
     }

@@ -804,7 +804,7 @@ struct SidebarNavigationPage: View {
                 title: chat.title.isEmpty ? "Untitled thread" : chat.title,
                 hoverID: "recent-channel:\(chat.sessionID)",
                 trailing: chat.channelName,
-                selected: selectedChannelTarget == target,
+                selected: selectedChannelTarget?.isSameChat(as: target) == true,
                 isRunningConversation: channels.isRunning(target),
                 isUnread: chat.unread,
                 pinMenuTitle: chat.isPinned ? "Unpin thread" : "Pin thread",
@@ -819,7 +819,7 @@ struct SidebarNavigationPage: View {
                 icon: ChannelIcon.glyph(channels.icon(of: target.channelID)),
                 title: chat.title.isEmpty ? "Channel" : chat.title,
                 hoverID: "recent-channel:\(chat.sessionID)",
-                selected: selectedChannelTarget == target,
+                selected: selectedChannelTarget?.isSameChat(as: target) == true,
                 isRunningConversation: channels.isRunning(target),
                 isUnread: chat.unread
             ) {
