@@ -69,6 +69,7 @@ struct ChannelSecretCard: View {
             .background(WovenPalette.danger.opacity(0.07))
             .background(theme.palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            .frame(maxWidth: ConversationMetrics.column)
         }
         if let interaction = channels.interaction(for: controller.key) {
             SessionInteractionCard(interaction: interaction, submit: { await answer(interaction.id, $0) }) { _ in

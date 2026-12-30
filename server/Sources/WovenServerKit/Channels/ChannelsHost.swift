@@ -190,7 +190,7 @@ actor ChannelsHost {
       guard let self else { throw ProtocolError(.failed, "The server is stopping.") }
       return try await self.call(request, relayed: false)
     }
-    cards.whenChanged { [weak self] place in Task { await self?.cardsChanged(place) } }
+    cards.whenChanged { [weak self] place, main in Task { await self?.cardsChanged(place, main: main) } }
     if let unconverted {
       setStatus(localStatus(.failed, message: unconverted))
       converting = Task { await self.convertAgain() }
@@ -593,8 +593,8 @@ actor ChannelsHost {
   }
 
   /// A chat opened or closed a private card: what it has open now goes to everyone.
-  private func cardsChanged(_ place: ChannelSecretCards.Place) {
-    guard let message = try? cards.open(in: place).message() else { return }
+  private func cardsChanged(_ place: ChannelSecretCards.Place, main: Bool) {
+    guard let message = try? cards.open(in: place, main: main).message() else { return }
     for continuation in everyone.values { deliver(.message(message), to: continuation) }
   }
 

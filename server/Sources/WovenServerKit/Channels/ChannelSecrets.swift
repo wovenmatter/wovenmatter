@@ -114,12 +114,12 @@ final class ChannelSecretCards: Sendable {
     var turns: [Place: Turn] = [:]
     var open: [Place: ChannelPrompts] = [:]
     var holds: [UUID: Hold] = [:]
-    var changed: (@Sendable (Place) -> Void)?
+    var changed: (@Sendable (Place, _ main: Bool) -> Void)?
   }
 
   private let state = Mutex(State())
 
-  func whenChanged(_ changed: @escaping @Sendable (Place) -> Void) { state.withLock { $0.changed = changed } }
+  func whenChanged(_ changed: @escaping @Sendable (Place, _ main: Bool) -> Void) { state.withLock { $0.changed = changed } }
 
   /// The conversation as it asks for a secret or uses one.
   func keeper(channelID: String, conversation: ChannelConversation) -> ChannelSecrets {
@@ -136,8 +136,8 @@ final class ChannelSecretCards: Sendable {
   var open: [ChannelPrompts] { state.withLock { Array($0.open.values) } }
 
   /// What one chat has open now, which may be nothing.
-  func open(in place: Place) -> ChannelPrompts {
-    state.withLock { $0.open[place] } ?? ChannelPrompts(channelID: place.channelID, conversationID: place.conversationID, main: false, prompts: [])
+  func open(in place: Place, main: Bool) -> ChannelPrompts {
+    state.withLock { $0.open[place] } ?? ChannelPrompts(channelID: place.channelID, conversationID: place.conversationID, main: main, prompts: [])
   }
 
   fileprivate func show(_ chat: ChannelPrompts) {
@@ -146,7 +146,7 @@ final class ChannelSecretCards: Sendable {
       state.open[place] = chat.prompts.isEmpty ? nil : chat
       return state.changed
     }
-    changed?(place)
+    changed?(place, chat.main)
   }
 
   /// The person's answer, from their app.

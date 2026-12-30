@@ -1507,7 +1507,7 @@ private func saveExampleGateway(_ client: Client) async throws {
 /// Waits for the one card a chat has open, and returns it.
 private func openCard(_ host: ChannelsHost, channel: String = "b1", in conversation: Int = 1) async throws -> Prompt {
   while true {
-    if let card = host.cards.open(in: .init(channelID: channel, conversationID: conversation)).prompts.first { return card }
+    if let card = host.cards.open(in: .init(channelID: channel, conversationID: conversation), main: conversation == 1).prompts.first { return card }
     try await Task.sleep(for: .milliseconds(10))
   }
 }
@@ -1550,7 +1550,8 @@ func aChannelsSecretStaysOutOfTheRuntimeTheLibraryAndEveryFile() async throws {
   // One device answers; the other's answer comes too late, and both let go of the card.
   _ = try await pad.call(cardAnswer(shown.prompts[0], madeUpSecret))
   await #expect(throws: ProtocolError.self) { _ = try await mac.call(cardAnswer(shown.prompts[0], "too-late")) }
-  #expect(try await nextPrompts(&macEvents)?.prompts == [])
+  let closed = try #require(try await nextPrompts(&macEvents))
+  #expect(closed.main && closed.prompts == [])
   #expect(try await nextPrompts(&padEvents)?.prompts == [])
   let saved = try await reference.value
   let used = try await callTool(runtime, "use_secret", ["secretRef": try #require(saved.structuredContent?["secretRef"])])
