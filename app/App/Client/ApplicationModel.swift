@@ -7,11 +7,14 @@ enum ClientError: LocalizedError, Equatable {
     case notConnected
     /// The command concerns another machine, whose server the UI is not connected to.
     case machineNotConnected(String)
+    /// Something else kept changing the setting while it was being saved.
+    case keptChanging
 
     var errorDescription: String? {
         switch self {
         case .notConnected: "Not connected to the Woven server."
         case .machineNotConnected(let name): "\(name) is not connected."
+        case .keptChanging: "This kept changing while it was being saved. Try again."
         }
     }
 }
