@@ -156,7 +156,8 @@ extension Library {
   /// This machine's timers and wake-ups of channel chats, by entry, once they have followed
   /// their channels: one whose channel has moved goes to its new machine, one whose chat is saved
   /// under another session here names that one, and one whose channel or thread is deleted is
-  /// deleted. One whose channel is not saved here in full yet is left out, and left alone.
+  /// deleted. Following gives way to any other change of the entry, wherever that was made. One
+  /// whose channel is not saved here in full yet is left out, and left alone.
   public func channelTimers() async throws -> [String: ChannelTimer] {
     let machineID = machineID
     let found = try await read { db in try Self.channelTimers(db, here: machineID) }
@@ -169,7 +170,7 @@ extension Library {
         timers[found.id] = found.timer
         switch found.change {
         case .delete: try writer.delete("schedules", id: found.id)
-        case .put(let values): try writer.put("schedules", id: found.id, values)
+        case .put(let values): try writer.put("schedules", id: found.id, values, following: true)
         case nil: break
         }
       }
@@ -227,15 +228,13 @@ extension Library {
     }
   }
 
-  /// Makes `timer` this machine's, as the machine it leaves had it: a copy here may be older.
+  /// Makes `timer` this machine's. Its row arrives as any synced row does: the newer of it and the copy
+  /// here stays, and a deletion is final.
   static func takeOver(_ timer: ChannelsCarriedTimer, on machineID: String, _ writer: Writer) throws {
-    let row = timer.row
-    try writer.apply(row)
-    guard try writer.row("schedules", row.id)?.bool("deleted") == false else { return }
-    var written: Int64 = 0
-    for name in ["created_at", "edited_at"] { if case .integer(let at)? = row.values[name] { written = at } }
-    let taken = handOver(written: written, fired: timer.firedAt, to: machineID)
-    try writer.put("schedules", id: row.id, row.values.merging(taken) { _, new in new })
+    try writer.apply(timer.row)
+    guard let row = try writer.row("schedules", timer.row.id), !row.bool("deleted") else { return }
+    let written = row.integer("edited_at") ?? row.integer("created_at") ?? 0
+    try writer.put("schedules", id: timer.row.id, handOver(written: written, fired: timer.firedAt, to: machineID), following: true)
   }
 
   private static func channelTimers(_ db: Connection, here: String) throws -> [FoundChannelTimer] {
@@ -244,7 +243,7 @@ extension Library {
       guard let channel = try db.query("SELECT machine_id, trashed, deleted FROM channels WHERE id = ?", [.text(timer.channelID)]).first,
             let host = channel.text("machine_id") else { return nil }
       if channel.bool("deleted") { return FoundChannelTimer(id: id, change: .delete) }
-      // The machine it moved to took them over with it (`setChannelHost`); this copy, or one it was not sent, follows.
+      // The machine it moved to took over those it was sent (`setChannelHost`); this copy, or one it was not, follows.
       if host != here { return FoundChannelTimer(id: id, change: .put(handOver(written: timer.written, fired: timer.fired, to: host))) }
       let chats = try db.query("""
         SELECT c.session_id, c.conversation_id, c.kind, s.archived FROM channel_chats c JOIN sessions s ON s.id = c.session_id

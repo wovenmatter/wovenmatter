@@ -721,3 +721,71 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   move.checkpoints["channel:b1"] = 9
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == "the entries of channel:b1")
 }
+
+/// Two libraries that hold channel b1 on `mac`, with its main chat.
+private func channelOnMac() async throws -> (mac: Library, laptop: Library) {
+  let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
+  let chat = "channel:\(mac.machineID):1:b1:1"
+  try await mac.put("channels", id: "b1", ["name": .text("Ada"), "machine_id": .text(mac.machineID)])
+  try await mac.put("sessions", id: chat, ["machine_id": .text(mac.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+  try await mac.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                "conversation_id": .integer(1), "kind": .text("main")])
+  try await sync(laptop, from: mac)
+  return (mac, laptop)
+}
+
+private func channelTimer(_ library: Library, _ prompt: String, id: String? = nil, enabled: Bool = true) async throws -> String {
+  try await library.saveSchedule(id: id, ScheduleDraft(
+    machineID: library.machineID, kind: .timer, title: prompt, prompt: prompt, sessionID: "channel:\(library.machineID):1:b1:1",
+    startsAt: Date().addingTimeInterval(3600), timeZone: "UTC", enabled: enabled)).id
+}
+
+@Test func aChannelsTimerChangedOnTheOldMachineAsItMovesKeepsTheChange() async throws {
+  let (mac, laptop) = try await channelOnMac()
+  let early = try await channelTimer(mac, "Old"), gone = try await channelTimer(mac, "Old")
+  let late = try await channelTimer(mac, "Old"), lateGone = try await channelTimer(mac, "Old")
+  let sent = try await mac.channelTimersToMove("b1")
+  #expect(sent.count == 4)
+  // Changed once the timers were read, and here before the switch.
+  _ = try await channelTimer(mac, "New", id: early, enabled: false)
+  try await mac.deleteSchedule(gone)
+  try await sync(laptop, from: mac)
+  // Changed as well, and here only after it.
+  _ = try await channelTimer(mac, "New", id: late, enabled: false)
+  try await mac.deleteSchedule(lateGone)
+  try await laptop.setChannelHost("b1", laptop.machineID, timers: sent)
+  func moved(_ id: String) async throws -> Bool {
+    let entry = try await laptop.schedule(id)
+    return entry?.machineID == laptop.machineID && entry?.draft.prompt == "New" && entry?.draft.enabled == false
+  }
+  #expect(try await moved(early))
+  #expect(try await laptop.schedule(gone) == nil)
+
+  try await sync(mac, from: laptop)
+  _ = try await mac.channelTimers()
+  try await sync(laptop, from: mac)
+  try await sync(mac, from: laptop)
+  #expect(try await moved(early))
+  #expect(try await moved(late))
+  #expect(try await laptop.schedules().count == 2)
+  #expect(try await contents(mac) == contents(laptop))
+}
+
+@Test func theOldMachinesCopyOfAChannelsTimerGivesWayToWhatTheNewOneChanged() async throws {
+  let (mac, laptop) = try await channelOnMac()
+  let id = try await channelTimer(mac, "Old"), unsent = try await channelTimer(mac, "Unsent")
+  try await laptop.setChannelHost("b1", laptop.machineID, timers: try await mac.channelTimersToMove("b1").filter { $0.row.id == id })
+  _ = try await channelTimer(laptop, "New", id: id, enabled: false)
+  // The old machine knows of the switch and of nothing since, and has its copies follow.
+  try await mac.setChannelHost("b1", laptop.machineID)
+  _ = try await mac.channelTimers()
+  #expect(try await mac.schedule(id)?.machineID == laptop.machineID)
+  try await sync(laptop, from: mac)
+  try await sync(mac, from: laptop)
+  for library in [mac, laptop] {
+    let entry = try await library.schedule(id)
+    #expect(entry?.draft.prompt == "New" && entry?.draft.enabled == false)
+    // One it could not send still goes.
+    #expect(try await library.schedule(unsent)?.machineID == laptop.machineID)
+  }
+}

@@ -35,9 +35,9 @@ import WovenProtocol
 /// - A channel chat's timer or wake-up is delivered first and moved on after: the
 ///   channels runtime accepts an occurrence's delivery id once, so one that could not be
 ///   delivered, or whose delivery was not heard of, is sent again. Each is delivered beside
-///   the passes, and only once at a time, so a runtime that is slow or never answers holds
-///   up nothing else. One it gets to after `channelDelivery` is refused, and looked at again
-///   here, as it may have been deleted or turned off meanwhile. It
+///   the passes, so a runtime that is slow or never answers holds up nothing else. One it
+///   gets to after `channelDelivery` is refused, and looked at again here, as it may have been
+///   deleted or turned off meanwhile; one it does not answer is sent again ever less often. It
 ///   follows its channel to the machine it moves to, waits while the channel or its Timers
 ///   tools are off or in the Trash, and then fires once, late.
 actor Scheduler {
@@ -47,6 +47,8 @@ actor Scheduler {
   static let retry: TimeInterval = 10
   /// How long the channels runtime may take to accept a timer or wake-up.
   static let channelDelivery: TimeInterval = 10
+  /// The longest until one it did not answer is tried again; each wait is twice the one before.
+  static let longestRetry: TimeInterval = 5 * 60
   /// The longest the scheduler sleeps without looking again.
   static let longestSleep: TimeInterval = 60
   /// How soon a task due on another machine is looked at again, in case that one has gone.
@@ -69,8 +71,8 @@ actor Scheduler {
   private var candidates: Set<Occurrence> = []
   /// Delivery to a busy session retries a run we already own.
   private var retries: [String: Date] = [:]
-  /// The same for channel chats' timers, by entry and the stamp it was tried with.
-  private var channelRetries: [String: (stamp: String, at: Date)] = [:]
+  /// The same for channel chats' timers, by entry and the stamp it was tried with, and how long this wait is.
+  private var channelRetries: [String: (stamp: String, at: Date, wait: TimeInterval)] = [:]
   /// Channel chats' entries being delivered now.
   private var delivering: Set<String> = []
   /// Sends a request to this machine's channels runtime, once there is one.
@@ -302,24 +304,36 @@ actor Scheduler {
 
   /// Delivers a channel chat's timer or wake-up, and has the next pass look at it again.
   private func fire(_ item: Library.RunnableSchedule, due: Date) async {
-    if await !deliver(item, due: due) {
-      channelRetries[item.entry.id] = (item.stamp, now().addingTimeInterval(Self.retry))
+    let id = item.entry.id
+    let wait: TimeInterval? = switch await deliver(item, due: due) {
+    case .settled: nil
+    case .refused: Self.retry
+    case .unanswered: channelRetries[id].map { min($0.wait * 2, Self.longestRetry) } ?? Self.retry
     }
+    channelRetries[id] = wait.map { (item.stamp, now().addingTimeInterval($0), $0) }
     delivering.remove(item.entry.id)
     poke()
   }
 
-  /// Sends a channel chat's timer or wake-up to it, then moves the entry on. False when it is to be
-  /// tried again: the chat is in a turn, or its runtime did not take it, or not in time.
-  private func deliver(_ item: Library.RunnableSchedule, due: Date) async -> Bool {
+  private enum ChannelDelivery {
+    /// Delivered, or no longer to be.
+    case settled
+    /// To be tried again: the chat is in a turn, or its runtime did not take it, or not in time.
+    case refused
+    /// The same, but its runtime said nothing.
+    case unanswered
+  }
+
+  /// Sends a channel chat's timer or wake-up to it, then moves the entry on.
+  private func deliver(_ item: Library.RunnableSchedule, due: Date) async -> ChannelDelivery {
     let entry = item.entry
     let accepted: Date
     do {
-      guard let toChannels else { return false }
+      guard let toChannels else { return .refused }
       let expires = now().addingTimeInterval(Self.channelDelivery)
       // As they are now: the pass may have read them a while ago.
       guard let timer = try await library.channelTimers()[entry.id], timer.stamp == item.stamp,
-            Self.mayFire(timer, try await library.channelsWovenTools()) else { return true }
+            Self.mayFire(timer, try await library.channelsWovenTools()) else { return .settled }
       let reply = try await toChannels(.object([
         "type": .string("message.send"), "channelId": .string(timer.channelID), "conversationId": .integer(Int64(timer.conversationID)),
         "text": .string(entry.draft.prompt), "context": .string(Self.channelContext(entry)),
@@ -329,22 +343,23 @@ actor Scheduler {
         "deliveryId": .string("timer:\(entry.id)@\(Int64((due.timeIntervalSince1970 * 1000).rounded()))"),
         "expiresAt": .integer(Int64((expires.timeIntervalSince1970 * 1000).rounded())),
       ]))
-      if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return false }
-      // One it had already accepted, whose answer was lost, counts from then: what came due since is still to fire.
+      if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return .refused }
+      // Its answer can be late, or to one it had accepted before: what came due since is still to fire.
       accepted = min(reply["acceptedAt"]?.int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now(), now())
     } catch {
-      let message = ProtocolError(error).message
-      if !stopped, entry.state?.lastError != message {
-        try? await library.recordRun(entry.id, sessionID: nil, error: message)
+      let error = ProtocolError(error)
+      if !stopped, entry.state?.lastError != error.message {
+        try? await library.recordRun(entry.id, sessionID: nil, error: error.message)
       }
-      return false
+      return error == ChannelsHost.didNotAnswer ? .unanswered : .refused
     }
     if entry.draft.recurrence == nil {
-      return (try? await library.deleteSchedule(entry.id)) != nil
+      return (try? await library.deleteSchedule(entry.id)) != nil ? .settled : .refused
     }
     // From when it was accepted, which can be long after it was due.
     let next = entry.draft.firstOccurrence(after: accepted)
     return (try? await library.takeFire(entry.id, due: due, next: next, at: accepted, stamp: item.stamp)) != nil
+      ? .settled : .refused
   }
 
   /// A title as the channels runtime takes a sender's name: at most 200 UTF-16 units.

@@ -25,6 +25,8 @@ private final class StandInChannelsRuntime: Sendable {
     var busy = false, losesReplies = false
     /// It takes a timer's message only once this ends, and says nothing meanwhile.
     var silent = false
+    /// It never answers a timer's message that comes now, or takes it and answers only once this ends.
+    var ignores = false, delaysReplies = false
     /// The messages it took: one with a delivery id, once; a repeat is told when that was, by `clock`.
     var taken: [JSONValue] = []
     var clock = TestClock()
@@ -57,8 +59,10 @@ private final class StandInChannelsRuntime: Sendable {
   var launches: Int { state.withLock { $0.launches } }
   /// The messages timers and wake-ups sent that it took.
   var timerMessages: [JSONValue] { state.withLock { $0.taken.filter { $0["from"]?["source"] != nil } } }
-  func set(busy: Bool = false, losesReplies: Bool = false, silent: Bool = false) {
-    state.withLock { ($0.busy, $0.losesReplies, $0.silent) = (busy, losesReplies, silent) }
+  func set(busy: Bool = false, losesReplies: Bool = false, silent: Bool = false, ignores: Bool = false, delaysReplies: Bool = false) {
+    state.withLock {
+      ($0.busy, $0.losesReplies, $0.silent, $0.ignores, $0.delaysReplies) = (busy, losesReplies, silent, ignores, delaysReplies)
+    }
   }
   func set(clock: TestClock) { state.withLock { $0.clock = clock } }
   var connected: Bool { state.withLock { $0.transport != nil } }
@@ -155,7 +159,8 @@ private final class StandInChannelsRuntime: Sendable {
       }
     case "message.send":
       while message["from"]?["source"] != nil, state.withLock({ $0.silent }) { try await Task.sleep(for: .milliseconds(10)) }
-      return try state.withLock { state in
+      if message["from"]?["source"] != nil, state.withLock({ $0.ignores }) { try await Task.sleep(for: .seconds(600)) }
+      let reply = try state.withLock { state -> JSONValue in
         if state.busy, message["whenBusy"]?.string == "reject" { return .object(["busy": .bool(true)]) }
         let now = Int64(state.clock.now.timeIntervalSince1970 * 1000)
         let earlier = message["deliveryId"].flatMap { id in state.taken.first { $0["deliveryId"] == id } }
@@ -169,8 +174,11 @@ private final class StandInChannelsRuntime: Sendable {
         if let earlier { return .object(["duplicate": .bool(true), "acceptedAt": earlier["acceptedAt"] ?? .null]) }
         let destination = message["conversationId"]?.int ?? 1
         let deletedReply = message["routing"]?.string == "reply" && state.deletedThreads.contains(destination)
-        return .object(["conversationId": .integer(Int64(deletedReply ? 1 : destination)), "submissionId": .integer(1)])
+        return .object(["conversationId": .integer(Int64(deletedReply ? 1 : destination)), "submissionId": .integer(1),
+                        "acceptedAt": .integer(now)])
       }
+      while state.withLock({ $0.delaysReplies }) { try await Task.sleep(for: .milliseconds(10)) }
+      return reply
     case "channels.list":
       let ids = Self.pushes(folder).compactMap(Self.channelID)
       return .object(["channels": .array(Array(Set(ids)).sorted().map { .object(["id": .string($0)]) })])
@@ -327,7 +335,8 @@ private struct TestServer {
   static func start(name: String, runtime: StandInChannelsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, channels: [JSONValue] = [], files: [String: Data] = [:],
                     committing: Gate? = nil, converted: @escaping @Sendable () async -> Void = {},
-                    folder: URL? = nil, clock: TestClock = TestClock(), opening: StandInRuntime.Gate? = nil) async throws -> TestServer {
+                    folder: URL? = nil, clock: TestClock = TestClock(), opening: StandInRuntime.Gate? = nil,
+                    timerWait: Duration? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
@@ -352,6 +361,7 @@ private struct TestServer {
     options.channelsHosting = runtime.hosting(committing: committing, converted: converted)
     options.schedulerClock = { clock.now }
     runtime.set(clock: clock)
+    if let timerWait { options.channelTimerWait = timerWait }
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -1241,6 +1251,25 @@ func aChannelsTimersMoveAsTheyAreThereWhenNoneOfTheirRowsArriveBySync() async th
   #expect(machines.runtimeA.timerMessages.isEmpty)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func timersTooLargeToGoWithTheirChannelFollowItBySync() async throws {
+  let machines = try await TwoMachines.start(channels: [adaWithThread()])
+  defer { machines.finishLater() }
+  let (a, b) = (machines.a, machines.b)
+  try await chatsSettle([machines.onA], "b1", count: 2, on: a.server.machineID)
+  let chat = try #require(try await a.server.library.channelChatSession(channelID: "b1", conversationID: 7))
+  let prompt = String(repeating: "a", count: 100_000)
+  for number in 0..<45 {
+    try await a.server.library.saveSchedule(id: nil, ScheduleDraft(
+      machineID: a.server.machineID, kind: .timer, title: "\(number)", prompt: prompt, sessionID: chat,
+      startsAt: Date().addingTimeInterval(86_400), timeZone: "UTC"))
+  }
+  try await move(machines.onA, "b1", to: b)
+  try await scheduler(b) {
+    try await b.server.library.schedules().filter { $0.machineID == b.server.machineID && $0.draft.prompt == prompt }.count == 45
+  }
+}
+
 /// A chat with a timer due in `seconds`, by the real clock.
 private func chatTimer(_ host: TestServer, _ client: Client, seconds: TimeInterval) async throws -> String {
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Tea"))
@@ -1317,6 +1346,54 @@ func aTimerAStuckRuntimeGetsToLateIsRefusedAndFollowsWhatChangedMeanwhile(delete
   clock.advance(11)
   try await scheduler(host) { try await library.schedule(id) == nil }
   #expect(runtime.timerMessages.count == 1 && attempts() == 2)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aTimerTheRuntimeNeverAnswersIsSentAgainEverLessOften() async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock,
+                                        timerWait: .milliseconds(100))
+  defer { host.finishLater() }
+  let library = host.server.library
+  while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  func attempts() -> Int { runtime.received.filter { $0["from"]?["source"]?.string == "timer" }.count }
+  runtime.set(ignores: true)
+  let id = try await setTimer(runtime, afterSeconds: 60)
+  clock.advance(61)
+  try await scheduler(host) { try await library.schedule(id)?.state?.lastError == "The channels runtime did not answer." }
+  #expect(attempts() == 1)
+  try await schedulerLooks(host)
+  clock.advance(11)
+  try await scheduler(host) { attempts() == 2 }
+  // The second wait is longer.
+  try await schedulerLooks(host)
+  clock.advance(11)
+  try await schedulerLooks(host)
+  #expect(attempts() == 2)
+  // The runtime was connected all along, and answers the next one.
+  runtime.set()
+  clock.advance(60)
+  try await scheduler(host) { try await library.schedule(id) == nil }
+  #expect(runtime.timerMessages.count == 1 && attempts() == 3)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRepeatingTimerWhoseReplyIsLateStillCatchesUpOnceOnWhatItMissedSince() async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
+  defer { host.finishLater() }
+  let library = host.server.library
+  while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  runtime.set(delaysReplies: true)
+  let id = try await setTimer(runtime, afterSeconds: 60, repeatMinutes: 60)
+  clock.advance(61)
+  try await scheduler(host) { runtime.timerMessages.count == 1 }
+  clock.advance(5 * 3600)
+  runtime.set()
+  try await scheduler(host) { runtime.timerMessages.count == 2 }
+  try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 2)
 }
 
 @Test(.timeLimit(.minutes(1)))

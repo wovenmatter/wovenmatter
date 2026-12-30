@@ -257,9 +257,16 @@ extension ChannelsHost {
     await removeCopy(id, channelID, target: target)
   }
 
-  /// The commit, with the channel's timers as they are now.
+  /// The commit, with the channel's timers as they are now, no more than one piece of a file holds.
+  /// This machine's scheduler hands over any other, which then arrives by sync.
   private func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
-    CommitReceivedChannels(transferID: id, timers: try? await library.channelTimersToMove(channelID))
+    var room = Self.pieceSize
+    let timers = try? await library.channelTimersToMove(channelID).filter { timer in
+      guard let size = try? Wire.encoder.encode(timer).count, size <= room else { return false }
+      room -= size
+      return true
+    }
+    return CommitReceivedChannels(transferID: id, timers: timers)
   }
 
   /// Asks the target to start the channel, and asks how it stands every
@@ -358,8 +365,6 @@ extension ChannelsHost {
     try? step(id, channelID, target, .removing)
     // The value the target wrote, written here too so it holds at once.
     try? await library.setChannelHost(channelID, target)
-    // This library's copies of its timers are the target's from now on too.
-    _ = try? await library.channelTimers()
     progress(channelID, target, .removing)
     try? await library.removeChannelChats(channelID)
     let removed: Bool

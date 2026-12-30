@@ -104,7 +104,8 @@ describe("running chats", () => {
     await expect.poll(async () => (await listed()).length).toBe(0);
 
     // Refused while busy, the same delivery goes through now, and only once.
-    expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
+    const first = await server.request<{ acceptedAt: number }>("message.send", timer);
+    expect(first).toMatchObject({ conversationId: main.id, acceptedAt: expect.any(Number) });
     await expect.poll(async () => (await listed()).length).toBe(0);
     // Sent again, however late, it says when it was accepted, and changes nothing: not where the person's newer
     // message came from either.
@@ -112,7 +113,7 @@ describe("running chats", () => {
     await server.request("message.send", { channelId: channel.id, text: "and this?", fromMachine: "laptop" });
     const again = await server.request<{ acceptedAt: number }>("message.send", { ...timer, expiresAt: Date.now() - 1 });
     expect(again).toEqual({ duplicate: true, acceptedAt: expect.any(Number) });
-    expect(Math.abs(Date.now() - again.acceptedAt)).toBeLessThan(60_000);
+    expect(Math.abs(first.acceptedAt - again.acceptedAt)).toBeLessThan(5_000);
     expect(ada.sendingMachine(main.id)).toBe("laptop");
     letGo();
     await expect.poll(async () => (await listed()).length).toBe(0);

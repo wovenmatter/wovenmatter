@@ -500,7 +500,7 @@ class Connection {
           const images = attachments.length
             ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
             : undefined;
-          const { conversation, submission, repeated } = await target.send(
+          const { conversation, submission, repeated, acceptedAt } = await target.send(
             request.text,
             request.conversationId,
             0,
@@ -515,11 +515,11 @@ class Connection {
               ...(images ? { images } : {}),
             },
           );
-          if (repeated) return { duplicate: true as const, ...repeated };
-          return { conversationId: conversation.id, submissionId: submission.id };
+          if (repeated) return { duplicate: true as const, acceptedAt };
+          return { conversationId: conversation.id, submissionId: submission.id, acceptedAt };
         };
         try {
-          // A timer always goes to the same conversation, which knows its id, and since when.
+          // A timer always goes to the same conversation, which knows its id.
           return await (request.deliveryId && request.expiresAt === undefined
             ? this.#server.delivery(request.deliveryId, submit)
             : submit());

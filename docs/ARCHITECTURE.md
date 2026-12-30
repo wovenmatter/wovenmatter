@@ -1538,19 +1538,22 @@ main chat or thread that set them, through the channels runtime, as a message
 that says what sent it. One that finds the chat in a turn, or the runtime not
 running or not answering, is tried again a little later, and holds up no other
 entry. A runtime that gets to one more than ten seconds after it was sent
-refuses it, so the scheduler looks again at whether it is still to fire, and it
-has one request at most waiting there. The runtime takes each occurrence once by
-a delivery id made from the entry and its time, which it keeps with the message
-itself, and says since when it has it; the entry moves on only after that, from
-that time, so neither a lost answer, a restart nor a move loses or repeats one.
-While the channel or chat is in the Trash, or the channel may not use Timers, a
-timer waits, and then fires once, late. The switch of a move carries the
-channel's timers as the old machine has them then, with when each last fired,
-and the new machine takes them over in the write that makes it the channel's
-machine. It neither waits for them to sync nor trusts an older copy, and one it
-cannot take does not stop the move. A timer goes with a deleted thread or purged
-channel. A task a channel creates runs in a session of its own, as any task
-does.
+refuses it, so the scheduler, which stops waiting shortly after that, can look
+again at whether it is still to fire and send it again, ever less often while
+nothing answers. The runtime takes each occurrence once by a delivery id made
+from the entry and its time, which it keeps with the message itself, and says
+since when it has it; the entry moves on only after that, from that time, so
+neither a lost answer, a restart nor a move loses or repeats one. While the
+channel or chat is in the Trash, or the channel may not use Timers, a timer
+waits, and then fires once, late. The switch of a move carries the channel's
+timers as the old machine has them then, with when each last fired, and the new
+machine takes them over in the write that makes it the channel's machine. It
+does not wait for them to sync: each arrives with its own stamp, as a synced row
+does, so the newest version stays. A change of machine is stamped just after the
+version it was made on, so any other change of the timer, on either machine,
+replaces it. A timer the switch cannot carry follows by sync and does not stop
+the move. A timer goes with a deleted thread or purged channel. A task a channel
+creates runs in a session of its own, as any task does.
 
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts

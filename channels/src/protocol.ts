@@ -459,11 +459,11 @@ export type Replies = {
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
   /**
-   * `duplicate`: a retry of a delivery id already accepted, for a timer at `acceptedAt`. `busy` and `expired`: not
-   * sent, as `whenBusy` and `expiresAt` asked.
+   * `acceptedAt`: when the message was added, in epoch milliseconds. `duplicate`: a retry of a delivery id already
+   * accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked.
    */
   "message.send":
-    | { conversationId: number; submissionId: number }
+    | { conversationId: number; submissionId: number; acceptedAt?: number }
     | { duplicate: true; acceptedAt?: number }
     | { busy: true }
     | { expired: true };
