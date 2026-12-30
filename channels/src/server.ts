@@ -267,7 +267,10 @@ class Connection {
     }
   }
 
-  /** The channel stops for a move: its open conversations wait for `resumeChannel`, or for the channel to go. */
+  /**
+   * The channel stops for a move. All that is kept of a chat is who still has it open and what
+   * they were last sent, until `resumeChannel` or until the channel goes.
+   */
   async suspendChannel(channelId: string): Promise<void> {
     for (const [key, open] of this.#subscriptions) {
       if (!key.startsWith(`${channelId}:`)) continue;
@@ -277,13 +280,15 @@ class Connection {
     }
   }
 
-  /** The move did not happen: the conversations still open go on from what they were last sent. */
+  /** The move did not happen: each chat still open goes on from there, on its own. One that cannot is let go. */
   async resumeChannel(channelId: string): Promise<void> {
-    for (const [key, open] of this.#subscriptions) {
+    for (const [key, open] of [...this.#subscriptions]) {
       if (!key.startsWith(`${channelId}:`) || open.stream) continue;
+      const conversationId = Number(key.slice(channelId.length + 1));
+      const wasRunning = (open.previous.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
       try {
         const target = await this.#server.manager.get(channelId);
-        const conversation = await target.conversation(Number(key.slice(channelId.length + 1)));
+        const conversation = await target.conversation(conversationId);
         const stream = await conversation.watch(ctx, { min: HISTORY_LIMIT, max: HISTORY_LIMIT * 2 });
         // Closed, or opened again, meanwhile.
         if (this.#subscriptions.get(key) !== open || open.stream) {
@@ -292,13 +297,20 @@ class Connection {
         }
         open.stream = stream;
         this.#endWith(key, open, stream);
-        await this.#deliver(channelId, conversation, open, stream.value);
+        await this.#deliver(channelId, conversation, open, stream.value, wasRunning);
         this.#follow(key, channelId, conversation, open, stream);
       } catch (error) {
         this.#server.log(`conversation ${key} after a move that did not happen: ${String(error)}`);
-        // As after a failed watch: reconnecting opens the chats again.
-        this.#socket.close(1012, "Conversation subscription ended");
-        return;
+        if (this.#subscriptions.get(key) !== open) continue;
+        this.#subscriptions.delete(key);
+        await open.stream?.stop().catch(() => {});
+        if (!(error instanceof NotFoundError)) {
+          const event: StreamEvent = { kind: "error", message: "Conversation updates temporarily unavailable" };
+          this.send({ type: "event", channelId, conversationId, event });
+        } else if (wasRunning) {
+          // Deleted meanwhile, with its turn.
+          this.send({ type: "event", channelId, conversationId, event: { kind: "run", state: "end" } });
+        }
       }
     }
   }
@@ -685,7 +697,8 @@ class Connection {
         await stream.stop();
         if (this.#subscriptions.get(key) === open) {
           ids.delete(subscriptionId);
-          this.#subscriptions.delete(key);
+          // Stopped for a move meanwhile: the others who have it open still do.
+          if (open.stream || !ids.size) this.#subscriptions.delete(key);
         }
         throw error;
       });
@@ -726,8 +739,14 @@ class Connection {
     });
   }
 
-  /** Sends what changed since the last revision sent. */
-  async #deliver(channelId: string, conversation: Conversation, open: OpenConversation, value: ConversationView): Promise<void> {
+  /** Sends what changed since the last revision sent; `ends`: a turn's end too. */
+  async #deliver(
+    channelId: string,
+    conversation: Conversation,
+    open: OpenConversation,
+    value: ConversationView,
+    ends = true,
+  ): Promise<void> {
     const { previous } = open;
     let current = value;
     const last = previous.entries.at(-1)?.id;
@@ -752,6 +771,7 @@ class Connection {
       current = { ...current, entries: [...recovered, ...current.entries] };
     }
     for (const event of streamEvents(previous, current)) {
+      if (!ends && event.kind === "run" && event.state === "end") continue;
       this.send({ type: "event", channelId, conversationId: conversation.id, event });
     }
     open.previous = value;

@@ -561,6 +561,36 @@ func callsAndOpenedConversationsPassThroughToTheRuntime() async throws {
   #expect(close["subscriptionId"] == openID)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func eachViewerOfAConversationClosesWhatItOpened() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+
+  let request = json(#"{"type": "conversation.open", "channelId": "b1"}"#)
+  let first = try await client.subscribe(SubscribeChannels(open: request))
+  let second = try await client.subscribe(SubscribeChannels(open: request))
+  func ids(_ type: String) -> [JSONValue?] {
+    runtime.received.filter { $0["type"]?.string == type }.map { $0[type == "conversation.open" ? "id" : "subscriptionId"] }
+  }
+  try await client.unsubscribe(first.id)
+  while ids("conversation.close").count < 1 { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(ids("conversation.close") == [ids("conversation.open")[0]])
+
+  // The one still here goes on hearing it.
+  runtime.push(json(#"{"type": "event", "channelId": "b1", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+  for try await event in second.events {
+    guard case .message(let message) = event else { continue }
+    #expect(message["event"]?["text"]?.string == "yes")
+    break
+  }
+  try await client.unsubscribe(second.id)
+  while ids("conversation.close").count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(ids("conversation.close") == ids("conversation.open"))
+}
+
 /// Ada's first push: one main chat with a turn.
 private func adaPush(visualReply digest: String? = nil) -> JSONValue {
   let reply = digest.map { #", {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "visualReply", "visualReply": {"title": "Build times", "height": 320, "digest": "\#($0)", "size": 20}}"# } ?? ""

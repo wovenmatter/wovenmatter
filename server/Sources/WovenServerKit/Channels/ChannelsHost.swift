@@ -44,10 +44,11 @@ actor ChannelsHost {
   /// One conversation open in the runtime, shared by every
   /// subscriber to it: the runtime keeps one subscription per conversation
   /// for its one client, under the latest open's id.
-  private struct Opened {
-    var subscribers: Set<UUID>
-    var subscriptionID: String
-    var close: [String: JSONValue]
+  private struct OpenSubscriber {
+    let key: String
+    /// Closes what this subscriber opened, by its own id: the runtime counts each open.
+    let close: JSONValue
+    let continuation: Events.Continuation
   }
 
   let library: Library
@@ -103,8 +104,8 @@ actor ChannelsHost {
   // Subscribers on this server.
   private var everyone: [UUID: Events.Continuation] = [:]
   private var waitingOpens: [UUID: Events.Continuation] = [:]
-  private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
-  private var opened: [String: Opened] = [:]
+  private var openSubscribers: [UUID: OpenSubscriber] = [:]
+  private var opened: [String: Set<UUID>] = [:]
 
   /// Why what earlier releases saved for the channels is not converted yet
   /// (`ChannelsConversion.convertDataFolder`). Until it is, nothing starts the
@@ -579,7 +580,7 @@ actor ChannelsHost {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return
     }
-    for id in opened[key]?.subscribers ?? [] {
+    for id in opened[key] ?? [] {
       if let subscriber = openSubscribers[id] { deliver(event, to: subscriber.continuation) }
     }
   }
@@ -594,32 +595,25 @@ actor ChannelsHost {
     guard let channel = data["channelId"]?.string ?? request["channelId"]?.string,
           let conversation = data["conversationId"]?.int else { return }
     let key = "c:\(channel):\(conversation)"
-    let close: [String: JSONValue] = ["type": .string("conversation.close"), "channelId": .string(channel),
-                                      "conversationId": .integer(Int64(conversation))]
-    var entry = opened[key] ?? Opened(subscribers: [], subscriptionID: id, close: close)
-    entry.subscriptionID = id
-    if let continuation = waitingOpens.removeValue(forKey: subscriber) {
-      entry.subscribers.insert(subscriber)
-      openSubscribers[subscriber] = (key, continuation)
+    let close = JSONValue.object(["type": .string("conversation.close"), "channelId": .string(channel),
+                                  "conversationId": .integer(Int64(conversation)), "subscriptionId": .string(id)])
+    // It left while it was being opened.
+    guard let continuation = waitingOpens.removeValue(forKey: subscriber) else {
+      _ = try? send(close, .ignored)
+      return
     }
-    opened[key] = entry
-    if entry.subscribers.isEmpty { closeInRuntime(key) }
+    opened[key, default: []].insert(subscriber)
+    openSubscribers[subscriber] = OpenSubscriber(key: key, close: close, continuation: continuation)
   }
 
-  private func closeInRuntime(_ key: String) {
-    guard let entry = opened.removeValue(forKey: key) else { return }
-    var close = entry.close
-    close["subscriptionId"] = .string(entry.subscriptionID)
-    _ = try? send(.object(close), .ignored)
-  }
-
-  /// A subscriber ended. The last to leave an opened conversation closes it.
+  /// A subscriber ended: what it opened closes. The last one's ends the conversation's watch.
   private func left(_ id: UUID) {
     everyone.removeValue(forKey: id)
     waitingOpens.removeValue(forKey: id)
     guard let subscriber = openSubscribers.removeValue(forKey: id) else { return }
-    opened[subscriber.key]?.subscribers.remove(id)
-    if opened[subscriber.key]?.subscribers.isEmpty == true { closeInRuntime(subscriber.key) }
+    opened[subscriber.key]?.remove(id)
+    if opened[subscriber.key]?.isEmpty == true { opened[subscriber.key] = nil }
+    _ = try? send(subscriber.close, .ignored)
   }
 
   /// Sends a request to the runtime under a fresh id, and returns that id.

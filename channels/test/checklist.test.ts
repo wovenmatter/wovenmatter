@@ -184,3 +184,70 @@ it("keeps the open chats of a channel whose move did not happen", async () => {
     await dir.cleanup();
   }
 }, 20_000);
+
+it("picks up only what is still open after a move that did not happen, each chat on its own", async () => {
+  const dir = await tempDir();
+  const asked: ((message: AssistantMessage) => void)[] = [];
+  const faux = fauxProvider({ tokensPerSecond: 100_000 });
+  faux.setResponses(Array.from({ length: 20 }, () => (_context, options) =>
+    new Promise<AssistantMessage>((resolve, reject) => {
+      asked.push(resolve);
+      options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    })));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
+  const server = await FakeServer.open(app.socket);
+  const other = await FakeServer.open(app.socket);
+  let ended = false;
+  void server.closed().then(() => { ended = true; });
+  const events = (conversationId: number) =>
+    server.messages.flatMap((message) => (message.type === "event" && message.conversationId === conversationId ? [message.event] : []));
+  try {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const target = { channelId: channel.id };
+    const open = (conversationId?: number) =>
+      server.request<ConversationSnapshot>("conversation.open", { ...target, ...(conversationId ? { conversationId } : {}) });
+    const reply = async (conversationId: number, text: string, answer: string) => {
+      await server.request("message.send", { ...target, conversationId, text });
+      await expect.poll(() => asked.length).toBe(1);
+      asked.shift()?.(fauxAssistantMessage([fauxText(answer)]));
+      await expect.poll(async () => (await other.request<ConversationSnapshot>("conversation.open", { ...target, conversationId })).running).toBe(false);
+    };
+    const main = (await open()).conversationId;
+    await reply(main, "Hi", "Hello.");
+    const entryId = (await open()).entries[0]?.id ?? 0;
+    const fork = async () =>
+      (await server.request<{ thread: ThreadSummary }>("thread.fork", { ...target, entryId })).thread.conversationId;
+    const [gone, left, kept] = [await fork(), await fork(), await fork()];
+    // The deleted thread is opened first, so the others come after it.
+    await open(gone);
+    const viewers = [await open(left), await open(left)];
+    await open(kept);
+
+    await server.request("channels.suspend", target);
+    await app.manager.registry.deleteThread(channel.id, gone);
+    // Each viewer closes what it opened.
+    for (const { subscriptionId } of viewers) {
+      expect(await server.request("conversation.close", { ...target, conversationId: left, subscriptionId })).toEqual({ closed: true });
+    }
+    server.messages.length = 0;
+    await server.request("channels.resume", target);
+    // Nothing ran, so nothing ended.
+    expect(events(kept)).toEqual([]);
+    expect(events(gone)).toEqual([]);
+
+    await reply(left, "Anyone here?", "No.");
+    await reply(kept, "Still there?", "Yes.");
+    await server.until(() => events(kept).some((event) => event.kind === "run" && event.state === "end"));
+    expect(events(kept).flatMap((event) => (event.kind === "entry" ? [event.entry.text] : []))).toEqual(["Still there?", "Yes."]);
+    expect(events(left)).toEqual([]);
+    expect(ended).toBe(false);
+  } finally {
+    for (const resolve of asked) resolve(fauxAssistantMessage([fauxText("done")]));
+    await other.close();
+    await server.close();
+    await app.close();
+    await dir.cleanup();
+  }
+}, 20_000);

@@ -341,10 +341,20 @@ final class ChannelDraftStore {
             images += new
         }
     }
-    private var drafts: [ChannelConversationKey: Draft] = [:]
+    /// Without the machine: a draft goes along when its channel moves to another.
+    private struct Place: Hashable {
+        let channelID: String
+        let conversationID: Int?
+
+        init(_ key: ChannelConversationKey) {
+            channelID = key.channelID
+            conversationID = key.conversationID
+        }
+    }
+    private var drafts: [Place: Draft] = [:]
 
     subscript(key: ChannelConversationKey) -> Draft {
-        get { drafts[key] ?? Draft() }
-        set { drafts[key] = newValue == Draft() ? nil : newValue }
+        get { drafts[Place(key)] ?? Draft() }
+        set { drafts[Place(key)] = newValue == Draft() ? nil : newValue }
     }
 }
