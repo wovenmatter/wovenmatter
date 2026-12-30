@@ -45,7 +45,7 @@ final class ChannelChatStore {
     private var isLive = false
     /// The library's copy is read a page at a time, newest first, as chats are.
     static let savedPage = 200
-    @ObservationIgnored private weak var channels: ChannelsStore?
+    @ObservationIgnored private(set) weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var nextPendingID = 0
@@ -283,6 +283,8 @@ final class ChannelChatStore {
             error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
             return false
         }
+        // `/goal OBJECTIVE` sets the conversation's goal in place of sending a message.
+        if let goal = AgentMessageInput(text: text, attachments: attachments).goal { return await start(goal: goal) }
         // One put back after a failed send can have more than one message takes.
         do { try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes)) } catch {
             self.error = error.localizedDescription

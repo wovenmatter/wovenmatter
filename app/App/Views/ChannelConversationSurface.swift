@@ -692,6 +692,12 @@ private struct ChannelConversationPane: View {
             }
             ChannelSecretCard(channels: channels, controller: controller)
                 .conversationCoverSnapshot()
+            if let goal = state.goal {
+                ConversationGoalControls(objective: goal) { try await controller.setGoal(nil) }
+                    .disabled(!controller.isReady)
+                    .conversationCoverSnapshot()
+                    .frame(maxWidth: ConversationMetrics.column)
+            }
             composer
                 .frame(maxWidth: ConversationMetrics.column)
         }
@@ -734,16 +740,20 @@ private struct ChannelConversationPane: View {
         let ready = controller.isReady
         let placeholder = !ready ? (channels.isReadingSaved(channel.id) ? "\(channels.displayName(of: channel.machineID)) is unavailable" : "Connecting…")
             : isThread ? "Reply in thread…" : "Message \(channel.name)…"
+        // `/goal` only sets the goal: no message goes, and nothing is shared.
+        let unsent = channels.drafts[key]
+        let setsGoal = AgentMessageInput(text: ConversationCitation.message(unsent.text, citing: unsent.citations),
+                                         attachments: unsent.attachments).goal != nil
         return ConversationComposer(
             placeholder: placeholder,
             draft: draftBinding,
-            attachedNoteTitle: context?.sharedLabel,
+            attachedNoteTitle: setsGoal ? nil : context?.sharedLabel,
             attachments: channels.drafts[key].attachments,
             citations: channels.drafts[key].citations,
             onChangeCitation: changeCitation,
             agentTools: nil,
             sessionID: nil,
-            supportsGoals: false,
+            supportsGoals: true,
             showsSessionControls: false,
             showsPermissionControl: false,
             sessionMetadataLoading: false,

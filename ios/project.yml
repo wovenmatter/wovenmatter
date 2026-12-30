@@ -56,6 +56,7 @@ targets:
       - path: ../app/App/Views/ConversationMetrics.swift
       - path: ../app/App/Views/ConversationSubagentRow.swift
       - path: ../app/App/Views/ConversationTasksBadge.swift
+      - path: ../app/App/Views/ConversationGoalControls.swift
       - path: ../app/App/Views/ConversationMessageRow.swift
       - path: ../app/App/Views/ConversationPullRequests.swift
       - path: ../app/App/Views/RemoteInteractionCard.swift

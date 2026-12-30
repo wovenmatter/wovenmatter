@@ -13,6 +13,7 @@ import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/s
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
 import { type MessageFiles, untilAborted } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
+import { GOAL_WAIT, resumeGoal, setGoal, stopGoal, stopGoalWork } from "./goals.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
@@ -316,6 +317,8 @@ export class Channel {
         // Last: what comes before can take a while.
         if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
         const id = await conversation.admit(tx, draft);
+        // Only the person's own words set a paused goal going again.
+        if (round === 0 && !options.from && !options.fromChannel && !options.hidden) await resumeGoal(tx, conversation.id);
         // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
         if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
         else this.#sendingMachines.delete(conversation.id);
@@ -336,6 +339,23 @@ export class Channel {
   }
 
   /**
+   * The person sets the goal of the main chat or a thread, in place of any earlier one, or with undefined
+   * clears it (`goals.ts`). A turn it starts is a message's in every other way.
+   */
+  async setGoal(goal: string | undefined, conversationId?: number, fromMachine?: string): Promise<Conversation> {
+    return this.#inTurn(async () => {
+      const conversation = await this.conversation(conversationId);
+      if (goal && (!this.#hasModel() || !(await conversation.agent(ctx)).model)) throw new Error(NO_MODEL_MESSAGE);
+      if (await setGoal(conversation, goal, ctx)) {
+        if (fromMachine) this.#sendingMachines.set(conversation.id, fromMachine);
+        else this.#sendingMachines.delete(conversation.id);
+      }
+      if (goal && conversation.id !== (await this.main()).id) this.#titles?.request(this.id, conversation.id, goal);
+      return conversation;
+    });
+  }
+
+  /**
    * The machine whose app the person sent a conversation's latest message from, so the turn that
    * answers it uses that Mac's Woven browser window. Any other message (from a channel, a session or a
    * schedule) clears it. Kept in memory only.
@@ -349,12 +369,14 @@ export class Channel {
    * follow-ups are withdrawn (settled unanswered, never placed), the run and its tools and
    * subagents are aborted, and this resolves once the conversation is idle. A committed partial
    * reply stays in the transcript as an aborted assistant entry. Background work (compaction) is
-   * left alone. A message still reading its files is not sent. A no-op on an idle conversation.
+   * left alone. A message still reading its files is not sent. A no-op on an idle conversation. Its goal
+   * goes on only once the person writes.
    */
   async abort(conversationId?: number): Promise<Conversation> {
     const conversation = await this.conversation(conversationId);
     this.#stops.get(conversation.id)?.abort(new Error("Stopped before the message was sent."));
     this.#stops.delete(conversation.id);
+    await stopGoal(this.harness, conversation.id, ctx);
     await conversation.abort(ctx);
     return conversation;
   }
@@ -382,6 +404,7 @@ export class Channel {
   async #stop(conversationId: number): Promise<void> {
     this.#stopping.add(conversationId);
     const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
+    if (conversation) await setGoal(conversation, undefined, ctx);
     await conversation?.abort(ctx, { background: true });
     this.#stopping.delete(conversationId);
   }
@@ -781,6 +804,8 @@ export class ChannelManager {
   #closed = false;
   /** Channels stopped while they move to another machine: listed, never opened. */
   readonly #suspended: Set<string>;
+  /** Channels being restored from the Trash, whose goals stay stopped. */
+  readonly #restoring = new Set<string>();
 
   readonly #options: ChannelManagerOptions;
 
@@ -1138,6 +1163,10 @@ export class ChannelManager {
     for (const id of stopping) resumed.delete(id);
     // Reconciled threads must run the current profile from their first recovered request.
     await this.#applyProfile(channel);
+    if (this.#restoring.has(channel.id)) {
+      const ids = (await channel.conversations()).map(({ conversationId }) => conversationId);
+      await stopGoalWork(harness, ids, ctx, (error) => this.#options.onReport?.(error));
+    }
     // The channel may close while it waits: a closed harness does not resume.
     if (this.#options.resuming) void this.#options.resuming.then(() => harness.resume()).catch(() => {});
     else harness.resume();
@@ -1221,12 +1250,18 @@ export class ChannelManager {
   /**
    * Restore a soft-deleted channel (user-only: no agent tool may call this). Clears
    * `deleted_at`, then opens the channel as on a normal load: its history and threads are intact, it
-   * goes through startup recovery. Returns undefined for an unknown or live channel.
+   * goes through startup recovery. Its goals stay stopped until the person writes. Returns undefined
+   * for an unknown or live channel.
    */
   async restore(id: string): Promise<ChannelRecord | undefined> {
     if (this.#closed) throw new Error("channel manager is closed");
     if (!(await this.registry.restore(id))) return undefined;
-    await this.get(id);
+    this.#restoring.add(id);
+    try {
+      await this.get(id);
+    } finally {
+      this.#restoring.delete(id);
+    }
     this.#options.onChannelsChanged?.();
     return this.record(id);
   }
@@ -1331,7 +1366,7 @@ export class ChannelManager {
 
   /**
    * Live runs across every open channel: queued submissions plus running tasks, from Pi Durable's
-   * inspection. A failed inspection is never treated as idle.
+   * inspection. A goal that only waits for a report is none. A failed inspection is never treated as idle.
    */
   async activeWork(): Promise<number> {
     let count = 0;
@@ -1339,7 +1374,7 @@ export class ChannelManager {
       const channel = await pending.catch(() => undefined);
       if (!channel) continue;
       const live = await channel.harness.inspect(ctx);
-      count += live.submissions.length + live.tasks.length;
+      count += live.submissions.length + live.tasks.filter((task) => task.record.kind !== GOAL_WAIT).length;
     }
     return count;
   }

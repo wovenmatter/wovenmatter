@@ -66,6 +66,11 @@ struct ChannelsHostInterface: Sendable {
     case "turn.ended":
       // `ChannelsHost` ended it as it came, in the order of the runtime's messages.
       return .object([:])
+    case "sessions.owed":
+      guard let channelID = params["channelId"]?.string, let conversationID = params["conversationId"]?.int else {
+        throw RuntimeError.failed("sessions.owed needs a channelId and a conversationId.")
+      }
+      return .object(["owed": .bool(try await library.channelChatAwaitsReport(channelID: channelID, conversationID: conversationID))])
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()
@@ -385,6 +390,9 @@ enum ChannelsMirrorMapping {
         name: tool.name, input: tool.input, output: tool.output, failed: tool.failed,
         kind: tool.name.lowercased() == "bash" ? .execute : OpenCodeProjection.kind(tool.name)))))
     case "stopped": return .notice(Notice(kind: .interrupted, text: "Stopped."))
+    // With the goal as its author (`from`), so a pause is not taken for a stop.
+    case "goalMet": return .notice(Notice(kind: .goalMet, text: item.text ?? ""))
+    case "goalPaused": return .notice(Notice(kind: .interrupted, text: item.text ?? ""))
     case "ended": return .notice(Notice(kind: .turnEnded, text: ""))
     default: return .notice(Notice(kind: .failure, text: item.text ?? "Something went wrong."))
     }

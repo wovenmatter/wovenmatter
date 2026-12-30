@@ -6,7 +6,7 @@ import { describeProfile, type ProfileStore } from "./profiles.ts";
 import type { ChannelListing } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
-import { displayEntry, timerSource } from "./transcript.ts";
+import { displayEntry, ownSource } from "./transcript.ts";
 
 /**
  * What channel tools reach: the channel manager and settings. Late-bound, because the app opens the
@@ -219,8 +219,8 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
 const MAX_SHOWN_CHARS = 2000;
 const SNIPPET_CHARS = 80;
 
-/** Who a transcript line is by: a timer or wake-up the channel set is not the user. */
-const speaker = (entry: EntryRecord, role: string) => ({ timer: "timer", wakeUp: "wake-up", none: role })[timerSource(entry) ?? "none"];
+/** Who a transcript line is by: a timer or wake-up the channel set, or its goal, is not the user. */
+const speaker = (entry: EntryRecord, role: string) => ({ timer: "timer", wakeUp: "wake-up", goal: "goal", none: role })[ownSource(entry) ?? "none"];
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 

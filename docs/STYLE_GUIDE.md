@@ -646,6 +646,10 @@ when an intentional design change is accepted.
   but only the channel's progress messages unfold, never thinking or tool calls.
   A running channel reply's checklist shows as Tasks on the composer, as in chats,
   and hides while a private card is open; the tool call behind it stays hidden.
+  A chat's or channel chat's goal is one bar directly above the composer, Pursuing goal, with
+  Delete, and Expand for its words. On iPhone and iPad only channel chats have it, and the
+  "/" list, at the top of the composer. A turn the goal starts says Goal continuation above
+  its message, and that the goal was met or paused is one quiet line.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its

@@ -35,6 +35,7 @@ struct ChannelComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !draft.attachments.isEmpty { attachmentChips }
+            if focused { ChannelSlashCommands(draft: $draft.text, editor: dictationEditor) }
             HStack(alignment: .bottom, spacing: 8) {
                 MobileDictationComposer(text: $draft.text, focused: $focused, editor: dictationEditor,
                                         identity: identity, prompt: prompt)

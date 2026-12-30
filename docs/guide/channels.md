@@ -50,6 +50,15 @@ Channels call you "the user" until they know your name. Set it in **Settings →
 Channels** under **Your name**, or tell any channel. Your first channel asks
 for it when it greets you.
 
+### Goals
+
+Type `/goal` and an objective in a channel’s main chat or a thread, on Mac,
+iPhone or iPad. The channel keeps working, turn after turn, until it is met.
+A bar above the message box shows the goal while it lasts: expand it to read
+it, or delete it. Stop pauses the goal and your next message resumes it. Its
+timers wait while it works. If its model runs out of usage, it goes on with a
+fallback model as it would for a message, and stops if there is none.
+
 ## A channel's folder
 
 Each channel gets a folder named after it under `Channels` in the machine’s

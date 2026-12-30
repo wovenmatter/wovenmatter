@@ -73,6 +73,33 @@ struct ChannelTurnTests {
         chat.apply(.run(started: true))
         precondition(rows().count == 5 && rows()[4].commentary.isEmpty && rows()[4].isRunning)
 
+        // A goal shows until it is met or deleted. Its own turns and lines are not the person's or the
+        // channel's words, on the live stream and in the library's copy alike, and a pause is not a stop.
+        chat = try state([input, first], running: true)
+        chat.apply(.goal("Ship it"))
+        chat.apply(.delta(text: "Tw"))
+        try receive(#"{"id":4,"conversationId":4,"role":"assistant","text":"Goal met: Ship it","createdAt":3000,"notice":true}"#)
+        precondition(chat.goal == "Ship it" && chat.streaming == "Tw")
+        precondition(rows().map(\.id) == [.user(1), .user(4), .working(1)] && rows()[2].commentary.map(\.text) == ["One"])
+        try receive(answer)
+        chat.apply(.run(started: false))
+        chat.apply(.goal(nil))
+        precondition(chat.goal == nil && rows().last?.startedAt == running.startedAt)
+        let goal = ItemAuthor(channelID: nil, name: "Goal", source: .goal)
+        var goalItems = [
+            SessionItem(id: "channel:studio:4:9", sessionID: "channel:studio:4", sequence: 9, createdAt: Date(timeIntervalSince1970: 9),
+                        content: .userMessage(text: "Continue toward the goal."), author: goal),
+        ]
+        for (n, kind) in [(10, Notice.Kind.interrupted), (11, .goalMet)] {
+            goalItems.append(SessionItem(id: "channel:studio:4:\(n)", sessionID: "channel:studio:4", sequence: n,
+                                         createdAt: Date(timeIntervalSince1970: TimeInterval(n)),
+                                         content: .notice(Notice(kind: kind, text: "About the goal")), author: goal))
+        }
+        var goalPage: String?
+        let goalEntries = ChannelDisplayEntry.saved(goalItems, conversationID: 4, continuing: &goalPage)
+        precondition(goalEntries[0].text == "Continuing toward the goal." && goalEntries[0].sender?.source == .goal)
+        precondition(goalEntries.dropFirst().allSatisfy { $0.isNotice && !$0.isStopped && $0.error == nil && $0.exported == nil })
+
         // Stop during a tool: no partial assistant message is saved. A fresh request
         // must not reopen the progress, reuse the old clock or take the old files.
         let fresh = #"{"id":5,"conversationId":4,"role":"user","text":"New task","createdAt":7000}"#

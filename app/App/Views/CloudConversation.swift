@@ -638,8 +638,8 @@ struct CloudConversation: View {
                 onCancel: { session.harnessPick = nil })
         }
         if let conversation, !conversation.isArchived, WorkspaceGoal.supports(conversation.runtimeKind),
-           let session, session.goal != nil {
-            ConversationGoalControls(session: session)
+           let session, let goal = session.goal {
+            ConversationGoalControls(objective: goal.objective) { try await session.updateGoal(.clear(id: goal.id)) }
                 .disabled(!session.canSend)
         }
     }
