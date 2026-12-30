@@ -175,10 +175,10 @@ describe("running chats", () => {
     expect(await server.request("message.send", { ...timer, deliveryId: "timer:t-1@1", expiresAt })).toEqual({ pending: true });
     await expect.poll(() => Date.now() > expiresAt, { timeout: 3000 }).toBe(true);
 
-    // Only so many may hang.
-    const late = Array.from({ length: 10 }, () =>
-      server.request("message.send", { ...timer, deliveryId: "timer:t-2@1", expiresAt }));
-    expect(await server.request("message.send", { ...timer, deliveryId: "timer:t-2@1", expiresAt })).toEqual({ pending: true });
+    // Only so many of one timer may hang, of all its times together.
+    const late = Array.from({ length: 10 }, (_, time) =>
+      server.request("message.send", { ...timer, deliveryId: `timer:t-2@${time}`, expiresAt }));
+    expect(await server.request("message.send", { ...timer, deliveryId: "timer:t-2@99", expiresAt })).toEqual({ pending: true });
 
     get.mockRestore();
     const again = { ...timer, deliveryId: "timer:t-1@1", expiresAt: Date.now() + 60_000 };

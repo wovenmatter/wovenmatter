@@ -62,6 +62,8 @@ actor ChannelsHost {
   /// What the runtime said last of the channels it runs (`readRunning`).
   private var running: Set<String> = []
   private var runningReads = 0
+  private var readingRunning = false
+  private var readRunningAt: ContinuousClock.Instant?
   private(set) var runningChanged: (@Sendable () async -> Void)?
   let hosting: ChannelsHosting
   let dataFolder: URL
@@ -503,6 +505,7 @@ actor ChannelsHost {
     connection = nil
     running = []
     runningReads += 1
+    (readingRunning, readRunningAt) = (false, nil)
     let failed = pending
     pending.removeAll()
     for waiting in failed.values {
@@ -671,23 +674,32 @@ actor ChannelsHost {
   // MARK: The channels that run here
 
   /// The channels this machine runs, as its runtime says and not the library, whose record can be
-  /// behind or wrong: none in the Trash, nor one a move holds, until it is committed here.
+  /// behind or wrong: none in the Trash, nor one a move holds, until it is committed here. The runtime
+  /// announces a change, but not one that met an error, so an older answer is also asked for again.
   func runningChannels() -> Set<String> {
-    running.isEmpty ? [] : running.subtracting(heldChannels)
+    if connection != nil, !readingRunning, readRunningAt.map({ .now - $0 > .seconds(5) }) ?? true {
+      readingRunning = true
+      Task { await self.readRunning() }
+    }
+    return running.isEmpty ? [] : running.subtracting(heldChannels)
   }
 
-  /// `body` hears each time they may have changed.
+  /// `body` hears each time they changed.
   func onRunningChange(_ body: @escaping @Sendable () async -> Void) { runningChanged = body }
 
   /// Asks the runtime, again until it answers or a later read takes over.
   private func readRunning() async {
     runningReads += 1
+    readingRunning = true
     let mine = runningReads
     while mine == runningReads, connection != nil {
       let reply = try? await runtimeCall(.object(["type": .string("channels.list")]), limit: .seconds(30))
       guard mine == runningReads else { return }
       if let channels = reply?["channels"]?.array {
-        running = Set(channels.filter { $0["moving"]?.bool != true }.compactMap { $0["id"]?.string })
+        let now = Set(channels.filter { $0["moving"]?.bool != true }.compactMap { $0["id"]?.string })
+        (readingRunning, readRunningAt) = (false, .now)
+        guard now != running else { return }
+        running = now
         await runningChanged?()
         return
       }

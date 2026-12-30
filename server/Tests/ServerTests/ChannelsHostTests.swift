@@ -71,13 +71,13 @@ private final class StandInChannelsRuntime: Sendable {
   func set(clock: TestClock) { state.withLock { $0.clock = clock } }
   func set(ahead: TimeInterval) { state.withLock { $0.ahead = ahead } }
   /// Moves a channel to the Trash or back; its push to the library is the test's to make.
-  func set(trashed: Bool, _ channelID: String) {
-    change { if trashed { $0.trashed.insert(channelID) } else { $0.trashed.remove(channelID) } }
+  func set(trashed: Bool, _ channelID: String, announced: Bool = true) {
+    change(announced: announced) { if trashed { $0.trashed.insert(channelID) } else { $0.trashed.remove(channelID) } }
   }
-  /// The runtime says so each time a channel comes, goes, stops or starts.
-  private func change(_ body: (inout State) -> Void) {
+  /// The runtime says so each time a channel comes, goes, stops or starts, unless that met an error.
+  private func change(announced: Bool = true, _ body: (inout State) -> Void) {
     state.withLock { body(&$0) }
-    push(.object(["type": .string("channels.changed")]))
+    if announced { push(.object(["type": .string("channels.changed")])) }
   }
   var connected: Bool { state.withLock { $0.transport != nil } }
   /// The config it was last started with.
@@ -1212,6 +1212,14 @@ func aChannelsTimerWaitsWhileTimersAreOffOrItIsInTheTrashAndGoesWithItsChat() as
   runtime.set(trashed: false, "b1")
   try await scheduler(host) { runtime.timerMessages.count == 2 }
   #expect(try await library.savedChannels().channels.first { $0.id == "b1" }?.trashed == true)
+
+  // The runtime does not always say that a channel is back.
+  runtime.set(trashed: true, "b1")
+  clock.advance(3601)
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 2)
+  runtime.set(trashed: false, "b1", announced: false)
+  try await scheduler(host) { runtime.timerMessages.count == 3 }
 
   // A deleted thread takes its timers with it; the main chat's stay until the channel is purged.
   let main = try await setTimer(runtime, afterSeconds: 864_000, inThread: false)

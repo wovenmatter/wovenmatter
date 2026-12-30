@@ -703,7 +703,7 @@ function isHostReply(value: unknown): value is HostReply {
   return (type === "host.result" || type === "host.error") && typeof id === "string";
 }
 
-/** How many tries of one timer's message may hang here before no more are taken. */
+/** How many of one timer's messages, of all its times, may hang here before no more are taken. */
 const MAX_WAITING = 10;
 
 class Server {
@@ -734,14 +734,18 @@ class Server {
   /**
    * A timer's message sent again while the one before may still be taken adds nothing. Once that one's
    * time is over it no longer counts, however long it hangs: it is refused if it goes on, and what it
-   * saved already is found by its `requestId`. At most `MAX_WAITING` of one wait at once.
+   * saved already is found by its `requestId`. At most `MAX_WAITING` of one timer wait at once: its
+   * delivery ids are `timer:<entry>@<time>`.
    */
   async once<T>(request: Request, handle: () => Promise<T>): Promise<T | { pending: true }> {
     if (request.type !== "message.send" || request.expiresAt === undefined || !request.deliveryId) return handle();
     const { deliveryId, expiresAt } = request;
-    const before = [...this.#sending].filter((sent) => sent.deliveryId === deliveryId);
-    if (before.length >= MAX_WAITING || before.some((sent) => Date.now() <= sent.expiresAt)) return { pending: true };
-    const sent = { deliveryId, expiresAt };
+    const timer = deliveryId.slice(0, deliveryId.lastIndexOf("@") + 1);
+    const before = [...this.#sending].filter((sent) => sent.timer === timer);
+    if (before.length >= MAX_WAITING || before.some((sent) => sent.deliveryId === deliveryId && Date.now() <= sent.expiresAt)) {
+      return { pending: true };
+    }
+    const sent = { timer, deliveryId, expiresAt };
     this.#sending.add(sent);
     try {
       return await handle();
@@ -757,7 +761,7 @@ class Server {
   received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
-  readonly #sending = new Set<{ readonly deliveryId: string; readonly expiresAt: number }>();
+  readonly #sending = new Set<{ readonly timer: string; readonly deliveryId: string; readonly expiresAt: number }>();
   readonly user: ChannelServerOptions["user"];
   readonly runs: ChannelServerOptions["runs"];
   readonly shared: ChannelServerOptions["shared"];

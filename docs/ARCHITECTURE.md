@@ -1553,7 +1553,7 @@ waits, and then fires once, late. Such a timer is the channel's, and names no
 machine: it is listed with the machine and chat the library names, and any
 machine may write or delete it. The machine that fires it is the one whose own
 runtime runs the channel: the runtime tells its server each time that changes,
-and a channel in the Trash, stopped for a move or not yet committed to this
+and the server also asks again as the scheduler looks. A channel in the Trash, stopped for a move or not yet committed to this
 machine does not count. The library's record can be behind, so it does not
 decide this. So a move changes no timer. Its switch sends the new machine what sync may not have
 brought it yet, as synced rows with their own stamps: the latest deletions, and
