@@ -199,11 +199,11 @@ public enum Schema {
       .text("title", ""),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
     // A channel's thread the person deleted; `id` is `<channel>:<conversation>`. Its machine saves
-    // it. Not the thread's session, which is another on each machine the channel moves to.
+    // it. Not the thread's session, which is another on each machine the channel moves to. It stays
+    // when the channel is purged, so a copy a machine that was away still has does not return.
     Table("deleted_channel_threads", .newestWins, [
-      .text("channel_id", ""),
       .integer("deleted_at", 0),
-    ], parents: [Parent(column: "channel_id", table: "channels")]),
+    ]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),
@@ -370,7 +370,7 @@ public enum Schema {
       // "main" or "thread".
       .text("kind", ""),
       .integer("parent_conversation_id"),
-    ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["channel_id", "conversation_id"]]),
+    ], parents: [Parent(column: "session_id", table: "sessions")]),
 
     // A pull request linked to a chat, or a GitHub Actions run it watches;
     // `id` is a digest of the chat and the pull request or run, so every

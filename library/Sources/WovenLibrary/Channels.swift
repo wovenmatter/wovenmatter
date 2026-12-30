@@ -63,15 +63,12 @@ public struct ChannelMirror: Sendable {
 
   /// A thread the person deleted, whether or not it was ever saved here.
   public struct DeletedThread: Sendable {
-    /// The session this machine saves it under.
-    public var sessionID: String
     public var channelID: String
     public var conversationID: Int
     /// When, as its runtime recorded it: the same on every machine its channel moves to.
     public var deletedAt: Date
 
-    public init(sessionID: String, channelID: String, conversationID: Int, deletedAt: Date) {
-      self.sessionID = sessionID
+    public init(channelID: String, conversationID: Int, deletedAt: Date) {
       self.channelID = channelID
       self.conversationID = conversationID
       self.deletedAt = deletedAt
@@ -110,7 +107,7 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       if let channel = mirror.channel { try Self.saveChannel(channel, machineID: machineID, writer) }
-      try Self.deleteThreads(mirror.deletedThreads, machineID: machineID, writer)
+      try Self.deleteThreads(mirror.deletedThreads, writer)
       var gone: Set<String> = []
       for chat in mirror.chats {
         // One read before its thread was deleted.
@@ -133,27 +130,21 @@ extension Library {
     }
   }
 
-  /// Deletes this machine's saved copies of `threads`, and records each deletion once: a machine the
-  /// channel moves to later finds it recorded, with the time it has.
-  private static func deleteThreads(_ threads: [ChannelMirror.DeletedThread], machineID: String, _ writer: Writer) throws {
-    // A purged channel's threads went with it.
-    guard let channelID = threads.first?.channelID, try writer.row("channels", channelID)?.bool("deleted") != true else { return }
+  /// Records each of `threads` deleted, once: a machine the channel moves to later finds it recorded,
+  /// with the time it has. The writer deletes every saved copy with it.
+  private static func deleteThreads(_ threads: [ChannelMirror.DeletedThread], _ writer: Writer) throws {
+    guard !threads.isEmpty else { return }
     let recorded = try deletedThreadTimes(writer.db)
-    let saved = Set(try writer.db.query("SELECT id FROM sessions WHERE machine_id = ? AND runtime = ? AND deleted = 0",
-                                        [.text(machineID), .text(RuntimeKind.channels.rawValue)]).compactMap { $0.text("id") })
     for thread in threads {
-      let id = deletedThreadID(channelID, thread.conversationID)
-      if recorded[id] == nil {
-        try writer.put("deleted_channel_threads", id: id, ["channel_id": .text(channelID), "deleted_at": .integer(millis(thread.deletedAt))])
-      }
-      if saved.contains(thread.sessionID) { try writer.delete("sessions", id: thread.sessionID) }
+      let id = deletedThreadID(thread.channelID, thread.conversationID)
+      if recorded[id] == nil { try writer.put("deleted_channel_threads", id: id, ["deleted_at": .integer(millis(thread.deletedAt))]) }
     }
   }
 
   /// Channel `channelID`'s thread `conversationID` was deleted.
   public func isDeletedChannelThread(_ channelID: String, _ conversationID: Int) async throws -> Bool {
     try await read { db in
-      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ? AND deleted = 0",
+      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ?",
                     [.text(Self.deletedThreadID(channelID, conversationID))]).isEmpty
     }
   }
@@ -162,7 +153,7 @@ extension Library {
 
   /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`.
   static func deletedThreadTimes(_ db: Connection) throws -> [String: Int64] {
-    Dictionary(try db.query("SELECT id, deleted_at FROM deleted_channel_threads WHERE deleted = 0").compactMap { row in
+    Dictionary(try db.query("SELECT id, deleted_at FROM deleted_channel_threads").compactMap { row in
       row.text("id").map { ($0, row.integer("deleted_at") ?? 0) }
     }, uniquingKeysWith: { first, _ in first })
   }
@@ -332,7 +323,7 @@ extension Library {
         let session = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
         if try db.query("""
           SELECT id FROM channel_chats WHERE id = ? AND deleted = 0
-          UNION ALL SELECT id FROM deleted_channel_threads WHERE id = ? AND deleted = 0
+          UNION ALL SELECT id FROM deleted_channel_threads WHERE id = ?
           """, [.text(session), .text(Self.deletedThreadID(chat.channelID, chat.conversationID))]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]

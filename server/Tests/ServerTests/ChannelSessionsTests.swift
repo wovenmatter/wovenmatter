@@ -238,7 +238,7 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async thr
   // With its thread deleted, what was reported there is not sent again, and
   // the next turn reports to the channel's main chat, which looks after it now.
   try await a.server.library.saveChannelMirror(ChannelMirror(channel: channel1, chats: [chats[0]], deletedThreads: [.init(
-    sessionID: "\(heldBy):7", channelID: "b1", conversationID: 7, deletedAt: Date())],
+    channelID: "b1", conversationID: 7, deletedAt: Date())],
                                                              items: [], checkpoint: "channel:b1", upTo: 0))
   try await Task.sleep(for: .milliseconds(600))
   #expect(sent.withLock { $0.count } == asked)
@@ -248,6 +248,18 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async thr
   #expect(try await eventually { try await reports(in: mainNow).count == 1 })
   try await Task.sleep(for: .milliseconds(600))
   #expect(sent.withLock { $0.count } == asked + 1 && sent.withLock { $0[asked]["conversationId"] } == .integer(1))
+  // A call of the deleted thread that its machine had already let through acts here as that thread, never as the main chat.
+  let own = await tools.call("start_session", arguments: .object([
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Main's"), "message": .string("Map the docs."),
+    "machineID": .string(b.server.machineID)]), caller: mainChat)
+  let mains = try #require(own.structuredContent?["sessionID"]?.string, "\(text(own))")
+  let late = ToolCaller(machineID: a.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 7, threadTitle: "Mapping"),
+                        channelChatID: "\(heldBy):7")
+  let there = try #require(await b.server.channels.toolsForTests)
+  for tool in ["stop_session", "configure_session"] {
+    let refused = await there.call(tool, arguments: .object(["sessionID": .string(mains), "model": .string("other")]), caller: late, forwarded: true)
+    #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
+  }
   let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: mainChat)
   #expect(!stopped.isError, "\(text(stopped))")
 }

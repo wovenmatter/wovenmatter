@@ -1711,7 +1711,9 @@ keeps it for all its channels.
   `deleted_channel_threads`, by channel and conversation, as the thread's session
   is another on each machine. A library that knows of a deletion holds no copy of
   the thread: those it has go, and one that comes later, from the runtime, a move
-  or another machine, is not saved. The deleted threads, their times and
+  or another machine, is not saved. A channel chat's session id ends with its
+  channel and conversation, so this needs no other row and the order does not
+  matter. Purging the channel keeps the record. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that
   receives a channel refuses to delete its threads until the move is committed:
   a move given back could not take that back.

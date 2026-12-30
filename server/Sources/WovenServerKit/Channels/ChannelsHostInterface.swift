@@ -354,9 +354,8 @@ enum ChannelsMirrorMapping {
       channel: ChannelMirror.Channel(id: channel.id, name: channel.name, trashed: channel.deleted, createdAt: date(channel.createdAt)),
       chats: chats,
       deletedThreads: (push.deletedThreads ?? []).map { thread in
-        ChannelMirror.DeletedThread(
-          sessionID: channelSession(host: host, channelID: channel.id, conversationID: thread.conversationId), channelID: channel.id,
-          conversationID: thread.conversationId, deletedAt: Date(timeIntervalSince1970: thread.deletedAt / 1000))
+        ChannelMirror.DeletedThread(channelID: channel.id, conversationID: thread.conversationId,
+                                    deletedAt: Date(timeIntervalSince1970: thread.deletedAt / 1000))
       },
       items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
   }

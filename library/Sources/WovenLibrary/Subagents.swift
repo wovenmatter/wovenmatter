@@ -226,8 +226,8 @@ extension Library {
           AND json_extract(first.author, '$.channelID') = chat.channel_id
           AND ((old.deleted = 1 AND (json_extract(first.author, '$.channelConversation.id') = chat.conversation_id
                  OR (json_extract(first.author, '$.channelConversation.id') IS NULL AND chat.kind = 'main')))
-               OR (chat.kind = 'main' AND EXISTS (SELECT 1 FROM deleted_channel_threads gone WHERE gone.deleted = 0
-                 AND gone.id = chat.channel_id || ':' || json_extract(first.author, '$.channelConversation.id'))))
+               OR (chat.kind = 'main' AND EXISTS (SELECT 1 FROM deleted_channel_threads gone
+                 WHERE gone.id = chat.channel_id || ':' || json_extract(first.author, '$.channelConversation.id'))))
         """, [.text(chatID), .text(channelID), .text(sessionID)]).isEmpty
     }
   }
