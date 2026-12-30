@@ -628,6 +628,8 @@ when an intentional design change is accepted.
   the earlier notes go into the fold. Opened, the note shows in its place in
   the work. Channel chats use that same elapsed header, latest note and dots,
   but only the channel's progress messages unfold, never thinking or tool calls.
+  A running channel reply's checklist shows as Tasks on the composer, as in chats;
+  the tool call behind it stays hidden.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its

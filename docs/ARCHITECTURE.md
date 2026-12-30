@@ -1621,6 +1621,10 @@ keeps it for all its channels.
   keeps only their references and reads an image by digest through the server
   (`content.file`) whenever a model is to see it. The library saves them as
   the message's attachments.
+- A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
+  which both run). The runtime sends the running turn's checklist as a `plan`,
+  apart from the entries, and reads it back from the transcript for whoever
+  opens the chat part-way. Its turn's end clears it.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the

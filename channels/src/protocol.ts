@@ -316,6 +316,9 @@ export type ThreadSummary = {
  */
 export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
+/** One item of the running reply's checklist: only its words and how far it is, never the tool call behind it. */
+export type PlanItem = { text: string; status: "pending" | "inProgress" | "completed" };
+
 export type ConversationHistory = {
   /** Oldest first, without inherited messages. */
   entries: DisplayEntry[];
@@ -333,6 +336,8 @@ export type ConversationSnapshot = ConversationHistory & {
   running: boolean;
   /** Text of an assistant message still being generated when the conversation was opened. */
   streaming?: string;
+  /** The running reply's checklist, when it has made one. */
+  plan?: PlanItem[];
 };
 
 export type StreamEvent =
@@ -340,6 +345,8 @@ export type StreamEvent =
   | { kind: "assistant_start"; text: string }
   | { kind: "delta"; text: string }
   | { kind: "entry"; entry: DisplayEntry }
+  /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
+  | { kind: "plan"; plan: PlanItem[] }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */

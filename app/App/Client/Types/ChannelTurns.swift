@@ -125,6 +125,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var running = false
     /// Fallback for a hidden greeting or a turn that began outside the snapshot.
     var startedAt: Date?
+    /// The running turn's checklist; it goes when the turn ends, finished or not, as a chat's does.
+    var plan: [PlanEntry] = []
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
 }
@@ -241,6 +243,7 @@ extension ChannelConversationState {
         running = snapshot.running
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
+        plan = snapshot.plan ?? []
         let recorded = Set(entries.filter(\.isUser).map(\.text))
         self.pending = pending.filter { !recorded.contains($0.text) }
     }
@@ -250,6 +253,7 @@ extension ChannelConversationState {
         case .run(let started):
             if started != running { startedAt = started ? Date() : nil }
             running = started
+            plan = []
             if !started { streaming = nil }
         case .assistantStart(let text):
             streaming = text
@@ -262,6 +266,8 @@ extension ChannelConversationState {
             }
             entries = Self.merge(entries, [entry])
             if !entry.isUser { streaming = nil }
+        case .plan(let entries):
+            plan = entries
         case .error:
             break
         }

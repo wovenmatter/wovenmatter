@@ -776,6 +776,7 @@ private struct ChannelConversationPane: View {
             directAttachmentLabel: "Attach images, text or code files",
             onEscapeKey: escapeAction
         )
+        .environment(\.conversationTaskProgress, controller.taskProgress)
     }
 
     /// Adds text cited from a reply to this conversation's next message, and

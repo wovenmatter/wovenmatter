@@ -112,6 +112,25 @@ struct ChannelTurnTests {
         chat.apply(.run(started: false))
         precondition(rows()[1].messages.map(\.id) == [3, 5, 6] && rows()[1].messages.last?.isStopped == true)
 
+        // The checklist follows the running turn, a reopened chat has it at once, and it
+        // goes when the turn ends or another begins, whatever is left open.
+        let plan = [PlanEntry(text: "Read", status: .completed), PlanEntry(text: "Fix", status: .inProgress)]
+        let opened = try JSONDecoder().decode(ChannelsWire.ConversationSnapshot.self, from: Data(#"""
+            {"channelId":"a","conversationId":4,"mainConversationId":1,"entries":[],"running":true,
+             "plan":[{"text":"Read","status":"completed"},{"text":"Fix","status":"inProgress"}]}
+            """#.utf8))
+        chat = ChannelConversationState(snapshot: opened, pending: [])
+        precondition(chat.plan == plan)
+        try receive(first)
+        precondition(chat.plan == plan)
+        chat.apply(.run(started: false))
+        precondition(chat.plan.isEmpty)
+        chat.apply(.run(started: true))
+        chat.apply(.plan(plan))
+        precondition(chat.plan == plan)
+        chat.apply(.plan([]))
+        precondition(chat.plan.isEmpty)
+
         // The library can split a tool round across pages. Thinking on its own isn't a call.
         func item(_ n: Int, _ key: String, _ content: ItemContent) -> SessionItem {
             SessionItem(id: "channel:studio:4:\(key)", sessionID: "channel:studio:4", sequence: n,

@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { Checklist } from "./checklist.ts";
 import { createCompactionRegistry, NativeCompaction } from "./compaction/context.ts";
 import {
   type ModelRef,
@@ -313,9 +314,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     models: typeof source === "function" ? source : () => source,
     ...(options.modelLimit ? { limit: options.modelLimit } : {}),
     channelMessaging: tools !== undefined,
-    // Subagents never get the channel's tools (channel-to-channel messaging, setup) or its preamble.
+    // Subagents never get the channel's tools (channel-to-channel messaging, setup), its checklist or its preamble.
     removeFromChild: [
       identity,
+      Checklist,
       ...(tools ? [tools] : []),
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
@@ -325,6 +327,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const extensions = [
     identity,
     extension,
+    Checklist,
     ...(options.env ? [coding] : []),
     ...(tools ? [tools] : []),
     ...(woven ? [woven] : []),

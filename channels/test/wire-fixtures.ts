@@ -103,6 +103,11 @@ const snapshot = {
   }],
   running: true,
   streaming: "Looking at the log",
+  plan: [
+    { text: "Read the log", status: "completed" },
+    { text: "Fix the test", status: "inProgress" },
+    { text: "Run the build", status: "pending" },
+  ],
 } satisfies ConversationSnapshot;
 
 const profile = {
@@ -187,6 +192,7 @@ const pushes = {
   "message.event.assistant_start": event({ kind: "assistant_start", text: "Looking" }),
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
+  "message.event.plan": event({ kind: "plan", plan: snapshot.plan }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.channels.changed": { type: "channels.changed" },
   "message.threads.changed": { type: "threads.changed", channelId: ADA },

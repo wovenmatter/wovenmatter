@@ -258,6 +258,8 @@ public enum ChannelsWire {
     public var entries: [DisplayEntry]
     public var running: Bool
     public var streaming: String?
+    /// The running reply's checklist, when it has made one.
+    public var plan: [PlanEntry]?
   }
 
   public enum StreamEvent: Codable, Sendable, Hashable {
@@ -265,9 +267,11 @@ public enum ChannelsWire {
     case assistantStart(text: String)
     case delta(text: String)
     case entry(DisplayEntry)
+    /// The running reply's checklist, whole each time; empty when it has none.
+    case plan([PlanEntry])
     case error(message: String)
 
-    private enum Key: String, CodingKey { case kind, state, text, entry, message }
+    private enum Key: String, CodingKey { case kind, state, text, entry, plan, message }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -281,6 +285,7 @@ public enum ChannelsWire {
       case "assistant_start": self = .assistantStart(text: try container.decode(String.self, forKey: .text))
       case "delta": self = .delta(text: try container.decode(String.self, forKey: .text))
       case "entry": self = .entry(try container.decode(DisplayEntry.self, forKey: .entry))
+      case "plan": self = .plan(try container.decode([PlanEntry].self, forKey: .plan))
       case "error": self = .error(message: try container.decode(String.self, forKey: .message))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown stream event \(other)")
@@ -302,6 +307,9 @@ public enum ChannelsWire {
       case .entry(let entry):
         try container.encode("entry", forKey: .kind)
         try container.encode(entry, forKey: .entry)
+      case .plan(let plan):
+        try container.encode("plan", forKey: .kind)
+        try container.encode(plan, forKey: .plan)
       case .error(let message):
         try container.encode("error", forKey: .kind)
         try container.encode(message, forKey: .message)

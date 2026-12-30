@@ -68,6 +68,12 @@ final class ChannelChatStore {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
+    /// The running turn's checklist, for the composer's Tasks badge.
+    var taskProgress: ConversationTaskProgress? {
+        ConversationTaskProgress(runID: key.channelID, planID: "plan",
+                                 entries: state.plan.map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) })
+    }
+
     var turns: [ChannelTurn] {
         ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
