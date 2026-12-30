@@ -116,10 +116,14 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{ChannelChatList,ChannelLists,Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        app/App/Client/Types/{ChannelChatList,ChannelLists,Channels,ChatPanelLayout,DeletedChannelThreads,DropPlacement,Machine,Workspace}.swift \
         app/App/Client/ChannelsWireMapping.swift app/App/Views/RecentItem.swift \
         scripts/test-support/RecentItemTests.swift -o "$products/check-recents"
       "$products/check-recents"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
+        -o "$products/check-shared-on-send"
+      "$products/check-shared-on-send"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
@@ -208,6 +212,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
+          scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"
+        "$scratch/check-panel-machine"
       )
     fi
     run_swift_tests "${1:---all}"

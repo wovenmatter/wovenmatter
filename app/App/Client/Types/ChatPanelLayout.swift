@@ -47,6 +47,13 @@ public struct ChatPanel: Equatable, Sendable, Identifiable {
     self.conversationID = conversationID
     self.channelTarget = channelTarget
   }
+
+  /// The machine the panel's chat or channel runs on now. A channel may have
+  /// moved since the panel opened it, so its target's machine can be old.
+  public func machineID(ofChannel: (String) -> String?, ofChat: (String) -> String?) -> String? {
+    if let channelTarget { return ofChannel(channelTarget.channelID) }
+    return conversationID.flatMap(ofChat)
+  }
 }
 
 public struct ChatPanelFrame: Equatable, Sendable {

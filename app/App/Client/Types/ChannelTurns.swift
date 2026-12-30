@@ -90,18 +90,37 @@ enum ChannelReplyIssue: Equatable, Sendable {
 
 // MARK: - Conversations
 
+/// Who sent a channel a message, when not the person: an agent session, a chat of
+/// another channel, or, with neither id, an agent outside Woven Matter.
+struct ChannelMessageSender: Equatable, Sendable {
+    /// Its name when it sent the message.
+    let name: String
+    var sessionID: String?
+    var channelID: String?
+    /// The chat of the other channel it was sent from.
+    var conversationID: Int?
+    /// What made the server send it on the sender's behalf.
+    var source: ItemSource?
+    var outcome: SubagentMark.Outcome?
+
+    /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
+    var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+}
+
 struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     let id: Int
     /// The conversation that owns the entry; differs from the viewed one for inherited entries.
     let conversationId: Int
     let isUser: Bool
-    let text: String
+    /// Empty for a session's report, which shows as its outcome.
+    var text: String
     let createdAt: Date
     var error: String?
     let issue: ChannelReplyIssue?
     var isStopped: Bool
     var isCommentary = false
     var isSteering = false
+    var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
     /// Images the person attached to their message, or the files the channel handed back with `send_file`.
@@ -150,6 +169,22 @@ extension ChannelDisplayEntry {
                                                       digest: reply.digest)
                   },
                   attachments: entry.attachments ?? [])
+        if let from = entry.from {
+            attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
+                                               conversationID: from.conversationId,
+                                               source: from.source.flatMap(ItemSource.init(rawValue:)),
+                                               outcome: from.outcome.flatMap(SubagentMark.Outcome.init(rawValue:))))
+        }
+    }
+
+    /// Says who sent it. A report shows as its outcome, and a channel's message without the line that names it to the model.
+    private mutating func attribute(to from: ChannelMessageSender) {
+        if from.report != nil {
+            text = ""
+        } else if from.channelID != nil, text.hasPrefix("[Message from "), let line = text.range(of: "]\n") {
+            text = String(text[line.upperBound...])
+        }
+        sender = from
     }
 
     /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
@@ -184,6 +219,11 @@ extension ChannelDisplayEntry {
                 var shown = entry(item, isUser: true, text: text)
                 shown.isSteering = steering
                 shown.attachments = attachments
+                if let author = item.author {
+                    shown.attribute(to: ChannelMessageSender(name: author.name, sessionID: author.sessionID, channelID: author.channelID,
+                                                             conversationID: author.channelConversation?.id,
+                                                             source: author.source, outcome: author.outcome))
+                }
                 entries.append(shown)
             case .assistantMessage(let text, let attachments):
                 var shown = entry(item, isUser: false, text: text)
@@ -241,7 +281,7 @@ extension ChannelConversationState {
         running = snapshot.running
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
-        let recorded = Set(entries.filter(\.isUser).map(\.text))
+        let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
         self.pending = pending.filter { !recorded.contains($0.text) }
     }
 
@@ -257,7 +297,7 @@ extension ChannelConversationState {
             streaming = (streaming ?? "") + text
         case .entry(let wire):
             let entry = ChannelDisplayEntry(wire)
-            if entry.isUser, let index = pending.firstIndex(where: { $0.text == entry.text }) {
+            if entry.isUser, entry.sender == nil, let index = pending.firstIndex(where: { $0.text == entry.text }) {
                 pending.remove(at: index)
             }
             entries = Self.merge(entries, [entry])

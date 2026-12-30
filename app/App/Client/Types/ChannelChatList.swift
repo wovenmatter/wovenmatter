@@ -8,16 +8,17 @@ struct ChannelChatList {
         let records: [WorkspaceConversationRecord]
         let channels: [ChannelSummary]
         let threads: [String: [ChannelThread]]
+        let deleted: DeletedChannelThreads
     }
 
     private var made: (source: Source, summaries: [ChannelChatSummary])?
 
     /// `channels` are those listed now, so a deleted one's chats, which stay in the library, are
     /// left out, also while a machine's channels are being read. `threads` are those their
-    /// channel's runtime lists, whose pins the library learns later.
+    /// channel's runtime lists, whose pins the library learns later. Those `deleted` are left out.
     mutating func summaries(chats: [SavedChannelChat], records: [WorkspaceConversationRecord], channels: [ChannelSummary],
-                            threads: [String: [ChannelThread]]) -> [ChannelChatSummary] {
-        let source = Source(chats: chats, records: records, channels: channels, threads: threads)
+                            threads: [String: [ChannelThread]], deleted: DeletedChannelThreads) -> [ChannelChatSummary] {
+        let source = Source(chats: chats, records: records, channels: channels, threads: threads, deleted: deleted)
         let summaries = if let made, made.source == source { made.summaries } else { Self.make(source) }
         // Equal but rebuilt: keep the new arrays, so the next check is a quick identity match.
         made = (source, summaries)
@@ -34,6 +35,7 @@ struct ChannelChatList {
             guard let record = records[chat.session.id], let channelName = names[chat.channelID] else { return nil }
             let target = ChannelTarget(machineID: chat.session.machineID, channelID: chat.channelID,
                                        conversationID: chat.kind == .thread ? chat.conversationID : nil)
+            guard !source.deleted.contains(target) else { return nil }
             return ChannelChatSummary(
                 sessionID: record.id, target: target, kind: chat.kind, title: chat.kind == .main ? channelName : record.title,
                 channelName: channelName, preview: record.lastMessagePreview,

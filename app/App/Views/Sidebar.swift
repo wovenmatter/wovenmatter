@@ -76,6 +76,7 @@ struct SidebarActions {
     /// Opens the Inbox or the channels where a project's contents open.
     let onShowPage: (SidebarWorkspaceContent) -> Void
     let onSelectChannel: (ChannelTarget) -> Void
+    let onThreadAction: (ChannelThreadAction) -> Void
     let onOpenChannelSettings: () -> Void
 }
 
@@ -114,6 +115,7 @@ final class SidebarActionsForwarder {
         onUnavailableMutation: { [weak self] in self?.current?.onUnavailableMutation($0) },
         onShowPage: { [weak self] in self?.current?.onShowPage($0) },
         onSelectChannel: { [weak self] in self?.current?.onSelectChannel($0) },
+        onThreadAction: { [weak self] in self?.current?.onThreadAction($0) },
         onOpenChannelSettings: { [weak self] in self?.current?.onOpenChannelSettings() })
 
     /// The same actions on every pass, after making `actions` the ones they call.
@@ -798,22 +800,21 @@ struct SidebarNavigationPage: View {
     private func recentChannelRow(_ chat: ChannelChatSummary, channel: ChannelSummary?) -> some View {
         let channels = model.channels
         let target = chat.target
-        if let thread = target.conversationID {
+        if target.conversationID != nil {
+            let title = chat.title.isEmpty ? "Untitled thread" : chat.title
             RailRow(
                 icon: .messageSquare,
-                title: chat.title.isEmpty ? "Untitled thread" : chat.title,
+                title: title,
                 hoverID: "recent-channel:\(chat.sessionID)",
                 trailing: chat.channelName,
                 selected: selectedChannelTarget?.isSameChat(as: target) == true,
                 isRunningConversation: channels.isRunning(target),
-                isUnread: chat.unread,
-                pinMenuTitle: chat.isPinned ? "Unpin thread" : "Pin thread",
-                onTogglePin: {
-                    Task { await channels.setPinned(channelID: target.channelID, conversationID: thread, pinned: !chat.isPinned) }
-                }
+                isUnread: chat.unread
             ) {
                 actions.onSelectChannel(target)
             }
+            .modifier(ChannelThreadRowMenu(channels: channels, target: target, title: title, isPinned: chat.isPinned,
+                                           onAction: actions.onThreadAction))
         } else {
             let row = RailRow(
                 icon: ChannelIcon.glyph(channels.icon(of: target.channelID)),

@@ -14,6 +14,7 @@ struct ChannelsPage: View {
     @State private var newMachineID = ""
     /// On iPad, the chat beside the list; the first channel's until another is chosen.
     @State private var selection: ChannelTarget?
+    @State private var actions = HomeItemActions()
 
     private var channels: ChannelsStore { model.app.channels }
     /// Machines a new channel can start on. A device runs none.
@@ -60,16 +61,21 @@ struct ChannelsPage: View {
         } message: {
             Text(channels.notice ?? "")
         }
+        .homeItemPrompts(actions, model: model)
     }
 
     private var list: some View {
-        ChannelsList(channels: channels, selected: sizeClass == .regular ? shown : nil,
+        ChannelsList(channels: channels, menus: HomeMenus(model: model, actions: actions), selected: sizeClass == .regular ? shown : nil,
                  canCreate: !newChannelMachines.isEmpty, onNew: startNew, onOpen: open)
     }
 
     /// On iPad, the chat beside the list.
     private var shown: ChannelTarget? {
-        if let selection, channels.channels.contains(where: { $0.id == selection.channelID }) { return selection }
+        if let selection, channels.channels.contains(where: { $0.id == selection.channelID }) {
+            // A deleted thread gives way to its channel's main chat.
+            guard channels.isDeleted(selection) else { return selection }
+            return ChannelTarget(machineID: selection.machineID, channelID: selection.channelID)
+        }
         return channels.channels.first.map { ChannelTarget(machineID: $0.machineID, channelID: $0.id) }
     }
 

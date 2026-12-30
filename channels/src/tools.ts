@@ -186,16 +186,17 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target?.record.name ?? "that channel"}`,
             );
           }
-          const chat = await sender.chat(api.conversationId);
           const destination = args.mainChat
             ? undefined
             : args.threadID ?? (await sender.replyTo(api.conversationId, args.channelID));
-          const origin = chat?.threadTitle
+          // Last before it goes: its thread may be deleted meanwhile.
+          const chat = await sender.chat(api.conversationId);
+          const origin = chat.threadTitle
             ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
-            : chat ? ` in its main chat (conversation ${chat.id})` : "";
+            : ` in its main chat (conversation ${chat.id})`;
           const message = `[Message from channel "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`;
           const routing = args.threadID === undefined ? "reply" : "thread";
-          const fromChannel = { channelId, ...(chat ? { conversationId: chat.id } : {}) };
+          const fromChannel = { channelId, conversationId: chat.id };
           if (!target) {
             const delivered = (await elsewhere(platform, {
               type: "message.fromChannel",

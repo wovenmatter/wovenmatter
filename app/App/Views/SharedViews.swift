@@ -340,7 +340,8 @@ enum RailRowDetails {
 
 struct DisclosureHeading: View {
     let title: String
-    let expanded: Bool
+    /// Nil for one that cannot fold now: it has no chevron.
+    let expanded: Bool?
     let action: () -> Void
 
     var body: some View {
@@ -348,8 +349,10 @@ struct DisclosureHeading: View {
             HStack(spacing: 6) {
                 Text(title)
                 Spacer()
-                LucideIcon(glyph: .chevronDown, size: 12)
-                    .rotationEffect(.degrees(expanded ? 0 : -90))
+                if let expanded {
+                    LucideIcon(glyph: .chevronDown, size: 12)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                }
             }
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(WovenPalette.foreground)
@@ -685,6 +688,8 @@ struct ChannelChatRow: View {
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
+    /// Rename and Delete…, for a thread.
+    var threadMenu: ChannelThreadMenuButtons? = nil
     let action: () -> Void
 
     var body: some View {
@@ -718,8 +723,11 @@ struct ChannelChatRow: View {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
             PinMenuButtons(isPinned: inboxPin.isPinned, neighbors: inboxPin.neighbors,
                            onSetPinned: inboxPin.setPinned, onMove: inboxPin.move)
+            threadMenu
         }
-        .id(RowMenuIdentity(id: chat.id, title: title, isPinned: inboxPin.isPinned, actionsRestricted: false,
+        .id(RowMenuIdentity(id: chat.id, title: title, isPinned: inboxPin.isPinned,
+                            actionsRestricted: threadMenu.map { $0.channels.isRunning($0.target) } ?? false,
+                            isReadOnly: threadMenu.map { !$0.channels.isLive($0.target.channelID) } ?? false,
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
