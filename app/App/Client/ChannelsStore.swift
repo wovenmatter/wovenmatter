@@ -477,7 +477,7 @@ final class ChannelsStore {
     }
 
     private func listChannels(on machine: String) async {
-        let asked = lists.asking(machine)
+        let asked = lists.reads.ask()
         await load { [self] in
             let list = try await call(on: machine, "channels.list", as: ChannelsWire.ChannelsList.self)
             guard isReady(machine) else { return }
@@ -496,12 +496,12 @@ final class ChannelsStore {
     /// anew; `runs.changed` keeps it level after that. A push that arrives while the list is
     /// read is newer than it and stays.
     private func loadRuns(on machine: String) async {
-        let listing = UUID(), asked = lists.asking(machine)
+        let listing = UUID(), asked = lists.reads.ask()
         runsPushedWhileListing[listing] = []
         defer { runsPushedWhileListing[listing] = nil }
         await load { [self] in
             let list = try await call(on: machine, "runs.list", as: ChannelsWire.RunsList.self)
-            guard isReady(machine), lists.isCurrent(asked, on: machine) else { return }
+            guard isReady(machine), lists.reads.take(asked, for: .runs(on: machine)) else { return }
             let pushed = runsPushedWhileListing[listing] ?? []
             for channelID in runs.keys where machineID(of: channelID) == machine && !pushed.contains(channelID) { runs[channelID] = nil }
             for run in list.runs where !pushed.contains(run.channelId) {
@@ -513,15 +513,12 @@ final class ChannelsStore {
     /// The channels and their chats as the library holds them, read again when the library's
     /// channels or channel chats change. A channel's chats are those its machine saved.
     func loadSavedChats() async {
-        guard let library, let saved = try? await library.call(ListSavedChannels()) else { return }
-        let hosts = Dictionary(saved.channels.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
-        let chats = saved.chats.filter { hosts[$0.channelID] == $0.session.machineID }
-        // A thread gone from a channel that is still there was deleted, here or on another machine.
-        let kept = Dictionary(grouping: chats, by: \.channelID).mapValues { Set($0.map(\.conversationID)) }
-        for chat in savedChats where chat.kind == .thread && hosts[chat.channelID] == chat.session.machineID
-            && kept[chat.channelID]?.contains(chat.conversationID) != true {
-            deletedThreads.insert([chat.conversationID], in: chat.channelID)
-        }
+        guard let library else { return }
+        let asked = lists.reads.ask()
+        guard let saved = try? await library.call(ListSavedChannels()) else { return }
+        var deleted = deletedThreads
+        guard let chats = lists.chats(saved, after: savedChats, asked: asked, deleted: &deleted) else { return }
+        if deleted != deletedThreads { deletedThreads = deleted }
         if saved.channels != savedChannels { savedChannels = saved.channels }
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
@@ -917,8 +914,6 @@ final class ChannelsStore {
     }
 
     private var deletedThreads = DeletedChannelThreads()
-    /// How often threads were asked for, by which answers are told apart in the order they were asked.
-    @ObservationIgnored private var threadReadings = 0
 
     func isDeleted(_ target: ChannelTarget) -> Bool { deletedThreads.contains(target) }
 
@@ -936,7 +931,7 @@ final class ChannelsStore {
     func deleteThread(_ target: ChannelTarget) async throws {
         guard let conversationID = target.conversationID else { return }
         _ = try await call("thread.delete", ["channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID))])
-        deletedThreads.insert([conversationID], in: target.channelID)
+        deletedThreads.listed([], known: [conversationID], in: target.channelID, asked: lists.reads.ask(), by: .runtime)
         await loadThreads(channelID: target.channelID)
     }
 
@@ -944,26 +939,23 @@ final class ChannelsStore {
         loadedThreads.insert(channelID)
         // One its machine does not list was deleted, or is read once it does.
         guard let machine = machineID(of: channelID), isReady(machine), let channel = lists.listed(channelID, on: machine) else { return }
-        let asked = lists.asking(threadsOf: channelID, on: machine)
-        threadReadings += 1
-        let reading = threadReadings
-        // Those listed before or open now, by which a deletion is told from a thread begun while the list is read.
+        let asked = lists.reads.ask()
         let mainID = savedChat(channelID: channelID, conversationID: nil)?.conversationID
         let open = chats.keys.filter { $0.channelID == channelID && $0.conversationID != mainID }.compactMap(\.conversationID)
-        let known = lists.lastThreads(of: channelID).union(open)
+        let known = lists.known(in: channelID, saved: savedChats, open: open)
         await load { [self] in
             let list: ChannelsWire.ThreadsList
             do {
                 list = try await call(on: machine, "threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
             } catch {
                 // Refused: asked for again once the channel changes, or when the person opens it.
-                if !Task.isCancelled, asked == lists.asking(threadsOf: channelID, on: machine) { lists.setTried(channel) }
+                if !Task.isCancelled, lists.reads.counts(asked, for: .threads(of: channelID, on: machine)) { lists.setTried(channel) }
                 throw error
             }
             guard isReady(machine) else { return }
-            let gone = lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine, asked: asked,
-                                 reading: reading, known: known)
-            if !gone.isEmpty { deletedThreads.insert(gone, in: channelID) }
+            var deleted = deletedThreads
+            lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine, asked: asked, known: known, deleted: &deleted)
+            if deleted != deletedThreads { deletedThreads = deleted }
         }
     }
 
