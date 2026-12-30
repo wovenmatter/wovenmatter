@@ -699,9 +699,11 @@ extension [SavedChannelChat] {
     func withTimers(channelID: String, conversationID: Int?, includingThreads: Bool, besides shown: [ChannelThread],
                     isDeleted: (_ conversationID: Int) -> Bool) -> Self {
         filter { chat in
-            guard chat.channelID == channelID, chat.kind == .main || !isDeleted(chat.conversationID) else { return false }
-            if includingThreads { return !shown.contains { $0.conversationId == chat.conversationID } }
-            return conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main)
+            guard chat.channelID == channelID else { return false }
+            let counts = includingThreads
+                ? !shown.contains { $0.conversationId == chat.conversationID }
+                : conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main)
+            return counts && (chat.kind == .main || !isDeleted(chat.conversationID))
         }
     }
 }
