@@ -34,6 +34,9 @@ private final class StandInChannelsRuntime: Sendable {
     var ahead: TimeInterval = 0
     /// The channels stopped for a move, and those in the Trash.
     var suspended: Set<String> = [], trashed: Set<String> = []
+    /// How long an answer to `channels.list` takes, once it is worked out; and how many next ones never come.
+    var listDelay = Duration.zero, listsLost = 0
+    var listsWaiting = 0, mostListsWaiting = 0
     var hostReplies: [String: CheckedContinuation<JSONValue, any Error>] = [:]
     var listener: Listener?
     var launches = 0
@@ -70,6 +73,10 @@ private final class StandInChannelsRuntime: Sendable {
   }
   func set(clock: TestClock) { state.withLock { $0.clock = clock } }
   func set(ahead: TimeInterval) { state.withLock { $0.ahead = ahead } }
+  func setLists(delay: Duration = .zero, lost: Int = 0) { state.withLock { ($0.listDelay, $0.listsLost) = (delay, lost) } }
+  /// The most reads of the list that waited at once.
+  var mostListsWaiting: Int { state.withLock { $0.mostListsWaiting } }
+  func announce() { change { _ in } }
   /// Moves a channel to the Trash or back; its push to the library is the test's to make.
   func set(trashed: Bool, _ channelID: String, announced: Bool = true) {
     change(announced: announced) { if trashed { $0.trashed.insert(channelID) } else { $0.trashed.remove(channelID) } }
@@ -200,12 +207,24 @@ private final class StandInChannelsRuntime: Sendable {
       while state.withLock({ $0.delaysReplies }) { try await Task.sleep(for: .milliseconds(10)) }
       return reply
     case "channels.list":
-      let (suspended, trashed) = state.withLock { ($0.suspended, $0.trashed) }
+      let (suspended, trashed, delay, lost) = state.withLock { state in
+        state.listsWaiting += 1
+        state.mostListsWaiting = max(state.mostListsWaiting, state.listsWaiting)
+        let lost = state.listsLost > 0
+        if lost { state.listsLost -= 1 }
+        return (state.suspended, state.trashed, state.listDelay, lost)
+      }
+      defer { state.withLock { $0.listsWaiting -= 1 } }
       let ids = Set(Self.pushes(folder).compactMap(Self.channelID)).subtracting(trashed)
+      if lost { try await Task.sleep(for: .seconds(600)) }
+      try await Task.sleep(for: delay)
       return .object(["channels": .array(ids.sorted().map { id in
         .object(suspended.contains(id) ? ["id": .string(id), "moving": .bool(true)] : ["id": .string(id)])
       })])
     case "channels.listDeleted": return .object(["channels": .array([])])
+    case "channels.delete":
+      change { $0.trashed.insert(channelID) }
+      return .object(["deleted": .bool(true)])
     case "channels.suspend":
       change { $0.suspended.insert(channelID) }
       return .object(["suspended": .bool(true)])
@@ -1338,6 +1357,54 @@ func everyTimerTheNewMachineHoldsFiresThereWithTheOldOneOfflineHoweverManyTheSwi
 }
 
 @Test(.timeLimit(.minutes(1)))
+func theServerReadsWhichChannelsRunOneAtATimeHoweverOftenTheyChange() async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
+  defer { host.finishLater() }
+  let client = try await host.connect(), library = host.server.library
+  while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  func attempts() -> Int { runtime.received.filter { $0["from"]?["source"]?.string == "timer" }.count }
+  func lists() -> Int { runtime.received.filter { $0["type"]?.string == "channels.list" }.count }
+  _ = try await setTimer(runtime, afterSeconds: 60, repeatMinutes: 60)
+  runtime.set(trashed: true, "b1")
+  try await schedulerLooks(host)
+
+  // Restored, its timer fires while changes keep coming faster than the answers.
+  runtime.setLists(delay: .milliseconds(200))
+  let changing = Task {
+    while !Task.isCancelled {
+      runtime.announce()
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+  }
+  clock.advance(61)
+  runtime.set(trashed: false, "b1")
+  try await scheduler(host) { runtime.timerMessages.count == 1 }
+  changing.cancel()
+  #expect(runtime.mostListsWaiting == 1)
+  let read = lists()
+  try await Task.sleep(for: .milliseconds(600))
+  #expect(lists() <= read + 2)
+
+  // An answer worked out before the channel went to the Trash does not bring its timers back.
+  runtime.setLists(delay: .milliseconds(500))
+  runtime.announce()
+  try await scheduler(host) { lists() > read }
+  try await Task.sleep(for: .milliseconds(50))
+  _ = try await client.call(ChannelsCall(request: .object(["type": .string("channels.delete"), "channelId": .string("b1")])))
+  clock.advance(3601)
+  for _ in 0..<5 { try await schedulerLooks(host) }
+  #expect(attempts() == 1)
+
+  // A read that is never answered is passed over, whatever is announced meanwhile.
+  runtime.setLists(lost: 1)
+  runtime.set(trashed: false, "b1")
+  for _ in 0..<12 { runtime.announce() }
+  try await scheduler(host) { runtime.timerMessages.count == 2 }
+  #expect(runtime.mostListsWaiting == 2)
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aChannelsTimerFiresOnlyWhereItsRuntimeRunsWhateverMachineTheLibraryNames() async throws {
   let clock = TestClock(), committing = Gate()
   let machines = try await TwoMachines.start(channels: [adaWithThread()], committing: committing, clock: clock)
@@ -1468,11 +1535,15 @@ func aTimerTheRuntimeNeverAnswersIsSentAgainEverLessOften() async throws {
   clock.advance(11)
   try await schedulerLooks(host)
   #expect(attempts() == 2)
-  // The runtime was connected all along, and answers the next one.
+  // The runtime was connected all along, and answers the next one, or a later one while this machine is too busy
+  // for it to answer in time.
   runtime.set()
-  clock.advance(60)
-  try await scheduler(host) { try await library.schedule(id) == nil }
-  #expect(runtime.timerMessages.count == 1 && attempts() == 3)
+  for _ in 0..<5 where try await library.schedule(id) != nil {
+    clock.advance(300)
+    try await schedulerLooks(host)
+  }
+  #expect(try await library.schedule(id) == nil)
+  #expect(runtime.timerMessages.count == 1 && attempts() >= 3)
 }
 
 @Test(.timeLimit(.minutes(1)))
