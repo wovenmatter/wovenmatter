@@ -29,8 +29,7 @@ struct ChannelSettingsProfileEditor: View {
             }
             ChannelSettingsEditorSection(title: "Main model", summary: mainSummary, open: true) {
                 SettingsNote("Runs the main chat and every thread.")
-                ChannelSettingsModelPicker(providers: providers, selection: Binding(
-                    get: { draft.main }, set: { draft.setMain($0, providers: providers) }), label: "Main model")
+                ChannelSettingsModelPicker(providers: providers, selection: $draft.main, label: "Main model")
                 SettingsRow(title: "Reasoning") {
                     SettingsPicker("Main model reasoning", selection: $draft.reasoning, options: reasoningLevels) { $0.capitalized }
                 }

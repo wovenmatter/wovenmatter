@@ -408,11 +408,6 @@ struct ChannelModelCatalog: Equatable, Sendable {
         speed == ChannelModelSpeed.standard || speeds(providers, ref).contains(speed) ? speed.capitalized : "\(speed.capitalized) (not available)"
     }
 
-    /// `speed` where `ref` offers it, else the standard one.
-    static func speed(_ providers: [ChannelProviderModels], _ ref: String, chosen: String) -> String {
-        speeds(providers, ref).contains(chosen) ? chosen : ChannelModelSpeed.standard
-    }
-
     static func find(_ providers: [ChannelProviderModels], _ ref: String) -> (provider: ChannelProviderModels, model: ChannelModelOption)? {
         for provider in providers {
             if let model = provider.models.first(where: { "\(provider.id)/\($0.id)" == ref }) { return (provider, model) }
@@ -519,6 +514,8 @@ struct ChannelProfileDraft: Equatable, Sendable {
     var name = ""
     var main = ""
     var reasoning = "high"
+    /// Only the person changes it: another main model keeps it, as the list of what models
+    /// offer may be out of date.
     var speed = ChannelModelSpeed.standard
     var fallbacks: [Fallback] = []
     var memoryModel = ""
@@ -534,13 +531,6 @@ struct ChannelProfileDraft: Equatable, Sendable {
         memoryReasoning = profile.memoryReasoning
         guidance = profile.guidance ?? ""
         pool = profile.pool.map { PoolEntry(model: $0.model, useFor: $0.useFor) }
-    }
-
-    /// Another main model: the speed carries over to one that offers it, as in chats.
-    mutating func setMain(_ model: String, providers: [ChannelProviderModels]) {
-        guard model != main else { return }
-        main = model
-        speed = ChannelModelCatalog.speed(providers, model, chosen: speed)
     }
 
     var fallbackModels: [String] { fallbacks.map(\.model).filter { !$0.isEmpty } }

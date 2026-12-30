@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// The profile editor offers the speeds any machine's sign-in has for a model, and changing the
-/// main model keeps a speed only where the new one offers it.
+/// The profile editor offers the speeds any machine's sign-in has for a model, and saves the speed
+/// it shows: only the person changes it.
 @main
 struct ChannelProfileSpeedTests {
     static func main() {
@@ -20,21 +20,22 @@ struct ChannelProfileSpeedTests {
         precondition(ChannelModelCatalog.speeds(providers, "openai-codex/astra") == ["standard", "fast"])
         precondition(ChannelModelCatalog.speeds(providers, "openai-codex/luna").isEmpty)
 
+        // Another main model keeps the speed, also one this list has no faster speed for, as after
+        // another ChatGPT sign-in: Standard is saved only when the person picks it.
         var draft = ChannelProfileDraft()
-        draft.setMain("openai-codex/sol", providers: providers)
         draft.speed = "fast"
-        draft.setMain("openai-codex/astra", providers: providers)
-        precondition(draft.speed == "fast")
-        draft.setMain("openai-codex/luna", providers: providers)
-        precondition(draft.speed == "standard")
+        for model in ["sol", "astra", "luna"] {
+            draft.main = "openai-codex/\(model)"
+            precondition(draft.wire["main"]?.string == draft.main && draft.wire["speed"]?.string == "fast")
+            precondition(ChannelModelCatalog.choices(providers, draft.main, chosen: draft.speed).contains("fast"))
+        }
+        draft.speed = "standard"
+        precondition(draft.wire["speed"]?.string == "standard")
 
-        // A saved speed no sign-in offers now is kept while the model stays, and shows as what it
-        // is, so Standard can be chosen instead.
+        // A saved speed no sign-in offers now shows as what it is, so Standard can be chosen instead.
         for (model, offered) in [("openai-codex/luna", []), ("openai-codex/astra", ["fast"])] {
-            draft.setMain(model, providers: providers)
+            draft.main = model
             draft.speed = "ultrafast"
-            draft.setMain(model, providers: providers)
-            precondition(draft.speed == "ultrafast")
             precondition(ChannelModelCatalog.choices(providers, model, chosen: draft.speed) == ["standard"] + offered + ["ultrafast"])
             precondition(ChannelModelCatalog.speedName(providers, model, draft.speed) == "Ultrafast (not available)")
             draft.speed = "standard"

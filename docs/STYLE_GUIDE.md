@@ -208,8 +208,8 @@ when an intentional design change is accepted.
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
   A profile's Speed, a list with Standard first, sits below its main model's Reasoning, only for a
-  model that offers more than one. A saved speed the model no longer offers stays in the list, marked
-  "(not available)".
+  model that offers more than one. A saved speed the model doesn't offer stays in the list, marked
+  "(not available)", also when another main model is picked: only the person changes it.
   Profiles and channels are summary rows that open for editing, and Back from them returns
   to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
   the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update

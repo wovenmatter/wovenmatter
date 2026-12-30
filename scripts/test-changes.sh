@@ -116,7 +116,8 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelProfileSpeedTests.swift \
+        app/App/Client/ChannelsWireMapping.swift app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift \
+        scripts/test-support/ChannelProfileSpeedTests.swift \
         -o "$products/check-channel-profile-speeds"
       "$products/check-channel-profile-speeds"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
