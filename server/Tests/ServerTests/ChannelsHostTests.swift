@@ -1918,7 +1918,8 @@ private func aTimerFiresOnceWhereverItsDeliveryIsCutOff(step: Interrupted) async
   runtime.set()
   runtime.set(answer: nil)
   let library = host.server.library
-  clock.advance(11)
+  // One not sent before goes at once: the clock moving on meanwhile would have it refused as too late.
+  if step != .notSent { clock.advance(11) }
   try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
   try await schedulerLooks(host)
   #expect(runtime.timerMessages.count == 1)
