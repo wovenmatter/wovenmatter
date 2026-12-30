@@ -343,7 +343,10 @@ struct SidebarInboxPage: View {
                 inboxPin: pin(item, neighbors: pinnedNeighbors),
                 showsCard: Binding(
                     get: { conversationDetailCardState.presentedConversationID == chat.sessionID },
-                    set: { conversationDetailCardState.setHovered($0, conversationID: chat.sessionID) })
+                    set: { conversationDetailCardState.setHovered($0, conversationID: chat.sessionID) }),
+                threadMenu: chat.kind == .thread
+                    ? ChannelThreadMenuButtons(channels: channels, target: chat.target, title: chat.title, onAction: actions.onThreadAction)
+                    : nil
             ) {
                 actions.onSelectChannel(chat.target)
             }

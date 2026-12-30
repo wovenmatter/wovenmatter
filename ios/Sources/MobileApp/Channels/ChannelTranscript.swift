@@ -89,7 +89,15 @@ struct ChannelEntryRow: View {
     private var visualReplyOnly: Bool { entry.text.isEmpty && entry.attachments.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
 
     var body: some View {
-        ChannelMessageLayout(isUser: entry.isUser) {
+        // A session's report is a line of its own, not a bubble.
+        ChannelMessageLayout(isUser: entry.isUser && entry.sender?.report == nil) {
+            if let sender = entry.sender {
+                if sender.report == nil {
+                    ChannelSenderHeader(sender: sender)
+                } else {
+                    ChannelSenderHeader(sender: sender).padding(.horizontal, 4).contextMenu { menu }
+                }
+            }
             if !entry.text.isEmpty || !entry.attachments.isEmpty {
                 if entry.isUser {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -122,14 +130,14 @@ struct ChannelEntryRow: View {
                                   threadGlyph: .gitBranch, onThread: onStartThread)
             }
         }
-        .accessibilityAction(named: "Copy message") { UIPasteboard.general.string = entry.text }
+        .accessibilityAction(named: "Copy message") { UIPasteboard.general.string = entry.copyText }
         .accessibilityActions {
             if canStartThread, !visualReplyOnly { Button("Start thread", action: onStartThread) }
         }
     }
 
     @ViewBuilder private var menu: some View {
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.copyText }
         if canStartThread {
             Button { onStartThread() } label: { Label("Start thread", glyph: .gitBranch) }
         }

@@ -183,3 +183,42 @@ import WovenProtocol
   try await library.setTurnRunning(chat.id, false)
   #expect(try await library.session(chat.id)?.settled == false)
 }
+
+@Test func aSessionsReportIsNoPreviewInAChatOrAChannel() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
+  let started = ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1", source: .subagent, outcome: .finished)
+  let report = "This message is from Woven Matter, not the person: the sessions you started report."
+
+  // A chat saves the report as a notice.
+  let session = try await library.createSession(runtime: .codex, title: "Chat")
+  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "Started."))
+  _ = try await library.appendItem(sessionID: session.id, content: .notice(Notice(kind: .subagentReport, text: "“Tests” finished.")), author: started)
+  #expect(try await library.session(session.id)?.preview == "Started.")
+
+  // A channel has it as a message from the session.
+  let chat = ChannelMirror.Chat(sessionID: "channel:a:c:1", channelID: "c", conversationID: 1, kind: .main,
+                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date())
+  var said = 0
+  func preview(after text: String, from author: ItemAuthor? = nil, isReply: Bool = false) async throws -> String? {
+    said += 1
+    try await library.saveChannelMirror(ChannelMirror(channel: nil, chats: [chat], items: [.init(
+      id: "\(chat.sessionID):\(said)", sessionID: chat.sessionID, content: isReply ? .assistantMessage(text: text) : .userMessage(text: text),
+      author: author, createdAt: Date())], checkpoint: "channel:c", upTo: Int64(said)))
+    return try await library.session(chat.sessionID)?.preview
+  }
+  #expect(try await preview(after: report, from: started) == nil)
+  #expect(try await preview(after: "Started.", isReply: true) == "Started.")
+  #expect(try await preview(after: report, from: started) == "Started.")
+  // Another channel's message shows without the line that names it, however long its names are.
+  let line = "[Message from channel \"\(String(repeating: "A", count: 80))\" (id \(UUID().uuidString)) in its thread “[x] \(String(repeating: "t", count: 196))” (conversation 4)]\n"
+  let ada = ItemAuthor(channelID: "a-1", name: "Ada")
+  #expect(try await preview(after: line + "Look [here]\n" + String(repeating: "x", count: 300), from: ada)
+    == "Look [here] " + String(repeating: "x", count: 188))
+  #expect(try await preview(after: "Plain words", from: ada) == "Plain words")
+  // The person's own words stay, and so do a channel's in its reply.
+  #expect(try await preview(after: "[Message from me]\nHello") == "[Message from me] Hello")
+  #expect(try await preview(after: "[Message from me]\nHello", from: ada, isReply: true) == "[Message from me] Hello")
+  // What the session itself says shows, whatever its words.
+  #expect(try await preview(after: report, from: ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")) == report)
+}

@@ -76,6 +76,7 @@ struct SidebarActions {
     /// Opens the Inbox or the channels where a project's contents open.
     let onShowPage: (SidebarWorkspaceContent) -> Void
     let onSelectChannel: (ChannelTarget) -> Void
+    let onThreadAction: (ChannelThreadAction) -> Void
     let onOpenChannelSettings: () -> Void
 }
 
@@ -114,6 +115,7 @@ final class SidebarActionsForwarder {
         onUnavailableMutation: { [weak self] in self?.current?.onUnavailableMutation($0) },
         onShowPage: { [weak self] in self?.current?.onShowPage($0) },
         onSelectChannel: { [weak self] in self?.current?.onSelectChannel($0) },
+        onThreadAction: { [weak self] in self?.current?.onThreadAction($0) },
         onOpenChannelSettings: { [weak self] in self?.current?.onOpenChannelSettings() })
 
     /// The same actions on every pass, after making `actions` the ones they call.

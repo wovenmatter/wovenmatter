@@ -286,6 +286,33 @@ final class ChannelsStore {
 
     func threads(for channelID: String) -> [ChannelThread] { ChannelThread.sorted(threadsByChannel[channelID] ?? []) }
 
+    /// The channels and threads that match a search, on every machine; nil with no words in it.
+    /// Threads not read from their channel's machine yet, and those of one that is away, are
+    /// found as the library holds them.
+    func search(_ query: String) -> ChannelSearchResults? {
+        guard let words = ChannelSearchResults.words(query) else { return nil }
+        let records = Dictionary((workspace?.workspaceOverview?.channelChats ?? []).map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        var saved: [String: [ChannelThread]] = [:]
+        // By channel, then by conversation: nil is the main chat.
+        var previews: [String: [Int?: String]] = [:]
+        for chat in savedChats {
+            let record = records[chat.session.id]
+            let isThread = chat.kind == .thread
+            if isThread { saved[chat.channelID, default: []].append(ChannelThread(saved: chat, record: record)) }
+            if let preview = record?.lastMessagePreview {
+                previews[chat.channelID, default: [:]][isThread ? chat.conversationID : nil] = preview
+            }
+        }
+        return ChannelSearchResults(words, channels: channels, groups: groups) { channelID in
+            // Until they are read there, the list may be what was saved before its machine answered.
+            if let live = threadsByChannel[channelID], loadedThreads.contains(channelID), isLive(channelID) { return live }
+            return saved[channelID] ?? []
+        } lastMessage: { channelID, conversationID in
+            previews[channelID]?[conversationID]
+        }
+    }
+
     /// Channel chats as the library holds them, each saved by its channel's machine.
     private(set) var savedChats: [SavedChannelChat] = []
     /// Each channel's chats with a turn running, while its runtime is live.
@@ -436,11 +463,18 @@ final class ChannelsStore {
         guard let library, let saved = try? await library.call(ListSavedChannels()) else { return }
         let hosts = Dictionary(saved.channels.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
         let chats = saved.chats.filter { hosts[$0.channelID] == $0.session.machineID }
+        // A thread gone from a channel that is still there was deleted, here or on another machine.
+        let kept = Set(chats.map { ThreadID(channelID: $0.channelID, conversationID: $0.conversationID) })
+        let gone = savedChats.compactMap { chat in
+            let id = ThreadID(channelID: chat.channelID, conversationID: chat.conversationID)
+            return chat.kind == .thread && hosts[chat.channelID] == chat.session.machineID && !kept.contains(id) ? id : nil
+        }
+        if !gone.isEmpty { deletedThreads.formUnion(gone) }
         if saved.channels != savedChannels { savedChannels = saved.channels }
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
         for channel in saved.channels where !channel.trashed && !isReady(channel.hostMachineID) {
-            threadsByChannel[channel.id] = chats.filter { $0.kind == .thread && $0.channelID == channel.id }.map(ChannelThread.init(saved:))
+            threadsByChannel[channel.id] = chats.filter { $0.kind == .thread && $0.channelID == channel.id }.map { ChannelThread(saved: $0) }
         }
     }
 
@@ -453,10 +487,10 @@ final class ChannelsStore {
         return target.conversationID.map { run.threads.contains($0) } ?? run.main
     }
 
-    /// One of the channel's own threads is running a turn.
-    func isAnyThreadRunning(channelID: String) -> Bool {
-        guard isLive(channelID) else { return false }
-        return runs[channelID]?.threads.isEmpty == false
+    /// One of the channel's own threads, besides those that show, is running a turn.
+    func isAnyThreadRunning(channelID: String, besides shown: [ChannelThread] = []) -> Bool {
+        guard isLive(channelID), let threads = runs[channelID]?.threads else { return false }
+        return !threads.subtracting(shown.map(\.conversationId)).isEmpty
     }
 
     /// A channel's main chat or own thread has a reply the person has not seen.
@@ -465,9 +499,9 @@ final class ChannelsStore {
         return target.conversationID.map { unread.threads[target.channelID]?.contains($0) == true } ?? unread.main.contains(target.channelID)
     }
 
-    /// One of the channel's own threads has a reply the person has not seen.
-    func isAnyThreadUnread(channelID: String) -> Bool {
-        chatIndex.threads[channelID]?.isEmpty == false
+    /// One of the channel's own threads, besides those that show, has a reply the person has not seen.
+    func isAnyThreadUnread(channelID: String, besides shown: [ChannelThread] = []) -> Bool {
+        chatIndex.threads[channelID]?.subtracting(shown.map(\.conversationId)).isEmpty == false
     }
 
     /// The last message sent or received in a channel's main chat, on one line; with `includingThreads`, in any of its threads too.
@@ -487,8 +521,8 @@ final class ChannelsStore {
     }
 
     /// Which channel chats have an unread reply, and their last messages, worked
-    /// out again only when the channel sessions or the saved chats change: the sidebar asks once
-    /// per row.
+    /// out again only when the channel sessions, the saved chats or the deleted threads change: the
+    /// sidebar asks once per row.
     private struct ChatIndex {
         var main: Set<String> = []
         /// Unread threads by channel.
@@ -499,14 +533,15 @@ final class ChannelsStore {
         var lastThreadMessages: [String: LastMessage] = [:]
     }
 
-    @ObservationIgnored private var chatMemo: (chats: [WorkspaceConversationRecord], saved: [SavedChannelChat], index: ChatIndex)?
+    @ObservationIgnored private var chatMemo: (chats: [WorkspaceConversationRecord], saved: [SavedChannelChat], deleted: Set<ThreadID>, index: ChatIndex)?
 
     private var chatIndex: ChatIndex {
         let chats = workspace?.workspaceOverview?.channelChats ?? []
         let saved = savedChats
-        if let memo = chatMemo, memo.chats == chats, memo.saved == saved {
+        let deleted = deletedThreads
+        if let memo = chatMemo, memo.chats == chats, memo.saved == saved, memo.deleted == deleted {
             // Equal but rebuilt: keep the new arrays, so the next check is a quick identity match.
-            chatMemo = (chats, saved, memo.index)
+            chatMemo = (chats, saved, deleted, memo.index)
             return memo.index
         }
         let records = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -515,6 +550,8 @@ final class ChannelsStore {
             guard let record = records[chat.session.id] else { continue }
             let channelID = chat.channelID
             let isThread = chat.kind == .thread
+            // The library may hold a deleted thread a little longer.
+            if isThread, deleted.contains(ThreadID(channelID: channelID, conversationID: chat.conversationID)) { continue }
             if record.unread {
                 switch chat.kind {
                 case .main: index.main.insert(channelID)
@@ -530,7 +567,7 @@ final class ChannelsStore {
                 index.lastThreadMessages[channelID] = message
             }
         }
-        chatMemo = (chats, saved, index)
+        chatMemo = (chats, saved, deleted, index)
         return index
     }
 
@@ -555,6 +592,7 @@ final class ChannelsStore {
             guard let record = records[chat.session.id], !hasLoadedChannels || names[chat.channelID] != nil else { return nil }
             let target = ChannelTarget(machineID: chat.session.machineID, channelID: chat.channelID,
                                    conversationID: chat.kind == .thread ? chat.conversationID : nil)
+            guard !isDeleted(target) else { return nil }
             let channelName = names[chat.channelID]
             let title = chat.kind == .main ? (channelName ?? record.title) : record.title
             return ChannelChatSummary(
@@ -571,6 +609,13 @@ final class ChannelsStore {
         savedChats.first { chat in
             chat.channelID == channelID && (conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main))
         }
+    }
+
+    /// The chat another channel's message came from, while it can be opened: never another
+    /// chat of that channel, and nothing of a deleted one.
+    func openableChat(channelID: String, conversationID: Int?) -> SavedChannelChat? {
+        guard let conversationID, channels.contains(where: { $0.id == channelID }) else { return nil }
+        return savedChat(channelID: channelID, conversationID: conversationID)
     }
 
     // MARK: Requests
@@ -717,14 +762,13 @@ final class ChannelsStore {
 
     func moveGroup(id: String, by offset: Int) { editLayout(.stepGroup(id: id, by: offset)) }
 
-    func canMoveGroup(id: String, to targetID: String, _ placement: DropPlacement) -> Bool {
-        groups.map(\.id).moving(id, to: targetID, placement) != nil
-    }
-
     /// Puts a dragged group on the other side of the one it was dropped on, at once.
     func moveGroup(id: String, to targetID: String, _ placement: DropPlacement) {
         editLayout(.placeGroup(id: id, beside: targetID, placement))
     }
+
+    /// Makes one change to the sidebar's groups or order, at once.
+    func change(_ edit: ChannelsLayoutEdit) { editLayout(edit) }
 
     /// Moves a channel one place up (-1) or down (1) in its list in the sidebar, at once.
     func moveChannel(id: String, by offset: Int) { editLayout(.stepChannel(id: id, by: offset)) }
@@ -774,12 +818,58 @@ final class ChannelsStore {
         await loadThreads(channelID: channelID)
     }
 
+    private struct ThreadID: Hashable {
+        let channelID: String
+        let conversationID: Int
+    }
+    /// Threads deleted while the app runs, here or on another machine: what still shows one lets it go.
+    private var deletedThreads: Set<ThreadID> = []
+    /// The threads each channel's runtime last listed, and which reading of the list that was.
+    @ObservationIgnored private var listedThreads: [String: (threads: Set<ThreadID>, reading: Int)] = [:]
+    @ObservationIgnored private var threadReadings = 0
+
+    func isDeleted(_ target: ChannelTarget) -> Bool {
+        target.conversationID.map { deletedThreads.contains(ThreadID(channelID: target.channelID, conversationID: $0)) } ?? false
+    }
+
+    /// The runtime keeps this title: it only ever titles a thread that has none.
+    func renameThread(_ target: ChannelTarget, title: String) async throws {
+        guard let conversationID = target.conversationID else { return }
+        // The most the runtime takes.
+        let title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        _ = try await call("thread.setTitle", ["channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID)),
+                                               "title": .string(title)])
+        await loadThreads(channelID: target.channelID)
+    }
+
+    /// Deletes a thread for good, on every machine; the runtime stops a turn it has running.
+    func deleteThread(_ target: ChannelTarget) async throws {
+        guard let conversationID = target.conversationID else { return }
+        _ = try await call("thread.delete", ["channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID))])
+        deletedThreads.insert(ThreadID(channelID: target.channelID, conversationID: conversationID))
+        await loadThreads(channelID: target.channelID)
+    }
+
     func loadThreads(channelID: String) async {
         guard isLive(channelID) else { return }
         loadedThreads.insert(channelID)
+        threadReadings += 1
+        let reading = threadReadings
+        // Those listed before or open now, by which a deletion is told from a thread begun while the list is read.
+        let mainID = savedChat(channelID: channelID, conversationID: nil)?.conversationID
+        let open = chats.keys.filter { $0.channelID == channelID && $0.conversationID != mainID }.compactMap(\.conversationID)
+        let known = (listedThreads[channelID]?.threads ?? []).union(open.map { ThreadID(channelID: channelID, conversationID: $0) })
         await load { [self] in
             let list = try await call("threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
-            if isLive(channelID) { threadsByChannel[channelID] = list.threads.map(ChannelThread.init) }
+            guard isLive(channelID) else { return }
+            // A thread known when the runtime was asked, which it no longer lists, was deleted, saved here or not.
+            let listed = Set(list.threads.map { ThreadID(channelID: channelID, conversationID: $0.conversationId) })
+            let gone = known.subtracting(listed)
+            if !gone.isEmpty { deletedThreads.formUnion(gone) }
+            // A list asked for earlier than the one shown may lack a thread begun since.
+            guard reading > listedThreads[channelID]?.reading ?? 0 else { return }
+            listedThreads[channelID] = (listed, reading)
+            threadsByChannel[channelID] = list.threads.map(ChannelThread.init)
         }
     }
 

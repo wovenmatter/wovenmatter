@@ -474,14 +474,25 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var channelConversation: ChannelConversation?
   /// Another chat of the same channel may send messages without requesting a report.
   public var otherChannelChat: Bool?
+  /// On a channel's message that is a session's report (its `source` is `subagent`): what it says.
+  public var outcome: SubagentMark.Outcome?
 
   public init(channelID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
-              channelConversation: ChannelConversation? = nil) {
+              channelConversation: ChannelConversation? = nil, outcome: SubagentMark.Outcome? = nil) {
     self.channelID = channelID
     self.name = name
     self.sessionID = sessionID
     self.source = source
     self.channelConversation = channelConversation
+    self.outcome = outcome
+  }
+
+  /// What a channel said to another, without the line that names it to the model
+  /// (`channels/src/tools.ts`). Only for a message whose author has a `channelID`: the
+  /// person may write the same words.
+  public static func withoutChannelLine(_ text: String) -> String {
+    guard text.hasPrefix("[Message from "), let line = text.range(of: "]\n") else { return text }
+    return String(text[line.upperBound...])
   }
 }
 
