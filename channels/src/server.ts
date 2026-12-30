@@ -429,6 +429,7 @@ class Connection {
             name: profile.name,
             main: profile.main,
             ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
+            ...(profile.speed ? { speed: profile.speed } : {}),
             ...(profile.fallbacks ? { fallbacks: profile.fallbacks } : {}),
             ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
             ...(profile.memoryReasoning ? { memoryReasoning: profile.memoryReasoning } : {}),

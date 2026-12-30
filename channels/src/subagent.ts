@@ -46,6 +46,8 @@ export type SubagentOptions = {
   readonly channelMessaging?: boolean;
   /** Extensions the child must not have, besides this one (channel tools, the channel's own preamble). */
   readonly removeFromChild?: readonly Extension[];
+  /** Extensions a child on a pool model runs without; one on "self" keeps them. */
+  readonly removeFromPoolChild?: readonly Extension[];
   /**
    * Names of the tools a subagent keeps (the channel's coding tools when it has an environment, and its
    * web tools), for the prompt and tool description. Omitted: described without names.
@@ -296,7 +298,13 @@ export function subagentExtension(options: SubagentOptions): Extension {
                 model,
                 thinkingLevel: reasoning,
                 instructions: CHILD_INSTRUCTIONS,
-                extensions: { remove: [extension, ...(options.removeFromChild ?? [])] },
+                extensions: {
+                  remove: [
+                    extension,
+                    ...(options.removeFromChild ?? []),
+                    ...(choice.self ? [] : (options.removeFromPoolChild ?? [])),
+                  ],
+                },
               });
               return created.id;
             }, context);

@@ -393,6 +393,19 @@ struct ChannelModelOption: Equatable, Identifiable, Sendable {
     let input: [String]
     let pricing: ChannelModelPricing?
     let limit: Limit?
+    /// The speeds it offers, standard first; empty when it has only one.
+    var speeds: [String]
+}
+
+enum ChannelModelSpeed {
+    static let standard = "standard"
+    /// Slowest first.
+    private static let order = [standard, "fast", "ultrafast"]
+
+    /// What two machines' sign-ins offer for one model, together.
+    static func merged(_ one: [String], _ other: [String]) -> [String] {
+        order.filter { one.contains($0) || other.contains($0) }
+    }
 }
 
 struct ChannelProviderModels: Equatable, Identifiable, Sendable {
@@ -410,23 +423,45 @@ struct ChannelModelCatalog: Equatable, Sendable {
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
     /// What `other`, another machine's list, has that this one lacks: a provider connected only
-    /// there, or a model only its list has. For a model server seen only there,
-    /// the name says which machine.
+    /// there, a model only its list has, or a speed only its sign-in offers. For a model server
+    /// seen only there, the name says which machine.
     mutating func add(_ other: ChannelModelCatalog, machine: String) {
         for provider in other.providers {
             if let index = providers.firstIndex(where: { $0.id == provider.id }) {
-                let known = Set(providers[index].models.map(\.id))
-                let added = provider.models.filter { !known.contains($0.id) }
-                guard !added.isEmpty else { continue }
                 let current = providers[index]
+                let known = Set(current.models.map(\.id))
+                let added = provider.models.filter { !known.contains($0.id) }
+                let speeds = Dictionary(provider.models.map { ($0.id, $0.speeds) }, uniquingKeysWith: { first, _ in first })
+                let models = current.models.map { model in
+                    var model = model
+                    model.speeds = ChannelModelSpeed.merged(model.speeds, speeds[model.id] ?? [])
+                    return model
+                }
                 providers[index] = ChannelProviderModels(id: current.id, name: current.name, accessLabel: current.accessLabel,
-                                                       models: current.models + added)
+                                                       models: models + added)
             } else {
                 let name = provider.id.hasPrefix("local-server-") ? "\(provider.name) on \(machine)" : provider.name
                 providers.append(ChannelProviderModels(id: provider.id, name: name, accessLabel: provider.accessLabel,
                                                      models: provider.models))
             }
         }
+    }
+
+    /// The speeds `ref` offers on any of the machines, standard first; empty when it has only one.
+    static func speeds(_ providers: [ChannelProviderModels], _ ref: String) -> [String] {
+        find(providers, ref)?.model.speeds ?? []
+    }
+
+    /// The speeds to choose from for a profile on `ref` that is at `chosen`: those `ref` offers and
+    /// `chosen` itself, which is what is saved even while no sign-in here offers it.
+    static func choices(_ providers: [ChannelProviderModels], _ ref: String, chosen: String) -> [String] {
+        let offered = speeds(providers, ref)
+        return chosen == ChannelModelSpeed.standard ? offered : ChannelModelSpeed.merged(offered, [ChannelModelSpeed.standard, chosen])
+    }
+
+    /// The speed's name, saying so when `ref` doesn't offer it.
+    static func speedName(_ providers: [ChannelProviderModels], _ ref: String, _ speed: String) -> String {
+        speed == ChannelModelSpeed.standard || speeds(providers, ref).contains(speed) ? speed.capitalized : "\(speed.capitalized) (not available)"
     }
 
     static func find(_ providers: [ChannelProviderModels], _ ref: String) -> (provider: ChannelProviderModels, model: ChannelModelOption)? {
@@ -505,6 +540,7 @@ struct ChannelProfile: Equatable, Identifiable, Sendable {
     let name: String
     let main: String
     let reasoning: String
+    let speed: String
     let fallbacks: [String]
     let memoryModel: String?
     let memoryReasoning: String
@@ -534,6 +570,9 @@ struct ChannelProfileDraft: Equatable, Sendable {
     var name = ""
     var main = ""
     var reasoning = "high"
+    /// Only the person changes it: another main model keeps it, as the list of what models
+    /// offer may be out of date.
+    var speed = ChannelModelSpeed.standard
     var fallbacks: [Fallback] = []
     var memoryModel = ""
     var memoryReasoning = "medium"
@@ -542,7 +581,7 @@ struct ChannelProfileDraft: Equatable, Sendable {
 
     init(profile: ChannelProfile? = nil) {
         guard let profile else { return }
-        id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning
+        id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning; speed = profile.speed
         fallbacks = profile.fallbacks.map { Fallback(model: $0) }
         memoryModel = profile.memoryModel ?? ""
         memoryReasoning = profile.memoryReasoning
