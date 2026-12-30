@@ -99,8 +99,10 @@ export async function messageFiles(call: HostCall, attachments: readonly FileAtt
   const blocks: FileBlock[] = [];
   const listed: { line: string; ref: string }[] = [];
   let room = MAX_INLINE_TEXT_BYTES;
-  for (const file of attachments) {
-    const { path } = await call("content.file", { digest: file.digest });
+  const found = await Promise.all(
+    attachments.map(async (file) => ({ file, ...(await call("content.file", { digest: file.digest })) })),
+  );
+  for (const { file, path } of found) {
     if ((await stat(path)).size !== file.size) throw new Error(`${file.name} is not the file that was attached`);
     if (isImage(file)) {
       images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: file.mimeType });
@@ -148,11 +150,23 @@ export function fileLocator(call: HostCall): FileLocator {
   };
 }
 
+/** `locate` for work that `signal` cancels: it then looks nothing more up and waits for no lookup, which others may share. */
+export function cancellable(locate: FileLocator, signal: AbortSignal | undefined): FileLocator {
+  if (!signal) return locate;
+  return (digest) =>
+    new Promise((resolve, reject) => {
+      const cancel = () => reject(signal.reason);
+      if (signal.aborted) return cancel();
+      signal.addEventListener("abort", cancel, { once: true });
+      void locate(digest).then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+    });
+}
+
 const MISSING = "not available on this machine yet";
 
-/** What `ref`'s file is read by on this machine. */
-export async function placeOf(ref: string, locate: FileLocator): Promise<string> {
-  return (await locate(ref.slice(-64))) ?? MISSING;
+/** Each reference with what its file is read by on this machine, all looked up at once. */
+export function placesOf(refs: readonly string[], locate: FileLocator): Promise<[ref: string, place: string][]> {
+  return Promise.all(refs.map(async (ref) => [ref, (await locate(ref.slice(-64))) ?? MISSING]));
 }
 
 /**
@@ -173,8 +187,8 @@ export async function withLocalFiles(
         message.content.map(async (block) => {
           if (!isFileBlock(block)) return block;
           let { text } = block;
-          for (const ref of block.refs) {
-            const written = write(await placeOf(ref, locate), ref);
+          for (const [ref, place] of await placesOf(block.refs, locate)) {
+            const written = write(place, ref);
             text = text.replace(ref, () => written);
           }
           return { type: "text" as const, text };
@@ -205,9 +219,7 @@ export async function withLocalRefs<Input extends { readonly messages: readonly 
   locate: FileLocator,
 ): Promise<Input> {
   const local = async (text: string) => {
-    for (const ref of refs) {
-      if (!text.includes(ref)) continue;
-      const place = await placeOf(ref, locate);
+    for (const [ref, place] of await placesOf(refs.filter((ref) => text.includes(ref)), locate)) {
       text = text.replaceAll(ref, () => place);
     }
     return text;

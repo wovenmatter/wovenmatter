@@ -13,7 +13,7 @@ import {
   ProviderDoc,
   type Registry,
 } from "@earendil-works/pi-durable";
-import { type FileLocator, fileRefs, withLocalFiles, withLocalRefs } from "../attachments.ts";
+import { cancellable, type FileLocator, fileRefs, withLocalFiles, withLocalRefs } from "../attachments.ts";
 import { isReasoning, type Reasoning } from "../config.ts";
 import { type ModelCallUsage, providerUsage, replyUsage } from "../usage.ts";
 import {
@@ -152,6 +152,10 @@ export class NativeCompaction {
     this.#options = options;
   }
 
+  #locate(signal: AbortSignal | undefined): FileLocator | undefined {
+    return this.#options.locateFile && cancellable(this.#options.locateFile, signal);
+  }
+
   /** Models whose requests carry the active native window; `transport: "sse"` like Woven. */
   models(): Models {
     const windows = this.#windows;
@@ -195,7 +199,7 @@ export class NativeCompaction {
         }
         if (key === "completeSimple" || key === "complete") {
           return async (model: Model<Api>, input: { messages: readonly Message[] }, options?: Record<string, unknown>) =>
-            (models[key] as (...args: unknown[]) => unknown).call(models, model, await localInput(input, options?.sessionId), {
+            (models[key] as (...args: unknown[]) => unknown).call(models, model, await localInput(input, options), {
               ...options,
               ...(fetch && !options?.fetch ? { fetch } : {}),
             });
@@ -210,8 +214,9 @@ export class NativeCompaction {
    * Pi Durable's summarizer reads the messages as they are saved, with references in place of paths. Its
    * request says whose messages they are only by the conversation's provider session.
    */
-  readonly #localInput = async (input: { messages: readonly Message[] }, sessionId: unknown) => {
-    const locate = this.#options.locateFile;
+  readonly #localInput = async (input: { messages: readonly Message[] }, options?: Record<string, unknown>) => {
+    const sessionId = options?.sessionId;
+    const locate = this.#locate(options?.signal as AbortSignal | undefined);
     if (!locate || typeof sessionId !== "string") return input;
     const conversation = await this.harness.working(sessionId);
     const refs = conversation ? fileRefs((await conversation.context(BACKGROUND_CONTEXT)).messages) : [];
@@ -283,7 +288,7 @@ export class NativeCompaction {
   ): Promise<string> {
     const reasoning = await conversationReasoning(conversation, ctx);
     const now = Date.now();
-    const locate = this.#options.locateFile;
+    const locate = this.#locate(ctx.abortSignal);
     const local = (locate && (await withLocalFiles(messages, locate))) ?? messages;
     const reply = await this.models().completeSimple(
       model,
@@ -494,7 +499,7 @@ export class NativeCompaction {
     if (!first || !current.window) return undefined;
     // A fresh object identifies this request's message list to the models proxy.
     const key = { ...first } as Message;
-    this.#windows.set(key, await localWindow(current.window, this.#options.locateFile));
+    this.#windows.set(key, await localWindow(current.window, this.#locate(ctx.abortSignal)));
     return { messages: [key, ...rest] };
   };
 

@@ -32,7 +32,7 @@ import {
   type Reasoning,
   STANDARD_SPEED,
 } from "./config.ts";
-import { type FileLocator, withLocalFiles } from "./attachments.ts";
+import { cancellable, type FileLocator, withLocalFiles } from "./attachments.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
   classifyLimit,
@@ -334,7 +334,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const locateFile = options.locateFile;
   const beforeRequest: typeof native.beforeRequest = fallbackNote || locateFile
     ? async (request, api: HookApi, ctx) => {
-        const local = locateFile ? await withLocalFiles(request.messages, locateFile) : undefined;
+        const local = locateFile ? await withLocalFiles(request.messages, cancellable(locateFile, ctx.abortSignal)) : undefined;
         const noted = withFallbackNote(
           local ?? request.messages,
           await fallbackNote?.(Number(api.conversationId)),

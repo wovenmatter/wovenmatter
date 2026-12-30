@@ -363,6 +363,57 @@ describe("the host interface", () => {
     }
   });
 
+  it("lets go of the files a request looks up at once when it is stopped or its channel closes", async () => {
+    const pdfs = ["one", "two", "three"].map((words) => Buffer.from(`%PDF ${words}`));
+    const files = pdfs.map((pdf, index) => attached(`${index}.pdf`, "application/pdf", pdf));
+    const store = await contentStore(dir.path, pdfs);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }) });
+    let hanging = false;
+    let lookups = 0;
+    const server = await FakeServer.open(app.socket, {
+      "content.file": async (params) => {
+        lookups++;
+        if (hanging) await new Promise(() => {});
+        // Here as the message is sent, and gone by its first request.
+        if (lookups <= files.length) return store.handler(params);
+        throw new Error("That attachment is not on this machine.");
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    const prompt = async (work: Promise<unknown>) => {
+      const since = Date.now();
+      await work;
+      expect(Date.now() - since).toBeLessThan(1000);
+    };
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const main = await (await app.manager.get(channel.id)).main();
+      await server.request("message.send", { channelId: channel.id, text: "Read these", attachments: files });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen).toHaveLength(1);
+
+      // Every file is asked for at once, and Stop waits for none of them.
+      hanging = true;
+      lookups = 0;
+      await server.request("message.send", { channelId: channel.id, text: "And now?" });
+      await vi.waitFor(() => expect(lookups).toBe(files.length));
+      await prompt(server.request("conversation.abort", { channelId: channel.id }));
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+
+      // Nor does closing the channel, for a summary being prepared.
+      const compacting = main.compact(undefined, BACKGROUND_CONTEXT).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await prompt(app.manager.suspend(channel.id));
+      await compacting;
+      expect(lookups).toBe(files.length);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("does not send a message whose thread was deleted while its file was still being read", async () => {
     const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
     const store = await contentStore(dir.path, [zip]);
