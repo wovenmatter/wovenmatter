@@ -13,7 +13,7 @@ import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/s
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
 import { type MessageFiles, untilAborted } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
-import { GOAL_WAIT, resumeGoal, setGoal, stopGoal, stopGoalWork } from "./goals.ts";
+import { GOAL_WAIT, messageSent, setGoal, stopGoal, stopGoalWork } from "./goals.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
@@ -317,8 +317,7 @@ export class Channel {
         // Last: what comes before can take a while.
         if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
         const id = await conversation.admit(tx, draft);
-        // Only the person's own words set a paused goal going again.
-        if (round === 0 && !options.from && !options.fromChannel && !options.hidden) await resumeGoal(tx, conversation.id);
+        await messageSent(tx, conversation.id, round === 0 && !options.from && !options.fromChannel && !options.hidden);
         // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
         if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
         else this.#sendingMachines.delete(conversation.id);
@@ -1094,7 +1093,10 @@ export class ChannelManager {
   }
 
   async #open(id: string): Promise<Channel> {
-    let record = await this.registry.get(id);
+    // One being restored is still in the Trash until its goals are stopped (`#recover`).
+    let record = this.#restoring.has(id)
+      ? (await this.registry.listDeleted()).find((deleted) => deleted.id === id)
+      : await this.registry.get(id);
     if (record && !record.folder && this.#options.makeFolder) {
       // Without its folder the channel still opens, with no tools, and the next open tries again.
       try {
@@ -1166,6 +1168,8 @@ export class ChannelManager {
     if (this.#restoring.has(channel.id)) {
       const ids = (await channel.conversations()).map(({ conversationId }) => conversationId);
       await stopGoalWork(harness, ids, ctx, (error) => this.#options.onReport?.(error));
+      // Only now: cut off before, the channel is still in the Trash, and after, its goals are stopped.
+      if (!(await this.registry.restore(channel.id))) throw new NotFoundError(`no deleted channel ${channel.id}`);
     }
     // The channel may close while it waits: a closed harness does not resume.
     if (this.#options.resuming) void this.#options.resuming.then(() => harness.resume()).catch(() => {});
@@ -1220,7 +1224,7 @@ export class ChannelManager {
    */
   async purge(id: string): Promise<PurgeResult> {
     if (this.#closed) throw new Error("channel manager is closed");
-    if (await this.registry.get(id)) {
+    if (this.#restoring.has(id) || (await this.registry.get(id))) {
       throw new ChannelRuleError("only deleted channels can be deleted permanently; delete it first");
     }
     const folder = await this.registry.folder(id);
@@ -1248,14 +1252,13 @@ export class ChannelManager {
   }
 
   /**
-   * Restore a soft-deleted channel (user-only: no agent tool may call this). Clears
-   * `deleted_at`, then opens the channel as on a normal load: its history and threads are intact, it
-   * goes through startup recovery. Its goals stay stopped until the person writes. Returns undefined
-   * for an unknown or live channel.
+   * Restore a soft-deleted channel (user-only: no agent tool may call this). Opens the channel as on a normal
+   * load: its history and threads are intact, it goes through startup recovery, which stops its goals until the
+   * person writes and then clears `deleted_at`. Returns undefined for an unknown or live channel.
    */
   async restore(id: string): Promise<ChannelRecord | undefined> {
     if (this.#closed) throw new Error("channel manager is closed");
-    if (!(await this.registry.restore(id))) return undefined;
+    if (!(await this.registry.deletedAt(id))) return undefined;
     this.#restoring.add(id);
     try {
       await this.get(id);

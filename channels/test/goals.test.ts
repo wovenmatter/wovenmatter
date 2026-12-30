@@ -287,6 +287,79 @@ describe("goals", () => {
   });
 });
 
+describe("a turn and the goal it belongs to", () => {
+  /** A goal whose turn has answered and is held as it asks what is next: the goal set then queues its first message. */
+  async function replacedAtTheEnd() {
+    const held = gate();
+    const { machine, channel } = await openChannel(() => say("Working."));
+    let asked = false;
+    machine.owed = async () => {
+      asked = true;
+      await held.opened;
+      return false;
+    };
+    await start(channel, "the first");
+    await until(() => asked);
+    await start(channel, "the second");
+    return { machine, channel, held };
+  }
+
+  it("takes back what a deleted goal had queued", async () => {
+    const { machine, channel, held } = await replacedAtTheEnd();
+    await channel.setGoal(undefined);
+    held.open();
+    await idle(channel);
+    await settle();
+    expect(machine.requests).toHaveLength(1);
+    expect(await goal(channel)).toBeUndefined();
+  });
+
+  it("starts only the last of the goals set as a turn ends", async () => {
+    const { machine, channel, held } = await replacedAtTheEnd();
+    machine.answer = () => met();
+    await start(channel, "the third");
+    held.open();
+    await until(async () => !(await goal(channel)));
+    await idle(channel);
+    expect(machine.requests.some(({ text }) => text.includes("the second"))).toBe(false);
+    expect(await notices(channel)).toEqual(["Goal met: the third\n\nIt shipped."]);
+  });
+
+  it("does not let an earlier goal's turn meet the one that replaced it", async () => {
+    const held = gate();
+    const { machine, channel } = await openChannel(async (_request, count) => {
+      if (count === 1) await held.opened;
+      return met();
+    });
+    await start(channel, "the first");
+    await until(() => machine.requests.length === 1);
+    await start(channel, "the second");
+    held.open();
+    await until(async () => !(await goal(channel)));
+    await idle(channel);
+    // Met by its own turn, after the first goal's had ended.
+    expect(await goalTurns(channel)).toBe(1);
+    expect(machine.requests.some(({ text }) => text.includes("the second"))).toBe(true);
+    expect(await notices(channel)).toEqual(["Goal met: the second\n\nIt shipped."]);
+  });
+
+  it("does not let another turn meet a stopped goal", async () => {
+    const { machine, channel } = await openChannel((request, count) => (count === 1 ? never(request) : met()));
+    await start(channel);
+    await until(() => machine.requests.length === 1);
+    await channel.abort();
+    await channel.send("the timer", undefined, 0, undefined, { from: { name: "T", source: "timer" } });
+    await until(() => machine.requests.length === 3);
+    await idle(channel);
+    expect(await goal(channel)).toEqual({ text: GOAL, pause: "stopped" });
+    expect(await notices(channel)).toEqual([]);
+    // The person's message resumes it, and its turn may meet it.
+    await channel.send("go on");
+    await until(async () => !(await goal(channel)));
+    expect(await goalTurns(channel)).toBe(0);
+  });
+});
+
 describe("a goal and usage limits", () => {
   const limited = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "usage_limit_reached" });
 
@@ -367,6 +440,28 @@ describe("a goal that waits for a session's report", () => {
     expect(await goalTurns(channel)).toBe(1);
   });
 
+  it("does not go on by itself when the report's turn fails", async () => {
+    const { machine, channel } = await openChannel((_request, count) =>
+      count === 1
+        ? say("Started one.")
+        : fauxAssistantMessage([], { stopReason: "error", errorMessage: "usage_limit_reached" }),
+    );
+    let owed = true;
+    machine.owed = async () => owed;
+    await start(channel);
+    await until(async () => (await goalOf(channel.harness, (await channel.main()).id, ctx))?.wait !== undefined);
+    await idle(channel);
+    // Its session owes nothing more from here on, but the wait looks only once the turn has failed.
+    await channel.send("the report", undefined, 1);
+    await idle(channel);
+    const before = machine.requests.length;
+    owed = false;
+    await settle();
+    expect(machine.requests).toHaveLength(before);
+    expect(await goalTurns(channel)).toBe(0);
+    expect(await goal(channel)).toEqual({ text: GOAL });
+  });
+
   it("waits on while the server cannot say", async () => {
     const { machine, channel } = await openChannel((_request, count) => (count === 1 ? say("Ok.") : met()));
     machine.owed = async () => {
@@ -428,6 +523,40 @@ describe("a goal whose channel or thread goes away", () => {
     expect(machine.requests).toHaveLength(2);
     await restored.send("go on");
     await until(async () => !(await goal(restored)));
+  });
+
+  it("does not take up a goal's first turn again after the Trash", async () => {
+    const { machine, id, channel } = await openChannel((request) => never(request));
+    await start(channel);
+    await until(() => machine.requests.length === 1);
+    await machine.manager.delete(id);
+    await machine.manager.restore(id);
+    const restored = await machine.manager.get(id);
+    await idle(restored);
+    await settle();
+    expect(machine.requests).toHaveLength(1);
+    expect(await goal(restored)).toEqual({ text: GOAL, pause: "stopped" });
+  });
+
+  it("stays stopped when the restore is cut off as it is saved", async () => {
+    const { machine, id, channel } = await openChannel((request, count) => (count === 2 ? never(request) : say("Working.")));
+    await start(channel);
+    await until(() => machine.requests.length === 2);
+    await machine.manager.delete(id);
+    const { registry } = machine.manager;
+    const restore = registry.restore.bind(registry);
+    registry.restore = async (channelId) => {
+      await restore(channelId);
+      throw new Error("cut off");
+    };
+    await expect(machine.manager.restore(id)).rejects.toThrow("cut off");
+    await machine.close();
+    const again = await openMachine("one", () => say("Working."));
+    const reopened = await again.manager.get(id);
+    await idle(reopened);
+    await settle();
+    expect(again.requests).toHaveLength(0);
+    expect(await goal(reopened)).toEqual({ text: GOAL, pause: "stopped" });
   });
 
   it("moves with the channel and runs on one machine only", async () => {
