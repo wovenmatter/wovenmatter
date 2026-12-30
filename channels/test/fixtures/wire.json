@@ -1134,6 +1134,12 @@
           "createdAt": "2026-11-19T09:30:00.000Z"
         }
       ],
+      "deletedThreads": [
+        {
+          "conversationId": 3,
+          "deletedAt": 1795080600000
+        }
+      ],
       "items": [
         {
           "key": "13",

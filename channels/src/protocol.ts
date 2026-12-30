@@ -553,6 +553,11 @@ export type MirrorChannel = {
   };
   /** The main chat and every thread (subagents are never mirrored). */
   conversations: MirrorConversation[];
+  /**
+   * Every thread deleted so far, and when (Unix ms): the server deletes the copy it has of any.
+   * Left out once this connection's server has them.
+   */
+  deletedThreads?: { conversationId: number; deletedAt: number }[];
   /** Sorted by entry, then n. At most 200. */
   items: MirrorItem[];
   /** Entries through this id are covered. */
@@ -608,7 +613,8 @@ export type HostMethods = {
       channelId: string;
       name: string;
       arguments: Record<string, unknown>;
-      conversation?: ChannelConversation;
+      /** The chat the call is made from. */
+      conversation: ChannelConversation;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
