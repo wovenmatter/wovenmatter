@@ -13,7 +13,7 @@ import { channelPrefix } from "./storage/registry.ts";
 
 /** The channel's rows of the shared tables, by the table they are kept in while it moves. */
 const SHARED = [
-  { table: "channels", moved: "move_channel", key: "id", columns: "id, name, schema_prefix, created_at, deleted_at, profile" },
+  { table: "channels", moved: "move_channel", key: "id", columns: "id, name, schema_prefix, created_at, deleted_at, profile, pause_goals" },
   {
     table: "channel_threads",
     moved: "move_threads",

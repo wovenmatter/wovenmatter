@@ -149,13 +149,13 @@ export type GoalOptions = {
 type Reader = Pick<TaskRuntime<never, never, never, object>, "entries">;
 
 /** The messages a run answers, and whether it said or did anything. */
-async function turnOf(api: Reader, first: number, last: number | undefined, context: Context) {
+async function turnOf(api: Reader, first: number, last: number, context: Context) {
   const messages: EntryRecord[] = [];
   let acted = false;
   let cursor: Parameters<Reader["entries"]>[2];
   do {
     const page = await api.entries(
-      { minEntryId: toEntryId(first), ...(last === undefined ? {} : { maxEntryId: toEntryId(last) }), order: "ascending" },
+      { minEntryId: toEntryId(first), maxEntryId: toEntryId(last), order: "ascending" },
       200,
       cursor,
       context,
@@ -385,37 +385,24 @@ export async function messageSent(tx: Tx, conversationId: number, byPerson: bool
   goal.idle = 0;
 }
 
-/** Stop: the goal goes on only once the person writes. Before the conversation's work is aborted. */
-export async function stopGoal(harness: Harness, conversationId: number, context: Context): Promise<void> {
-  const id = toConversationId(conversationId);
-  if (!(await goalOf(harness, id, context))) return;
-  await harness.commit(async (tx) => {
-    const { goal } = await tx.doc(GoalDoc, id);
-    if (goal && !goal.pause) await pause(tx, id, goal, "stopped");
-  }, context);
-}
-
 /**
- * Before a channel leaves the Trash and its interrupted work goes on: its goals are stopped, and a turn only a
- * goal asked for is not taken up again. What the person or anyone else asked for is. Saved once this returns.
+ * Pauses the goals of these conversations until the person writes, in one commit: for Stop, before the work is
+ * aborted, and for a channel that was in the Trash, before its work goes on. Doing it again changes nothing.
  */
-export async function stopGoalWork(
+export async function stopGoals(
   harness: Harness,
   conversationIds: readonly number[],
   context: Context,
-  onError: (error: unknown) => void,
 ): Promise<void> {
-  for (const conversationId of conversationIds) {
-    const id = toConversationId(conversationId);
-    await stopGoal(harness, id, context);
-    const conversation = await harness.conversation(id, context);
-    const first = (await harness.snapshot(LiveDoc, id, context))?.run?.first;
-    if (!conversation || first === undefined) continue;
-    const { messages } = await turnOf(conversation, first, undefined, context);
-    if (messages.length === 0 || messages.some((entry) => goalOfMessage(entry) === undefined)) continue;
-    // Not waited for: a tool slow to stop must not keep the channel closed.
-    void conversation.abort(context).catch(onError);
+  const ids: ConversationId[] = [];
+  for (const id of conversationIds.map(toConversationId)) {
+    if ((await harness.snapshot(GoalDoc, id, context))?.goal) ids.push(id);
   }
-  // Commits are saved in order: after this one, so are the aborts.
-  await harness.commit(() => undefined, context);
+  if (ids.length === 0) return;
+  await harness.commit(async (tx) => {
+    for (const id of ids) {
+      const { goal } = await tx.doc(GoalDoc, id);
+      if (goal && !goal.pause) await pause(tx, id, goal, "stopped");
+    }
+  }, context);
 }

@@ -738,8 +738,9 @@ turn is any other turn, so a model out of usage falls back or fails it as it
 does a message's. The goal waits while the server says a session the chat
 started owes it a report (`sessions.owed`), until any message comes: its turn
 then decides what is next. It is in the channel's tables: it moves with the
-channel, ends with its thread, and is paused before the channel leaves the
-Trash. A goal's messages carry its ID: one still queued is taken back once the
+channel, and ends with its thread. Deleting a channel marks its goals in the
+same update, and they are paused when it next opens, before any of its work
+goes on. A goal's messages carry its ID: one still queued is taken back once the
 goal is cleared, replaced or paused, and the runtime's own `goal_met` ends only
 a goal that is not paused and that the model was told of. That it was met,
 or paused for doing nothing, is an entry of its own, which the library saves as

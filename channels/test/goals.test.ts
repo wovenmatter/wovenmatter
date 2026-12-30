@@ -507,7 +507,7 @@ describe("a goal whose channel or thread goes away", () => {
     expect(machine.requests).toHaveLength(before);
   });
 
-  it("stays stopped after the Trash until the person writes", async () => {
+  it("is paused by the Trash, and only its interrupted turn goes on after a restore", async () => {
     const { machine, id, channel } = await openChannel((request, count) => {
       if (count === 2) return never(request);
       return count === 4 ? met() : say("Working.");
@@ -520,43 +520,121 @@ describe("a goal whose channel or thread goes away", () => {
     await idle(restored);
     await settle();
     expect(await goal(restored)).toEqual({ text: GOAL, pause: "stopped" });
-    expect(machine.requests).toHaveLength(2);
+    expect(machine.requests).toHaveLength(3);
+    expect(await goalTurns(restored)).toBe(1);
     await restored.send("go on");
     await until(async () => !(await goal(restored)));
   });
 
-  it("does not take up a goal's first turn again after the Trash", async () => {
-    const { machine, id, channel } = await openChannel((request) => never(request));
+  it("leaves what others sent queued through the Trash", async () => {
+    const { machine, id, channel } = await openChannel((request, count) => (count === 1 ? never(request) : say("Yes.")));
     await start(channel);
     await until(() => machine.requests.length === 1);
+    const report = (to: Channel) => to.send("the report", undefined, 1, undefined, { requestId: "report" });
+    await channel.send("my message");
+    await report(channel);
     await machine.manager.delete(id);
     await machine.manager.restore(id);
     const restored = await machine.manager.get(id);
     await idle(restored);
     await settle();
-    expect(machine.requests).toHaveLength(1);
+    const sent = JSON.stringify((await entries(restored)).filter((entry) => entry.kind === "channel.input"));
+    expect(sent.split("my message")).toHaveLength(2);
+    expect(sent.split("the report")).toHaveLength(2);
+    expect((await report(restored)).repeated).toBe(true);
+    expect((await entries(restored)).at(-1)?.model?.[0]).toMatchObject({ role: "assistant", stopReason: "stop" });
     expect(await goal(restored)).toEqual({ text: GOAL, pause: "stopped" });
+    expect(await goalTurns(restored)).toBe(0);
   });
 
-  it("stays stopped when the restore is cut off as it is saved", async () => {
+  it("does not send what it had queued itself after the Trash", async () => {
+    const held = gate();
+    const { machine, id, channel } = await openChannel(() => say("Working."));
+    let asked = false;
+    machine.owed = async () => {
+      asked = true;
+      await held.opened;
+      return false;
+    };
+    await start(channel, "the first");
+    await until(() => asked);
+    await start(channel, "the second");
+    const deleting = machine.manager.delete(id);
+    await until(async () => (await machine.manager.listDeleted()).length === 1);
+    held.open();
+    await deleting;
+    await machine.manager.restore(id);
+    const restored = await machine.manager.get(id);
+    await idle(restored);
+    await settle();
+    expect(machine.requests).toHaveLength(1);
+    expect(await goal(restored)).toEqual({ text: "the second", pause: "stopped" });
+  });
+
+  it.each(["before", "after"])("is paused once when the restore is cut off just %s its mark is cleared", async (when) => {
     const { machine, id, channel } = await openChannel((request, count) => (count === 2 ? never(request) : say("Working.")));
     await start(channel);
     await until(() => machine.requests.length === 2);
     await machine.manager.delete(id);
     const { registry } = machine.manager;
-    const restore = registry.restore.bind(registry);
-    registry.restore = async (channelId) => {
-      await restore(channelId);
+    const clear = registry.goalsPaused.bind(registry);
+    registry.goalsPaused = async (channelId) => {
+      if (when === "after") await clear(channelId);
       throw new Error("cut off");
     };
     await expect(machine.manager.restore(id)).rejects.toThrow("cut off");
+    expect(await registry.goalsToPause(id)).toBe(when === "before");
     await machine.close();
-    const again = await openMachine("one", () => say("Working."));
+    expect(machine.requests).toHaveLength(2);
+    const again = await openMachine("one", (_request, count) => (count === 1 ? say("Working.") : met()));
     const reopened = await again.manager.get(id);
     await idle(reopened);
     await settle();
-    expect(again.requests).toHaveLength(0);
     expect(await goal(reopened)).toEqual({ text: GOAL, pause: "stopped" });
+    expect(again.requests).toHaveLength(1);
+    expect(await again.manager.registry.goalsToPause(id)).toBe(false);
+    // Resumed by the person, it is not paused again by a later start.
+    await reopened.send("go on");
+    await until(async () => !(await goal(reopened)));
+  });
+
+  it("is paused, in every chat, when the channel is deleted while it is closed", async () => {
+    const { machine, id, channel } = await openChannel((request) => (request.text.includes("hello") ? say("Hi.") : never(request)));
+    await channel.send("hello");
+    await until(() => machine.requests.length === 1);
+    await idle(channel);
+    const { conversationId } = await channel.fork({ entryId: Number((await entries(channel)).at(-1)?.id) });
+    await start(channel);
+    await start(channel, "the thread's", conversationId);
+    await until(() => machine.requests.length === 3);
+    await machine.manager.suspend(id);
+    await machine.manager.delete(id);
+    await machine.manager.resume(id);
+    machine.answer = () => say("Working.");
+    await machine.manager.restore(id);
+    const restored = await machine.manager.get(id);
+    await idle(restored);
+    await settle();
+    expect(await goal(restored)).toEqual({ text: GOAL, pause: "stopped" });
+    expect(await goal(restored, conversationId)).toEqual({ text: "the thread's", pause: "stopped" });
+    expect(machine.requests).toHaveLength(5);
+  });
+
+  it("is still paused when the deleted channel moves before it is restored", async () => {
+    const { machine, id, channel } = await openChannel((request) => never(request));
+    await start(channel);
+    await until(() => machine.requests.length === 1);
+    await machine.manager.delete(id);
+    const file = join(dir.path, "moved.sqlite");
+    await exportChannel(machine.path, id, file);
+    const other = await openMachine("two", () => say("Working."));
+    importChannel(other.path, file);
+    await other.manager.restore(id);
+    const moved = await other.manager.get(id);
+    await idle(moved);
+    await settle();
+    expect(await goal(moved)).toEqual({ text: GOAL, pause: "stopped" });
+    expect(other.requests).toHaveLength(1);
   });
 
   it("moves with the channel and runs on one machine only", async () => {

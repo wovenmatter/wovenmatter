@@ -203,7 +203,8 @@ export class ChannelRegistry {
         created_at TEXT NOT NULL,
         deleted_at TEXT,
         profile TEXT,
-        folder TEXT
+        folder TEXT,
+        pause_goals INTEGER
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
         channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
@@ -256,6 +257,7 @@ export class ChannelRegistry {
     await this.#convertAdminChannel();
     // Earlier releases' channels had no folder of their own; each gets one when it next opens.
     await this.#addColumn(CHANNELS_TABLE, "folder", "TEXT");
+    await this.#addColumn(CHANNELS_TABLE, "pause_goals", "INTEGER");
     await this.#addColumn(DELIVERIES_TABLE, "channel_id", "TEXT");
     // Nor did they keep when a thread was deleted: now is the latest it can have been.
     await this.#addColumn(DELETED_THREADS_TABLE, "deleted_at", "INTEGER");
@@ -453,16 +455,27 @@ export class ChannelRegistry {
 
   /**
    * Soft delete: stamp `deleted_at`. The channel's prefixed Pi Durable tables, its thread rows and all its data stay in the
-   * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them.
+   * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them. The same update
+   * marks its goals to be paused when it next opens (`goalsToPause`): the deletion waits for nothing of the channel.
    * Returns false for an unknown or already deleted channel.
    */
   async deleteChannel(id: string, at = new Date().toISOString()): Promise<boolean> {
     const row = await this.#db.get<{ id: string }>(
-      `UPDATE ${CHANNELS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
+      `UPDATE ${CHANNELS_TABLE} SET deleted_at = ?, pause_goals = 1 WHERE id = ? AND deleted_at IS NULL RETURNING id`,
       at,
       id,
     );
     return row !== undefined;
+  }
+
+  /** Whether the channel was deleted since its goals were last paused for that. */
+  async goalsToPause(id: string): Promise<boolean> {
+    return (await this.#db.get(`SELECT 1 FROM ${CHANNELS_TABLE} WHERE id = ? AND pause_goals = 1`, id)) !== undefined;
+  }
+
+  /** The goals of a channel deleted before are paused. */
+  async goalsPaused(id: string): Promise<void> {
+    await this.#db.run(`UPDATE ${CHANNELS_TABLE} SET pause_goals = NULL WHERE id = ?`, id);
   }
 
   /** Assign a profile (undefined: the default). */
