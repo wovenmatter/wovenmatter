@@ -201,7 +201,8 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   let first = try #require(sent.withLock { $0.first })
   #expect(first["channelId"]?.string == "b1" && first["conversationId"] == .integer(7) && first["routing"]?.string == "reply"
           && first["from"]?["sessionId"]?.string == sessionID && first["deliveryId"]?.string?.hasPrefix("report:") == true)
-  #expect(first["text"]?.string?.contains("the sessions you started report") == true, "\(first)")
+  // Marked as a report with its outcome, which the chat shows in place of its words.
+  #expect(first["report"]?.string == "finished" && first["text"]?.string?.contains("the sessions you started report") == true, "\(first)")
   // The session was told its last reply is its report, not to message the channel.
   let told = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: channel)
   #expect(told.structuredContent?["text"]?.string?.contains("your last reply reaches it as your report") == true, "\(text(told))")

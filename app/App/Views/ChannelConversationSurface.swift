@@ -936,8 +936,11 @@ private struct ChannelMessageRow: View {
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
     var body: some View {
-        ConversationMessageRowLayout(trailing: entry.isUser) {
-            VStack(alignment: entry.isUser ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
+        // A session's report is a line of its own, not a bubble.
+        let trailing = entry.isUser && entry.sender?.report == nil
+        ConversationMessageRowLayout(trailing: trailing) {
+            VStack(alignment: trailing ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
+                if let sender = entry.sender { ChannelSenderHeader(sender: sender) }
                 if entry.isUser, !entry.attachments.isEmpty {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
                         ConversationAttachmentImages(images: entry.attachments)
@@ -968,13 +971,13 @@ private struct ChannelMessageRow: View {
                     ChannelThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
                 ConversationMessageActions(
-                    text: visualReplyOnly ? nil : entry.text,
+                    text: visualReplyOnly ? nil : entry.copyText,
                     createdAt: entry.createdAt,
                     startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
                 )
                 .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
             }
-            .frame(maxWidth: entry.isUser ? nil : .infinity, alignment: entry.isUser ? .trailing : .leading)
+            .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
         .conversationMessageHover()
@@ -1020,10 +1023,13 @@ private struct ChannelThreadOrigin: View {
             Text("Started from")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(WovenPalette.mutedForeground)
+            if let sender = entry.sender { ChannelSenderHeader(sender: sender) }
             if entry.isUser {
-                Text(entry.text)
-                    .font(.system(size: 13))
-                    .textSelection(.enabled)
+                if !entry.text.isEmpty {
+                    Text(entry.text)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                }
             } else {
                 ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
             }

@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalChannelEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
+import { mirrorItems } from "../src/mirror.ts";
 import type {
   AccountsSummary,
   ChannelSummary,
@@ -107,6 +109,14 @@ describe("the host interface", () => {
       `in its thread “Build changes” (conversation ${thread.conversationId})`,
     );
     expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+    // The chat and the library copy say which channel's chat it came from.
+    const received: EntryRecord[] = [];
+    for await (const entry of grace.ownEntries(graceThread.conversationId)) {
+      if (entry.kind === "channel.input") received.push(entry);
+    }
+    const from = { name: "Ada", channelId: ada.id, conversationId: thread.conversationId };
+    expect(received.map((entry) => displayEntry(entry)?.from)).toEqual([from]);
+    expect(mirrorItems(received).items.map(({ item }) => item.from)).toEqual([from]);
     const adaMain = await ada.main();
     expect(await inputs(ada, adaMain.id)).toEqual(["Start here."]);
 
