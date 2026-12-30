@@ -1099,7 +1099,10 @@
         }
       ],
       "deletedThreads": [
-        3
+        {
+          "conversationId": 3,
+          "deletedAt": 1795080600000
+        }
       ],
       "items": [
         {

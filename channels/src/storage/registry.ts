@@ -7,7 +7,7 @@ import type { CarriedLayout } from "../protocol.ts";
 
 /** Shared tables. Channel tables all start with `channel_<32 hex>_`, so these can never collide. */
 export const DELIVERIES_TABLE = "channel_deliveries";
-/** The server retries within minutes; a month is far past any retry and bounds the table. */
+/** For claims from before they named their channel. A channel's go with it when it is purged. */
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const CHANNELS_TABLE = "channels";
@@ -194,7 +194,7 @@ export class ChannelRegistry {
   async createTables(): Promise<void> {
     await this.#db.exec(`
       CREATE TABLE IF NOT EXISTS ${DELIVERIES_TABLE} (
-        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
+        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0, channel_id TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${CHANNELS_TABLE} (
         id TEXT PRIMARY KEY,
@@ -218,6 +218,7 @@ export class ChannelRegistry {
       CREATE TABLE IF NOT EXISTS ${DELETED_THREADS_TABLE} (
         channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
         conversation_id INTEGER NOT NULL,
+        deleted_at INTEGER,
         PRIMARY KEY (channel_id, conversation_id)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${NOTES_TABLE} (
@@ -254,9 +255,16 @@ export class ChannelRegistry {
     `);
     await this.#convertAdminChannel();
     // Earlier releases' channels had no folder of their own; each gets one when it next opens.
-    if (!(await this.#db.get(`SELECT 1 FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = 'folder'`))) {
-      await this.#db.exec(`ALTER TABLE ${CHANNELS_TABLE} ADD COLUMN folder TEXT`);
-    }
+    await this.#addColumn(CHANNELS_TABLE, "folder", "TEXT");
+    await this.#addColumn(DELIVERIES_TABLE, "channel_id", "TEXT");
+    // Nor did they keep when a thread was deleted: now is the latest it can have been.
+    await this.#addColumn(DELETED_THREADS_TABLE, "deleted_at", "INTEGER");
+    await this.#db.run(`UPDATE ${DELETED_THREADS_TABLE} SET deleted_at = ? WHERE deleted_at IS NULL`, Date.now());
+  }
+
+  async #addColumn(table: string, name: string, type: string): Promise<void> {
+    if (await this.#db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, name)) return;
+    await this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   }
 
   /** Records the folder made for a channel. */
@@ -344,12 +352,13 @@ export class ChannelRegistry {
 
   /**
    * False once a delivery id has been accepted. A crash before `acceptDelivery` lets the server's
-   * retry through: repeating a message is better than losing it.
+   * retry through: repeating a message is better than losing it. The claim stays with its channel,
+   * also as it moves: a report of long ago can come again after a move.
    */
-  async claimDelivery(id: string): Promise<boolean> {
+  async claimDelivery(id: string, channelId: string): Promise<boolean> {
     const now = Date.now();
     await this.#db.run(
-      `DELETE FROM ${DELIVERIES_TABLE} WHERE created_at < ?`,
+      `DELETE FROM ${DELIVERIES_TABLE} WHERE channel_id IS NULL AND created_at < ?`,
       now - DELIVERY_RETENTION_MS,
     );
     const seen = await this.#db.get<{ accepted: number }>(
@@ -358,9 +367,10 @@ export class ChannelRegistry {
     );
     if (seen?.accepted === 1) return false;
     await this.#db.run(
-      `INSERT OR IGNORE INTO ${DELIVERIES_TABLE} (id, created_at) VALUES (?, ?)`,
+      `INSERT OR IGNORE INTO ${DELIVERIES_TABLE} (id, created_at, channel_id) VALUES (?, ?, ?)`,
       id,
       now,
+      channelId,
     );
     return true;
   }
@@ -623,6 +633,7 @@ export class ChannelRegistry {
       await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE channel_id = ?`, id);
+      await tx.run(`DELETE FROM ${DELIVERIES_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${CHANNELS_TABLE} WHERE id = ?`, id);
       return tables;
     });
@@ -694,21 +705,22 @@ export class ChannelRegistry {
         return deleted !== undefined;
       }
       await tx.run(
-        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id) VALUES (?, ?)`,
+        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id, deleted_at) VALUES (?, ?, ?)`,
         channelId,
         conversationId,
+        Date.now(),
       );
       return true;
     });
   }
 
-  /** The conversations of a channel's deleted threads. */
-  async deletedThreads(channelId: string): Promise<Set<number>> {
-    const rows = await this.#db.all<{ conversation_id: number }>(
-      `SELECT conversation_id FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`,
+  /** The conversations of a channel's deleted threads, in order, and when each was deleted. */
+  async deletedThreads(channelId: string): Promise<Map<number, number>> {
+    const rows = await this.#db.all<{ conversation_id: number; deleted_at: number }>(
+      `SELECT conversation_id, deleted_at FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ? ORDER BY conversation_id`,
       channelId,
     );
-    return new Set(rows.map((row) => row.conversation_id));
+    return new Map(rows.map((row) => [row.conversation_id, row.deleted_at]));
   }
 
   /** Woven's `updateConversationTitleIfCurrent`: set the title only while it is still empty. */

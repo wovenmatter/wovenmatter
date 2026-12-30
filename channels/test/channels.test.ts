@@ -205,12 +205,12 @@ describe("channel lifecycle", () => {
       }
 
       await expect(channel.deleteThread(main.id)).rejects.toThrow(ChannelRuleError);
-      await channel.deleteThread(threadId);
+      await (await channel.deleteThread(threadId)).stopped;
       await expect(sent.submission.wait(ctx)).resolves.toMatchObject({ status: "unanswered" });
       expect(await channel.threads()).toEqual([]);
       await expect(channel.conversation(threadId)).rejects.toThrow(NotFoundError);
       // Asked again, as after a failure, it is still deleted; one that never was is unknown.
-      await channel.deleteThread(threadId);
+      await (await channel.deleteThread(threadId)).stopped;
       await expect(channel.deleteThread(threadId + 1000)).rejects.toThrow(NotFoundError);
     } finally {
       await t.close();
@@ -244,7 +244,7 @@ describe("channel lifecycle", () => {
       const late = channel.send("too late", threadId);
       const reply = channel.send("a reply", threadId, 0, undefined, { routing: "reply" });
       late.catch(() => {});
-      await deleted;
+      await (await deleted).stopped;
       await expect((await sent).submission.wait(ctx)).resolves.toMatchObject({ status: "unanswered" });
       await expect(late).rejects.toThrow(NotFoundError);
       expect((await reply).conversation.id).toBe((await channel.main()).id);
@@ -309,6 +309,38 @@ describe("channel lifecycle", () => {
       await channel.deleteThread(threadId);
       expect(await channel.latestEntryId({ withDeleted: true })).toBeGreaterThanOrEqual(newest);
       expect(await channel.latestEntryId()).toBeLessThan(newest);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("keeps a deleted channel's threads, and what it knows of deleted ones, through a restore", async () => {
+    const path = join(dir.path, "channels.sqlite");
+    let t = await openTestManager(path);
+    try {
+      const { channel, threadId } = await withThread(t);
+      const kept = (await channel.fork({ entryId: await channel.latestEntryId() })).conversationId;
+      await (await channel.deleteThread(threadId)).stopped;
+      const deleted = await t.manager.registry.deletedThreads(channel.id);
+      expect([...deleted.keys()]).toEqual([threadId]);
+      await t.manager.delete(channel.id);
+      await t.manager.restore(channel.id);
+      const restored = await t.manager.get(channel.id);
+      expect((await restored.threads()).map((thread) => thread.conversationId)).toEqual([kept]);
+      expect(await t.manager.registry.deletedThreads(channel.id)).toEqual(deleted);
+      // A thread begun since is never one deleted before.
+      const begun = (await restored.fork({ entryId: await restored.latestEntryId() })).conversationId;
+      expect(deleted.has(begun)).toBe(false);
+
+      // A store of an earlier release has no times: they are set once, as it opens.
+      await t.db.exec("ALTER TABLE channel_deleted_threads DROP COLUMN deleted_at");
+      await t.close();
+      const before = Date.now();
+      t = await openTestManager(path);
+      const filled = await t.manager.registry.deletedThreads(channel.id);
+      expect(filled.get(threadId)).toBeGreaterThanOrEqual(before);
+      await t.manager.registry.createTables();
+      expect(await t.manager.registry.deletedThreads(channel.id)).toEqual(filled);
     } finally {
       await t.close();
     }

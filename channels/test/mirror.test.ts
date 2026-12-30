@@ -115,14 +115,17 @@ describe("the library copy", () => {
     await server.request("thread.setTitle", { channelId: channel.id, conversationId: thread.conversationId, title: "Menu" });
     await server.until(() => copy()?.title === "Menu");
     await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
-    await server.until(() => last()?.deletedThreads.includes(thread.conversationId) === true);
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
     expect(copy()).toBeUndefined();
+    // Told once: later pushes on this connection leave the list out.
+    await say(channel.id, "again", "echo: again (n2)");
+    expect(last()?.deletedThreads).toBeUndefined();
 
     // A server that did not save that push hears it again.
     library.channels.clear();
     await server.close();
     server = await FakeServer.open(app.socket, library.handlers());
-    await server.until(() => last()?.deletedThreads.includes(thread.conversationId) === true);
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
   });
 
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {

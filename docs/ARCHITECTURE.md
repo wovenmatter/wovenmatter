@@ -825,9 +825,12 @@ for permissions and waits.
   A session whose channel chat is gone (a deleted thread, or a new session
   as the channel moved) reports to the chat that holds its conversation
   now, else the channel's main chat, found from its first message's author. That
-  chat may then answer, direct and stop it. A
+  chat may then answer, direct and stop it: a thread's new session once it is
+  here, the main chat only once that thread's own deletion is recorded here, not
+  while its copy is just missing. A
   turn that ended before its chat went counts as reported, as that chat's
-  record went with it. A channel's start in a thread its machine has not saved
+  record went with it. For a deleted thread that is the time of its deletion,
+  on whichever machine the channel was. A channel's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
   session and its turn's end, which a channel keeps as it moves, and the
@@ -1410,8 +1413,9 @@ in a hidden web view and returns a screenshot without saving it.
   for them.
 - Sessions and channels alike start (`start_session`), steer (`send_to_session`),
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
-  machine. Each call runs on the session's owner. Only the launching chat
-  may change or stop it. Message authorship never grants that authority.
+  machine. Each call runs on the session's owner. Only the launching chat,
+  or for a channel the chat that took its place (see Subagents), may change or
+  stop it. Message authorship never grants that authority.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -1695,9 +1699,13 @@ keeps it for all its channels.
   set on the old ones: title, Trash, project, pin and read state. Deleting a
   thread deletes it in the runtime, which records that first: from then on it
   refuses messages to the thread and stops its work, again when the channel next
-  opens if that was cut short. Every push to the library names the channel's
-  deleted threads, on every connection and on each machine it moves to, and the
-  server deletes the copy it has of any, so none comes back or is left behind.
+  opens, here or where it moved, if that was cut short. The deletion does not
+  wait for the work to stop. The runtime names the channel's deleted threads to
+  the server, each with the time it was deleted, on every connection and
+  whenever they change. The server deletes the copy it has of any, so none comes
+  back or is left behind, and records the time once, on the tombstone of the
+  thread's session (`thread_deleted_at`). The deleted threads, their times and
+  the delivery ids of reports go with a channel that moves.
 
 ## Sign-ins and secrets
 

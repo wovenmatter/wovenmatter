@@ -731,7 +731,7 @@ func aThreadDeletedFromAnotherMachineLeavesEveryLibraryAndDoesNotComeBack() asyn
   guard case .object(var params)? = push["params"], case .array(var kept)? = params["conversations"] else { return }
   kept.removeAll { $0["conversationId"] == .integer(7) }
   params["conversations"] = .array(kept)
-  params["deletedThreads"] = .array([.integer(7)])
+  params["deletedThreads"] = json(#"[{"conversationId": 7, "deletedAt": 2000}]"#)
   _ = try await machines.runtimeA.host("mirror.channel", .object(params))
   try await chatsSettle([onA, onB], "b1", count: 2, on: a.server.machineID)
 
@@ -745,7 +745,7 @@ func aThreadDeletedFromAnotherMachineLeavesEveryLibraryAndDoesNotComeBack() asyn
     json("""
       {"channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
        "conversations": [\(ids.map { #"{"conversationId": \#($0), "kind": "thread", "createdAt": "2026-11-01T12:00:00.000Z"}"# }.joined(separator: ", "))],
-       "deletedThreads": \(deleted), "items": [], "upTo": 3}
+       "deletedThreads": [\(deleted.map { #"{"conversationId": \#($0), "deletedAt": 2000}"# }.joined(separator: ", "))], "items": [], "upTo": 3}
       """)
   }
   _ = try await machines.runtimeA.host("mirror.channel", threads([9, 11], deleted: [7]))

@@ -159,6 +159,8 @@ export class LibraryMirror {
   readonly #again = new Set<string>();
   /** What was last pushed of each channel's names and conversations. */
   readonly #meta = new Map<string, string>();
+  /** The deleted threads the server was last told of, by channel. */
+  readonly #deleted = new Map<string, string>();
   readonly #sweep: NodeJS.Timeout;
   readonly #stopListening: () => void;
   #checkpoints: Promise<{ channels: Map<string, number> }> | undefined;
@@ -221,6 +223,7 @@ export class LibraryMirror {
       await this.#host.call("mirror.purge", { channelId });
       (await this.#checkpoints)?.channels.delete(channelId);
       this.#meta.delete(channelId);
+      this.#deleted.delete(channelId);
     } catch (error) {
       this.#log(`channel ${channelId}: library copy not removed yet: ${(error as Error).message}`);
     }
@@ -232,6 +235,7 @@ export class LibraryMirror {
     if (timer) clearTimeout(timer);
     this.#timers.delete(channelId);
     this.#meta.delete(channelId);
+    this.#deleted.delete(channelId);
     void this.#checkpoints?.then((checkpoints) => checkpoints.channels.delete(channelId)).catch(() => {});
   }
 
@@ -259,6 +263,7 @@ export class LibraryMirror {
   #forget(): void {
     this.#checkpoints = undefined;
     this.#meta.clear();
+    this.#deleted.clear();
   }
 
   #loadCheckpoints() {
@@ -300,7 +305,8 @@ export class LibraryMirror {
         createdAt: thread.createdAt,
       })),
     ];
-    const deletedThreads = [...(await registry.deletedThreads(channelId))].sort((a, b) => a - b);
+    const deletedThreads = [...(await registry.deletedThreads(channelId))].map(([conversationId, deletedAt]) => ({ conversationId, deletedAt }));
+    const deleted = JSON.stringify(deletedThreads);
     const channel: MirrorChannel["channel"] = {
       id: record.id,
       name: record.name,
@@ -328,7 +334,7 @@ export class LibraryMirror {
         items = items.filter((built) => built.entry <= upTo).sort((a, b) => a.entry - b.entry || a.n - b.n);
       }
     }
-    const meta = JSON.stringify([channel, conversations, deletedThreads]);
+    const meta = JSON.stringify([channel, conversations, deleted]);
     if (upTo <= from && this.#meta.get(channelId) === meta) return;
     const pushes = items.length ? batches(items, (built) => built.entry, upTo) : [{ slice: [], upTo }];
     for (const push of pushes) {
@@ -336,10 +342,11 @@ export class LibraryMirror {
       await this.#host.call("mirror.channel", {
         channel,
         conversations,
-        deletedThreads,
+        ...(this.#deleted.get(channelId) === deleted ? {} : { deletedThreads }),
         items: push.slice.map((built) => built.item),
         upTo: push.upTo,
       });
+      this.#deleted.set(channelId, deleted);
       checkpoints.channels.set(channelId, push.upTo);
     }
     this.#meta.set(channelId, meta);

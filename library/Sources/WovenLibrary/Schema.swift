@@ -187,11 +187,14 @@ public enum Schema {
       .text("archived_by"),
       // Only explicit tree deletions set this on the tombstone.
       .integer("tree_deleted", 0),
+      // On the tombstone of a channel thread the person deleted: when (milliseconds). 0 on any
+      // other, such as a chat retired as its channel moved.
+      .integer("thread_deleted_at", 0),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
       // The scheduled task that started it.
       .text("schedule_id"),
-    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
+    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"], ["thread_deleted_at"]]),
     // One row per source and chat (SessionTitle), so a rename and a title
     // the owner generates while the person is offline both reach every copy.
     Table("session_titles", .newestWins, [

@@ -819,14 +819,19 @@ final class ChannelsStore {
         loadedThreads.insert(channelID)
         threadReadings += 1
         let reading = threadReadings
+        // Those listed before or open now, by which a deletion is told from a thread begun while the list is read.
+        let mainID = savedChat(channelID: channelID, conversationID: nil)?.conversationID
+        let open = chats.keys.filter { $0.channelID == channelID && $0.conversationID != mainID }.compactMap(\.conversationID)
+        let known = (listedThreads[channelID]?.threads ?? []).union(open.map { ThreadID(channelID: channelID, conversationID: $0) })
         await load { [self] in
             let list = try await call("threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
-            // A list asked for earlier than the one shown may lack a thread begun since.
-            guard isLive(channelID), reading > listedThreads[channelID]?.reading ?? 0 else { return }
-            // A thread the runtime listed before and no longer does was deleted, saved here or not.
+            guard isLive(channelID) else { return }
+            // A thread known when the runtime was asked, which it no longer lists, was deleted, saved here or not.
             let listed = Set(list.threads.map { ThreadID(channelID: channelID, conversationID: $0.conversationId) })
-            let gone = (listedThreads[channelID]?.threads ?? []).subtracting(listed)
+            let gone = known.subtracting(listed)
             if !gone.isEmpty { deletedThreads.formUnion(gone) }
+            // A list asked for earlier than the one shown may lack a thread begun since.
+            guard reading > listedThreads[channelID]?.reading ?? 0 else { return }
             listedThreads[channelID] = (listed, reading)
             threadsByChannel[channelID] = list.threads.map(ChannelThread.init)
         }

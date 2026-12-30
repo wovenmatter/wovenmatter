@@ -237,7 +237,8 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async thr
 
   // With its thread deleted, what was reported there is not sent again, and
   // the next turn reports to the channel's main chat, which looks after it now.
-  try await a.server.library.saveChannelMirror(ChannelMirror(channel: channel1, chats: [chats[0]], deletedSessions: ["\(heldBy):7"],
+  try await a.server.library.saveChannelMirror(ChannelMirror(channel: channel1, chats: [chats[0]], deletedThreads: [.init(
+    sessionID: "\(heldBy):7", channelID: "b1", conversationID: 7, deletedAt: Date())],
                                                              items: [], checkpoint: "channel:b1", upTo: 0))
   try await Task.sleep(for: .milliseconds(600))
   #expect(sent.withLock { $0.count } == asked)

@@ -217,8 +217,14 @@ struct MirrorChannel: Decodable, Sendable {
 
   var channel: Channel
   var conversations: [Conversation]
-  /// Every thread deleted so far, by conversation id.
-  var deletedThreads: [Int]?
+  struct DeletedThread: Decodable, Sendable {
+    var conversationId: Int
+    /// Unix milliseconds.
+    var deletedAt: Double
+  }
+
+  /// Every thread deleted so far; left out while this connection has had the same list.
+  var deletedThreads: [DeletedThread]?
   var items: [Item]
   var upTo: Int64
 }
@@ -347,7 +353,11 @@ enum ChannelsMirrorMapping {
     return ChannelMirror(
       channel: ChannelMirror.Channel(id: channel.id, name: channel.name, trashed: channel.deleted, createdAt: date(channel.createdAt)),
       chats: chats,
-      deletedSessions: (push.deletedThreads ?? []).map { channelSession(host: host, channelID: channel.id, conversationID: $0) },
+      deletedThreads: (push.deletedThreads ?? []).map { thread in
+        ChannelMirror.DeletedThread(
+          sessionID: channelSession(host: host, channelID: channel.id, conversationID: thread.conversationId), channelID: channel.id,
+          conversationID: thread.conversationId, deletedAt: Date(timeIntervalSince1970: thread.deletedAt / 1000))
+      },
       items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
   }
 

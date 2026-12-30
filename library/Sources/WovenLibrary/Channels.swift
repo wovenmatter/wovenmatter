@@ -61,10 +61,26 @@ public struct ChannelMirror: Sendable {
     }
   }
 
+  /// A thread the person deleted, whether or not it was ever saved here.
+  public struct DeletedThread: Sendable {
+    /// The session this machine saves it under.
+    public var sessionID: String
+    public var channelID: String
+    public var conversationID: Int
+    /// When, as its runtime recorded it: the same on every machine its channel moves to.
+    public var deletedAt: Date
+
+    public init(sessionID: String, channelID: String, conversationID: Int, deletedAt: Date) {
+      self.sessionID = sessionID
+      self.channelID = channelID
+      self.conversationID = conversationID
+      self.deletedAt = deletedAt
+    }
+  }
+
   public var channel: Channel?
   public var chats: [Chat]
-  /// The sessions of threads that were deleted, whether or not they were ever saved here.
-  public var deletedSessions: [String]
+  public var deletedThreads: [DeletedThread]
   /// In order; each session's items continue its sequence.
   public var items: [Item]
   /// `channel:<channelId>`.
@@ -72,10 +88,10 @@ public struct ChannelMirror: Sendable {
   /// The runtime's entries through this one are covered.
   public var upTo: Int64
 
-  public init(channel: Channel?, chats: [Chat], deletedSessions: [String] = [], items: [Item], checkpoint: String, upTo: Int64) {
+  public init(channel: Channel?, chats: [Chat], deletedThreads: [DeletedThread] = [], items: [Item], checkpoint: String, upTo: Int64) {
     self.channel = channel
     self.chats = chats
-    self.deletedSessions = deletedSessions
+    self.deletedThreads = deletedThreads
     self.items = items
     self.checkpoint = checkpoint
     self.upTo = upTo
@@ -95,14 +111,7 @@ extension Library {
     try await write { writer in
       if let channel = mirror.channel { try Self.saveChannel(channel, machineID: machineID, writer) }
       for chat in mirror.chats { try Self.saveChat(chat, machineID: machineID, writer) }
-      for session in mirror.deletedSessions {
-        // One never saved here is marked deleted too: a session started from it would
-        // otherwise wait for it to sync, and never report.
-        if try writer.row("sessions", session) == nil {
-          try writer.put("sessions", id: session, ["machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
-        }
-        try writer.delete("sessions", id: session)
-      }
+      try Self.deleteThreads(mirror.deletedThreads, machineID: machineID, writer)
       for item in mirror.items {
         guard let session = try writer.row("sessions", item.sessionID) else {
           throw LibraryError(.invalid, "Channel items for \(item.sessionID) came before its conversation.")
@@ -117,6 +126,37 @@ extension Library {
         ON CONFLICT(key) DO UPDATE SET entry = MAX(entry, excluded.entry)
         """, [.text(mirror.checkpoint), .integer(mirror.upTo)])
     }
+  }
+
+  /// Deletes the saved copies of `threads`, and records each deletion once in the library, on the
+  /// tombstone of the thread's session. A machine the channel moved to later adds none of its own.
+  private static func deleteThreads(_ threads: [ChannelMirror.DeletedThread], machineID: String, _ writer: Writer) throws {
+    guard !threads.isEmpty else { return }
+    let recorded = try deletedThreadTimes(writer.db)
+    let live = Set(try writer.db.query("SELECT id FROM sessions WHERE machine_id = ? AND runtime = ? AND deleted = 0",
+                                       [.text(machineID), .text(RuntimeKind.channels.rawValue)]).compactMap { $0.text("id") })
+    for thread in threads {
+      let isLive = live.contains(thread.sessionID)
+      if !isLive, recorded["\(thread.channelID):\(thread.conversationID)"] != nil { continue }
+      // One never saved here gets a tombstone too: a session started from it would
+      // otherwise wait for it to sync, and never report.
+      if !isLive, try writer.row("sessions", thread.sessionID) == nil {
+        try writer.put("sessions", id: thread.sessionID, ["machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+      }
+      try writer.deleteThreadSession(thread.sessionID, at: millis(thread.deletedAt))
+    }
+  }
+
+  /// When each deleted thread this library knows of was deleted (milliseconds), by
+  /// `<channel>:<conversation>`, the end of its session's id on whichever machine recorded it.
+  static func deletedThreadTimes(_ db: Connection) throws -> [String: Int64] {
+    var times: [String: Int64] = [:]
+    for row in try db.query("SELECT id, thread_deleted_at FROM sessions WHERE thread_deleted_at > 0") {
+      guard let id = row.text("id"), let time = row.integer("thread_deleted_at") else { continue }
+      let thread = id.split(separator: ":").suffix(2).joined(separator: ":")
+      times[thread] = min(times[thread] ?? time, time)
+    }
+    return times
   }
 
   private static func saveChannel(_ channel: ChannelMirror.Channel, machineID: String, _ writer: Writer) throws {
@@ -284,7 +324,7 @@ extension Library {
         let session = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
         if try db.query("""
           SELECT id FROM channel_chats WHERE id = ? AND deleted = 0
-          UNION ALL SELECT id FROM sessions WHERE id = ? AND deleted = 1
+          UNION ALL SELECT id FROM sessions WHERE id = ? AND thread_deleted_at > 0
           """, [.text(session), .text(session)]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]

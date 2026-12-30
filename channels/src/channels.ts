@@ -84,7 +84,12 @@ export class Channel {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
-  /** The send or deletion under way (`#inTurn`). */
+  /** Deleted threads whose work is being stopped, so may still write entries. */
+  readonly #stopping = new Set<number>();
+  /** The deleted threads that write no more, and the newest entry of them all. */
+  readonly #ended = new Set<number>();
+  #endedAt = 0;
+  /** The send, deletion or close under way (`#inTurn`). */
   #turn: Promise<unknown> = Promise.resolve();
   constructor(
     record: ChannelRecord,
@@ -202,7 +207,8 @@ export class Channel {
 
   /**
    * Sends and thread deletions, one at a time: a message is either in its thread before the deletion
-   * is recorded, and stopped with it, or finds the thread gone.
+   * is recorded, and stopped with it, or finds the thread gone. Closing for a move takes its turn too,
+   * so no deletion is recorded here once the channel was copied.
    */
   #inTurn<T>(work: () => Promise<T>): Promise<T> {
     const run = this.#turn.then(work);
@@ -306,29 +312,38 @@ export class Channel {
   /**
    * Delete one of this channel's threads (never the main chat) and stop all its work. The deletion is
    * recorded first: from then on nothing can send to the thread, and every push to the library names
-   * it as deleted. If stopping its work fails, deleting it again or the channel's next open
-   * (`stopDeletedThreads`) finishes it. Pi Durable keeps the conversation's entries; nothing lists or
-   * mirrors it again.
+   * it as deleted. `stopped` resolves once its work has stopped, which a slow tool may hold up; if that
+   * fails, deleting it again or the channel's next open (`stopDeletedThreads`), here or where it moved,
+   * finishes it. Pi Durable keeps the conversation's entries; nothing lists or mirrors it again.
    */
-  async deleteThread(conversationId: number): Promise<void> {
+  async deleteThread(conversationId: number): Promise<{ readonly stopped: Promise<void> }> {
     await this.#inTurn(async () => {
       const main = await this.main();
       if (conversationId === main.id) throw new ChannelRuleError("the main chat cannot be deleted");
+      this.#stopping.add(conversationId);
       if (!(await this.#registry.deleteThread(this.id, conversationId))) {
+        this.#stopping.delete(conversationId);
         throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
       }
     });
-    await this.#stop(conversationId);
+    return { stopped: this.#stop(conversationId) };
   }
 
   async #stop(conversationId: number): Promise<void> {
+    this.#stopping.add(conversationId);
     const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
     await conversation?.abort(ctx, { background: true });
+    this.#stopping.delete(conversationId);
+  }
+
+  /** Closes the channel after the send or deletion under way; a later one is refused. */
+  close(): Promise<void> {
+    return this.#inTurn(() => this.harness.close(ctx));
   }
 
   /** Stops what is left running in threads whose deletion was cut short. Returns those of `live`. */
   async stopDeletedThreads(live: ReadonlySet<number>, onError: (error: unknown) => void): Promise<Set<number>> {
-    const left = new Set([...(await this.#registry.deletedThreads(this.id))].filter((id) => live.has(id)));
+    const left = new Set([...(await this.#registry.deletedThreads(this.id)).keys()].filter((id) => live.has(id)));
     // Not waited for: a tool slow to stop must not keep the channel closed.
     for (const id of left) void this.#stop(id).catch(onError);
     return left;
@@ -489,14 +504,27 @@ export class Channel {
    */
   async latestEntryId({ withDeleted = false } = {}): Promise<number> {
     let latest = 0;
-    const ids = (await this.memoryConversations()).map(({ conversationId }) => conversationId);
-    if (withDeleted) ids.push(...(await this.#registry.deletedThreads(this.id)));
-    for (const conversationId of ids) {
-      const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
-      const page = await conversation?.entries({ order: "descending" }, 1, undefined, ctx);
-      latest = Math.max(latest, page?.items[0]?.id ?? 0);
+    for (const { conversationId } of await this.memoryConversations()) {
+      latest = Math.max(latest, await this.#newestEntry(conversationId));
     }
-    return latest;
+    if (!withDeleted) return latest;
+    for (const conversationId of (await this.#registry.deletedThreads(this.id)).keys()) {
+      // Read once each after it stopped: the list only grows.
+      if (this.#ended.has(conversationId)) continue;
+      const ended = !this.#stopping.has(conversationId);
+      const newest = await this.#newestEntry(conversationId);
+      latest = Math.max(latest, newest);
+      if (!ended) continue;
+      this.#ended.add(conversationId);
+      this.#endedAt = Math.max(this.#endedAt, newest);
+    }
+    return Math.max(latest, this.#endedAt);
+  }
+
+  async #newestEntry(conversationId: number): Promise<number> {
+    const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
+    const page = await conversation?.entries({ order: "descending" }, 1, undefined, ctx);
+    return page?.items[0]?.id ?? 0;
   }
 
   /** Every thread, newest first; with `query`, only threads whose title matches every term. */
@@ -1194,7 +1222,7 @@ export class ChannelManager {
     const open = this.#channels.get(id);
     this.#channels.delete(id);
     const channel = await open?.catch(() => undefined);
-    if (channel) await channel.harness.close(ctx);
+    if (channel) await channel.close();
   }
 
   /** Rename a channel. */
