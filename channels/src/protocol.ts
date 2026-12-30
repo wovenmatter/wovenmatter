@@ -353,9 +353,10 @@ export type StreamEvent =
 export type ServerMessage =
   | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
-  | { type: "error"; id?: string | number; message: string }
+  /** `notFound`: the thread asked for is gone, so asking again is no use. */
+  | { type: "error"; id?: string | number; message: string; code?: "notFound" }
   | { type: "event"; channelId: string; conversationId: number; event: StreamEvent }
-  /** The runtime cannot go on following an open conversation: the server ends it for its viewers, who open it again. */
+  /** An open conversation is no longer followed: the server ends it for its viewers, who open it again. */
   | { type: "conversation.closed"; channelId: string; conversationId: number }
   /** The channel list changed (a channel created one): clients refetch `channels.list`. */
   | { type: "channels.changed" }

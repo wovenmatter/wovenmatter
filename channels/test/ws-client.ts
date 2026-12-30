@@ -101,11 +101,6 @@ export class FakeServer {
     return (reply as Extract<ServerMessage, { type: "result" }>).data as T;
   }
 
-  /** Resolves once the connection has ended, from either side. */
-  closed(): Promise<void> {
-    return new Promise((resolve) => this.#socket.once("close", () => resolve()));
-  }
-
   close(): Promise<void> {
     return new Promise((resolve) => {
       if (this.#socket.readyState === WebSocket.CLOSED) return resolve();

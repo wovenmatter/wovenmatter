@@ -41,9 +41,8 @@ actor ChannelsHost {
     case ignored
   }
 
-  /// One conversation open in the runtime, shared by every
-  /// subscriber to it: the runtime keeps one subscription per conversation
-  /// for its one client, under the latest open's id.
+  /// One subscriber to an open conversation. The runtime watches a
+  /// conversation once for its one client, until everyone's open is closed.
   private struct OpenSubscriber {
     let key: String
     /// Closes what this subscriber opened, by its own id: the runtime counts each open.
@@ -535,10 +534,7 @@ actor ChannelsHost {
       restartRequested = true
     case "conversation.closed":
       guard let channel = message["channelId"]?.string, let conversation = message["conversationId"]?.int else { return }
-      // Whoever still shows it opens it again.
-      for id in opened.removeValue(forKey: "c:\(channel):\(conversation)") ?? [] {
-        openSubscribers.removeValue(forKey: id)?.continuation.finish()
-      }
+      endOpened("c:\(channel):\(conversation)")
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"
@@ -549,7 +545,8 @@ actor ChannelsHost {
       case .open(let subscriber, let request, let continuation):
         if let failure {
           waitingOpens.removeValue(forKey: subscriber)
-          continuation.resume(throwing: failure)
+          let gone = message["code"]?.string == "notFound"
+          continuation.resume(throwing: gone ? ProtocolError(.notFound, failure.message) : failure)
           return
         }
         let data = message["data"] ?? .null
@@ -620,6 +617,20 @@ actor ChannelsHost {
     opened[subscriber.key]?.remove(id)
     if opened[subscriber.key]?.isEmpty == true { opened[subscriber.key] = nil }
     _ = try? send(subscriber.close, .ignored)
+  }
+
+  /// Ends an opened conversation for its subscribers: whoever still shows it opens it again.
+  private func endOpened(_ key: String) {
+    for id in opened[key] ?? [] {
+      let continuation = openSubscribers[id]?.continuation
+      left(id)
+      continuation?.finish()
+    }
+  }
+
+  /// A move that did not happen stopped the channel: its open chats are opened again, as they are now.
+  func endOpened(of channelID: String) {
+    for key in opened.keys where key.hasPrefix("c:\(channelID):") { endOpened(key) }
   }
 
   /// Sends a request to the runtime under a fresh id, and returns that id.

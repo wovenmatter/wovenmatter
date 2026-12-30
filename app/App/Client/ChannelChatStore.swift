@@ -113,9 +113,15 @@ final class ChannelChatStore {
                     self?.opened(opened)
                 }, event: { [weak self] event in
                     self?.receive(event)
-                }, failure: { [weak self] failure in
-                    self?.error = failure.message
-                    self?.loading = false
+                }, stopOnNotFound: true, failure: { [weak self] failure in
+                    guard let self else { return }
+                    loading = false
+                    if failure.code == .notFound, viewedID != nil {
+                        // Its thread was deleted: the page keeps what it showed, with nothing running.
+                        state.apply(.run(started: false))
+                    } else {
+                        error = failure.message
+                    }
                 })
             }
         } else if channels.isReadingSaved(key.channelID) {

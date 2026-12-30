@@ -47,6 +47,9 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
+/** A thread that is not there, or not any more. */
+export class ThreadNotFoundError extends NotFoundError {}
+
 /** A request that breaks a channel rule. */
 export class ChannelRuleError extends Error {
   override name = "ChannelRuleError";
@@ -148,7 +151,7 @@ export class Channel {
     const conversation = thread && (await this.harness.conversation(toConversationId(conversationId), ctx));
     if (conversation) return conversation;
     if (routing === "reply") return main;
-    throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
+    throw new ThreadNotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
   }
 
   /** The sender's chat as it was when it sent a message. */

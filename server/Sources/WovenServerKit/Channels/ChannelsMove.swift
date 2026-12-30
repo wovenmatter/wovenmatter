@@ -344,6 +344,7 @@ extension ChannelsHost {
     // After a restart the runtime may still be starting, with the channel held by its config.
     try? await ensureRunning()
     _ = try? await runtimeCall(.object(["type": .string("channels.resume"), "channelId": .string(channelID)]))
+    endOpened(of: channelID)
     return false
   }
 

@@ -119,11 +119,11 @@ it("shows a running reply's checklist, to whoever opens the chat, until the repl
   }
 }, 20_000);
 
-it("keeps the open chats of a channel whose move did not happen", async () => {
+it("gives a chat opened after a move that did not happen its checklist, and the end of the reply", async () => {
   const dir = await tempDir();
   const asked: ((message: AssistantMessage) => void)[] = [];
   const faux = fauxProvider({ tokensPerSecond: 100_000 });
-  faux.setResponses(Array.from({ length: 20 }, () => (_context, options) =>
+  faux.setResponses(Array.from({ length: 10 }, () => (_context, options) =>
     new Promise<AssistantMessage>((resolve, reject) => {
       asked.push(resolve);
       options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
@@ -133,50 +133,25 @@ it("keeps the open chats of a channel whose move did not happen", async () => {
   const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
   const server = await FakeServer.open(app.socket);
   const events = () => server.messages.flatMap((message) => (message.type === "event" ? [message.event] : []));
-  // Suspended while the model is asked: the request made after the move failed is the one to answer.
-  const failMove = async (channelId: string) => {
-    await expect.poll(() => asked.length).toBe(1);
-    asked.length = 0;
-    await server.request("channels.suspend", { channelId });
-    server.messages.length = 0;
-    await server.request("channels.resume", { channelId });
-    await expect.poll(() => asked.length).toBe(1);
-  };
   try {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
     const target = { channelId: channel.id };
-    const { conversationId, subscriptionId } = await server.request<ConversationSnapshot>("conversation.open", target);
+    await server.request("conversation.open", target);
     await server.request("message.send", { ...target, text: "Move the site" });
     await expect.poll(() => asked.length).toBe(1);
     asked.shift()?.(checklist("in_progress", "pending"));
     await server.until(() => events().some((event) => event.kind === "plan"));
-
-    // The reply goes on, and so does what the open chat gets: progress, the answer and the end.
-    await failMove(channel.id);
-    asked.shift()?.(checklist("completed", "in_progress"));
-    await server.until(() => events().some((event) => event.kind === "plan"));
-    expect(events().filter((event) => event.kind === "plan")).toEqual([{ kind: "plan", plan: plan("completed", "inProgress") }]);
-    // Again, in the same reply.
-    await failMove(channel.id);
-    asked.shift()?.(fauxAssistantMessage([fauxText("Moved.")]));
-    await server.until(() => events().some((event) => event.kind === "run" && event.state === "end"));
-    const said = events().flatMap((event) => (event.kind === "entry" ? [event.entry.text] : []));
-    expect(said).toEqual(["Moved."]);
-
-    // A chat closed while its channel is stopped stays closed.
-    await server.request("message.send", { ...target, text: "And the blog" });
     await expect.poll(() => asked.length).toBe(1);
     asked.length = 0;
+
     await server.request("channels.suspend", target);
-    expect(await server.request("conversation.close", { ...target, conversationId, subscriptionId })).toEqual({ closed: true });
-    server.messages.length = 0;
     await server.request("channels.resume", target);
+    server.messages.length = 0;
+    expect(await server.request("conversation.open", target)).toMatchObject({ running: true, plan: plan("inProgress", "pending") });
     await expect.poll(() => asked.length).toBe(1);
-    asked.shift()?.(fauxAssistantMessage([fauxText("Moved too.")]));
-    const other = await FakeServer.open(app.socket);
-    await expect.poll(async () => (await other.request<ConversationSnapshot>("conversation.open", target)).running).toBe(false);
-    await other.close();
-    expect(events()).toEqual([]);
+    asked.shift()?.(fauxAssistantMessage([fauxText("Moved.")]));
+    await server.until(() => events().some((event) => event.kind === "run" && event.state === "end"));
+    expect(events().flatMap((event) => (event.kind === "entry" ? [event.entry.text] : []))).toEqual(["Moved."]);
   } finally {
     for (const resolve of asked) resolve(fauxAssistantMessage([fauxText("done")]));
     await server.close();
@@ -185,74 +160,7 @@ it("keeps the open chats of a channel whose move did not happen", async () => {
   }
 }, 20_000);
 
-it("picks up only what is still open after a move that did not happen, each chat on its own", async () => {
-  const dir = await tempDir();
-  const asked: ((message: AssistantMessage) => void)[] = [];
-  const faux = fauxProvider({ tokensPerSecond: 100_000 });
-  faux.setResponses(Array.from({ length: 20 }, () => (_context, options) =>
-    new Promise<AssistantMessage>((resolve, reject) => {
-      asked.push(resolve);
-      options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-    })));
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
-  const server = await FakeServer.open(app.socket);
-  const other = await FakeServer.open(app.socket);
-  let ended = false;
-  void server.closed().then(() => { ended = true; });
-  const events = (conversationId: number) =>
-    server.messages.flatMap((message) => (message.type === "event" && message.conversationId === conversationId ? [message.event] : []));
-  try {
-    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
-    const target = { channelId: channel.id };
-    const open = (conversationId?: number) =>
-      server.request<ConversationSnapshot>("conversation.open", { ...target, ...(conversationId ? { conversationId } : {}) });
-    const reply = async (conversationId: number, text: string, answer: string) => {
-      await server.request("message.send", { ...target, conversationId, text });
-      await expect.poll(() => asked.length).toBe(1);
-      asked.shift()?.(fauxAssistantMessage([fauxText(answer)]));
-      await expect.poll(async () => (await other.request<ConversationSnapshot>("conversation.open", { ...target, conversationId })).running).toBe(false);
-    };
-    const main = (await open()).conversationId;
-    await reply(main, "Hi", "Hello.");
-    const entryId = (await open()).entries[0]?.id ?? 0;
-    const fork = async () =>
-      (await server.request<{ thread: ThreadSummary }>("thread.fork", { ...target, entryId })).thread.conversationId;
-    const [gone, left, kept] = [await fork(), await fork(), await fork()];
-    // The deleted thread is opened first, so the others come after it.
-    await open(gone);
-    const viewers = [await open(left), await open(left)];
-    await open(kept);
-
-    await server.request("channels.suspend", target);
-    await app.manager.registry.deleteThread(channel.id, gone);
-    // Each viewer closes what it opened.
-    for (const { subscriptionId } of viewers) {
-      expect(await server.request("conversation.close", { ...target, conversationId: left, subscriptionId })).toEqual({ closed: true });
-    }
-    server.messages.length = 0;
-    await server.request("channels.resume", target);
-    // Nothing ran, so nothing ended.
-    expect(events(kept)).toEqual([]);
-    expect(events(gone)).toEqual([]);
-
-    await reply(left, "Anyone here?", "No.");
-    await reply(kept, "Still there?", "Yes.");
-    await server.until(() => events(kept).some((event) => event.kind === "run" && event.state === "end"));
-    expect(events(kept).flatMap((event) => (event.kind === "entry" ? [event.entry.text] : []))).toEqual(["Still there?", "Yes."]);
-    expect(events(left)).toEqual([]);
-    expect(ended).toBe(false);
-  } finally {
-    for (const resolve of asked) resolve(fauxAssistantMessage([fauxText("done")]));
-    await other.close();
-    await server.close();
-    await app.close();
-    await dir.cleanup();
-  }
-}, 20_000);
-
-it("ends only the chat it cannot follow after a move that did not happen, so it is opened again", async () => {
+it("ends a chat for those who have it open when opening it once more fails, and says when a thread is gone", async () => {
   const dir = await tempDir();
   const faux = fauxProvider({ tokensPerSecond: 100_000 });
   faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage([fauxText("Yes.")])));
@@ -260,45 +168,32 @@ it("ends only the chat it cannot follow after a move that did not happen, so it 
   models.setProvider(faux.provider);
   const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
   const server = await FakeServer.open(app.socket);
-  const about = (conversationId: number) =>
-    server.messages.flatMap((message) =>
-      (message.type === "event" || message.type === "conversation.closed") && message.conversationId === conversationId
-        ? [message.type === "event" ? message.event.kind : message.type]
-        : [],
-    );
-  const answered = async (target: Record<string, unknown>, conversationId: number) => {
-    server.messages.length = 0;
-    await server.request("message.send", { ...target, conversationId, text: "Still there?" });
-    await server.until(() => about(conversationId).includes("run") && about(conversationId).at(-1) === "run");
-  };
+  const closed = () => server.messages.filter((message) => message.type === "conversation.closed");
   try {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
     const target = { channelId: channel.id };
-    const main = (await server.request<ConversationSnapshot>("conversation.open", target)).conversationId;
-    await answered(target, main);
-    const entryId = (await server.request<ConversationSnapshot>("conversation.open", target)).entries[0]?.id ?? 0;
-    const thread = (await server.request<{ thread: ThreadSummary }>("thread.fork", { ...target, entryId })).thread.conversationId;
-    await server.request("conversation.open", { ...target, conversationId: thread });
+    const chat = await (await app.manager.get(channel.id)).main();
+    const failOpen = async () => {
+      const entries = vi.spyOn(Object.getPrototypeOf(chat), "entries").mockRejectedValueOnce(new Error("disk I/O error"));
+      await expect(server.request("conversation.open", target)).rejects.toThrow("disk I/O error");
+      entries.mockRestore();
+    };
+    // Nobody has it open yet: there is no one to tell.
+    await failOpen();
+    expect(closed()).toEqual([]);
+    const { conversationId } = await server.request<ConversationSnapshot>("conversation.open", target);
+    await failOpen();
+    expect(closed()).toEqual([{ type: "conversation.closed", ...target, conversationId }]);
 
-    // The first chat picked up again, the main one, fails for a passing reason.
-    const opened = Object.getPrototypeOf(await app.manager.get(channel.id));
-    await server.request("channels.suspend", target);
-    server.messages.length = 0;
-    const conversation = vi.spyOn(opened, "conversation").mockRejectedValueOnce(new Error("disk I/O error"));
-    await server.request("channels.resume", target);
-    conversation.mockRestore();
-    expect(about(main)).toEqual(["conversation.closed"]);
-    expect(about(thread)).toEqual([]);
-    await answered(target, thread);
+    // Opened again, it is followed.
     await server.request("conversation.open", target);
-    await answered(target, main);
+    await server.request("message.send", { ...target, text: "Still there?" });
+    await server.until(() =>
+      server.messages.some((message) => message.type === "event" && message.event.kind === "entry" && message.event.entry.text === "Yes."));
 
-    // The channel itself opens only at the second try: its chats are picked up all the same.
-    await server.request("channels.suspend", target);
-    const get = vi.spyOn(app.manager, "get").mockRejectedValueOnce(new Error("disk I/O error"));
-    await expect(server.request("channels.resume", target)).rejects.toThrow("disk I/O error");
-    get.mockRestore();
-    await answered(target, main);
+    // A thread that is gone is told apart from an open that failed.
+    await expect(server.request("conversation.open", { ...target, conversationId: 999 })).rejects.toThrow("no thread 999");
+    expect(server.messages.flatMap((message) => (message.type === "error" ? [message.code] : []))).toEqual([undefined, undefined, "notFound"]);
   } finally {
     await server.close();
     await app.close();
