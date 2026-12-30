@@ -691,3 +691,17 @@ struct ChannelCards<Link: ChannelCardLink> {
         return (source.link, chat)
     }
 }
+
+extension [SavedChannelChat] {
+    /// The chats whose timers count for a channel's main chat, or its thread `conversationID`, or with
+    /// `includingThreads` for all of its chats, besides the threads that show. The library may hold a
+    /// deleted thread a while longer: its timers never fire.
+    func withTimers(channelID: String, conversationID: Int?, includingThreads: Bool, besides shown: [ChannelThread],
+                    isDeleted: (_ conversationID: Int) -> Bool) -> Self {
+        filter { chat in
+            guard chat.channelID == channelID, chat.kind == .main || !isDeleted(chat.conversationID) else { return false }
+            if includingThreads { return !shown.contains { $0.conversationId == chat.conversationID } }
+            return conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main)
+        }
+    }
+}
