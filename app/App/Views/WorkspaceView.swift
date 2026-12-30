@@ -761,7 +761,7 @@ struct WorkspaceView: View {
                         onChannelRoute: { target, panelID in
                             _ = chatPanels.setChannel(target, in: panelID)
                         },
-                        onOpenLink: { url, panelID in openLink(url, from: panelID) },
+                        onOpenLink: { url, panelID, shownChat in openLink(url, from: panelID, in: shownChat) },
                         onOpenChannelSettings: openChannelSettings
                     )
                 case .scheduledTasks:
@@ -916,8 +916,10 @@ struct WorkspaceView: View {
         openUtility(.settings)
     }
 
-    private func openLink(_ url: URL, from panelID: ChatPanelID? = nil) -> OpenURLAction.Result {
-        let panel = panelID.flatMap { chatPanels.panel(id: $0) }
+    /// `shownChat` is the chat the link is in, while one chosen after it still loads.
+    private func openLink(_ url: URL, from panelID: ChatPanelID? = nil, in shownChat: String? = nil) -> OpenURLAction.Result {
+        var panel = panelID.flatMap { chatPanels.panel(id: $0) }
+        if let shownChat, panel?.conversationID != nil { panel?.conversationID = shownChat }
         if let page = WovenAppLink(url) {
             guard let target = panel?.channelTarget else { return .discarded }
             switch page {
@@ -942,7 +944,7 @@ struct WorkspaceView: View {
             return elsewhere ? .handled : .systemAction
         }
         // The browser sits beside one panel: the one the link came from.
-        chatPanels.presentAsset(beside: panel?.id ?? .primary)
+        chatPanels.presentAsset(beside: panel?.id)
         destination = .workspace
         compactWorkspacePane = .note
         return .handled
@@ -1710,6 +1712,7 @@ enum WindowDestination: String, Equatable {
 /// The chat each panel showed last, read while a panel is drawn to keep its
 /// chat on screen until the one chosen has loaded.
 final class ShownConversations {
+    /// By the view that shows the panel (`ChatPanel.viewID`): it keeps its chat as the panel becomes the primary one.
     var ids: [ChatPanelID: String?] = [:]
 }
 
@@ -1749,7 +1752,7 @@ struct WorkspaceSurface: View {
     /// A panel's new chat, shown while it has no chat.
     let newChat: (ChatPanelID) -> NewChatPresentation
     let onChannelRoute: (ChannelTarget, ChatPanelID) -> Void
-    let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
+    let onOpenLink: (URL, ChatPanelID, String?) -> OpenURLAction.Result
     /// One for the surface's life.
     @State private var linkActions = ChatPanelLinkActions()
     let onOpenChannelSettings: () -> Void
@@ -1839,7 +1842,7 @@ struct WorkspaceSurface: View {
                 conversationPanel(panelID, showNoteButton: showNoteButton, isCovered: isCovered)
             }
         }
-        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID) })
+        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID, shownConversationID(in: panelID)) })
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
@@ -2012,9 +2015,9 @@ struct WorkspaceSurface: View {
             guard let chosen = chatPanels.panel(id: panelID)?.conversationID else { return }
             await model.sessions.follow(chosen)
         }
-        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs.ids[panelID] = .some(shown) }
-        // The panel became the primary one, in the view it had.
-        .onChange(of: panelID) { _, panelID in shownConversationIDs.ids[panelID] = .some(conversation?.id) }
+        .onChange(of: conversation?.id, initial: true) { _, shown in
+            if let viewID = chatPanels.panel(id: panelID)?.viewID { shownConversationIDs.ids[viewID] = .some(shown) }
+        }
         .onChange(of: starting != nil && conversation?.id == chosenID
                   && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true, initial: true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
@@ -2049,17 +2052,22 @@ struct WorkspaceSurface: View {
         )
     }
 
+    /// The chat last drawn in a panel.
+    private func shownConversationID(in panelID: ChatPanelID) -> String? {
+        chatPanels.panel(id: panelID).flatMap { shownConversationIDs.ids[$0.viewID] ?? nil }
+    }
+
     /// The chat a panel shows. A chosen chat replaces the one on screen, or
     /// the panel's empty state, once its first view has arrived, so the
     /// transcript changes in one step instead of showing an empty chat first.
     private func conversation(
         for panelID: ChatPanelID
     ) -> WorkspaceConversationRecord? {
-        guard let conversationID = chatPanels.panel(id: panelID)?.conversationID else {
+        guard let panel = chatPanels.panel(id: panelID), let conversationID = panel.conversationID else {
             return nil
         }
         let chosen = conversations.first { $0.id == conversationID }
-        guard let shownID = shownConversationIDs.ids[panelID], shownID != conversationID,
+        guard let shownID = shownConversationIDs.ids[panel.viewID], shownID != conversationID,
               !model.sessions.session(for: conversationID).hasLoaded else { return chosen }
         guard let shownID else { return nil }
         return conversations.first { $0.id == shownID } ?? chosen

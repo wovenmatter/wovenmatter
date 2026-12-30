@@ -269,8 +269,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
 @MainActor protocol ChatPanelWidthObserver: NSView {
     /// Everything is still laid out for the width before.
     func panelWidthWillChange()
-    /// After each layout that follows the change, until the end of that turn of the run loop.
-    func panelLaidOut()
+    /// After each layout that follows the change, until the end of that turn
+    /// of the run loop. Whether it moved something, to be laid out again.
+    func panelLaidOut() -> Bool
 }
 
 /// Holds the views to tell, weakly: each adds itself when it joins the panel.
@@ -321,11 +322,12 @@ final class ChatPanelHostingView<Root: View>: NSHostingView<Root>, ChatPanelWidt
     }
 
     private func widthLaidOut() {
-        tellObservers { $0.panelLaidOut() }
-        // What they changed, such as a scroll, is laid out in this pass too:
-        // a frame later it would show as a jump, and the next step of an
-        // animated width would come before it.
-        super.layout()
+        var moved = false
+        tellObservers { if $0.panelLaidOut() { moved = true } }
+        // What they moved is laid out in this pass too: a frame later it
+        // would show as a jump, and the next step of an animated width would
+        // come before it.
+        if moved { super.layout() }
         guard !isWidthSettling else { return }
         // One layout can ask for another in the same turn.
         isWidthSettling = true

@@ -40,7 +40,7 @@ final class ConversationReadingPlaceView: NSView, ChatPanelWidthObserver {
     /// The place held, and where it is below the top of what shows. Kept
     /// after a change: the next one holds the same place while the reader
     /// stays there, so going back to a width goes back to the same offset.
-    private var held: (place: Place, y: CGFloat)?
+    private var held: (place: Place, y: CGFloat, click: TimeInterval?)?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -54,33 +54,36 @@ final class ConversationReadingPlaceView: NSView, ChatPanelWidthObserver {
         guard let scrollView = enclosingScrollView, let document = scrollView.documentView else { return }
         guard !follows() else { return held = nil }
         let visible = scrollView.contentView.bounds
-        let click = clicked(in: scrollView.contentView).map { $0 - visible.minY }
+        let click = clicked(in: scrollView.contentView)
+        // One click can change the width in many steps, as an animation does.
         if let held, let now = position(of: held.place, in: document), abs(now - visible.minY - held.y) < 1,
-           click.map({ abs($0 - held.y) < 1 }) ?? true { return }
-        // What was clicked stays under the pointer; otherwise the first line below the floating buttons.
-        let y = click ?? ConversationMetrics.topInset
-        held = (place(at: visible.minY + y, in: document), y)
+           click == nil || click?.time == held.click { return }
+        // What was clicked stays at its height; otherwise the first line below the floating buttons.
+        let point = click?.point ?? NSPoint(x: visible.minX, y: visible.minY + ConversationMetrics.topInset)
+        held = (place(at: scrollView.contentView.convert(point, to: document), in: document), point.y - visible.minY, click?.time)
     }
 
     /// Puts the place back once the panel is laid out at its new width.
-    func panelLaidOut() {
+    func panelLaidOut() -> Bool {
         guard let held, let scrollView = enclosingScrollView, let document = scrollView.documentView,
-              let now = position(of: held.place, in: document) else { return }
+              let now = position(of: held.place, in: document) else { return false }
         let visible = scrollView.contentView.bounds
         let offset = max(0, min(now - held.y, document.frame.height - visible.height))
-        guard abs(offset - visible.minY) >= 0.5 else { return }
+        guard abs(offset - visible.minY) >= 0.5 else { return false }
         scroll(offset + scrollView.contentInsets.top)
+        return true
     }
 
     /// Where in the transcript the reader just clicked, if that is what changes the width.
-    private func clicked(in clip: NSView) -> CGFloat? {
+    private func clicked(in clip: NSView) -> (point: NSPoint, time: TimeInterval)? {
         guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
               event.window === window else { return nil }
         let point = clip.convert(event.locationInWindow, from: nil)
-        return clip.bounds.contains(point) ? point.y : nil
+        return clip.bounds.contains(point) ? (point, event.timestamp) : nil
     }
 
-    private func place(at y: CGFloat, in document: NSView) -> Place {
+    private func place(at point: NSPoint, in document: NSView) -> Place {
+        let y = point.y
         var above: (reply: ConversationResponseViewport, y: CGFloat)?
         var below: (reply: ConversationResponseViewport, y: CGFloat)?
         for reply in Self.replies(in: document) {
@@ -91,7 +94,7 @@ final class ConversationReadingPlaceView: NSView, ChatPanelWidthObserver {
                 if below.map({ $0.y > frame.minY }) ?? true { below = (reply, frame.minY) }
             } else if let layout = reply.textView.layoutManager, let container = reply.textView.textContainer,
                       layout.numberOfGlyphs > 0 {
-                let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: y - frame.minY), in: container)
+                let glyph = layout.glyphIndex(for: NSPoint(x: point.x - frame.minX, y: y - frame.minY), in: container)
                 let top = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
                 return .line(Weak(reply: reply), character: layout.characterIndexForGlyph(at: glyph), below: y - frame.minY - top)
             }

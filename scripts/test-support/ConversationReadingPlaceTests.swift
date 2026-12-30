@@ -114,8 +114,8 @@ private struct Transcript: View {
         settle()
         let offset = clip.bounds.minY
         let layout = reply.textView.layoutManager!
-        func character(at y: CGFloat) -> Int {
-            let point = NSPoint(x: 0, y: offset + y - reply.convert(reply.bounds, to: scrollView.documentView).minY)
+        func character(at y: CGFloat, x: CGFloat = 0) -> Int {
+            let point = NSPoint(x: x, y: offset + y - reply.convert(reply.bounds, to: scrollView.documentView).minY)
             return layout.characterIndexForGlyph(at: layout.glyphIndex(for: point, in: reply.textView.textContainer!))
         }
         func top(of character: Int) -> CGFloat {
@@ -132,9 +132,9 @@ private struct Transcript: View {
         }
         precondition(abs(clip.bounds.minY - offset) <= 1, "Back at \(clip.bounds.minY), not \(offset)")
 
-        // A link clicked further down stays under the pointer.
-        let clicked = character(at: 140), link = top(of: clicked)
-        NSApp.postEvent(NSEvent.mouseEvent(with: .leftMouseUp, location: clip.convert(NSPoint(x: 20, y: offset + 140), to: nil),
+        // A link clicked further down, at the end of a long line, stays at its height.
+        let clicked = character(at: 140, x: 700), link = top(of: clicked)
+        NSApp.postEvent(NSEvent.mouseEvent(with: .leftMouseUp, location: clip.convert(NSPoint(x: 700, y: offset + 140), to: nil),
                                            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                            eventNumber: 1, clickCount: 1, pressure: 0)!, atStart: true)
         precondition(NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) != nil)

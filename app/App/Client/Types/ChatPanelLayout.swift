@@ -281,9 +281,10 @@ public struct ChatPanelState: Equatable, Sendable {
     return true
   }
 
-  /// Shows the asset pane beside the primary panel alone, or beside `panelID`,
+  /// Shows the asset pane beside `panelID` alone, or else the active panel,
   /// which becomes the primary one.
-  public mutating func presentAsset(beside panelID: ChatPanelID = .primary) {
+  public mutating func presentAsset(beside panelID: ChatPanelID? = nil) {
+    let panelID = panelID ?? activePanelID
     if panelID != .primary, let panel = panel(id: panelID) { primary = panel.asPrimary() }
     auxiliaryRows.removeAll()
     activePanelID = .primary

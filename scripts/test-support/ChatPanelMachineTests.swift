@@ -20,6 +20,10 @@ struct ChatPanelMachineTests {
         var fromFirst = state
         fromFirst.presentAsset(beside: .primary)
         precondition(fromFirst.panels.map(\.conversationID) == ["first"] && fromFirst.primary.viewID == .primary)
+        // A note, or a tab from the sidebar, opens beside the active panel: the one just added.
+        var fromSidebar = state
+        fromSidebar.presentAsset()
+        precondition(fromSidebar.panels.map(\.conversationID) == ["chat"] && fromSidebar.primary.viewID == second)
         state.presentAsset(beside: second)
         precondition(state.panels.map(\.conversationID) == ["chat"])
         precondition(state.primary.id == .primary && state.primary.viewID == second && state.activePanelID == .primary)
