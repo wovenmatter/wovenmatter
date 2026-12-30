@@ -183,6 +183,16 @@ struct ChannelTurnTests {
 
             """, exported)
 
+        // A chat attached to a message has the limit of a file, and is refused in the same words.
+        let limit = AgentMessageAttachmentLimits.maximumFileBytes
+        try AgentMessageAttachmentLimits.check("Chat.md", size: limit)
+        do {
+            try AgentMessageAttachmentLimits.check("Chat.md", size: limit + 1)
+            preconditionFailure("A chat over the limit was not refused")
+        } catch let error as AgentMessageAttachmentError {
+            precondition(error == .fileTooLarge(name: "Chat.md", maximumBytes: limit))
+        }
+
         // A user message at the top of a saved page joins older work only if it steered it.
         for steering in [true, false] {
             boundary = nil

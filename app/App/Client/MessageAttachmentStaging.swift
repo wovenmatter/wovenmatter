@@ -23,7 +23,7 @@ enum MessageAttachmentStaging {
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         let image = isImage(url)
         let limit = image ? maximumSourceImageBytes : AgentMessageAttachmentLimits.maximumFileBytes
-        guard size <= limit else { throw AgentMessageAttachmentError.fileTooLarge(name: name, maximumBytes: limit) }
+        try AgentMessageAttachmentLimits.check(name, size: size, maximumBytes: limit)
         let data: Data
         do { data = try await Task.detached { try Data(contentsOf: url) }.value } catch {
             throw AgentMessageAttachmentError.unreadableFile(name)

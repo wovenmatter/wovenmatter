@@ -52,12 +52,13 @@ export function handedFile(
 /** The chat text of a user or assistant message (notes for the model removed). */
 export function messageText(message: Message): string {
   if (message.role === "user") {
+    const { content } = message;
     // A fallback note in front of a turn is for the model, not the chat.
-    return stripContextNote(
-      stripFallbackNote(
-        typeof message.content === "string" ? message.content : contentText(message.content),
-      ),
-    );
+    const withoutNotes = (text: string) => stripContextNote(stripFallbackNote(text));
+    const text = typeof content === "string" ? content : contentText(content);
+    // A picture sent without words ends at its notes, with no blank line after them.
+    const picture = typeof content !== "string" && content.some((block) => block.type === "image");
+    return picture && !withoutNotes(`${text}\n\n`) ? "" : withoutNotes(text);
   }
   if (message.role === "assistant") {
     return message.content

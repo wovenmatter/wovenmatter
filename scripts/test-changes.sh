@@ -104,7 +104,8 @@ run_swift_tests() (
       local products
       products="$(swift build "${args[@]}" --show-bin-path)"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/ChannelTurnTests.swift \
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \

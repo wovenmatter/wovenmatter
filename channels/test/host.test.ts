@@ -181,8 +181,15 @@ describe("the host interface", () => {
       expect(seen[0]?.text).toContain("Taxes");
       expect(shown[0]?.text).toBe("");
       const note = fallbackNote("a/main", "weekly", "b/other");
-      for (const content of [note, `${note}\n\n${contextNote("private")}`]) {
-        expect(messageText({ role: "user", content, timestamp: 0 })).toBe("");
+      const image = { type: "image" as const, data: "", mimeType: "image/png" };
+      for (const text of [note, contextNote("private"), `${note}\n\n${contextNote("private")}`]) {
+        expect(messageText({ role: "user", content: [{ type: "text", text }, image], timestamp: 0 })).toBe("");
+      }
+      // Without a picture, words that only look like a note are the person's; so they are after a real one.
+      for (const text of [note, contextNote("mine")]) {
+        expect(messageText({ role: "user", content: text, timestamp: 0 })).toBe(text);
+        expect(messageText({ role: "user", content: [{ type: "text", text: `${contextNote("private")}\n\n${text}` }, image], timestamp: 0 }))
+          .toBe(text);
       }
       await vi.waitFor(() =>
         expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user"))

@@ -764,6 +764,7 @@ final class WorkspaceStore {
             let (session, items) = try await savedChat(reference.resourceID)
             data = Data("Woven session \(session.id)\n\n".utf8) + Self.messagesMarkdown(session, items)
             name = NoteExportFile.basename(session.title) + ".md"
+            try AgentMessageAttachmentLimits.check(name, size: Int64(data.count))
             mimeType = "text/markdown"
         } else {
             let export = try await exportNote(id: reference.resourceID)
