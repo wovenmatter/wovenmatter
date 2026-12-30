@@ -854,6 +854,9 @@ public struct SyncPush: Request {
 public struct PutContent: Request {
   public static let method = "content.put"
   public typealias Reply = ContentRef
+  /// The most one message carries: the data is sent as Base64, four bytes for
+  /// every three, with a little room for the rest of the request.
+  public static let maximumSize = Int64((Message.maximumSize - 1024) / 4 * 3)
   public var data: Data
   public init(data: Data) { self.data = data }
 }

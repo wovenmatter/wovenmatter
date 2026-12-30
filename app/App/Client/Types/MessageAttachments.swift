@@ -140,7 +140,7 @@ public enum AgentMessageAttachmentLimits {
   public static let maximumReferenceCharacters = 200_000
 
   /// Refuses a file, or a chat attached as one, too large to be sent.
-  public static func check(_ name: String, size: Int64, maximumBytes: Int64 = maximumFileBytes) throws {
+  public static func check(_ name: String, size: Int64, maximumBytes: Int64) throws {
     guard size <= maximumBytes else { throw AgentMessageAttachmentError.fileTooLarge(name: name, maximumBytes: maximumBytes) }
   }
 }

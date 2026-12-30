@@ -183,11 +183,12 @@ struct ChannelTurnTests {
 
             """, exported)
 
-        // A chat attached to a message has the limit of a file, and is refused in the same words.
-        let limit = AgentMessageAttachmentLimits.maximumFileBytes
-        try AgentMessageAttachmentLimits.check("Chat.md", size: limit)
+        // A chat attached to a message is refused, in the words files have, only when one message cannot carry it.
+        let limit = PutContent.maximumSize
+        precondition(limit > AgentMessageAttachmentLimits.maximumFileBytes)
+        try AgentMessageAttachmentLimits.check("Chat.md", size: limit, maximumBytes: limit)
         do {
-            try AgentMessageAttachmentLimits.check("Chat.md", size: limit + 1)
+            try AgentMessageAttachmentLimits.check("Chat.md", size: limit + 1, maximumBytes: limit)
             preconditionFailure("A chat over the limit was not refused")
         } catch let error as AgentMessageAttachmentError {
             precondition(error == .fileTooLarge(name: "Chat.md", maximumBytes: limit))
