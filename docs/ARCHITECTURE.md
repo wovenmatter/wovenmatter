@@ -1627,7 +1627,8 @@ keeps it for all its channels.
   message's attachments, never the text or path given to the model. The saved
   message has a reference in place of each path; every model request, the
   summarizer's too, puts in the file's path on the machine the channel is on, or
-  says it is not there yet. A stop also drops a message whose files are still being read.
+  says it is not there yet. That is only for files attached in the conversation or
+  inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop also drops a message whose files are still being read.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the

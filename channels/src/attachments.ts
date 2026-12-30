@@ -69,7 +69,6 @@ export function isFileBlock(block: { readonly type: string }): block is FileBloc
 
 /** Stands for one file on one message. Its random part keeps it from ever being in what a person writes. */
 const fileRef = (digest: string) => `woven-file:${randomUUID()}:${digest}`;
-const FILE_REF = /woven-file:[0-9a-f-]{36}:[0-9a-f]{64}/g;
 
 /** A message's files: the references its entry keeps, and what the model gets after the person's words. */
 export type MessageFiles = {
@@ -187,22 +186,38 @@ export async function withLocalFiles(
   return found ? local : undefined;
 }
 
-/** A summarizer's request, which has the saved messages as one text, with every file reference in it filled in. */
+/** The references of the files attached to these messages. One a message only quotes is not among them. */
+export function fileRefs(messages: readonly Message[]): string[] {
+  return messages.flatMap((message) =>
+    message.role === "user" && typeof message.content !== "string"
+      ? message.content.flatMap((block) => (isFileBlock(block) ? block.refs : []))
+      : [],
+  );
+}
+
+/**
+ * A summarizer's request, which has the saved messages as one text, with `refs` filled in: the references of
+ * the files its own conversation has. Any other reference in it is only something somebody wrote, and stays.
+ */
 export async function withLocalRefs<Input extends { readonly messages: readonly Message[] }>(
   input: Input,
+  refs: readonly string[],
   locate: FileLocator,
 ): Promise<Input> {
   const local = async (text: string) => {
-    const places = new Map<string, string>();
-    for (const [ref] of text.matchAll(FILE_REF)) places.set(ref, await placeOf(ref, locate));
-    return text.replace(FILE_REF, (ref) => places.get(ref) ?? MISSING);
+    for (const ref of refs) {
+      if (!text.includes(ref)) continue;
+      const place = await placeOf(ref, locate);
+      text = text.replaceAll(ref, () => place);
+    }
+    return text;
   };
   const messages = await Promise.all(
     input.messages.map(async (message) => {
-      if (message.role !== "user") return message;
-      const { content } = message;
-      if (typeof content === "string") return { ...message, content: await local(content) };
-      const blocks = content.map(async (block) => (block.type === "text" ? { type: "text" as const, text: await local(block.text) } : block));
+      if (message.role !== "user" || typeof message.content === "string") return message;
+      const blocks = message.content.map(async (block) =>
+        block.type === "text" ? { type: "text" as const, text: await local(block.text) } : block,
+      );
       return { ...message, content: await Promise.all(blocks) };
     }),
   );

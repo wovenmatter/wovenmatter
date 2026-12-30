@@ -44,6 +44,7 @@ final class ChannelsStore {
         self.machines = machines
         self.settings = settings
         self.workspace = workspace
+        _ = ContentFiles.uploads // Clears the copies an upload left when the app ended.
         followConnections()
         connections.whenChanged { [weak self] in self?.followConnections() }
     }
@@ -159,7 +160,8 @@ final class ChannelsStore {
             var copy: URL?
             defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
             if case .file(let file) = draft, server !== library {
-                let staged = try await ContentFiles.file(digest: file.contentHash, name: UUID().uuidString, server: library)
+                let staged = try await ContentFiles.file(digest: file.contentHash, name: UUID().uuidString, server: library,
+                                                          in: ContentFiles.uploads)
                 copy = staged
                 draft = .file(AgentFileAttachmentDraft(id: file.id, kind: file.kind, fileName: file.fileName, mimeType: file.mimeType,
                                                        sizeBytes: file.sizeBytes, contentHash: file.contentHash, localURL: staged))

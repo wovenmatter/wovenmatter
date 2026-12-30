@@ -17,6 +17,7 @@ import type {
   Replies,
 } from "../src/protocol.ts";
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
+import { fileRefs } from "../src/attachments.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, testSettings, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -446,6 +447,81 @@ describe("the host interface", () => {
       await here.close();
       await away.close();
       await there.close();
+    }
+  });
+
+  it("gives a summarizer the paths of its own conversation's files only, whatever anyone quotes", async () => {
+    const names = ["own", "thread", "other"] as const;
+    const bytes = names.map((name) => Buffer.from(`PK ${name}`));
+    const [own, inThread, other] = names.map((name, index) => attached(`${name}.zip`, "application/zip", bytes[index]!));
+    const store = await contentStore(dir.path, bytes);
+    const asked: string[] = [];
+    let reply = "Thanks.";
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 40 }, () => (context) => {
+      asked.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage([fauxText(reply)]);
+    }));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }) });
+    const server = await FakeServer.open(app.socket, {
+      "content.file": store.handler,
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const open = async (name: string) => {
+        const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name });
+        return app!.manager.get(channel.id);
+      };
+      const [ada, bo] = [await open("Ada"), await open("Bo")];
+      const [main, bos] = [await ada.main(), await bo.main()];
+      const say = async (channel: typeof ada, chat: typeof main, text: string, attachments: unknown[] = []) => {
+        await server.request("message.send", { channelId: channel.id, conversationId: chat.id, text, attachments });
+        await chat.waitForIdle(BACKGROUND_CONTEXT);
+      };
+      const refs = async (chat: typeof main) => fileRefs((await chat.context(BACKGROUND_CONTEXT)).messages);
+      const summarized = async (chat: typeof main) => {
+        const before = asked.length;
+        await chat.compact(undefined, BACKGROUND_CONTEXT);
+        await vi.waitFor(() => expect(asked).toHaveLength(before + 1), { timeout: 5000 });
+        await chat.waitForIdle(BACKGROUND_CONTEXT);
+        return asked.at(-1)!;
+      };
+
+      await say(bo, bos, "Bo's", [other]);
+      await say(ada, main, "Mine", [own]);
+      const last = (await main.entries({ order: "descending" }, 1, undefined, BACKGROUND_CONTEXT)).items[0]!;
+      const { conversationId } = await ada.fork({ entryId: last.id });
+      const thread = await ada.conversation(conversationId);
+      await say(ada, thread, "The thread's", [inThread]);
+      const [[others], [threads]] = [await refs(bos), (await refs(thread)).slice(1)];
+
+      // Quoted by the person and by the agent: another channel's file, and one only a thread has.
+      reply = `I know ${others} and ${threads}`;
+      for (const chat of [main, thread]) {
+        await say(ada, chat, `See ${others} and ${threads}`);
+        await say(ada, chat, "Go on");
+      }
+
+      const ofMain = await summarized(main);
+      expect(ofMain).toContain(`- own.zip: ${store.path(own!.digest)}`);
+      for (const ref of [others!, threads!]) expect(ofMain.split(ref)).toHaveLength(3);
+      for (const file of [other!, inThread!]) expect(ofMain).not.toContain(store.path(file.digest));
+
+      const ofThread = await summarized(thread);
+      expect(ofThread).toContain(`- own.zip: ${store.path(own!.digest)}`);
+      expect(ofThread).toContain(`- thread.zip: ${store.path(inThread!.digest)}`);
+      expect(ofThread.split(others!)).toHaveLength(3);
+      expect(ofThread).not.toContain(store.path(other!.digest));
+      // Nor does any other request name them.
+      const ofMains = asked.filter((request) => request.includes("own.zip") && !request.includes("thread.zip"));
+      for (const request of ofMains) expect(request).not.toContain(store.path(inThread!.digest));
+      const ofAda = asked.filter((request) => request.includes("own.zip"));
+      for (const request of ofAda) expect(request).not.toContain(store.path(other!.digest));
+    } finally {
+      await server.close();
     }
   });
 
