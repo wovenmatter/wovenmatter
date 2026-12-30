@@ -196,7 +196,9 @@ extension Library {
   /// cut short (`Session.lastActivityAt`), its newest shown item and its
   /// newest message. A channel chat, whose turns save no end, is active at its
   /// newest shown item. Its sessions' reports, which other chats save as
-  /// notices, are messages to the channel, and no list shows their words.
+  /// notices, are messages to the channel, and no list shows their words. Another
+  /// channel's message to it begins with a line that names the sender, which
+  /// `session` leaves out: more of the text is read, so that some is left.
   private static let sessionSelect = """
     SELECT s.*, \(SessionTitle.selection) AS shown_title,
       CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
@@ -205,7 +207,10 @@ extension Library {
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
           ORDER BY sequence DESC LIMIT 1), s.created_at) END AS active_at,
       COALESCE(last.created_at, s.created_at) AS shown_at, last.kind AS last_kind,
-      substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text
+      s.runtime = '\(RuntimeKind.channels.rawValue)' AND message.kind = 'userMessage'
+        AND json_extract(message.author, '$.channelID') IS NOT NULL AS preview_from_channel,
+      substr(json_extract(message.body, '$.text'), 1,
+        CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN 800 ELSE 400 END) AS preview_text
     FROM sessions s
     LEFT JOIN session_items last ON last.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0 AND \(shownItem)
@@ -1202,13 +1207,14 @@ extension Library {
       let stamp = row.text("settled_order") ?? ""
       settledOrder = stamp.isEmpty ? Stamp(time: settledThrough, count: 0, machine: "").text : stamp
     }
+    let said = row.text("preview_text").map { row.bool("preview_from_channel") ? ItemAuthor.withoutChannelLine($0) : $0 }
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("shown_title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), speed: row.text("speed"),
                    archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
-                   lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
+                   lastActivityAt: row.date("active_at"), preview: said.flatMap(Self.preview),
                    unread: unread, settledOrder: settledOrder,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),

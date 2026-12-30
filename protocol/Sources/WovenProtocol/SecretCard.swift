@@ -33,6 +33,24 @@ public struct SecretCard: Codable, Sendable, Hashable {
   }
 }
 
+/// The person's answer to a channel's private card, direct from the app to the
+/// server of the channel's machine. Never a `ChannelsCall`, which reaches the
+/// channels runtime. No `values`: declined.
+public struct AnswerChannelSecret: Request {
+  public static let method = "channels.answerSecret"
+  public typealias Reply = Done
+  public let channelID: String
+  public let conversationID: Int
+  public let promptID: String
+  public let values: [String: String]?
+  public init(channelID: String, conversationID: Int, promptID: String, values: [String: String]?) {
+    self.channelID = channelID
+    self.conversationID = conversationID
+    self.promptID = promptID
+    self.values = values
+  }
+}
+
 /// Direct to the owner. Never a PromptAnswer, transcript item or tool argument.
 public struct SubmitSecret: Request {
   public static let method = "session.submitSecret"

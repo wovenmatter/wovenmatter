@@ -133,6 +133,8 @@ public enum ChannelsWire {
     public var name: String
     public var main: String
     public var reasoning: String
+    /// Nil for the standard speed.
+    public var speed: String?
     public var fallbacks: [String]?
     public var memoryModel: String?
     public var memoryReasoning: String
@@ -200,6 +202,8 @@ public enum ChannelsWire {
     public var maxTokens: Double?
     public var input: [String]?
     public var unsupportedReasoning: [String]?
+    /// The speeds it offers, standard first, when there is a choice.
+    public var speeds: [String]?
     public var pricing: ModelPricing
     public var limit: Limit?
   }
@@ -220,15 +224,16 @@ public enum ChannelsWire {
   // MARK: Conversations
 
   /// Who sent a message, when not the person: an agent session by its id,
-  /// another channel by its id and the conversation it wrote from, or, with
-  /// neither, an agent outside Woven Matter.
+  /// another channel by its id and the conversation it wrote from, a timer or
+  /// wake-up of the channel's own by its `source`, or, with none of these, an
+  /// agent outside Woven Matter.
   public struct MessageSender: Codable, Sendable, Hashable {
     /// The session's or channel's name when it sent it.
     public var name: String
     public var sessionId: String?
     public var channelId: String?
     public var conversationId: Int?
-    /// An `ItemSource`: "subagent" for a session's report to the channel that started it.
+    /// An `ItemSource`: "subagent" for a session's report to the channel that started it, "timer" or "wakeUp".
     public var source: String?
     /// A `SubagentMark.Outcome`, with a report: what it says.
     public var outcome: String?
@@ -256,7 +261,7 @@ public enum ChannelsWire {
     public var stopped: Bool?
     /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
-    /// Images the person attached to their message, or the files the channel handed back
+    /// Files the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?
   }
@@ -276,6 +281,8 @@ public enum ChannelsWire {
     public var entries: [DisplayEntry]
     public var running: Bool
     public var streaming: String?
+    /// The running reply's checklist, when it has made one.
+    public var plan: [PlanEntry]?
   }
 
   public enum StreamEvent: Codable, Sendable, Hashable {
@@ -283,9 +290,11 @@ public enum ChannelsWire {
     case assistantStart(text: String)
     case delta(text: String)
     case entry(DisplayEntry)
+    /// The running reply's checklist, whole each time; empty when it has none.
+    case plan([PlanEntry])
     case error(message: String)
 
-    private enum Key: String, CodingKey { case kind, state, text, entry, message }
+    private enum Key: String, CodingKey { case kind, state, text, entry, plan, message }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -299,6 +308,7 @@ public enum ChannelsWire {
       case "assistant_start": self = .assistantStart(text: try container.decode(String.self, forKey: .text))
       case "delta": self = .delta(text: try container.decode(String.self, forKey: .text))
       case "entry": self = .entry(try container.decode(DisplayEntry.self, forKey: .entry))
+      case "plan": self = .plan(try container.decode([PlanEntry].self, forKey: .plan))
       case "error": self = .error(message: try container.decode(String.self, forKey: .message))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown stream event \(other)")
@@ -320,6 +330,9 @@ public enum ChannelsWire {
       case .entry(let entry):
         try container.encode("entry", forKey: .kind)
         try container.encode(entry, forKey: .entry)
+      case .plan(let plan):
+        try container.encode("plan", forKey: .kind)
+        try container.encode(plan, forKey: .plan)
       case .error(let message):
         try container.encode("error", forKey: .kind)
         try container.encode(message, forKey: .message)

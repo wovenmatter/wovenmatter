@@ -123,5 +123,20 @@ struct ChannelsLayoutEditTests {
         try check(try stepped(two.step("Ada", by: 1), regrouped) == regrouped)
         // Spaces alone are no search.
         try check(ChannelSearchResults.words("  ") == nil && ChannelSearchResults.words(" plan ") == "plan")
+
+        // A row and its card count the timers of the chats they stand for, and none of a deleted
+        // thread that the library still holds.
+        let saved = [("a", 1), ("a", 4), ("a", 7), ("b", 1), ("b", 4)].map { channel, conversation in
+            SavedChannelChat(session: Session(id: "\(channel):\(conversation)", machineID: "m", runtime: .channels, title: "", folderID: nil,
+                                              archived: false, goal: nil, createdAt: Date(timeIntervalSince1970: 0)),
+                             channelID: channel, conversationID: conversation, kind: conversation == 1 ? .main : .thread, parentConversationID: nil)
+        }
+        func timed(_ thread: Int? = nil, all: Bool = false, besides shown: [ChannelThread] = [], deleted: Set<Int> = []) -> [String] {
+            saved.withTimers(channelID: "a", conversationID: thread, includingThreads: all, besides: shown, isDeleted: deleted.contains).map(\.session.id)
+        }
+        let four = ChannelThread(conversationId: 4, parentConversationId: 1, forkedAt: nil, title: nil, createdAt: Date(timeIntervalSince1970: 0), isPinned: false)
+        try check(timed() == ["a:1"] && timed(4) == ["a:4"] && timed(all: true) == ["a:1", "a:4", "a:7"])
+        try check(timed(all: true, besides: [four]) == ["a:1", "a:7"])
+        try check(timed(all: true, deleted: [4]) == ["a:1", "a:7"] && timed(4, deleted: [4]).isEmpty)
     }
 }

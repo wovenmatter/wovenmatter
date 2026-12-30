@@ -1513,14 +1513,15 @@ runs gets them, whatever its harness. Agents never connect to them directly.
 
 ## Scheduling
 
-Each server has one scheduler. Scheduled tasks, timers and wake-ups are
-entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
-only that machine's server writes and fires it. A scheduled task belongs to its
-project and runs only on the project's devices: its preferred device while
-that is online and one of them, else the first of them online, in the order
-they joined it. A linked machine counts as online even when its library
-cannot sync. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones.
+Each server has one scheduler. Scheduled tasks, timers and wake-ups are entries
+in `schedules`. A timer or wake-up belongs to its chat's machine, and only that
+machine's server writes and fires it. One of a channel's chat belongs to the
+channel (below). A scheduled task belongs to its project and runs only on the
+project's devices: its preferred device while that is online and one of them,
+else the first of them online, in the order they joined it. A linked machine
+counts as online even when its library cannot sync. A new or edited entry counts
+its occurrences from when it was written, so every machine works out the same
+ones.
 
 A server that has just started, or woken from sleep, runs no task until it has
 pulled afresh from every machine it can reach. Before taking over a task, or
@@ -1541,6 +1542,50 @@ harness than the task's (it was switched), when the task starts a new one with
 its own. An entry that came due while the machines that run it were off fires
 once, late, when one is back. No occurrence fires twice, unless the devices
 that could run it cannot reach each other at that moment.
+
+A channel's agent uses the same schedule tools, when its **Timers** and
+**Scheduled tasks** groups allow them (either one also lists and deletes both
+kinds, as in a chat), and the same entries. Its timers and wake-ups prompt the
+main chat or thread that set them, through the channels runtime, as a message
+that says what sent it. One that finds the chat in a turn, or the runtime not
+running or not answering, is tried again a little later, and holds up no other
+entry. A runtime that gets to one more than ten seconds after it was sent
+refuses it, so the scheduler, which stops waiting shortly after that, can look
+again at whether it is still to fire and send it again, ever less often while
+nothing answers. A repeat adds nothing while the one before may still be taken,
+and at most ten of one timer's can hang in the runtime. The runtime takes each occurrence once by a delivery id
+made from the entry and its time, which it keeps with the message itself, and
+says since when it has it; the entry moves on only after that, from the later of
+that time and when it was due, so neither a lost answer, a restart, a move nor a
+clock that is off loses or repeats one. A one-time entry is deleted only if it is
+still as it was sent. While the
+channel or chat is in the Trash, or the channel may not use Timers, a timer
+waits, and then fires once, late. Such a timer is the channel's, and names no
+machine: it is listed with the machine and chat the library names, and any
+machine may write or delete it. Which machine fires it is for the runtimes to say,
+as the library's record can be behind. A server sends a due timer to its own
+runtime when it has saved the channel's chats itself, which a move deletes on the
+machine it leaves, and no move holds the channel there. A move given back holds it
+on the new machine until the copy there is removed, whatever machine the library
+names: the runtime does not open that copy when it starts, and nothing it says is
+saved. The new machine removes nothing before it has saved that it gave the move
+back, and does not answer that it did, unless a restart left the move: it then
+answers so, and if it could not save it, the copy stays, closed, until the server
+or the runtime there next starts or another move begins. The runtime takes a timer only
+if it runs the channel, and refuses one for a channel in the Trash, stopped for a
+move or not on that machine, in the same commit that would add it. If the channel
+is stopped just after that, the answer is still that it was taken. A refused timer
+stays due, and is sent again when the runtime announces a change or a minute later.
+So a move changes no timer. Its switch sends the new machine what sync may not have
+brought it yet, as synced rows with their own stamps: the latest deletions, and
+as many of the channel's timers as one piece of a move holds, the latest first.
+It also says when each last fired, which is the machine's own to know. Nothing
+of this can stop the move, and the new machine then needs the old one only for a
+timer that neither sync nor the switch brought it. A timer goes with a channel
+recorded as deleted, or a thread that is (`deleted_channel_threads`), and is never
+sent to another chat instead; one whose chat is only not known here stays due. A task a channel creates runs in a session of its own,
+as any task does.
+
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.
@@ -1567,7 +1612,11 @@ keeps it for all its channels.
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
-  start or a channel's next open; the sidebar's groups and order are
+  start or a channel's next open. A profile's speed is kept as the person set
+  it on every machine, and each runtime applies it where its own machine's
+  sign-in offers it, read as Pi Durable's chats read it: to the main model or
+  the fallback in its place, and Standard to everything else. The sidebar's
+  groups and order are
   `channels.layout`, which the app writes, and any server for the channel group
   tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
   `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
@@ -1627,11 +1676,24 @@ keeps it for all its channels.
   saved there as a `visualReply` item in place of its call. Its HTML is stored
   once, in the content store, and a channel's new machine fetches by digest
   what it does not hold as the items arrive.
-- A chat message can carry images the person attached, made as a session's
-  are and stored in the content store of the channel's machine. The runtime
-  keeps only their references and reads an image by digest through the server
-  (`content.file`) whenever a model is to see it. The library saves them as
-  the message's attachments.
+- A chat message can carry files the person attached, within a session's
+  limits, prepared as a session's are and put in the content store of the
+  channel's machine as it is sent, where they stay. The runtime reads each by digest through
+  the server (`content.file`) and gives the model what a Pi Durable chat gets:
+  an image as an image, a text file as its text, any other file by its path in
+  the store, which the channel's tools read. Text files past 100,000 bytes in
+  one message go by path too, so one cannot fill a channel's context for good. The message's entry
+  keeps the references, which the chat shows and the library saves as the
+  message's attachments, never the text or path given to the model. The saved
+  message has a reference in place of each path; every model request, the
+  summarizer's too, puts in the file's path on the machine the channel is on, or
+  says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
+  inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
+  deletion of its thread, also drops a message whose files are still being read.
+- A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
+  which both run). The runtime sends the running turn's checklist as a `plan`,
+  apart from the entries, and reads it back from the transcript for whoever
+  opens the chat part-way. Its turn's end clears it.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the
@@ -1675,7 +1737,9 @@ keeps it for all its channels.
   old machine; only a folder directly in `Channels` is ever removed.
   The runtime's database (its channels, chats, memories) is in the server's
   data folder (`channels/`); what runs the runtime (sockets, logs, which channel a
-  move holds) is kept outside it.
+  move holds) is kept outside it. Work a restart or a move interrupted goes on
+  once the server is connected, or after 20 seconds: its files and credentials
+  come from the server.
 - **Moving a channel** takes one channel to another machine, in this order:
   its machine stops the channel (running turns are interrupted; Pi Durable
   picks them up wherever it starts next); writes out its rows and its folder
@@ -1685,7 +1749,8 @@ keeps it for all its channels.
   library holds every chat of it; the target writes itself as the channel's
   machine; the old machine removes its copy. Any failure before the switch
   leaves the channel where it was: the target removes what it received and
-  the old machine starts it again. Each side records its step, and a channel
+  the old machine starts it again and ends its open chats, which the apps open
+  again as they are now. Each side records its step, and a channel
   a step holds is not opened when the runtime starts, so a restart ends in one
   of those two states and never runs it on both. One move runs at a time on a
   machine. Sign-ins that are per machine are made again on the new one.
@@ -1722,13 +1787,31 @@ keeps it for all its channels.
 
 ## Sign-ins and secrets
 
-- A running chat can call `request_secret`. Only the card description is
-  live prompt state. The UI submits values directly to the session owner
-  with `SubmitSecret`. They never travel as a prompt answer, a chat message,
-  a runtime event or an argument to an agent tool. Stop, timeout, decline
-  and turn end close the prompt. A retry key lasts for that turn.
+- A running chat can call `request_secret`, a channel's main chat or thread
+  too. Only the card description is live prompt state. The UI submits values
+  directly to the session owner with `SubmitSecret`, or to the server of the
+  channel's machine with `AnswerChannelSecret`. They never travel as a prompt
+  answer, a chat message, a runtime event or an argument to an agent tool.
+  Stop, timeout, decline and turn end close the prompt. A retry key lasts for
+  that turn.
+- A channel's cards stay in its machine's server. The channels runtime
+  never hears of a card or its value, only the tool's result, and neither
+  `ChannelsCall` nor a Woven tool can answer one. As with a chat's card, the
+  server takes the word of a program running as the person that it is their
+  app. Every app that follows the channels shows the card in the chat that
+  asked; the first answer closes it for all.
+- A channel's card belongs to the turn that asked, which the runtime names on
+  each Woven tool call. The runtime says each turn's end itself
+  (`turn.ended`), apart from which chats are running, as those can show two
+  turns in a row as one. The server marks a turn over as it hears of a Stop,
+  its end, any Woven call of a later turn of the chat or the runtime
+  stopping, in the order of the runtime's messages, so a request still on its
+  way then opens nothing. A call of an earlier turn ends nothing. An app drops a card with the connection it came over, and answers
+  only over that connection.
 - By default the owner keeps a value in memory for at most 24 hours.
-  Only that session can call `use_secret` with the returned reference.
+  Only that session, or that one channel chat, can call `use_secret` with the
+  returned reference. Moving or deleting the channel, or deleting the
+  thread, closes its cards and drops its references.
   The owner removes it before trying the approved operation, even on
   failure. The operation is fixed before asking. A Mac can import the
   selected PKCS#12 bytes into Keychain. A local UI can approve saving a

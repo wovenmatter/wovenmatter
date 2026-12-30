@@ -238,7 +238,7 @@ struct InboxContent {
     static func activity(_ item: InboxItem, model: MobileModel) -> InboxRowActivity {
         let own: SessionActivity = switch item {
         case .chat(let chat): chat.activity
-        case .channel(let chat): model.app.channels.isRunning(chat.target) ? .working : .idle
+        case .channel(let chat): model.app.channels.isWaiting(chat.target) ? .blocked : model.app.channels.isRunning(chat.target) ? .working : .idle
         }
         return switch model.app.workspace.inboxActivity(of: item.sessionID, own: own) {
         case .working: .running

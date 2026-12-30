@@ -43,6 +43,12 @@ it("pages a reopened channel through hidden entries back to the first message", 
       ...Array.from({ length: 202 }, (_, i) => String(i)), "600", "601", "602",
     ]);
 
+    // An export reads from the end, and the main chat without its id.
+    const newest = await server.request<ConversationHistory>("conversation.history", {
+      channelId: target.channelId, beforeEntryId: Number.MAX_SAFE_INTEGER,
+    });
+    expect(newest.entries.at(-1)?.text).toBe("live");
+
     // More than one request's scan budget of invisible bookkeeping.
     // A cursor must survive both an empty snapshot and an empty reply.
     await main.commit(async (tx) => {

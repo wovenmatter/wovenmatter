@@ -3,7 +3,7 @@ import WovenLibrary
 import WovenProtocol
 
 /// This machine's one scheduler. Timers and wake-ups are rows of `schedules` that
-/// belong to this machine; it alone fires them. A scheduled task belongs to its
+/// belong to this machine, or to a channel it runs; it alone fires them. A scheduled task belongs to its
 /// project and runs on its preferred device while that is online, else on the first
 /// of the project's devices that is, in the order they joined it.
 ///
@@ -32,13 +32,27 @@ import WovenProtocol
 /// - A timer, wake-up or task whose session is in a turn is tried again a
 ///   little later; it never steers that turn. A one-time timer or wake-up
 ///   is deleted once delivered.
+/// - A channel chat's timer or wake-up is delivered first and moved on after: the
+///   channels runtime accepts an occurrence's delivery id once, so one that could not be
+///   delivered, or whose delivery was not heard of, is sent again. Each is delivered beside
+///   the passes, so a runtime that is slow or never answers holds up nothing else. One it
+///   gets to after `channelDelivery` is refused, and looked at again here, as it may have been
+///   deleted or turned off meanwhile; one it does not answer is sent again ever less often. The
+///   machine that runs the channel when it is due fires it. It waits while the channel or its Timers
+///   tools are off or in the Trash, and then fires once, late.
 actor Scheduler {
   /// How far into the past a new or edited entry's start still counts.
   static let grace: TimeInterval = 60
   /// How soon an occurrence whose session was busy is tried again.
   static let retry: TimeInterval = 10
+  /// How long the channels runtime may take to accept a timer or wake-up.
+  static let channelDelivery: TimeInterval = 10
+  /// The longest until one it did not answer is tried again; each wait is twice the one before.
+  static let longestRetry: TimeInterval = 5 * 60
   /// The longest the scheduler sleeps without looking again.
   static let longestSleep: TimeInterval = 60
+  /// How long a channel's timers wait, unless a change is announced, once its runtime said it does not run it.
+  static let recheckChannel: TimeInterval = 60
   /// How soon a task due on another machine is looked at again, in case that one has gone.
   static let recheck: TimeInterval = 15
 
@@ -59,6 +73,15 @@ actor Scheduler {
   private var candidates: Set<Occurrence> = []
   /// Delivery to a busy session retries a run we already own.
   private var retries: [String: Date] = [:]
+  /// The same for channel chats' timers, by entry and the stamp it was tried with, and how long this wait is.
+  private var channelRetries: [String: (stamp: String, at: Date, wait: TimeInterval)] = [:]
+  /// The channels the runtime here does not run now, and when to ask about each again (`rest`).
+  private var notRunning: [String: Date] = [:]
+  private var channelChanges = 0
+  /// Channel chats' entries being delivered now.
+  private var delivering: Set<String> = []
+  /// This machine's channels, once the server has them, and how long their runtime has to answer.
+  private var channels: (host: ChannelsHost, wait: Duration)?
   /// Reads this machine's chats' pull requests and runs on each pass.
   private let pullRequests: PullRequestWatcher?
   private var loop: Task<Void, Never>?
@@ -78,6 +101,18 @@ actor Scheduler {
     self.peers = peers
     self.checkInterval = checkInterval
     self.resumedAt = now()
+  }
+
+  func serve(_ host: ChannelsHost, wait: Duration) {
+    channels = (host, wait)
+    poke()
+  }
+
+  /// A channel here may run again: its timers need not wait.
+  func channelsChanged() {
+    channelChanges += 1
+    notRunning.removeAll()
+    poke()
   }
 
   func start() {
@@ -135,7 +170,12 @@ actor Scheduler {
     lastPass = now
     var soonest = Self.longestSleep
     if let pullRequests { soonest = await pullRequests.due(now: Date()) }
-    guard let items = try? await library.runnableSchedules() else { return soonest }
+    // Before the entries are read, as it may change them.
+    let held = Set(await channels?.host.heldChannels ?? [])
+    let channelTimers = try? await library.channelTimers(held: held)
+    let channelTools = try? await library.channelsWovenTools()
+    guard let items = try? await library.runnableSchedules(held: held) else { return soonest }
+    channelRetries = channelRetries.filter { id, retry in items.contains { $0.entry.id == id && $0.stamp == retry.stamp } }
     // Consume completed checks once. A check that finishes during this pass
     // wakes the next pass, which reads the runs that arrived in the meantime.
     let confirmed = checking == nil ? candidates : []
@@ -143,8 +183,9 @@ actor Scheduler {
     var pending: Set<Occurrence> = []
     retries = retries.filter { id, _ in items.contains { $0.entry.id == id && $0.stamp == $0.stateStamp } }
     for item in items {
+      let ofChannel = item.entry.draft.isOfChannel
       // A chat moved to Trash has its timers and wake-ups paused; restoring it leaves them paused.
-      if item.entry.kind == .timer || item.entry.kind == .wakeUp, item.entry.draft.enabled,
+      if !ofChannel, item.entry.kind == .timer || item.entry.kind == .wakeUp, item.entry.draft.enabled,
          let sessionID = item.entry.draft.sessionID, (try? await library.session(sessionID))??.archived == true {
         var draft = item.entry.draft
         draft.enabled = false
@@ -197,6 +238,19 @@ actor Scheduler {
         let others = devices.filter { $0 != library.machineID && online.contains($0) }
         // Look again at once: what it fired may come due again soon.
         if await fire(item, due: due, at: now, others: others) { soonest = 0 }
+        continue
+      }
+      if ofChannel {
+        guard channels != nil, !delivering.contains(item.entry.id), let timer = channelTimers?[item.entry.id],
+              let channelTools, Self.mayFire(timer, channelTools) else { continue }
+        if let again = notRunning[timer.channelID], again > now {
+          soonest = min(soonest, again.timeIntervalSince(now))
+        } else if let retry = channelRetries[item.entry.id], retry.at > now {
+          soonest = min(soonest, retry.at.timeIntervalSince(now))
+        } else {
+          delivering.insert(item.entry.id)
+          Task { await self.fire(item, due: due) }
+        }
         continue
       }
       if await fire(item, due: due, at: now, others: []) { soonest = 0 }
@@ -259,6 +313,103 @@ actor Scheduler {
       try? await library.recordRun(entry.id, sessionID: nil, error: ProtocolError(error).message)
     }
     return true
+  }
+
+  /// A channel's timer is held, still due, while its chat is in the Trash or the channel may not use timers.
+  private static func mayFire(_ timer: Library.ChannelTimer, _ tools: ChannelsWovenTools) -> Bool {
+    !timer.trashed && tools.allows(timer.channelID) && tools.groups(for: timer.channelID).contains(.timers)
+  }
+
+  /// Delivers a channel chat's timer or wake-up, and has the next pass look at it again.
+  private func fire(_ item: Library.RunnableSchedule, due: Date) async {
+    let id = item.entry.id
+    let wait: TimeInterval? = switch await deliver(item, due: due) {
+    case .settled: nil
+    case .refused: Self.retry
+    case .unanswered: channelRetries[id].map { min($0.wait * 2, Self.longestRetry) } ?? Self.retry
+    }
+    channelRetries[id] = wait.map { (item.stamp, now().addingTimeInterval($0), $0) }
+    delivering.remove(item.entry.id)
+    poke()
+  }
+
+  private enum ChannelDelivery {
+    /// Delivered, or no longer to be, or its channel does not run here now (`notRunning`).
+    case settled
+    /// To be tried again: the chat is in a turn, or its runtime did not take it, or not in time.
+    case refused
+    /// The same, but its runtime said nothing, or has not dealt with the one before yet.
+    case unanswered
+  }
+
+  /// Sends a channel chat's timer or wake-up to it, then moves the entry on.
+  private func deliver(_ item: Library.RunnableSchedule, due: Date) async -> ChannelDelivery {
+    let entry = item.entry
+    let accepted: Date
+    do {
+      guard let channels else { return .refused }
+      let expires = now().addingTimeInterval(Self.channelDelivery)
+      // As they are now: the pass may have read them a while ago.
+      guard let timer = try await library.channelTimers(held: Set(await channels.host.heldChannels))[entry.id],
+            timer.stamp == item.stamp,
+            Self.mayFire(timer, try await library.channelsWovenTools()) else { return .settled }
+      let changes = channelChanges
+      // One still starting does not run it yet, and says when it does.
+      guard await channels.host.isReady else { return rest(timer.channelID, since: changes) }
+      // Straight to the runtime here, wherever the library says the channel is: only it knows whether it runs it.
+      let reply = try await channels.host.runtimeCall(.object([
+        "type": .string("message.send"), "channelId": .string(timer.channelID), "conversationId": .integer(Int64(timer.conversationID)),
+        "text": .string(entry.draft.prompt), "context": .string(Self.channelContext(entry)),
+        "from": .object(["name": .string(Self.senderName(entry.draft.title)),
+                         "source": .string(entry.kind == .wakeUp ? "wakeUp" : "timer")]),
+        "whenBusy": .string("reject"),
+        "deliveryId": .string("timer:\(entry.id)@\(Int64((due.timeIntervalSince1970 * 1000).rounded()))"),
+        "expiresAt": .integer(Int64((expires.timeIntervalSince1970 * 1000).rounded())),
+      ]), limit: channels.wait)
+      if reply["notRunning"] != nil { return rest(timer.channelID, since: changes) }
+      if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return .refused }
+      if reply["pending"]?.bool == true { return .unanswered }
+      // Its answer can be late, or to one it had accepted before: what came due since is still to fire.
+      // By whichever machine's clock, never before it was due: this occurrence is done.
+      accepted = max(reply["acceptedAt"]?.int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now(), due)
+    } catch {
+      let error = ProtocolError(error)
+      if !stopped, entry.state?.lastError != error.message {
+        try? await library.recordRun(entry.id, sessionID: nil, error: error.message)
+      }
+      return error == ChannelsHost.didNotAnswer ? .unanswered : .refused
+    }
+    if entry.draft.recurrence == nil {
+      // One changed meanwhile, on any machine, is looked at again as it is now.
+      return (try? await library.deleteSchedule(entry.id, stamp: item.stamp)) != nil ? .settled : .refused
+    }
+    // From when it was accepted, which can be long after it was due.
+    let next = entry.draft.firstOccurrence(after: accepted)
+    return (try? await library.takeFire(entry.id, due: due, next: next, at: accepted, stamp: item.stamp)) != nil
+      ? .settled : .refused
+  }
+
+  /// The channel does not run here now: its timers wait, unless a change was announced since it was asked.
+  private func rest(_ channelID: String, since changes: Int) -> ChannelDelivery {
+    if changes == channelChanges { notRunning[channelID] = now().addingTimeInterval(Self.recheckChannel) }
+    return .settled
+  }
+
+  /// A title as the channels runtime takes a sender's name: at most 200 UTF-16 units.
+  private static func senderName(_ title: String) -> String {
+    var name = title
+    while name.utf16.count > 200 { name.removeLast() }
+    return name
+  }
+
+  /// What the model is told beside a channel's timer or wake-up; the chat shows its prompt alone.
+  private static func channelContext(_ entry: ScheduleEntry) -> String {
+    switch entry.kind {
+    case .wakeUp:
+      "You asked to be woken now (\(entry.draft.startsAt.formatted(.iso8601))). This is your message to yourself, not one from the user."
+    default:
+      "A timer you set has fired. This is its instruction to yourself, not a message from the user."
+    }
   }
 
   /// Sends the entry's prompt where it goes and returns that session.

@@ -70,6 +70,24 @@ export class HostLink {
     return () => this.#connected.delete(listener);
   }
 
+  /**
+   * Resolves once the server is connected, or when a call would time out: a call made before then
+   * fails, which must not pass for the server's answer.
+   */
+  ready(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const timer = setTimeout(done, this.#timeoutMs);
+      timer.unref?.();
+      const stop = this.onConnected(done);
+      if (this.connected) done();
+    });
+  }
+
   /** Called when the server says which Woven tools channels may use changed (`tools.refresh`). */
   onToolsChanged(listener: () => void): () => void {
     this.#toolsChanged.add(listener);

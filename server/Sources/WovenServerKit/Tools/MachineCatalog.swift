@@ -16,6 +16,18 @@ func wovenToolCatalog() -> [WovenTool] {
 private let secretResult = Shape(["status": Field.string, "clientRequestId": Field.string, "secretRef": Field.string, "file": Field.string,
                                   "files": Field.object], required: ["status"])
 
+private extension ToolRequest {
+  /// The chat that asks, on its own machine: the calling session, or the
+  /// channel's conversation the call came from. Nil for any other caller.
+  func secretKeeper() async throws -> (any SecretKeeper)? {
+    guard !forwarded else { return nil }
+    if caller.isChatSession, let id = caller.sessionID { return try await tools.sessions.host(for: id) }
+    guard caller.sessionID == nil, caller.machineID == tools.machineID, let channelID = caller.channelID,
+          let conversation = caller.channelConversation else { return nil }
+    return try machine.channels.cards.keeper(channelID: channelID, conversation: conversation)
+  }
+}
+
 private let secretTools: [WovenTool] = [
   WovenTool(
     name: "request_secret",
@@ -40,14 +52,10 @@ private let secretTools: [WovenTool] = [
       "clientRequestId": text("Optional retry key for this request within the running turn."),
       "timeoutMs": integer("Wait from 1000 to 3600000 ms. Default ten minutes.")
     ], required: ["label", "reason"]),
-    output: secretResult.schema, forChannels: false,
+    output: secretResult.schema,
     run: { call in
-      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
-        throw ToolFailure("Only the running chat can ask for a secret.")
-      }
-      let session = try await call.tools.session(id)
-      let machine = await call.tools.library.deviceName(session.machineID)
-      let host = try await call.tools.sessions.host(for: id)
+      guard let host = try await call.secretKeeper() else { throw ToolFailure("Only the running chat can ask for a secret.") }
+      let machine = await call.tools.library.deviceName(call.tools.machineID)
       let input = call.arguments
       let label = try input.string("label")
       let reason = try input.string("reason")
@@ -70,20 +78,18 @@ private let secretTools: [WovenTool] = [
       let card = SecretCard(label: label, localOnly: destination.localOnly, machine: machine,
                             reason: reason, url: url, fields: fields, disclosure: "On \(machine) · \(destination.disclosure)")
       let result = try await host.requestSecret(card: card, destination: destination, timeout: timeout,
-                                            retryKey: input.optionalString("clientRequestId"))
+                                            retryKey: input.optionalString("clientRequestId"), turn: call.channelTurn)
       return secretResult.result(result)
     }),
   WovenTool(
     name: "use_secret",
     description: "Consume a secretRef once for the exact operation approved in request_secret. Returns status only.",
     input: schema(["secretRef": text("The reference, never the password.")], required: ["secretRef"]),
-    output: secretResult.schema, forChannels: false,
+    output: secretResult.schema,
     run: { call in
-      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
-        throw ToolFailure("Only the requesting chat can use this reference.")
-      }
+      guard let host = try await call.secretKeeper() else { throw ToolFailure("Only the requesting chat can use this reference.") }
       do {
-        try await call.tools.sessions.host(for: id).useSecret(call.arguments.string("secretRef"))
+        try await host.useSecret(call.arguments.string("secretRef"))
       } catch is ToolFailure {
         throw ToolFailure("The reference was unavailable or the approved operation failed. Check the destination.")
       } catch { throw ToolFailure("Could not apply this credential.") }
