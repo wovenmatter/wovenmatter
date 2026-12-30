@@ -274,6 +274,7 @@ export async function startRuntime(
                 (await self.get(channel.id)).sendingMachine(conversationId),
             }),
           gatewayTools: (install) => gatewayTools(host, install),
+          chat: async (conversationId) => (await self.get(channel.id)).chat(conversationId),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
           onSubagent: (event) =>
@@ -310,6 +311,9 @@ export async function startRuntime(
       onChannelDeleted: async (channel) => {
         runs.forget(channel.id);
         mirror?.schedule(channel.id);
+      },
+      onChannelPurging: async (channelId) => {
+        await mirror?.saveBeforePurge(channelId);
       },
       onChannelPurged: async (channelId, folder) => {
         runs.forget(channelId);

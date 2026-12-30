@@ -356,7 +356,7 @@ struct ChannelPanelInputs: Equatable {
     let panelID: ChatPanelID
     let target: ChannelTarget
     let isActive: Bool
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool

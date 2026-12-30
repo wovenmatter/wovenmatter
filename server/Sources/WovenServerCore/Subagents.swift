@@ -402,7 +402,7 @@ package actor Subagents {
           "type": .string("message.send"), "channelId": .string(chat.channelID), "conversationId": .integer(Int64(chat.conversationID)),
           "routing": .string("reply"), "text": .string(Self.report([entry], toChannel: true)),
           "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entry.session.id)]),
-          "deliveryId": .string(deliveryID),
+          "report": .string((entry.mark.outcome ?? .finished).rawValue), "deliveryId": .string(deliveryID),
         ]))
         _ = try await library.appendItem(sessionID: chatID, content: .notice(Self.reportNotice([entry])), author: author)
       }

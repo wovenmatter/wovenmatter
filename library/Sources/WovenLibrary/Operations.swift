@@ -195,7 +195,8 @@ extension Library {
   /// when a message was last sent to it or a turn of it last ended or was
   /// cut short (`Session.lastActivityAt`), its newest shown item and its
   /// newest message. A channel chat, whose turns save no end, is active at its
-  /// newest shown item.
+  /// newest shown item. Its sessions' reports, which other chats save as
+  /// notices, are messages to the channel, and no list shows their words.
   private static let sessionSelect = """
     SELECT s.*, \(SessionTitle.selection) AS shown_title,
       CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
@@ -211,7 +212,10 @@ extension Library {
         ORDER BY sequence DESC LIMIT 1)
     LEFT JOIN session_items message ON message.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0
-        AND kind IN ('userMessage', 'assistantMessage') ORDER BY sequence DESC LIMIT 1)
+        AND kind IN ('userMessage', 'assistantMessage')
+        AND NOT (kind = 'userMessage' AND author IS NOT NULL
+          AND json_extract(author, '$.source') IS '\(ItemSource.subagent.rawValue)')
+        ORDER BY sequence DESC LIMIT 1)
     """
 
   private static let unsettled: [String: SQLValue] = ["settled_at": .integer(0), "settled_order": .text("")]
