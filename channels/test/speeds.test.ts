@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createChannelHarnessOptions } from "../src/agent.ts";
 import { ChannelManager } from "../src/channels.ts";
 import { normalizeProfiles, type Profile, type ProfileSet, profilesToRaw } from "../src/config.ts";
+import { ServerCredentials } from "../src/host/credentials.ts";
 import { ModelAvailability } from "../src/limits.ts";
 import { createChannelModels } from "../src/models.ts";
 import { ProfileStore } from "../src/profiles.ts";
@@ -37,8 +38,11 @@ const catalog = {
     { slug: "luna", service_tiers: [] },
   ],
 };
-const account = { "https://api.openai.com/auth": { chatgpt_account_id: "one" } };
-const token = ["x", Buffer.from(JSON.stringify(account)).toString("base64url"), "x"].join(".");
+const tokenOf = (account: string) =>
+  ["x", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url"), "x"].join(".");
+const token = tokenOf("one");
+const signedIn = (access: string) => ({ type: "oauth" as const, access, refresh: "r", expires: Date.now() + 86_400_000 });
+const signIn = () => signedIn(token);
 /** Reaches no provider. */
 const answering = (body: unknown) => ({
   codexRelease: async () => "1.2.3",
@@ -98,7 +102,7 @@ describe("profile speeds", () => {
       onSubagent?: SubagentLog;
     } = {},
   ) {
-    const speeds = new ChannelSpeeds({ directory: dir.path, models, ...source });
+    const speeds = new ChannelSpeeds({ directory: dir.path, models, signIn, ...source });
     const profiles = new ProfileStore(
       { defaultId: "a", profiles: [first] },
       { speeds: (ref) => speeds.known(ref) },
@@ -253,7 +257,7 @@ describe("profile speeds", () => {
       new Promise((resolve) => {
         answer = () => resolve(new Response(JSON.stringify(catalog)));
       })) as unknown as typeof globalThis.fetch;
-    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline, fetch });
+    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, signIn, ...offline, fetch });
     const first: ProfileSet = { defaultId: "a", profiles: [profile({ speed: "fast" }), profile({ id: "b" })] };
     // What every machine has: the last write.
     let library = first;
@@ -287,6 +291,55 @@ describe("profile speeds", () => {
     expect((await profiles.save({ id: "a", name: "A", main: `${CODEX}/luna` })).speed).toBeUndefined();
   });
 
+  it("goes by no other account's list after another ChatGPT sign-in", async () => {
+    // The first account has no faster speed for Astra, the second has.
+    let account = "one";
+    const lists: Record<string, unknown> = {
+      one: { models: [{ slug: "sol", service_tiers: [{ id: "priority" }] }] },
+      two: { models: [{ slug: "sol", service_tiers: [{ id: "priority" }] }, { slug: "astra", service_tiers: [{ id: "priority" }] }] },
+    };
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const credentials = new ServerCredentials((async () => ({
+      credential: { ...signedIn(tokenOf(account)), accountId: account },
+    })) as never);
+    const speeds = new ChannelSpeeds({
+      directory: dir.path,
+      models: createChannelModels(credentials),
+      signIn: () => credentials.held(CODEX),
+      codexRelease: async () => "1.2.3",
+      fetch: (async (_url: unknown, init: RequestInit) => {
+        const of = (init.headers as Record<string, string>)["chatgpt-account-id"]!;
+        if (of === "two") await released;
+        return new Response(JSON.stringify(lists[of]));
+      }) as unknown as typeof fetch,
+    });
+    const switchTo = async (main: string) => {
+      const profiles = new ProfileStore(
+        { defaultId: "a", profiles: [profile({ speed: "fast" })] },
+        { speeds: (ref) => speeds.known(ref) },
+      );
+      return (await profiles.save({ id: "a", name: "A", main: `${CODEX}/${main}` })).speed;
+    };
+    await speeds.refresh();
+    expect(await switchTo("astra")).toBeUndefined();
+    account = "two";
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 61_000);
+    try {
+      // The sign-in is due to be asked for again, then is the second account's before its list is read.
+      expect(speeds.known(`${CODEX}/astra`)).toBeUndefined();
+      await credentials.read(CODEX);
+      expect(await switchTo("astra")).toBe("fast");
+      release();
+      await speeds.refresh();
+      expect(await switchTo("astra")).toBe("fast");
+      expect(await switchTo("luna")).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(["save", "setDefaultMain"])("gives overlapping edits the result they have one after the other (%s)", async (how) => {
     const settle = () => new Promise((resolve) => setImmediate(resolve));
     let persisted = (): void => {};
@@ -313,7 +366,7 @@ describe("profile speeds", () => {
   });
 
   it("carries a speed to a new main model that offers it, and goes back to Standard on one that doesn't", async () => {
-    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline });
+    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, signIn, ...offline });
     await speeds.refresh();
     const profiles = new ProfileStore(
       { defaultId: "a", profiles: [profile({ speed: "fast" })] },

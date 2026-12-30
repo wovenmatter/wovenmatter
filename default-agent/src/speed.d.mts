@@ -13,6 +13,9 @@ export declare const codexProvider: "openai-codex";
 /** Every speed's name, slowest first. */
 export declare const speedNames: Readonly<Record<Speed, string>>;
 
+/** The ChatGPT account a token belongs to. */
+export declare function chatgptAccount(token: unknown): string | undefined;
+
 export declare class Speeds {
   constructor(options: {
     dataDirectory: string;
@@ -20,7 +23,8 @@ export declare class Speeds {
     fetch?: typeof globalThis.fetch;
     codexRelease?: () => Promise<string>;
   });
-  get known(): boolean;
+  /** The catalog last read, and whose; `unavailable`: it could not be. */
+  readonly codex: { readonly account: string; readonly unavailable?: boolean } | undefined;
   offered(model: { provider: string; id: string } | undefined): Speed[];
   ready(model: { provider: string; id: string } | undefined): Promise<void>;
   refresh(): Promise<boolean>;

@@ -156,7 +156,12 @@ export async function startRuntime(
           onLocalServersChanged: (ids) => log(`local model servers: ${ids.join(", ")} changed`),
         });
     const models = options.models ?? (live as NonNullable<typeof live>);
-    const speeds = new ChannelSpeeds({ directory: config.paths.dataDir, models, ...options.speeds });
+    const speeds = new ChannelSpeeds({
+      directory: config.paths.dataDir,
+      models,
+      signIn: () => credentials.held("openai-codex"),
+      ...options.speeds,
+    });
     // This machine's local model servers, from the server: on every connection, when it says they
     // changed, and when someone opens a model list. Their keys are asked for again each time.
     const localServers = live ? channelLocalServers(live) : undefined;

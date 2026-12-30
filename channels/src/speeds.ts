@@ -1,7 +1,7 @@
-import type { Models } from "@earendil-works/pi-ai";
+import type { Credential, Models } from "@earendil-works/pi-ai";
 // Shared with Pi Durable, whose chats offer and apply the same speeds. It ships beside the
 // runtime (`<Resources>/default-agent`), as it sits beside it here.
-import { codexProvider, type Speed, Speeds, standard } from "../../default-agent/src/speed.mjs";
+import { chatgptAccount, codexProvider, type Speed, Speeds, standard } from "../../default-agent/src/speed.mjs";
 import { parseModelRef } from "./config.ts";
 
 /** How often requests may have the account's speeds checked again: the runtime runs for weeks. */
@@ -12,6 +12,8 @@ export type ChannelSpeedsOptions = {
   readonly directory: string;
   /** The models whose sign-ins say what is offered. */
   readonly models: Models;
+  /** The ChatGPT sign-in as the runtime holds it now (`ServerCredentials.held`). */
+  readonly signIn: () => Credential | undefined;
   /** Replaced in tests, which reach no provider. */
   readonly fetch?: typeof fetch;
   readonly codexRelease?: () => Promise<string>;
@@ -24,9 +26,11 @@ export type ChannelSpeedsOptions = {
  */
 export class ChannelSpeeds {
   readonly #speeds: Speeds;
+  readonly #signIn: ChannelSpeedsOptions["signIn"];
   #checkedAt = Number.NEGATIVE_INFINITY;
 
   constructor(options: ChannelSpeedsOptions) {
+    this.#signIn = options.signIn;
     this.#speeds = new Speeds({
       dataDirectory: options.directory,
       runtime: { getAuth: (provider) => options.models.getAuth(provider) },
@@ -46,11 +50,17 @@ export class ChannelSpeeds {
     return this.#speeds.offered(model);
   }
 
-  /** The speeds `ref` offers, if known; undefined: not yet, and they are read in the background. */
+  /**
+   * The speeds `ref` offers, if the list of the account signed in now has been read; undefined: not
+   * yet, and it is read in the background.
+   */
   known(ref: string): readonly Speed[] | undefined {
     const { provider, modelId } = parseModelRef(ref);
     if (provider !== codexProvider) return [standard];
-    if (this.#speeds.known) {
+    const signIn = this.#signIn();
+    const account = signIn?.type === "oauth" ? chatgptAccount(signIn.access) : undefined;
+    const list = this.#speeds.codex;
+    if (account && list?.account === account && !list.unavailable) {
       this.#check();
       return this.#speeds.offered({ provider, id: modelId });
     }

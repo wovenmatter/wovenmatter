@@ -61,9 +61,6 @@ export class Speeds {
     this.codex = undefined; this.loading = undefined;
   }
 
-  // Whether an account's catalog has been read, now or before: without one, what a model offers is not known.
-  get known() { return Boolean(this.codex && !this.codex.unavailable); }
-
   // The speeds `model` offers this account, standard first; only the standard speed when it has no other.
   offered(model) {
     const faster = model?.provider === codexProvider && this.codex ? this.codex.models[model.id] ?? [] : [];
