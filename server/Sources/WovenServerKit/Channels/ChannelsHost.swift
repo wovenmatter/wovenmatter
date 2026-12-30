@@ -712,16 +712,7 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
-    let reply = try await runtimeCall(request)
-    // The runtime pushes nothing more of a deleted thread, so its saved chat goes here.
-    if type == "thread.delete" {
-      for chat in try await library.savedChannels().chats
-      where chat.kind == .thread && chat.channelID == request["channelId"]?.string
-        && chat.conversationID == request["conversationId"]?.int && chat.session.machineID == thisMachine {
-        try await library.deleteSession(chat.session.id)
-      }
-    }
-    return reply
+    return try await runtimeCall(request)
   }
 
   /// `SubscribeChannels`: the status and the messages for everyone, or with
@@ -798,9 +789,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
                                            settled: request.settled, inboxPinned: request.inboxPinned,
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
-  // A channel chat is deleted in the runtime first, so it is gone at the source
-  // and the channel never saves it again (on this machine or the next). Replaces
-  // the general handler.
+  // A channel chat is deleted in the runtime, whose next push deletes the saved
+  // chat: only that chat, never a session started from it. Replaces the general
+  // handler.
   router.on(DeleteSession.self) { request, caller in
     if let chat = try await library.savedChannels().chats.first(where: { $0.session.id == request.sessionID }) {
       let delete: JSONValue = switch chat.kind {
@@ -809,9 +800,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
       case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
       }
       _ = try await channels.call(delete, caller: caller)
-    } else {
-      await sessions.close(request.sessionID)
+      return Done()
     }
+    await sessions.close(request.sessionID)
     try await library.deleteSession(request.sessionID)
     return Done()
   }

@@ -208,7 +208,8 @@ extension Library {
     }
   }
 
-  /// After a host transfer the same conversation has a new session id.
+  /// After a host transfer the same conversation has a new session id, and
+  /// after a thread is deleted its channel's main chat takes its place.
   /// Require a retired channel mirror and the original channel and conversation.
   public func transferredManager(_ chatID: String, channelID: String, of sessionID: String) async throws -> Bool {
     try await read { db in
@@ -221,7 +222,9 @@ extension Library {
         WHERE child.id = ? AND child.deleted = 0 AND old.deleted = 1 AND old.id LIKE 'channel:%'
           AND json_extract(first.author, '$.channelID') = chat.channel_id
           AND (json_extract(first.author, '$.channelConversation.id') = chat.conversation_id
-               OR (json_extract(first.author, '$.channelConversation.id') IS NULL AND chat.kind = 'main'))
+               OR (chat.kind = 'main' AND NOT EXISTS (
+                 SELECT 1 FROM channel_chats live WHERE live.deleted = 0 AND live.channel_id = chat.channel_id
+                   AND live.conversation_id = json_extract(first.author, '$.channelConversation.id'))))
         """, [.text(chatID), .text(channelID), .text(sessionID)]).isEmpty
     }
   }
@@ -242,7 +245,8 @@ extension Library {
   /// Sessions a channel this machine hosts started from a chat that is gone (its
   /// thread deleted, or saved under another session as its channel moved here),
   /// which wake it: each with that channel and conversation, when its chat went
-  /// (the deletion's stamp, in milliseconds), and a mark that changes
+  /// (the deletion's stamp, in milliseconds; of the last chat to hold that
+  /// conversation, as a thread deleted after its channel moved), and a mark that changes
   /// whenever an item is saved in it. A parent not synced yet is not gone.
   public func channelsLeftBehind() async throws -> [(sessionID: String, channelID: String, conversationID: Int?, goneAt: Int64, mark: Int)] {
     let machineID = machineID
@@ -250,8 +254,9 @@ extension Library {
       guard try !db.query("SELECT 1 FROM channels WHERE machine_id = ? AND deleted = 0 LIMIT 1", [.text(machineID)]).isEmpty
       else { return [] }
       return try db.query("""
-        SELECT * FROM (
-          SELECT child.id AS id, parent.stamp AS gone,
+        SELECT *, MAX(parent_gone, IFNULL((SELECT MAX(stamp) FROM sessions WHERE deleted = 1
+            AND id LIKE 'channel:%:' || channel || ':' || conversation), '')) AS gone FROM (
+          SELECT child.id AS id, parent.stamp AS parent_gone,
             IFNULL((SELECT MAX(sequence) FROM session_items WHERE session_id = child.id), 0) AS mark,
             (SELECT json_extract(author, '$.channelID') FROM session_items
               WHERE session_id = child.id AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL

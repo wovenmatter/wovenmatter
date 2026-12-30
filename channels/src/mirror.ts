@@ -300,6 +300,7 @@ export class LibraryMirror {
         createdAt: thread.createdAt,
       })),
     ];
+    const deletedThreads = [...(await registry.deletedThreads(channelId))].sort((a, b) => a - b);
     const channel: MirrorChannel["channel"] = {
       id: record.id,
       name: record.name,
@@ -311,7 +312,7 @@ export class LibraryMirror {
     if (live) {
       const open = await this.#manager.get(channelId);
       // Everything up to this watermark is committed; later commits get higher ids.
-      const watermark = await open.latestEntryId();
+      const watermark = await open.latestEntryId({ withDeleted: true });
       if (watermark > from) {
         upTo = watermark;
         for (const { conversationId } of conversations) {
@@ -327,7 +328,7 @@ export class LibraryMirror {
         items = items.filter((built) => built.entry <= upTo).sort((a, b) => a.entry - b.entry || a.n - b.n);
       }
     }
-    const meta = JSON.stringify([channel, conversations]);
+    const meta = JSON.stringify([channel, conversations, deletedThreads]);
     if (upTo <= from && this.#meta.get(channelId) === meta) return;
     const pushes = items.length ? batches(items, (built) => built.entry, upTo) : [{ slice: [], upTo }];
     for (const push of pushes) {
@@ -335,6 +336,7 @@ export class LibraryMirror {
       await this.#host.call("mirror.channel", {
         channel,
         conversations,
+        deletedThreads,
         items: push.slice.map((built) => built.item),
         upTo: push.upTo,
       });

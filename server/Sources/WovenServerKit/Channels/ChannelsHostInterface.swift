@@ -217,6 +217,8 @@ struct MirrorChannel: Decodable, Sendable {
 
   var channel: Channel
   var conversations: [Conversation]
+  /// Every thread deleted so far, by conversation id.
+  var deletedThreads: [Int]?
   var items: [Item]
   var upTo: Int64
 }
@@ -344,7 +346,9 @@ enum ChannelsMirrorMapping {
     }
     return ChannelMirror(
       channel: ChannelMirror.Channel(id: channel.id, name: channel.name, trashed: channel.deleted, createdAt: date(channel.createdAt)),
-      chats: chats, items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
+      chats: chats,
+      deletedSessions: (push.deletedThreads ?? []).map { channelSession(host: host, channelID: channel.id, conversationID: $0) },
+      items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
   }
 
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {

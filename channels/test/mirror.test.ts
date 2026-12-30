@@ -9,7 +9,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
-import type { ChannelSummary, ConversationSnapshot, MirrorChannel } from "../src/protocol.ts";
+import type { ChannelSummary, ConversationSnapshot, MirrorChannel, ThreadSummary } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -101,6 +101,28 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.items(channel.id).length === 8);
     expect(library.items(channel.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
+  });
+
+  it("tells the library of a thread's new name and its deletion at once, and of the deletion on every connection", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    const last = () => library.channels.get(channel.id)?.at(-1);
+    const copy = () => last()?.conversations.find((chat) => chat.conversationId === thread.conversationId);
+    await server.until(() => copy() !== undefined);
+    // The sweep is a minute away: only the change itself brings these.
+    await server.request("thread.setTitle", { channelId: channel.id, conversationId: thread.conversationId, title: "Menu" });
+    await server.until(() => copy()?.title === "Menu");
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.until(() => last()?.deletedThreads.includes(thread.conversationId) === true);
+    expect(copy()).toBeUndefined();
+
+    // A server that did not save that push hears it again.
+    library.channels.clear();
+    await server.close();
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => last()?.deletedThreads.includes(thread.conversationId) === true);
   });
 
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {

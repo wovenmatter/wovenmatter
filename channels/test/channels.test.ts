@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Channel, ChannelRuleError, NotFoundError } from "../src/channels.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import {
@@ -209,7 +209,9 @@ describe("channel lifecycle", () => {
       await expect(sent.submission.wait(ctx)).resolves.toMatchObject({ status: "unanswered" });
       expect(await channel.threads()).toEqual([]);
       await expect(channel.conversation(threadId)).rejects.toThrow(NotFoundError);
-      await expect(channel.deleteThread(threadId)).rejects.toThrow(NotFoundError);
+      // Asked again, as after a failure, it is still deleted; one that never was is unknown.
+      await channel.deleteThread(threadId);
+      await expect(channel.deleteThread(threadId + 1000)).rejects.toThrow(NotFoundError);
     } finally {
       await t.close();
     }
@@ -221,6 +223,94 @@ describe("channel lifecycle", () => {
       await expect(channel.conversation(threadId)).rejects.toThrow(NotFoundError);
     } finally {
       await reopened.close();
+    }
+  });
+
+  /** A channel with one message answered, and a thread off it. */
+  const withThread = async (t: Awaited<ReturnType<typeof openTestManager>>) => {
+    const channel = await t.manager.get((await t.manager.create("Alpha")).id);
+    await (await channel.send("hello")).submission.wait(ctx);
+    const entryId = await channel.latestEntryId();
+    return { channel, threadId: (await channel.fork({ entryId })).conversationId };
+  };
+
+  it("runs nothing in a deleted thread for a message sent as it is deleted", async () => {
+    const t = await openTestManager(join(dir.path, "channels.sqlite"));
+    try {
+      const { channel, threadId } = await withThread(t);
+      // Both orders: the message first, then the deletion first.
+      const sent = channel.send("just in time", threadId);
+      const deleted = channel.deleteThread(threadId);
+      const late = channel.send("too late", threadId);
+      const reply = channel.send("a reply", threadId, 0, undefined, { routing: "reply" });
+      late.catch(() => {});
+      await deleted;
+      await expect((await sent).submission.wait(ctx)).resolves.toMatchObject({ status: "unanswered" });
+      await expect(late).rejects.toThrow(NotFoundError);
+      expect((await reply).conversation.id).toBe((await channel.main()).id);
+      await (await reply).submission.wait(ctx);
+
+      const said: string[] = [];
+      for await (const entry of channel.ownEntries(threadId)) {
+        const shown = displayEntry(entry);
+        if (shown?.role === "assistant" && shown.text) said.push(shown.text);
+      }
+      expect(said).toEqual([]);
+      const live = await channel.harness.inspect(ctx);
+      expect([...live.tasks, ...live.submissions]).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("finishes a deletion that stopped after it was recorded, on the next open", async () => {
+    const path = join(dir.path, "channels.sqlite");
+    const t = await openTestManager(path, { tokensPerSecond: 2 });
+    let channelId: string;
+    let threadId: number;
+    try {
+      const record = await t.manager.create("Alpha");
+      channelId = record.id;
+      const channel = await t.manager.get(channelId);
+      await channel.send("hello");
+      await channel.abort();
+      threadId = (await channel.fork({ entryId: await channel.latestEntryId() })).conversationId;
+      await channel.send("side note", threadId);
+      // Recorded, and then the runtime went away before the thread's turn was stopped.
+      expect(await t.manager.registry.deleteThread(channelId, threadId)).toBe(true);
+    } finally {
+      await t.close();
+    }
+    const resumed: number[] = [];
+    const reopened = await openTestManager(path, {
+      onRecovered: (_channel, report) => resumed.push(...report.resumedConversations),
+    });
+    try {
+      const channel = await reopened.manager.get(channelId);
+      expect(resumed).not.toContain(threadId);
+      await vi.waitFor(async () => {
+        const live = await channel.harness.inspect(ctx);
+        expect([...live.tasks, ...live.submissions]).toEqual([]);
+      });
+      for await (const entry of channel.ownEntries(threadId)) {
+        expect(displayEntry(entry)?.text ?? "").not.toContain("echo: side note");
+      }
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it("counts a deleted thread's entries where the library copy ends, and not for memory", async () => {
+    const t = await openTestManager(join(dir.path, "channels.sqlite"));
+    try {
+      const { channel, threadId } = await withThread(t);
+      await (await channel.send("newest", threadId)).submission.wait(ctx);
+      const newest = await channel.latestEntryId();
+      await channel.deleteThread(threadId);
+      expect(await channel.latestEntryId({ withDeleted: true })).toBeGreaterThanOrEqual(newest);
+      expect(await channel.latestEntryId()).toBeLessThan(newest);
+    } finally {
+      await t.close();
     }
   });
 

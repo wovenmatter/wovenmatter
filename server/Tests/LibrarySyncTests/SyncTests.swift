@@ -699,6 +699,43 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   #expect(try await owner.session(chat.sessionID)?.title == "")
 }
 
+/// Deleting a channel's thread deletes that chat alone: the sessions started from it stay in every
+/// library, also one an older release attached to it on a machine that was away.
+@Test func aDeletedThreadLeavesEverySessionStartedFromIt() async throws {
+  let host = try await makeLibrary("a"), away = try await makeLibrary("b")
+  let thread = ChannelMirror.Chat(sessionID: "channel:a:b1:7", channelID: "b1", conversationID: 7, kind: .thread,
+                                  parentConversationID: 1, title: "Site", pinned: false, createdAt: Date())
+  try await host.saveChannelMirror(ChannelMirror(channel: nil, chats: [thread], items: [], checkpoint: "channel:b1", upTo: 1))
+  try await sync(away, from: host)
+  let attached = try await host.createSession(runtime: .codex, title: "Attached", parentID: thread.sessionID, wakesParent: true)
+  let managed = try await host.createSession(runtime: .codex, title: "Managed", parentID: thread.sessionID, independent: true)
+  // Neither machine knows yet what the other did.
+  let late = try await away.createSession(runtime: .codex, title: "Late", parentID: thread.sessionID, wakesParent: true)
+  // And one from a thread deleted before it was ever saved, which its first message names.
+  let unsaved = "channel:a:b1:9"
+  let begun = try await host.createSession(runtime: .codex, title: "Begun", parentID: unsaved, independent: true, wakesParent: true)
+  _ = try await host.appendItem(sessionID: begun.id, content: .userMessage(text: "Go.", attachments: []),
+                                author: ItemAuthor(channelID: "b1", name: "Ada", channelConversation: ChannelConversation(id: 9)))
+  let ada = ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date())
+  let deletion = ChannelMirror(channel: ada, chats: [], deletedSessions: [thread.sessionID, unsaved], items: [], checkpoint: "channel:b1", upTo: 1)
+  try await host.saveChannelMirror(deletion)
+  try await sync(host, from: away)
+  try await sync(away, from: host)
+  for library in [host, away] {
+    #expect(try await library.savedChannels().chats.isEmpty)
+    for session in [attached, managed, late, begun] {
+      let left = try #require(try await library.session(session.id), "\(session.title) went with the thread")
+      #expect(left.title == session.title && !left.archived)
+    }
+  }
+  let left = try await host.channelsLeftBehind()
+  #expect(left.map(\.sessionID) == [begun.id] && left.first?.conversationID == 9)
+  // Said again on the next connection, it writes nothing.
+  let before = host.changed
+  try await host.saveChannelMirror(deletion)
+  #expect(host.changed == before)
+}
+
 /// A channel moving here is not ready until this library holds it, its chats
 /// and its entries up to where the old machine had saved them.
 @Test func aMovedChannelWaitsForItsEntries() async throws {
@@ -716,6 +753,18 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   var here = chat
   here.sessionID = "channel:b:b1:1"
   try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [here], items: [], checkpoint: "channel:b1", upTo: 5))
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
+  // A thread deleted just before the move, whose saved copy the old machine still held.
+  var thread = chat
+  thread.sessionID = "channel:a:b1:7"
+  thread.conversationID = 7
+  thread.kind = .thread
+  try await a.saveChannelMirror(ChannelMirror(channel: nil, chats: [thread], items: [], checkpoint: "channel:b1", upTo: 5))
+  move = try await a.channelsTransferExpected("b1")
+  try await b.carryChannelChats(move, sessions: "b")
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == "chat channel:b:b1:7")
+  try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [here], deletedSessions: ["channel:b:b1:7"], items: [],
+                                              checkpoint: "channel:b1", upTo: 5))
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
   // The old machine had saved further than this library holds.
   move.checkpoints["channel:b1"] = 9

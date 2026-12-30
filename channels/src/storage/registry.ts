@@ -20,7 +20,8 @@ const ORDER_TABLE = "channel_order";
 export const THREADS_TABLE = "channel_threads";
 /**
  * Threads the user deleted. Pi Durable cannot delete a conversation, so its entries stay; this
- * keeps startup reconciliation from adopting the ownerless fork as a thread again.
+ * keeps startup reconciliation from adopting the ownerless fork as a thread again, and every push
+ * to the library names them (`MirrorChannel.deletedThreads`), so its copies go too.
  */
 export const DELETED_THREADS_TABLE = "channel_deleted_threads";
 /** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every channel reads. */
@@ -675,21 +676,29 @@ export class ChannelRegistry {
 
   /**
    * Remove a thread's row and remember it was deleted, in one transaction. Threads forked from it
-   * keep their own rows. Throws for an unknown thread.
+   * keep their own rows. True for one deleted before too; false for an unknown thread.
    */
-  async deleteThread(channelId: string, conversationId: number): Promise<void> {
-    await this.#db.transaction(async (tx) => {
+  async deleteThread(channelId: string, conversationId: number): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ conversation_id: number }>(
         `DELETE FROM ${THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ? RETURNING conversation_id`,
         channelId,
         conversationId,
       );
-      if (!row) throw new Error("Thread not found");
+      if (!row) {
+        const deleted = await tx.get(
+          `SELECT 1 FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ?`,
+          channelId,
+          conversationId,
+        );
+        return deleted !== undefined;
+      }
       await tx.run(
         `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id) VALUES (?, ?)`,
         channelId,
         conversationId,
       );
+      return true;
     });
   }
 

@@ -63,6 +63,8 @@ public struct ChannelMirror: Sendable {
 
   public var channel: Channel?
   public var chats: [Chat]
+  /// The sessions of threads that were deleted, whether or not they were ever saved here.
+  public var deletedSessions: [String]
   /// In order; each session's items continue its sequence.
   public var items: [Item]
   /// `channel:<channelId>`.
@@ -70,9 +72,10 @@ public struct ChannelMirror: Sendable {
   /// The runtime's entries through this one are covered.
   public var upTo: Int64
 
-  public init(channel: Channel?, chats: [Chat], items: [Item], checkpoint: String, upTo: Int64) {
+  public init(channel: Channel?, chats: [Chat], deletedSessions: [String] = [], items: [Item], checkpoint: String, upTo: Int64) {
     self.channel = channel
     self.chats = chats
+    self.deletedSessions = deletedSessions
     self.items = items
     self.checkpoint = checkpoint
     self.upTo = upTo
@@ -85,11 +88,21 @@ extension Library {
   /// lacks one, their titles and pinned flags, every item not stored yet,
   /// and the checkpoint, all in one transaction. A chat whose
   /// session the person deleted is left deleted, and its items are dropped.
+  /// A deleted thread's session goes alone, as when its channel moves: every
+  /// session started from it stays, and reports as `channelsLeftBehind` says.
   public func saveChannelMirror(_ mirror: ChannelMirror) async throws {
     let machineID = machineID
     try await write { writer in
       if let channel = mirror.channel { try Self.saveChannel(channel, machineID: machineID, writer) }
       for chat in mirror.chats { try Self.saveChat(chat, machineID: machineID, writer) }
+      for session in mirror.deletedSessions {
+        // One never saved here is marked deleted too: a session started from it would
+        // otherwise wait for it to sync, and never report.
+        if try writer.row("sessions", session) == nil {
+          try writer.put("sessions", id: session, ["machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+        }
+        try writer.delete("sessions", id: session)
+      }
       for item in mirror.items {
         guard let session = try writer.row("sessions", item.sessionID) else {
           throw LibraryError(.invalid, "Channel items for \(item.sessionID) came before its conversation.")
@@ -256,7 +269,8 @@ extension Library {
 
   /// What of `expected` this machine's library does not hold yet: a chat
   /// (under session ids starting `sessions`), or a live channel's entries up
-  /// to the old machine's checkpoint. Nil when it holds everything.
+  /// to the old machine's checkpoint. Nil when it holds everything. A thread
+  /// deleted just before the move, which the old machine still held, is not missing.
   public func channelsTransferMissing(_ expected: ChannelsTransferExpected, sessions: String) async throws -> String? {
     try await read { db in
       var live: Set<String> = []
@@ -268,7 +282,10 @@ extension Library {
       }
       for chat in expected.chats {
         let session = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
-        if try db.query("SELECT id FROM channel_chats WHERE id = ? AND deleted = 0", [.text(session)]).isEmpty { return "chat \(session)" }
+        if try db.query("""
+          SELECT id FROM channel_chats WHERE id = ? AND deleted = 0
+          UNION ALL SELECT id FROM sessions WHERE id = ? AND deleted = 1
+          """, [.text(session), .text(session)]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]
       for row in try db.query("SELECT key, entry FROM channel_checkpoints") {

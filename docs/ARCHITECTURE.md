@@ -766,8 +766,10 @@ for permissions and waits.
   never reattaches them. These are ordinary synced session writes, subject
   to whole-row newest-wins for concurrent edits. Explicit deletion markers
   carry `tree_deleted` so a subagent arriving later is also deleted and a
-  late independent is detached. Retiring a moved channel's mirrored sessions and
-  removing a machine do not authorize deletion of work on other machines.
+  late independent is detached. Retiring a moved channel's mirrored sessions,
+  deleting a channel's thread and removing a machine do not authorize deletion
+  of work: every session started from a deleted thread stays, attached by an
+  earlier release or not, and reports as below.
 - **Delivery.** `wake` defaults to true for either kind. Turning it off
   suppresses completion reports only. Questions, forms and eligible approvals
   still go to the manager. Independent work never holds up the manager's own
@@ -820,9 +822,10 @@ for permissions and waits.
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
   The channel's server delivers one session report at a time through its
   runtime to the launching chat. Requests from that chat count as asks.
-  A session whose channel chat is gone (a legacy deleted thread, or a new session
+  A session whose channel chat is gone (a deleted thread, or a new session
   as the channel moved) reports to the chat that holds its conversation
-  now, else the channel's main chat, found from its first message's author; a
+  now, else the channel's main chat, found from its first message's author. That
+  chat may then answer, direct and stop it. A
   turn that ended before its chat went counts as reported, as that chat's
   record went with it. A channel's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
@@ -1690,7 +1693,11 @@ keeps it for all its channels.
 - A channel's new machine saves its chats under sessions of its own, under a
   stint new each time the channel arrives, and carries over what the person
   set on the old ones: title, Trash, project, pin and read state. Deleting a
-  channel chat deletes it in the runtime, so it never comes back.
+  thread deletes it in the runtime, which records that first: from then on it
+  refuses messages to the thread and stops its work, again when the channel next
+  opens if that was cut short. Every push to the library names the channel's
+  deleted threads, on every connection and on each machine it moves to, and the
+  server deletes the copy it has of any, so none comes back or is left behind.
 
 ## Sign-ins and secrets
 

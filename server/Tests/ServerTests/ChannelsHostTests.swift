@@ -720,15 +720,38 @@ func aThreadDeletedFromAnotherMachineLeavesEveryLibraryAndDoesNotComeBack() asyn
   let (a, onA, onB) = (machines.a, machines.onA, machines.onB)
   try await chatsSettle([onA, onB], "b1", count: 3, on: a.server.machineID)
 
+  func conversations() async throws -> Set<Int> {
+    Set(try await onA.call(ListSavedChannels()).chats.filter { $0.channelID == "b1" }.map(\.conversationID))
+  }
   _ = try await onB.call(ChannelsCall(request: .object([
     "type": .string("thread.delete"), "channelId": .string("b1"), "conversationId": .integer(7),
   ])))
+  #expect(machines.runtimeA.received.contains { $0["type"]?.string == "thread.delete" })
+  // The runtime's next push says so.
+  guard case .object(var params)? = push["params"], case .array(var kept)? = params["conversations"] else { return }
+  kept.removeAll { $0["conversationId"] == .integer(7) }
+  params["conversations"] = .array(kept)
+  params["deletedThreads"] = .array([.integer(7)])
+  _ = try await machines.runtimeA.host("mirror.channel", .object(params))
   try await chatsSettle([onA, onB], "b1", count: 2, on: a.server.machineID)
 
   // A push the runtime had already begun still names it.
   _ = try await machines.runtimeA.host("mirror.channel", push["params"] ?? .null)
-  let left = try await onA.call(ListSavedChannels()).chats.filter { $0.channelID == "b1" }
-  #expect(Set(left.map(\.conversationID)) == [1, 9])
+  #expect(try await conversations() == [1, 9])
+
+  // One whose first push comes only after its deletion goes with the next, as does any the
+  // library still holds when the runtime comes back.
+  func threads(_ ids: [Int], deleted: [Int]) -> JSONValue {
+    json("""
+      {"channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
+       "conversations": [\(ids.map { #"{"conversationId": \#($0), "kind": "thread", "createdAt": "2026-11-01T12:00:00.000Z"}"# }.joined(separator: ", "))],
+       "deletedThreads": \(deleted), "items": [], "upTo": 3}
+      """)
+  }
+  _ = try await machines.runtimeA.host("mirror.channel", threads([9, 11], deleted: [7]))
+  #expect(try await conversations() == [1, 9, 11])
+  _ = try await machines.runtimeA.host("mirror.channel", threads([9], deleted: [7, 11]))
+  #expect(try await conversations() == [1, 9])
 }
 
 @Test(.timeLimit(.minutes(1)))

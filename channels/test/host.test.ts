@@ -192,6 +192,7 @@ describe("the host interface", () => {
       "mirror.channel": () => ({}),
       "mirror.purge": () => ({}),
     };
+    const arrivals: MirrorChannel[] = [];
     const folders = { a: join(dir.path, "a-folders"), b: join(dir.path, "b-folders") };
     app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalChannelEnvironment(folders.a) });
     const there = await startTestRuntime(join(dir.path, "b"), {
@@ -199,7 +200,13 @@ describe("the host interface", () => {
       env: new LocalChannelEnvironment(folders.b),
     });
     const here = await FakeServer.open(app.socket, handlers);
-    const away = await FakeServer.open(there.socket, handlers);
+    const away = await FakeServer.open(there.socket, {
+      ...handlers,
+      "mirror.channel": (push) => {
+        arrivals.push(push);
+        return {};
+      },
+    });
     type Channel = { channel: ChannelSummary };
     const names = async (server: FakeServer) =>
       (await server.request<{ channels: ChannelSummary[] }>("channels.list")).channels.map((channel) => channel.name);
@@ -212,6 +219,13 @@ describe("the host interface", () => {
       await writeFile(join(folder, "notes.md"), "kept");
       const sent = await (await app.manager.get(ada.id)).send("remember me");
       await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
+
+      // Its newest entries are in a thread deleted before the move.
+      const source = await app.manager.get(ada.id);
+      const thread = await source.fork({ entryId: await source.latestEntryId() });
+      await (await source.send("in the thread", thread.conversationId)).submission.wait(BACKGROUND_CONTEXT);
+      const saved = await source.latestEntryId();
+      await here.request("thread.delete", { channelId: ada.id, conversationId: thread.conversationId });
 
       // Stopped here while it moves: listed as moving, never opened.
       await here.request("channels.suspend", { channelId: ada.id });
@@ -227,6 +241,10 @@ describe("the host interface", () => {
 
       expect(await names(here)).toEqual(["Bo"]);
       expect(await names(away)).toEqual(["Ada"]);
+      // The new machine's copy reaches as far as the old one's had, and names the deleted thread.
+      await vi.waitFor(() => expect(arrivals.at(-1)?.upTo).toBeGreaterThanOrEqual(saved), { timeout: 5000 });
+      expect(arrivals.at(-1)?.deletedThreads).toEqual([thread.conversationId]);
+      expect(arrivals.at(-1)?.conversations.map((chat) => chat.kind)).toEqual(["main"]);
       // Its folder went with it.
       expect(existsSync(folder)).toBe(false);
       const arrived = join(folders.b, "Ada");

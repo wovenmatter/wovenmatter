@@ -1098,6 +1098,9 @@
           "createdAt": "2026-11-19T09:30:00.000Z"
         }
       ],
+      "deletedThreads": [
+        3
+      ],
       "items": [
         {
           "key": "13",

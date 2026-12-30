@@ -788,6 +788,9 @@ final class ChannelsStore {
     }
     /// Threads deleted while the app runs, here or on another machine: what still shows one lets it go.
     private var deletedThreads: Set<ThreadID> = []
+    /// The threads each channel's runtime last listed, and which reading of the list that was.
+    @ObservationIgnored private var listedThreads: [String: (threads: Set<ThreadID>, reading: Int)] = [:]
+    @ObservationIgnored private var threadReadings = 0
 
     func isDeleted(_ target: ChannelTarget) -> Bool {
         target.conversationID.map { deletedThreads.contains(ThreadID(channelID: target.channelID, conversationID: $0)) } ?? false
@@ -814,9 +817,18 @@ final class ChannelsStore {
     func loadThreads(channelID: String) async {
         guard isLive(channelID) else { return }
         loadedThreads.insert(channelID)
+        threadReadings += 1
+        let reading = threadReadings
         await load { [self] in
             let list = try await call("threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
-            if isLive(channelID) { threadsByChannel[channelID] = list.threads.map(ChannelThread.init) }
+            // A list asked for earlier than the one shown may lack a thread begun since.
+            guard isLive(channelID), reading > listedThreads[channelID]?.reading ?? 0 else { return }
+            // A thread the runtime listed before and no longer does was deleted, saved here or not.
+            let listed = Set(list.threads.map { ThreadID(channelID: channelID, conversationID: $0.conversationId) })
+            let gone = (listedThreads[channelID]?.threads ?? []).subtracting(listed)
+            if !gone.isEmpty { deletedThreads.formUnion(gone) }
+            listedThreads[channelID] = (listed, reading)
+            threadsByChannel[channelID] = list.threads.map(ChannelThread.init)
         }
     }
 

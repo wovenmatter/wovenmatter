@@ -546,6 +546,8 @@ export type MirrorChannel = {
   };
   /** The main chat and every thread (subagents are never mirrored). */
   conversations: MirrorConversation[];
+  /** Every thread deleted so far, by conversation id: the server deletes the copy it has of any. */
+  deletedThreads: number[];
   /** Sorted by entry, then n. At most 200. */
   items: MirrorItem[];
   /** Entries through this id are covered. */
