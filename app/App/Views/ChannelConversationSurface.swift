@@ -44,7 +44,7 @@ struct ChannelConversationSurface: View {
     let target: ChannelTarget
     /// The window's active panel, whose chats are read as they show.
     let isActive: Bool
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
@@ -204,7 +204,7 @@ private struct ChannelConversationWorkspace: View {
     let channel: ChannelSummary
     let target: ChannelTarget
     let isActive: Bool
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
@@ -297,7 +297,7 @@ private struct ChannelConversationPane: View {
     @Bindable var channels: ChannelsStore
     let channel: ChannelSummary
     let controller: ChannelChatStore
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let headerActions: [ChannelPaneAction]
     let focusGeneration: Int?
@@ -742,7 +742,7 @@ private struct ChannelConversationPane: View {
         return ConversationComposer(
             placeholder: placeholder,
             draft: draftBinding,
-            attachedNoteTitle: nil,
+            attachedNoteTitle: context?.sharedLabel,
             attachments: composerAttachments,
             citations: channels.drafts[key].citations,
             onChangeCitation: changeCitation,
@@ -837,7 +837,7 @@ private struct ChannelConversationPane: View {
         let drafts = channels.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
+            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context?.promptContext)
             if !sent {
                 var restored = drafts[key]
                 restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
