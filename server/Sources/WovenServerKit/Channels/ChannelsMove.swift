@@ -312,7 +312,13 @@ extension ChannelsHost {
         case ReceivedChannelsOutcome.none?: return false
         case .pending?:
           asking()
-          if (try? await client.call(await commit(id, channelID), timeout: Self.callLimit)) != nil { return true }
+          do {
+            _ = try await client.call(await commit(id, channelID), timeout: Self.callLimit)
+            return true
+          } catch let refused as ProtocolError where refused.code == .notFound {
+            // It answered: it does not hold the channel.
+            return false
+          } catch {}
         case nil: break
         }
       }
@@ -525,6 +531,8 @@ extension ChannelsHost {
   /// nothing gives the move back.
   func commitReceived(_ id: String, timers: ChannelsCarriedTimers?) async throws {
     try answerableAfterConversion()
+    // A restart may still be finding out that it was committed.
+    if incoming == nil { await ending?.value }
     if committed(id) { return }
     guard let move = incoming, move.id == id else { throw ProtocolError(.notFound, "No such move.") }
     heard(id)
@@ -574,7 +582,14 @@ extension ChannelsHost {
     try answerableAfterConversion()
     heard(id)
     if committed(id) { return .committed }
-    return incoming?.id == id || ending != nil ? .pending : .none
+    return incoming?.id == id || ending != nil || leftToGiveBack(id) != nil ? .pending : .none
+  }
+
+  /// Move `id` as a restart left it, while this machine could not save that it is given back.
+  private func leftToGiveBack(_ id: String) -> MoveMarker<IncomingStep>? {
+    guard incoming == nil, let marker = readMarker(incomingMarker, as: IncomingStep.self),
+          marker.id == id, marker.step == .installed else { return nil }
+    return marker
   }
 
   /// Gives move `id` back: from now on it is not current, so the install
@@ -585,6 +600,11 @@ extension ChannelsHost {
   func abortIncoming(_ id: String) async throws -> Bool {
     guard let move = incoming, move.id == id else {
       await ending?.value
+      if let left = leftToGiveBack(id) {
+        try markGivenBack(id, left.channelID, left.machineID)
+        endLeftIncoming()
+        await ending?.value
+      }
       return true
     }
     guard move.phase != .committing else { return false }
