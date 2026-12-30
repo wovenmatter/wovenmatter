@@ -138,18 +138,6 @@ struct ChannelTurnTests {
         let end = rows()[1].messages.last!
         precondition(end.error == nil && !end.isStopped && end.createdAt.timeIntervalSince1970 == 8)
 
-        // A user message at the top of a saved page joins older work only if it steered it.
-        for steering in [true, false] {
-            boundary = nil
-            let page = ChannelDisplayEntry.saved([
-                item(7, "5", .userMessage(text: "More", steering: steering)),
-                item(8, "6", .assistantMessage(text: "Done")),
-            ], conversationID: 4, continuing: &boundary)
-            chat.entries = older + page
-            precondition(rows().count == (steering ? 3 : 4))
-            precondition(rows().last?.commentary.map(\.text) == (steering ? ["One"] : []))
-            precondition(rows().last?.startedAt == Date(timeIntervalSince1970: steering ? 1 : 7))
-        }
         // An export keeps the words and files a chat shows, and nothing the server or runtime wrote for the model.
         let plan = Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: "d", size: 12)
         let started = "This message is from Woven Matter, not the person: the sessions you started report.\n\n"
@@ -192,6 +180,19 @@ struct ChannelTurnTests {
             Needs input
 
             """, exported)
+
+        // A user message at the top of a saved page joins older work only if it steered it.
+        for steering in [true, false] {
+            boundary = nil
+            let page = ChannelDisplayEntry.saved([
+                item(7, "5", .userMessage(text: "More", steering: steering)),
+                item(8, "6", .assistantMessage(text: "Done")),
+            ], conversationID: 4, continuing: &boundary)
+            chat.entries = older + page
+            precondition(rows().count == (steering ? 3 : 4))
+            precondition(rows().last?.commentary.map(\.text) == (steering ? ["One"] : []))
+            precondition(rows().last?.startedAt == Date(timeIntervalSince1970: steering ? 1 : 7))
+        }
         print("Channel turn checks passed")
     }
 }
