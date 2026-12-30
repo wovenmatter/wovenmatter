@@ -493,10 +493,10 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   /// What a channel said to another, without the line that names it to the model
   /// (`channels/src/tools.ts`). Only for a message to a channel whose author has a
   /// `channelID`: anyone may write the same words. It matches the whole line, as a name may
-  /// hold any part of it, and the forms of earlier releases, which saved messages still have.
+  /// hold any part of it.
   public static func withoutChannelLine(_ text: String) -> String {
-    guard text.hasPrefix("[Message from ") else { return text }
-    let line = #/\[Message from \S+ "[\s\S]*?" \(id [^\s()]+\)(?: in its (?:main \S+|thread “[\s\S]*?”) \(conversation \d+\))?\]\n/#
+    guard text.hasPrefix("[Message from channel ") else { return text }
+    let line = #/\[Message from channel "[\s\S]*?" \(id [^\s()]+\) in its (?:main chat|thread “[\s\S]*?”) \(conversation \d+\)\]\n/#
     guard let match = text.prefixMatch(of: line.matchingSemantics(.unicodeScalar)) else { return text }
     return String(text[match.range.upperBound...])
   }
