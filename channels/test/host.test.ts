@@ -4,7 +4,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+  type FauxResponseStep,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalChannelEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
@@ -394,7 +400,8 @@ describe("the host interface", () => {
       const registration = extensions.at(-1)!.tools![0] as unknown as {
         execute(args: object, api: object, ctx: Context): Promise<{ isError?: boolean }>;
       };
-      const run = () => registration.execute({}, { conversationId: 1 }, withAbortSignal(stopped.signal, BACKGROUND_CONTEXT));
+      const api = { conversationId: 1, snapshot: async () => ({ run: { first: 4 } }) };
+      const run = () => registration.execute({}, api, withAbortSignal(stopped.signal, BACKGROUND_CONTEXT));
       const calls = () => sent.filter((request) => request.method === "tools.call").length;
       expect((await run()).isError).toBe(false);
       expect(calls()).toBe(1);
@@ -403,6 +410,91 @@ describe("the host interface", () => {
       expect(calls()).toBe(1);
     } finally {
       close();
+    }
+  });
+
+  it("names the turn on each Woven call and says each turn's end, also of turns that run together", async () => {
+    // Each turn calls the tool twice, then answers once it is let go.
+    let held: Promise<void> = Promise.resolve();
+    let letGo = () => {};
+    const hold = () => {
+      held = new Promise((resolve) => (letGo = resolve));
+    };
+    const call = async () =>
+      fauxAssistantMessage([fauxToolCall("woven_request_secret", {})], { stopReason: "toolUse" });
+    let answering = 0;
+    const answer: FauxResponseStep = async (_context, options) => {
+      answering += 1;
+      await Promise.race([held, new Promise<void>((stop) => options?.signal?.addEventListener("abort", () => stop()))]);
+      return fauxAssistantMessage([fauxText("ok")]);
+    };
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 5 }, () => [call, call, answer]).flat());
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models });
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "tools.list": () => ({ allowed: true, instructions: "", tools: [tool("request_secret")] }),
+      "tools.call": () => ({ content: [{ type: "text", text: "pending" }], isError: false }),
+      "turn.ended": () => ({}),
+    });
+    // What the server hears of the main chat's turns, in order.
+    const heard = () =>
+      server.hostCalls.flatMap((request) =>
+        request.method === "tools.call"
+          ? [`call ${request.params.turn}`]
+          : request.method === "turn.ended"
+            ? [`end ${request.params.turn?.id ?? "all"}`]
+            : [],
+      );
+    const ends = () => heard().filter((entry) => entry.startsWith("end")).length;
+    let release = () => {};
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const send = (text: string) => server.request("message.send", { channelId: channel.id, text });
+      await server.until(() => server.calls("tools.list").length > 0);
+      const live = await app.manager.get(channel.id);
+      // From here every look at the channel's chats waits, so the running chats merge into one.
+      const slow = new Promise<void>((resolve) => (release = resolve));
+      const conversations = live.conversations.bind(live);
+      vi.spyOn(live, "conversations").mockImplementation(async () => {
+        await slow;
+        return conversations();
+      });
+
+      hold();
+      await send("one");
+      await vi.waitFor(() => expect(answering).toBe(1));
+      // Sent as the first turn answers: the second starts as the first ends, in one step.
+      await send("two");
+      letGo();
+      await server.until(() => ends() === 2);
+      // The third comes a moment after.
+      await send("three");
+      await server.until(() => ends() === 3);
+      expect(server.messages.filter((message) => message.type === "runs.changed")).toEqual([]);
+
+      // Stopped before it answers, and closed with the channel.
+      hold();
+      await send("four");
+      await vi.waitFor(() => expect(answering).toBe(4));
+      await server.request("conversation.abort", { channelId: channel.id });
+      await server.until(() => ends() === 4);
+      await send("five");
+      await vi.waitFor(() => expect(answering).toBe(5));
+      await live.harness.close(BACKGROUND_CONTEXT);
+      await server.until(() => ends() === 5);
+
+      const turns = [...new Set(heard().flatMap((entry) => /^call (\d+)$/.exec(entry)?.[1] ?? []))];
+      expect(turns.length).toBe(5);
+      expect(heard()).toEqual(
+        turns.flatMap((turn, n) => [`call ${turn}`, `call ${turn}`, `end ${n === 4 ? "all" : turn}`]),
+      );
+    } finally {
+      release();
+      letGo();
+      await server.close();
     }
   });
 

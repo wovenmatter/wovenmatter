@@ -70,6 +70,9 @@ final class ChannelSecretCards: Sendable {
   /// A chat's turn that asked for a secret, until it is over.
   private struct Turn: Sendable {
     let id = UUID()
+    /// As the runtime names it. One that takes up a failed turn has the same
+    /// name, so `id` tells them apart.
+    let name: Int
     let main: Bool
   }
 
@@ -158,19 +161,23 @@ final class ChannelSecretCards: Sendable {
 
   // MARK: Turns
 
-  /// The turn a `request_secret` call the runtime just sent came in. Nil for
-  /// any other call, and in a chat being stopped.
+  /// The turn a `request_secret` call the runtime just sent came in, which
+  /// the call names; the chat's turn before it is over. Nil for any other
+  /// call, and in a chat being stopped.
   func turn(asking call: JSONValue) -> UUID? {
-    guard call["name"]?.string == "request_secret", let channelID = call["channelId"]?.string,
+    guard call["name"]?.string == "request_secret", let channelID = call["channelId"]?.string, let name = call["turn"]?.int,
           let conversation = try? call["conversation"]?.decode(ChannelConversation.self) else { return nil }
     let place = Place(channelID: channelID, conversationID: conversation.id)
-    return state.withLock { state in
-      if let turn = state.turns[place] { return turn.id }
-      guard !state.holds.values.contains(where: { $0.covers(place, main: conversation.isMain) }) else { return nil }
-      let turn = Turn(main: conversation.isMain)
+    let (turn, before) = state.withLock { state -> (UUID?, ChannelSecrets?) in
+      let last = state.turns[place]
+      if let last, last.name == name { return (last.id, nil) }
+      let held = state.holds.values.contains { $0.covers(place, main: conversation.isMain) }
+      let turn = held ? nil : Turn(name: name, main: conversation.isMain)
       state.turns[place] = turn
-      return turn.id
+      return (turn?.id, last == nil ? nil : state.keepers[place])
     }
+    if let before { Task { await before.closeEnded() } }
+    return turn
   }
 
   fileprivate func isLive(_ turn: UUID?, in place: Place) -> Bool {
@@ -196,20 +203,20 @@ final class ChannelSecretCards: Sendable {
 
   func release(_ hold: UUID) { state.withLock { $0.holds[hold] = nil } }
 
-  /// The runtime stopped, or says which chats of a channel have a turn
-  /// running (`runs.changed`): the turns of the others are over at once, also
-  /// for a call still being carried out, and their cards close. A reference a
-  /// chat holds stays good in its later turns.
-  func endTurns(besides runs: JSONValue? = nil) {
-    let channelID = runs?["channelId"]?.string
-    let threads = Set((runs?["threads"]?.array ?? []).compactMap(\.int))
-    func isOver(_ place: Place, main: Bool) -> Bool {
-      guard let runs else { return true }
-      return place.channelID == channelID && !(main ? runs["main"]?.bool == true : threads.contains(place.conversationID))
-    }
+  /// The runtime says a turn is over, or every turn of a channel
+  /// (`turn.ended`), or it stopped: they are over at once, also for a call
+  /// still being carried out, and their cards close. A reference a chat holds
+  /// stays good in its later turns.
+  func endTurns(_ ended: JSONValue? = nil) {
+    let turn = ended?["turn"]
     let keepers = state.withLock { state in
-      state.turns = state.turns.filter { !isOver($0.key, main: $0.value.main) }
-      return state.keepers.filter { isOver($0.key, main: $0.value.main) }.map(\.value)
+      let over = state.turns.filter { place, live in
+        guard let ended else { return true }
+        guard place.channelID == ended["channelId"]?.string else { return false }
+        return turn == nil || (place.conversationID == turn?["conversationId"]?.int && live.name == turn?["id"]?.int)
+      }
+      for place in over.keys { state.turns[place] = nil }
+      return over.keys.compactMap { state.keepers[$0] }
     }
     guard !keepers.isEmpty else { return }
     Task { for keeper in keepers { await keeper.closeEnded() } }

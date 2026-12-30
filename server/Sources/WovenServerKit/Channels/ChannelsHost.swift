@@ -562,6 +562,7 @@ actor ChannelsHost {
       let interface = interface
       // Now, in the order of the runtime's messages: a turn that ends while the call is carried out opens no card.
       let turn = method == "tools.call" ? cards.turn(asking: params) : nil
+      if method == "turn.ended" { cards.endTurns(params) }
       Task {
         let reply: JSONValue
         do {
@@ -582,7 +583,6 @@ actor ChannelsHost {
       ? message["channelId"]?.string.flatMap { channel in message["conversationId"]?.int.map { "c:\(channel):\($0)" } }
       : nil
     let event = ChannelsEvent.message(message)
-    if message["type"]?.string == "runs.changed" { cards.endTurns(besides: message) }
     guard let key else {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return

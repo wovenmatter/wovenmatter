@@ -105,6 +105,9 @@ export async function startRuntime(
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
   });
+  // Sent at once, so in order with the turns' tool calls. A lost connection ends every turn by itself.
+  const turnEnded = (channelId: string, turn?: { conversationId: number; id: number }) =>
+    void host.call("turn.ended", { channelId, ...(turn ? { turn } : {}) }).catch(() => {});
   // A new key or sign-in ends what the old one's usage limits said.
   let limits: ModelAvailability | undefined;
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
@@ -286,6 +289,7 @@ export async function startRuntime(
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(channel.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
+          onTurnEnd: (conversationId, id) => turnEnded(channel.id, { conversationId, id }),
           memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
@@ -299,6 +303,7 @@ export async function startRuntime(
       },
       onChannelClosed: (channel, reason) => {
         runs.forget(channel.id);
+        turnEnded(channel.id);
         if (reason !== "closed") log(`channel ${channel.id} harness ${reason}`);
       },
       onChannelDeleted: async (channel) => {

@@ -1484,15 +1484,21 @@ private let madeUpSecret = "made-up-credential-7f3a"
 /// A channel's chat as its runtime names it: 1 is the main chat, any other a thread.
 private func chat(_ id: Int) -> ChannelConversation { ChannelConversation(id: id, threadTitle: id == 1 ? nil : "Untitled thread") }
 
-private func toolCall(_ name: String, _ arguments: [String: JSONValue], channel: String = "b1", in conversation: Int = 1) throws -> JSONValue {
+private func toolCall(_ name: String, _ arguments: [String: JSONValue], channel: String = "b1", in conversation: Int = 1,
+                      turn: Int = 10) throws -> JSONValue {
   .object(["channelId": .string(channel), "name": .string(name), "arguments": .object(arguments),
-           "conversation": try JSONValue(encoding: chat(conversation))])
+           "conversation": try JSONValue(encoding: chat(conversation)), "turn": .integer(Int64(turn))])
+}
+
+/// A turn's end as the runtime says it: a `turn.ended` request.
+private func turnEnded(channel: String = "b1", in conversation: Int, turn: Int = 10) -> JSONValue {
+  .object(["channelId": .string(channel), "turn": .object(["conversationId": .integer(Int64(conversation)), "id": .integer(Int64(turn))])])
 }
 
 /// A tool call of a channel's chat, as its runtime asks for it.
 private func callTool(_ runtime: StandInChannelsRuntime, _ name: String, _ arguments: [String: JSONValue], channel: String = "b1",
-                      in conversation: Int = 1) async throws -> ToolResult {
-  try await runtime.host("tools.call", toolCall(name, arguments, channel: channel, in: conversation)).decode(ToolResult.self)
+                      in conversation: Int = 1, turn: Int = 10) async throws -> ToolResult {
+  try await runtime.host("tools.call", toolCall(name, arguments, channel: channel, in: conversation, turn: turn)).decode(ToolResult.self)
 }
 
 private let fileRequest: [String: JSONValue] = ["label": .string("Password"), "reason": .string("Test"), "delivery": .string("file")]
@@ -1665,12 +1671,12 @@ func noAgentAnswersAChannelsCard() async throws {
 }
 
 private enum CardEnd: CaseIterable {
-  case stop, turnEnd, threadDeleted, trashed, runtimeStopped, timeout
+  case stop, turnEnd, harnessClosed, threadDeleted, trashed, runtimeStopped, timeout
 
   /// The chat goes on, so a reference it held stays good.
-  var keepsReferences: Bool { [.stop, .turnEnd, .runtimeStopped, .timeout].contains(self) }
+  var keepsReferences: Bool { [.stop, .turnEnd, .harnessClosed, .runtimeStopped, .timeout].contains(self) }
   /// The main chat's card closes too.
-  var closesMain: Bool { [.trashed, .runtimeStopped].contains(self) }
+  var closesMain: Bool { [.harnessClosed, .trashed, .runtimeStopped].contains(self) }
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: CardEnd.allCases)
@@ -1706,7 +1712,8 @@ private func aChannelsCardClosesWithWhatAskedForIt(_ end: CardEnd) async throws 
   }
   switch end {
   case .stop: try await request("conversation.abort", ["conversationId": .integer(7)])
-  case .turnEnd: runtime.push(json(#"{"type": "runs.changed", "channelId": "b1", "main": true, "threads": [8]}"#))
+  case .turnEnd: _ = try await runtime.host("turn.ended", turnEnded(in: 7))
+  case .harnessClosed: _ = try await runtime.host("turn.ended", json(#"{"channelId": "b1"}"#))
   case .threadDeleted: try await request("thread.delete", ["conversationId": .integer(7)])
   case .trashed: try await request("channels.delete")
   case .runtimeStopped: await runtime.stopProcess()
@@ -1748,8 +1755,7 @@ private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async 
     _ = try await client.call(ChannelsCall(request: .object(["type": .string("conversation.abort"), "channelId": .string("b1"),
                                                               "conversationId": .integer(7)])))
   case .turnEnd:
-    runtime.push(json(#"{"type": "runs.changed", "channelId": "b1", "main": true, "threads": [8]}"#))
-    while channels.cards.turn(asking: request) == late { try await Task.sleep(for: .milliseconds(10)) }
+    _ = try await runtime.host("turn.ended", turnEnded(in: 7))
   case .runtimeStopped:
     await runtime.stopProcess()
     while channels.cards.turn(asking: request) == late { try await Task.sleep(for: .milliseconds(10)) }
@@ -1774,10 +1780,59 @@ func aRequestSentJustBeforeItsTurnEndsLeavesNoCard() async throws {
   try await host.startChannels(try await host.connect(), runtime)
   for _ in 0..<20 {
     let asked = try await runtime.host("tools.call", toolCall("request_secret", fileRequest, in: 7),
-                                       then: json(#"{"type": "runs.changed", "channelId": "b1", "main": false, "threads": []}"#))
+                                       then: .object(["type": .string("host"), "id": .string("ended"), "method": .string("turn.ended"),
+                                                      "params": turnEnded(in: 7)]))
     #expect(try status(asked.decode(ToolResult.self)) == "cancelled")
     #expect(host.server.channels.cards.open.isEmpty)
   }
+}
+
+/// Two turns in a row in one chat, which `runs.changed` can show as one: the
+/// chat never looks idle. Also when the next turn's call is all that tells.
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func aChatsNextTurnTakesNothingOfTheOneBefore(endIsSaid: Bool) async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaPush()])
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  let channels = host.server.channels
+  let request = fileRequest.merging(["clientRequestId": .string("same")]) { _, new in new }
+  // Which chats have a turn running says nothing of which turn it is.
+  func running() { runtime.push(json(#"{"type": "runs.changed", "channelId": "b1", "main": true, "threads": []}"#)) }
+
+  running()
+  let first = Task { try await callTool(runtime, "request_secret", request, turn: 10) }
+  let card = try await openCard(channels)
+  // Its own retry joins it.
+  let retry = Task { try await callTool(runtime, "request_secret", request, turn: 10) }
+  // Another turn's end, and a chat list that says idle too early or late, leave the card.
+  _ = try await runtime.host("turn.ended", turnEnded(in: 1, turn: 9))
+  _ = try await runtime.host("turn.ended", turnEnded(in: 7, turn: 10))
+  runtime.push(json(#"{"type": "runs.changed", "channelId": "b1", "main": false, "threads": []}"#))
+  _ = try await runtime.host("channels.list", .object([:]))
+  #expect(channels.cards.open.map(\.prompts) == [[card]])
+
+  if endIsSaid { _ = try await runtime.host("turn.ended", turnEnded(in: 1, turn: 10)) }
+  running()
+  let second = Task { try await callTool(runtime, "request_secret", request, turn: 14) }
+  #expect(try await status(first.value) == "cancelled")
+  #expect(try await status(retry.value) == "cancelled")
+  var next = try await openCard(channels)
+  while next == card { next = try await openCard(channels) }
+  await #expect(throws: ProtocolError.self) { _ = try await client.call(cardAnswer(card, madeUpSecret)) }
+  #expect(channels.cards.open.map(\.prompts) == [[next]])
+  // The end of the turn before, however late, is not this one's.
+  _ = try await runtime.host("turn.ended", turnEnded(in: 1, turn: 10))
+  #expect(channels.cards.open.map(\.prompts) == [[next]])
+  _ = try await client.call(cardAnswer(next, madeUpSecret))
+  #expect(try await second.value.structuredContent?["file"]?.string != nil)
+
+  // Nor does a third get what the second was answered.
+  if endIsSaid { _ = try await runtime.host("turn.ended", turnEnded(in: 1, turn: 14)) }
+  let third = Task { try await callTool(runtime, "request_secret", request, turn: 18) }
+  _ = try await client.call(cardAnswer(try await openCard(channels), nil))
+  #expect(try await status(third.value) == "declined")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -1794,7 +1849,7 @@ func aThreadsCardIsItsOwnBeforeTheLibraryHasTheChannel() async throws {
   let mainCard = try await openCard(host.server.channels, channel: "new")
   #expect(Dictionary(uniqueKeysWithValues: host.server.channels.cards.open.map { ($0.conversationID, $0.main) }) == [1: true, 7: false])
   // Each follows its own turn.
-  runtime.push(json(#"{"type": "runs.changed", "channelId": "new", "main": false, "threads": [7]}"#))
+  _ = try await runtime.host("turn.ended", turnEnded(channel: "new", in: 1))
   #expect(try await status(inMain.value) == "cancelled")
   #expect(host.server.channels.cards.open.map(\.prompts) == [[card]])
   await #expect(throws: ProtocolError.self) { _ = try await client.call(cardAnswer(mainCard, nil, channel: "new")) }

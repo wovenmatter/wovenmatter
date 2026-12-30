@@ -1707,8 +1707,11 @@ keeps it for all its channels.
   server takes the word of a program running as the person that it is their
   app. Every app that follows the channels shows the card in the chat that
   asked; the first answer closes it for all.
-- A channel's card belongs to the turn that asked. The server marks the turn
-  over as it hears of a Stop, the turn's end or the runtime stopping, in the
+- A channel's card belongs to the turn that asked, which the runtime names on
+  each Woven tool call. The runtime says each turn's end itself
+  (`turn.ended`), apart from which chats are running, so two turns in a row
+  are never taken for one. The server marks a turn over as it hears of a Stop,
+  its end, a call of the chat's next turn or the runtime stopping, in the
   order of the runtime's messages, so a request still on its way then opens
   nothing. An app drops a card with the connection it came over, and answers
   only over that connection.

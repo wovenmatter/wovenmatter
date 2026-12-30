@@ -63,6 +63,9 @@ struct ChannelsHostInterface: Sendable {
       }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
                                                       channelGroups: access.groups(for: channelID), channelFile: file, channelTurn: turn))
+    case "turn.ended":
+      // `ChannelsHost` ended it as it came, in the order of the runtime's messages.
+      return .object([:])
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()

@@ -602,6 +602,8 @@ export type HostMethods = {
       name: string;
       arguments: Record<string, unknown>;
       conversation?: ChannelConversation;
+      /** The turn of the chat it came in, as `turn.ended` names it: its first entry. */
+      turn?: number;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
@@ -619,6 +621,14 @@ export type HostMethods = {
        */
       _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
+  };
+  /**
+   * A chat's turn is over: said once for each turn, however it ended, before the chat's next turn can
+   * call a tool. Without `turn`, the channel's harness closed, and every turn it ran with it.
+   */
+  "turn.ended": {
+    params: { channelId: string; turn?: { conversationId: number; id: number } };
+    data: Empty;
   };
   /**
    * The MCP gateway's servers every channel gets, each with its tools as the server lists them (MCP's

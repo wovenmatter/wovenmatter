@@ -14,6 +14,8 @@ import {
   type Harness,
   type HarnessOptions,
   type HookApi,
+  type RunEnd,
+  type RunEndApi,
   section,
 } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
@@ -137,6 +139,8 @@ export type ChannelAgentOptions = {
    * (`Channel.send`); this covers the turn that was switched mid-way.
    */
   readonly fallbackNote?: (conversationId: number) => Promise<string | undefined>;
+  /** A turn that called a tool is over, however it ended; `turn` as its Woven tool calls name it. */
+  readonly onTurnEnd?: (conversationId: number, turn: number) => void;
 };
 
 const LIMIT_TEXT: Record<Limit["kind"], string> = {
@@ -284,6 +288,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
         return (await native.beforeRequest(next, api, ctx)) ?? (noted ? next : undefined);
       }
     : native.beforeRequest;
+  const onTurnEnd = options.onTurnEnd;
   const extension = defineExtension({
     name: "channel",
     // One implementation for the main chat and every thread.
@@ -293,6 +298,13 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
         handlers: {
           beforeRequest,
           ...(options.onLimit ? { afterResponse: limitHook(options.onLimit) } : {}),
+          ...(onTurnEnd
+            ? {
+                onRunEnd: (end: RunEnd, api: RunEndApi) => {
+                  if (end.first !== undefined) onTurnEnd(Number(api.conversationId), Number(end.first));
+                },
+              }
+            : {}),
         },
       },
       { task: "pi.compaction", handlers: { beforeCompact: native.beforeCompact } },
