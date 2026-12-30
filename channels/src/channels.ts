@@ -84,6 +84,13 @@ export class Channel {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
+  /** Deleted threads whose work is being stopped, so may still write entries. */
+  readonly #stopping = new Set<number>();
+  /** The deleted threads that write no more, and the newest entry of them all. */
+  readonly #ended = new Set<number>();
+  #endedAt = 0;
+  /** The send, deletion or close under way (`#inTurn`). */
+  #turn: Promise<unknown> = Promise.resolve();
   constructor(
     record: ChannelRecord,
     harness: Harness,
@@ -151,12 +158,15 @@ export class Channel {
     throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
   }
 
-  /** The sender's chat as it was when it sent a message. */
-  async chat(id: number): Promise<ChannelConversation | undefined> {
+  /**
+   * The chat a tool call or message comes from, as it is now. A deleted thread is none, and never taken
+   * for the main chat: what is left of its work may not act for the channel.
+   */
+  async chat(id: number): Promise<ChannelConversation> {
     if (id === (await this.main()).id) return { id };
     const thread = await this.#registry.getThread(this.id, id);
     if (thread) return { id, threadTitle: thread.title || "Untitled thread" };
-    return undefined;
+    throw new NotFoundError("this thread was deleted, so its work can no longer use tools");
   }
 
   /** Where the most recent message from this channel to this chat came from. */
@@ -199,6 +209,17 @@ export class Channel {
   }
 
   /**
+   * Sends and thread deletions, one at a time: a message is either in its thread before the deletion
+   * is recorded, and stopped with it, or finds the thread gone. Closing for a move takes its turn too,
+   * so no deletion is recorded here once the channel was copied.
+   */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#turn.then(work);
+    this.#turn = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * Send a message to the main chat or a thread: a user message (round 0), or with `round` a
    * channel-to-channel message. While the channel works, it steers that turn, joining it after the current
    * tool round. The first message of an untitled thread also starts its title generation,
@@ -226,45 +247,47 @@ export class Channel {
       };
     } = {},
   ) {
-    const conversation = await this.conversation(conversationId, options.routing);
-    if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
-    // A just-chosen model reaches each channel's conversations a moment after the profile saves.
-    if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
-    const note = this.#note();
-    const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
-      .filter(Boolean)
-      .join("\n\n");
-    const images = options.images?.content ?? [];
-    // Before the turn can call a tool.
-    if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
-    else this.#sendingMachines.delete(conversation.id);
-    const submission = await conversation.submit(
-      {
-        type: "input",
-        content: images.length
-          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
-          : words,
-        whenBusy: "steer",
-        // Hidden inputs reach the model but never the chat (transcript.ts).
-        entry: {
-          kind: "channel.input",
-          data: {
-            round,
-            ...(options.hidden ? { hidden: true } : {}),
-            ...(options.from ? { from: { ...options.from } } : {}),
-            ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
-            // The chat and the library copy show these; the model has the images themselves.
-            ...(options.images?.attachments.length
-              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
-              : {}),
+    return this.#inTurn(async () => {
+      const conversation = await this.conversation(conversationId, options.routing);
+      if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
+      // A just-chosen model reaches each channel's conversations a moment after the profile saves.
+      if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
+      const note = this.#note();
+      const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
+        .filter(Boolean)
+        .join("\n\n");
+      const images = options.images?.content ?? [];
+      // Before the turn can call a tool.
+      if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
+      else this.#sendingMachines.delete(conversation.id);
+      const submission = await conversation.submit(
+        {
+          type: "input",
+          content: images.length
+            ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+            : words,
+          whenBusy: "steer",
+          // Hidden inputs reach the model but never the chat (transcript.ts).
+          entry: {
+            kind: "channel.input",
+            data: {
+              round,
+              ...(options.hidden ? { hidden: true } : {}),
+              ...(options.from ? { from: { ...options.from } } : {}),
+              ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
+              // The chat and the library copy show these; the model has the images themselves.
+              ...(options.images?.attachments.length
+                ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
+                : {}),
+            },
           },
         },
-      },
-      ctx,
-    );
-    const main = await this.main();
-    if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
-    return { conversation, submission };
+        ctx,
+      );
+      const main = await this.main();
+      if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
+      return { conversation, submission };
+    });
   }
 
   /**
@@ -290,22 +313,49 @@ export class Channel {
   }
 
   /**
-   * Delete one of this channel's threads (never the main chat) and stop its turn. The row goes
-   * first, so nothing can send to the thread while it stops. Pi Durable keeps the conversation's
-   * entries; nothing lists or mirrors it again.
+   * Delete one of this channel's threads (never the main chat) and stop all its work. The deletion is
+   * recorded first: from then on nothing can send to the thread, and every push to the library names
+   * it as deleted. `stopped` resolves once its work has stopped, which a slow tool may hold up; if that
+   * fails, deleting it again or the channel's next open (`stopDeletedThreads`), here or where it moved,
+   * finishes it. Pi Durable keeps the conversation's entries; nothing lists or mirrors it again.
    */
-  async deleteThread(conversationId: number): Promise<void> {
-    const main = await this.main();
-    if (conversationId === main.id) throw new ChannelRuleError("the main chat cannot be deleted");
-    const conversation = await this.conversation(conversationId);
-    await this.#registry.deleteThread(this.id, conversationId);
-    await conversation.abort(ctx);
+  async deleteThread(conversationId: number): Promise<{ readonly stopped: Promise<void> }> {
+    await this.#inTurn(async () => {
+      const main = await this.main();
+      if (conversationId === main.id) throw new ChannelRuleError("the main chat cannot be deleted");
+      this.#stopping.add(conversationId);
+      if (!(await this.#registry.deleteThread(this.id, conversationId))) {
+        this.#stopping.delete(conversationId);
+        throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
+      }
+    });
+    return { stopped: this.#stop(conversationId) };
+  }
+
+  async #stop(conversationId: number): Promise<void> {
+    this.#stopping.add(conversationId);
+    const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
+    await conversation?.abort(ctx, { background: true });
+    this.#stopping.delete(conversationId);
+  }
+
+  /** Closes the channel after the send or deletion under way; a later one is refused. */
+  close(): Promise<void> {
+    return this.#inTurn(() => this.harness.close(ctx));
+  }
+
+  /** Stops what is left running in threads whose deletion was cut short. Returns those of `live`. */
+  async stopDeletedThreads(live: ReadonlySet<number>, onError: (error: unknown) => void): Promise<Set<number>> {
+    const left = new Set([...(await this.#registry.deletedThreads(this.id)).keys()].filter((id) => live.has(id)));
+    // Not waited for: a tool slow to stop must not keep the channel closed.
+    for (const id of left) void this.#stop(id).catch(onError);
+    return left;
   }
 
   /**
    * Fork a thread off any message of the main chat or another thread. The fork inherits the
-   * context up to and including `entryId` as is: no compaction, no rewriting. Threads have no
-   * user-visible name and cannot be renamed; a title is generated later from the first message.
+   * context up to and including `entryId` as is: no compaction, no rewriting. A thread starts
+   * untitled; its title is generated later from the first message unless the person names it first.
    */
   async fork(options: {
     readonly fromConversationId?: number;
@@ -451,15 +501,33 @@ export class Channel {
     return this.conversations();
   }
 
-  /** The newest entry id across the main chat and threads (0 for an empty channel). */
-  async latestEntryId(): Promise<number> {
+  /**
+   * The newest entry id across the main chat and threads (0 for an empty channel). `withDeleted`
+   * counts deleted threads too, so it never goes back.
+   */
+  async latestEntryId({ withDeleted = false } = {}): Promise<number> {
     let latest = 0;
     for (const { conversationId } of await this.memoryConversations()) {
-      const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
-      const page = await conversation?.entries({ order: "descending" }, 1, undefined, ctx);
-      latest = Math.max(latest, page?.items[0]?.id ?? 0);
+      latest = Math.max(latest, await this.#newestEntry(conversationId));
     }
-    return latest;
+    if (!withDeleted) return latest;
+    for (const conversationId of (await this.#registry.deletedThreads(this.id)).keys()) {
+      // Read once each after it stopped: the list only grows.
+      if (this.#ended.has(conversationId)) continue;
+      const ended = !this.#stopping.has(conversationId);
+      const newest = await this.#newestEntry(conversationId);
+      latest = Math.max(latest, newest);
+      if (!ended) continue;
+      this.#ended.add(conversationId);
+      this.#endedAt = Math.max(this.#endedAt, newest);
+    }
+    return Math.max(latest, this.#endedAt);
+  }
+
+  async #newestEntry(conversationId: number): Promise<number> {
+    const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
+    const page = await conversation?.entries({ order: "descending" }, 1, undefined, ctx);
+    return page?.items[0]?.id ?? 0;
   }
 
   /** Every thread, newest first; with `query`, only threads whose title matches every term. */
@@ -543,6 +611,8 @@ export type ChannelManagerOptions = {
   readonly onChannelOpened?: (channel: Channel) => void;
   /** After a soft delete: release runtime resources. Never delete channel data. */
   readonly onChannelDeleted?: (channel: ChannelRecord) => Promise<void>;
+  /** Before a purge: save what only the channel's tables still hold. A throw refuses the purge. */
+  readonly onChannelPurging?: (channelId: string) => Promise<void>;
   /**
    * After a purge: forget the channel elsewhere and remove its folder. Returns undefined when it has
    * no folder; a throw is reported as not removed.
@@ -561,7 +631,7 @@ export type ChannelManagerOptions = {
   readonly onChannelRemoved?: (channelId: string, folder: string | undefined) => Promise<void>;
   /** Makes a channel's own folder, named after it; without it channels have none. */
   readonly makeFolder?: (name: string) => Promise<string>;
-  /** A thread of this channel was titled (pushes a thread-list refresh to clients). */
+  /** A thread of this channel was made, titled, pinned or deleted. */
   readonly onThreadsChanged?: (channelId: string) => void;
   /**
    * Model profiles. With them, each open channel's main chat and threads follow its profile's main
@@ -680,6 +750,11 @@ export class ChannelManager {
 
   list(): Promise<ChannelRecord[]> {
     return this.registry.list();
+  }
+
+  /** A channel's threads changed: clients and the library copy hear of it. */
+  threadsChanged(channelId: string): void {
+    this.#options.onThreadsChanged?.(channelId);
   }
 
   get profiles(): ProfileStore | undefined {
@@ -998,6 +1073,10 @@ export class ChannelManager {
     const resumed = new Set<number>();
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
+    const stopping = await channel.stopDeletedThreads(resumed, (error) =>
+      this.#options.log?.(`channel ${channel.id}: a deleted thread did not stop: ${String(error)}`),
+    );
+    for (const id of stopping) resumed.delete(id);
     // Reconciled threads must run the current profile from their first recovered request.
     await this.#applyProfile(channel);
     harness.resume();
@@ -1045,7 +1124,7 @@ export class ChannelManager {
   /**
    * Permanently remove a soft-deleted channel: the user's explicit "Delete permanently" in Settings →
    * Channels → Deleted channels (`channels.purge`); no agent tool may call this. Live channels are
-   * refused. The database part (registry row, threads, every table of its Pi
+   * refused, as is one the library could not be told of first. The database part (registry row, threads, every table of its Pi
    * Durable session) is one transaction; then `onChannelPurged` removes its folder. A
    * failure there does not undo the data purge; it is reported in the result.
    */
@@ -1055,7 +1134,9 @@ export class ChannelManager {
       throw new ChannelRuleError("only deleted channels can be deleted permanently; delete it first");
     }
     const folder = await this.registry.folder(id);
-    const tables = await this.registry.purge(id);
+    const told = await this.registry.deletions(id);
+    await this.#options.onChannelPurging?.(id);
+    const tables = await this.registry.purge(id, told);
     if (!tables) throw new NotFoundError(`no deleted channel ${id}`);
     this.#channels.delete(id);
     this.#assigned.delete(id);
@@ -1148,7 +1229,7 @@ export class ChannelManager {
     const open = this.#channels.get(id);
     this.#channels.delete(id);
     const channel = await open?.catch(() => undefined);
-    if (channel) await channel.harness.close(ctx);
+    if (channel) await channel.close();
   }
 
   /** Rename a channel. */

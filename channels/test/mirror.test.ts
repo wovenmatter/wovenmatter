@@ -1,7 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -9,7 +9,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
-import type { ChannelSummary, ConversationSnapshot, MirrorChannel } from "../src/protocol.ts";
+import type { ChannelSummary, ConversationSnapshot, MirrorChannel, ThreadSummary } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -20,15 +20,29 @@ class Library {
   readonly purged: string[] = [];
   checkpoints: { channels: Record<string, number> } = { channels: {} };
   failPurge = false;
+  failPush = false;
+  /** A push of a deleted channel failed. */
+  refusedDeleted = false;
+  /** Runs once, while the next push is being saved. */
+  whileSaving: (() => Promise<unknown>) | undefined;
 
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
       "mirror.channel": (push) => {
-        this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
-        this.checkpoints.channels[push.channel.id] = push.upTo;
-        return {};
+        if (this.failPush) {
+          if (push.channel.deleted) this.refusedDeleted = true;
+          throw new Error("library busy");
+        }
+        const save = () => {
+          this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
+          this.checkpoints.channels[push.channel.id] = push.upTo;
+          return {};
+        };
+        const meanwhile = this.whileSaving;
+        this.whileSaving = undefined;
+        return meanwhile ? meanwhile().then(save) : save();
       },
       "mirror.purge": ({ channelId }) => {
         if (this.failPurge) throw new Error("library busy");
@@ -103,6 +117,31 @@ describe("the library copy", () => {
     expect(library.items(channel.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
   });
 
+  it("tells the library of a thread's new name and its deletion at once, and of the deletion on every connection", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    const last = () => library.channels.get(channel.id)?.at(-1);
+    const copy = () => last()?.conversations.find((chat) => chat.conversationId === thread.conversationId);
+    await server.until(() => copy() !== undefined);
+    // The sweep is a minute away: only the change itself brings these.
+    await server.request("thread.setTitle", { channelId: channel.id, conversationId: thread.conversationId, title: "Menu" });
+    await server.until(() => copy()?.title === "Menu");
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
+    expect(copy()).toBeUndefined();
+    // Told once: later pushes on this connection leave the list out.
+    await say(channel.id, "again", "echo: again (n2)");
+    expect(last()?.deletedThreads).toBeUndefined();
+
+    // A server that did not save that push hears it again.
+    library.channels.clear();
+    await server.close();
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
+  });
+
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
     await say(channel.id, "hello", "echo: hello (n1)");
@@ -117,6 +156,52 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
     expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("purges a channel only once the library has the threads deleted just before", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    library.failPush = true;
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.request("channels.delete", { channelId: channel.id });
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.purged).toEqual([]);
+
+    library.failPush = false;
+    library.channels.clear();
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
+  });
+
+  it("refuses a purge when the channel was restored and lost a thread while the library was told", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    // The library has yet to hear of the deletion, so the purge has something to save.
+    library.failPush = true;
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.refusedDeleted);
+    library.failPush = false;
+    library.whileSaving = async () => {
+      await server.request("channels.restore", { channelId: channel.id });
+      await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+      await server.request("channels.delete", { channelId: channel.id });
+    };
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.whileSaving).toBeUndefined();
+    expect(library.purged).toEqual([]);
+
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
   });
 });
 
@@ -275,6 +360,38 @@ describe("a channel's turns in the library", () => {
       const start = events.findLastIndex((event) => event.kind === "run" && event.state === "start");
       expect(events[start - 1]).toMatchObject({ kind: "entry", entry: { text: "another request" } });
     }
+  });
+
+  it.each(["before the call", "as the call is prepared", "as the call goes out"])("refuses a tool call of a thread deleted %s", async (when) => {
+    const { id: channelId } = await start();
+    const channel = await app.manager.get(channelId);
+    // Until the channel has the tools the server listed.
+    await expect.poll(async () => {
+      await (await channel.send("look it up")).submission.wait(BACKGROUND_CONTEXT);
+      return server.calls("tools.call").map((call) => call.conversation);
+    }).toEqual([{ id: 1 }]);
+    const { conversationId } = await channel.fork({ entryId: await channel.latestEntryId() });
+    // The call asks which chat it is from before it starts, and again as it goes to the server.
+    let asks = when === "before the call" ? 1 : when === "as the call goes out" ? 2 : 0;
+    const chat = channel.chat.bind(channel);
+    vi.spyOn(channel, "chat").mockImplementation(async (id) => {
+      // Its work goes on: stopping it takes a while, or failed.
+      if (--asks === 0) await app.manager.registry.deleteThread(channelId, conversationId);
+      return chat(id);
+    });
+    if (when === "as the call is prepared") {
+      const sendingMachine = channel.sendingMachine.bind(channel);
+      vi.spyOn(channel, "sendingMachine").mockImplementation((id) => {
+        void app.manager.registry.deleteThread(channelId, conversationId);
+        return sendingMachine(id);
+      });
+    }
+    await (await channel.send("look it up", conversationId)).submission.wait(BACKGROUND_CONTEXT);
+    expect(asks).toBeLessThanOrEqual(0);
+    expect(server.calls("tools.call")).toHaveLength(1);
+    const said: string[] = [];
+    for await (const entry of channel.ownEntries(conversationId)) said.push(JSON.stringify(entry.model ?? ""));
+    expect(said.join()).toContain("this thread was deleted");
   });
 
   it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {

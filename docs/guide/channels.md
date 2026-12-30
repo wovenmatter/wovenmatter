@@ -28,6 +28,10 @@ another on its own machine, rename channels and choose their profiles.
 On Mac, right-click a channel to rename, reorder, group, move or delete it.
 Restore deleted channels in **Settings → Channels → Channels**.
 
+To rename or delete a thread, right-click it on Mac or touch and hold it
+on iPhone and iPad, in Channels or the Inbox. The channel’s machine must be
+online. A deleted thread can’t be restored.
+
 Drag channels to reorder or group them. The order syncs across machines.
 You can also ask a channel or session to do it: “put Eli in the same group
 as Cleo” or “make a group called Work”. It can move channels on any of your

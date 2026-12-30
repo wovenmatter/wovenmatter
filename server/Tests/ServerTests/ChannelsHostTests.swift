@@ -711,6 +711,58 @@ private func chatsSettle(_ clients: [Client], _ channelID: String, count: Int, o
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aThreadDeletedFromAnotherMachineLeavesEveryLibraryAndDoesNotComeBack() async throws {
+  let push = json("""
+    {"method": "mirror.channel", "params": {
+       "channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
+       "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"},
+                         {"conversationId": 7, "kind": "thread", "title": "Build changes", "parentConversationId": 1,
+                          "createdAt": "2026-11-01T11:00:00.000Z"},
+                         {"conversationId": 9, "kind": "thread", "title": "Review", "parentConversationId": 1,
+                          "createdAt": "2026-11-01T12:00:00.000Z"}],
+       "items": [{"key": "3", "conversationId": 7, "createdAt": 1000, "kind": "user", "text": "Hello"}],
+       "upTo": 3}}
+    """)
+  let machines = try await TwoMachines.start(channels: [push])
+  defer { machines.finishLater() }
+  let (a, onA, onB) = (machines.a, machines.onA, machines.onB)
+  try await chatsSettle([onA, onB], "b1", count: 3, on: a.server.machineID)
+
+  func conversations() async throws -> Set<Int> {
+    Set(try await onA.call(ListSavedChannels()).chats.filter { $0.channelID == "b1" }.map(\.conversationID))
+  }
+  _ = try await onB.call(ChannelsCall(request: .object([
+    "type": .string("thread.delete"), "channelId": .string("b1"), "conversationId": .integer(7),
+  ])))
+  #expect(machines.runtimeA.received.contains { $0["type"]?.string == "thread.delete" })
+  // The runtime's next push says so.
+  guard case .object(var params)? = push["params"], case .array(var kept)? = params["conversations"] else { return }
+  kept.removeAll { $0["conversationId"] == .integer(7) }
+  params["conversations"] = .array(kept)
+  params["deletedThreads"] = json(#"[{"conversationId": 7, "deletedAt": 2000}]"#)
+  _ = try await machines.runtimeA.host("mirror.channel", .object(params))
+  try await chatsSettle([onA, onB], "b1", count: 2, on: a.server.machineID)
+
+  // A push the runtime had already begun still names it.
+  _ = try await machines.runtimeA.host("mirror.channel", push["params"] ?? .null)
+  #expect(try await conversations() == [1, 9])
+
+  // One whose first push comes only after its deletion goes with the next, as does any the
+  // library still holds when the runtime comes back.
+  func threads(_ ids: [Int], deleted: [Int]) -> JSONValue {
+    json("""
+      {"channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
+       "conversations": [\(ids.map { #"{"conversationId": \#($0), "kind": "thread", "createdAt": "2026-11-01T12:00:00.000Z"}"# }.joined(separator: ", "))],
+       "deletedThreads": [\(deleted.map { #"{"conversationId": \#($0), "deletedAt": 2000}"# }.joined(separator: ", "))], "items": [], "upTo": 3}
+      """)
+  }
+  _ = try await machines.runtimeA.host("mirror.channel", threads([9, 11], deleted: [7]))
+  #expect(try await conversations() == [1, 9, 11])
+  _ = try await machines.runtimeA.host("mirror.channel", threads([9], deleted: [7, 11]))
+  #expect(try await conversations() == [1, 9])
+}
+
+@Test(.timeLimit(.minutes(1)))
 func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async throws {
   let digest = Library.digest(of: visualReplyHTML)
   let machines = try await TwoMachines.start(channels: [adaPush(visualReply: digest), boPush],
@@ -851,6 +903,14 @@ func aMoveGivenBackDuringTheInstallLeavesNothingOnTheTarget() async throws {
   let moving = Task { try await move(machines.onA, "b1", to: b) }
   try await importing.reached()
   let id = try #require(await b.server.channels.incoming?.id)
+  // Asked here, a deletion would stay in every library after the thread came back with the move.
+  let deletion = json(#"{"type": "thread.delete", "channelId": "b1", "conversationId": 7}"#)
+  await #expect(throws: ProtocolError.self) { try await b.server.channels.call(deletion, relayed: false) }
+  // Nor can the channel be deleted for good here: the move given back would keep it where it was.
+  let purge = json(#"{"type": "channels.purge", "channelId": "b1"}"#)
+  let refused = await #expect(throws: ProtocolError.self) { try await b.server.channels.call(purge, relayed: false) }
+  #expect(refused?.code == .busy)
+  #expect(!machines.runtimeB.received.contains { ["thread.delete", "channels.purge"].contains($0["type"]?.string) })
   // Given back while the channel is being read in: it returns only once the
   // install has ended and everything it put in place is gone.
   let abort = Task { try await b.server.channels.abortReceived(id) }
@@ -887,8 +947,14 @@ func onceTheTargetBeginsToCommitNothingGivesTheMoveBack() async throws {
   try await committing.reached()
   let id = try #require(await b.server.channels.incoming?.id)
   await #expect(throws: ProtocolError.self) { try await b.server.channels.abortReceived(id) }
+  // Its threads can be deleted here only once the channel is this machine's.
+  let deletion = json(#"{"type": "thread.delete", "channelId": "b1", "conversationId": 7}"#)
+  await #expect(throws: ProtocolError.self) { try await b.server.channels.call(deletion, relayed: false) }
+  #expect(!machines.runtimeB.received.contains { $0["type"]?.string == "thread.delete" })
   committing.open()
   try await moving.value
+  _ = try await b.server.channels.call(deletion, relayed: false)
+  #expect(machines.runtimeB.received.contains { $0["type"]?.string == "thread.delete" })
 
   #expect(try await channelHost(machines.onB, "b1") == b.server.machineID)
   #expect(channelFiles(b) == ["b1": Data("Ada's files".utf8)])
@@ -984,7 +1050,8 @@ private func offered(_ runtime: StandInChannelsRuntime, _ channelID: String) asy
 
 /// A channel's call, as the runtime makes it.
 private func channelCall(_ runtime: StandInChannelsRuntime, _ channelID: String, _ name: String,
-                     _ arguments: [String: JSONValue] = [:], conversation: ChannelConversation? = nil) async throws -> ToolResult {
+                     _ arguments: [String: JSONValue] = [:],
+                         conversation: ChannelConversation? = ChannelConversation(id: 1)) async throws -> ToolResult {
   var params: [String: JSONValue] = ["channelId": .string(channelID), "name": .string(name), "arguments": .object(arguments)]
   if let conversation { params["conversation"] = try JSONValue(encoding: conversation) }
   return try await runtime.host("tools.call", .object(params)).decode(ToolResult.self)
@@ -1008,11 +1075,25 @@ func aChannelIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
 
   // The groups the host's one read found decide the call; it does not read them again.
   let tools = try #require(await host.server.channels.toolsForTests)
-  let channel = ToolCaller(machineID: host.server.machineID, channelID: "b1")
+  let channel = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   let given = await tools.call("computer", arguments: .object([:]), caller: channel, channelGroups: [.computer])
   #expect(given.textContent != "Computer Use is disabled for this channel.")
   let none = await tools.call("list_artifacts", arguments: .object([:]), caller: channel, channelGroups: [])
   #expect(none.textContent == "Notes is disabled for this channel.")
+
+  // A call that names no chat is no one's: never taken for the main chat.
+  let nameless = try await channelCall(runtime, "b1", "list_places", conversation: nil)
+  #expect(nameless.isError && nameless.textContent.contains("must name the chat"))
+  // Nor may a deleted thread's, whatever the tool.
+  let thread = ChannelConversation(id: 7, threadTitle: "Old")
+  #expect(try await !channelCall(runtime, "b1", "list_places", conversation: thread).isError)
+  _ = try await runtime.host("mirror.channel", json("""
+    {"channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"}, "conversations": [],
+     "deletedThreads": [{"conversationId": 7, "deletedAt": 2000}], "items": [], "upTo": 1}
+    """))
+  for tool in ["list_places", "send_file", "start_session"] {
+    #expect(try await channelCall(runtime, "b1", tool, conversation: thread).textContent.contains("This thread was deleted"))
+  }
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -1344,7 +1425,7 @@ func channelGroupChangesMadeAtOnceAllStay() async throws {
   let client = try await host.connect()
   try await host.startChannels(client, runtime)
   let tools = try #require(await host.server.channels.toolsForTests)
-  let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1")
+  let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   await withTaskGroup(of: Bool.self) { group in
     for index in 0..<20 {
       group.addTask {

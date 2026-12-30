@@ -121,6 +121,7 @@ struct WorkspaceView: View {
     /// One for the window's life.
     @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
+    @State private var threadAction: ChannelThreadAction?
     /// A move waiting for the person's answer to the server's question.
     @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
@@ -467,6 +468,14 @@ struct WorkspaceView: View {
                 try await model.workspace.mutateConversation(id: conversation.id, mutation: .rename(title))
             }
         }
+        .modifier(ChannelThreadPrompts(channels: model.channels, action: $threadAction, onError: showNotice))
+        // A thread deleted here or on another machine: its panel goes back to the main chat.
+        .onChange(of: chatPanels.panels.filter { $0.channelTarget.map(model.channels.isDeleted) == true }) { _, panels in
+            for panel in panels {
+                guard let target = panel.channelTarget else { continue }
+                _ = chatPanels.setChannel(ChannelTarget(machineID: target.machineID, channelID: target.channelID), in: panel.id)
+            }
+        }
         .sheet(item: $noteToRename) { note in
             RenameSheet(heading: "Rename \(note.kind.displayName.lowercased())", placeholder: "\(note.kind.displayName) name", initialTitle: note.title) { title in
                 try await model.workspace.mutateNote(id: note.id, mutation: .rename(title))
@@ -655,6 +664,7 @@ struct WorkspaceView: View {
                 onUnavailableMutation: showUnavailableMutation,
                 onShowPage: showPage,
                 onSelectChannel: selectChannel,
+                onThreadAction: { threadAction = $0 },
                 onOpenChannelSettings: openChannelSettings
             ))
         )

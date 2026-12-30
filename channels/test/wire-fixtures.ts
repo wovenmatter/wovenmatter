@@ -285,6 +285,7 @@ const hostCalls = {
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },
       ],
+      deletedThreads: [{ conversationId: 3, deletedAt: MS }],
       items: [
         { key: "13", conversationId: 4, createdAt: MS, kind: "user", text: "Why does the build fail?" },
         {
