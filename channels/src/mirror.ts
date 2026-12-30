@@ -6,22 +6,14 @@ import type { HostLink } from "./host/link.ts";
 import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import {
-  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageText, publishedVisualReply, replyTime,
+  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageSender, messageText, publishedVisualReply,
+  replyTime,
 } from "./transcript.ts";
 
 /** Items in one push. */
 export const MIRROR_BATCH = 200;
 
 type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
-
-/** The agent session a chat message came from (`message_channel`), when not the person. */
-function sender(entry: EntryRecord): MirrorItem["from"] {
-  const data = entry.data as { from?: { name?: unknown; sessionId?: unknown } } | undefined;
-  const from = data && typeof data === "object" && !Array.isArray(data) ? data.from : undefined;
-  return typeof from?.name === "string" && typeof from.sessionId === "string"
-    ? { name: from.name, sessionId: from.sessionId }
-    : undefined;
-}
 
 /**
  * The library items of one conversation's own entries, oldest first: user text, assistant text,
@@ -45,7 +37,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
         const text = messageText(message);
-        const from = sender(entry);
+        const from = messageSender(entry);
         const attachments = inputAttachments(entry);
         if (text || attachments.length) {
           built.push({

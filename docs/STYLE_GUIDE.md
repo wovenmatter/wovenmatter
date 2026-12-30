@@ -678,7 +678,10 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. A subagent's chat opens with
+  stop notices and reports from independently managed chats. Channel chats, on
+  iPhone and iPad too, use that row for reports and questions of the sessions they
+  started, and put "From ‹name›", which opens the sender, above the bubble of any other
+  message from a session or another channel. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens

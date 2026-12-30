@@ -219,13 +219,26 @@ public enum ChannelsWire {
 
   // MARK: Conversations
 
+  /// Who sent a message, when not the person: an agent session by its id, or
+  /// another channel by its id and the conversation it wrote from.
+  public struct MessageSender: Codable, Sendable, Hashable {
+    /// The session's or channel's name when it sent it.
+    public var name: String
+    public var sessionId: String?
+    public var channelId: String?
+    public var conversationId: Int?
+  }
+
   public struct DisplayEntry: Codable, Sendable, Hashable, Identifiable {
     public var id: Int
     /// The conversation that owns the entry; differs from the viewed one for inherited entries.
     public var conversationId: Int
     /// "user" or "assistant".
     public var role: String
+    /// As the channel reads it: a channel's message and a session's report start with words that say so.
     public var text: String
+    /// Who sent a user message, when not the person.
+    public var from: MessageSender?
     /// The saved message timestamp, in epoch milliseconds.
     public var createdAt: Int64
     /// Text in a tool round rather than a final answer.

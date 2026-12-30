@@ -118,8 +118,12 @@ final class MobileModel {
         }
     }
 
-    /// Shows a chat on the showing tab's stack.
+    /// Shows a chat, or a channel's chat, on the showing tab's stack.
     func open(sessionID: String) {
+        if let chat = app.channels.savedChats.first(where: { $0.session.id == sessionID }) {
+            return open(channel: ChannelTarget(machineID: app.channels.machineID(of: chat.channelID) ?? "", channelID: chat.channelID,
+                                               conversationID: chat.kind == .main ? nil : chat.conversationID))
+        }
         chat.open(sessionID)
         showChat()
     }

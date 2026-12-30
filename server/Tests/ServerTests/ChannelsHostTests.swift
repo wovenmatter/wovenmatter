@@ -393,14 +393,16 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
        {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
        {"key": "4.1", "conversationId": 1, "createdAt": 2001, "kind": "thinking", "text": "Look first."},
        {"key": "4.2", "conversationId": 1, "createdAt": 2002, "kind": "tool",
-        "tool": {"name": "bash", "input": "ls", "output": "\(long)", "failed": false}}],
-     "upTo": 4}
+        "tool": {"name": "bash", "input": "ls", "output": "\(long)", "failed": false}},
+       {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "user", "text": "The build passed.",
+        "from": {"name": "Bo", "channelId": "b2", "conversationId": 4}}],
+     "upTo": 5}
     """)
   _ = try await runtime.host("mirror.channel", push)
   _ = try await runtime.host("mirror.channel", push)
 
   let checkpoints = try await runtime.host("mirror.checkpoints", .object([:]))
-  #expect(checkpoints == json(#"{"channels": {"b1": 4}}"#))
+  #expect(checkpoints == json(#"{"channels": {"b1": 5}}"#))
 
   let saved = try await client.call(ListSavedChannels())
   #expect(saved.channels.map(\.name) == ["Ada"])
@@ -409,16 +411,18 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(main.session.title == "Ada")
   #expect(main.session.runtime == .channels)
   let items = try await client.call(SessionItems(sessionID: main.session.id))
-  #expect(items.map(\.sequence) == [1, 2, 3, 4])
+  #expect(items.map(\.sequence) == [1, 2, 3, 4, 5])
   #expect(items.map(\.content) == [
     .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
                                                          digest: String(repeating: "a", count: 64), size: 68)], steering: true),
     .assistantMessage(text: "Hi"),
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
+    .userMessage(text: "The build passed."),
   ])
   #expect(items.first?.author == ItemAuthor(channelID: nil, name: "Build", sessionID: "s-1"))
-  guard case .toolCall(let call) = items.last?.content else { return }
+  #expect(items.last?.author == ItemAuthor(channelID: "b2", name: "Bo", channelConversation: ChannelConversation(id: 4)))
+  guard case .toolCall(let call) = items[3].content else { return }
   #expect(call.output?.contains("characters left out") == true)
 }
 

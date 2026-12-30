@@ -150,6 +150,36 @@ struct ChannelTurnTests {
             precondition(rows().last?.commentary.map(\.text) == (steering ? ["One"] : []))
             precondition(rows().last?.startedAt == Date(timeIntervalSince1970: steering ? 1 : 7))
         }
+        // A message the person did not send says who did, without the words that tell the channel so,
+        // on the live stream and in the library's copy.
+        func sent(_ text: String, from: ChannelsWire.MessageSender?) throws -> [ChannelDisplayEntry] {
+            var wire = try JSONDecoder().decode(ChannelsWire.DisplayEntry.self, from: Data(input.utf8))
+            wire.text = text
+            wire.from = from
+            var saved = item(1, "1", .userMessage(text: text))
+            saved.author = from.map { ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
+                                                 channelConversation: $0.conversationId.map { ChannelConversation(id: $0) }) }
+            boundary = nil
+            return [ChannelDisplayEntry(wire)] + ChannelDisplayEntry.saved([saved], conversationID: 4, continuing: &boundary)
+        }
+        func sender(_ json: String) throws -> ChannelsWire.MessageSender {
+            try JSONDecoder().decode(ChannelsWire.MessageSender.self, from: Data(json.utf8))
+        }
+        let session = try sender(#"{"name":"Tests","sessionId":"s-1"}"#)
+        let label = SessionReport.lead + SessionReport.label("Session", title: "Fix (the) build", sessionID: "s-1", runtime: .codex)
+        for entry in try sent("Done?", from: session) {
+            precondition(entry.isUser && entry.text == "Done?" && entry.sender?.sessionID == "s-1" && entry.sender?.report == nil)
+        }
+        for (words, outcome) in [(" [failed]:\nNo disk.", SubagentMark.Outcome.failed), (" is blocked on a question (promptID q): Which [one]?", .question)] {
+            for entry in try sent(label + words, from: session) { precondition(entry.text.isEmpty && entry.sender?.report == outcome) }
+        }
+        let other = try sender(#"{"name":"Ada","channelId":"a-1","conversationId":4}"#)
+        for entry in try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other) {
+            precondition(entry.text == "Look [here]\nplease" && entry.sender?.channelID == "a-1" && entry.sender?.conversationID == 4)
+        }
+        // The person's own copy of a report stays theirs.
+        for entry in try sent(label + " [finished]:\nOK", from: nil) { precondition(entry.sender == nil && entry.text.hasPrefix(label)) }
+
         print("Channel turn checks passed")
     }
 }

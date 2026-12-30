@@ -3,7 +3,7 @@ import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
-import type { DisplayEntry } from "./transcript.ts";
+import type { DisplayEntry, MessageSender } from "./transcript.ts";
 
 const channelId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
@@ -526,8 +526,8 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: joined a turn that was already running. */
   steering?: true;
-  /** user: an agent session that sent it (`message_channel`), not the person. */
-  from?: { name: string; sessionId: string };
+  /** user: the agent session or other channel that sent it, not the person. */
+  from?: MessageSender;
   /**
    * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.

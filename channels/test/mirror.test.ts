@@ -190,6 +190,10 @@ describe("a channel's turns in the library", () => {
     ]);
     // From the session that sent it, not the person.
     expect(items[0]?.from).toEqual({ name: "Build", sessionId: "s-1" });
+    const chat = await server.request<ConversationSnapshot>("conversation.open", {
+      channelId: channel.id, conversationId: items[0]!.conversationId,
+    });
+    expect(chat.entries.find((entry) => entry.role === "user")?.from).toEqual({ name: "Build", sessionId: "s-1" });
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
   });
 
