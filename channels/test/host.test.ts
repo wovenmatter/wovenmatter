@@ -327,18 +327,18 @@ describe("the host interface", () => {
     }
   });
 
-  it("does not send a message stopped while its file was still being read", async () => {
+  it("ends a send at once when it is stopped while its file is still being read", async () => {
     const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
     const store = await contentStore(dir.path, [zip]);
     const { seen, models } = watching();
     app = await startTestRuntime(dir.path, { models });
+    let lookups = 0;
     const asked = Promise.withResolvers<void>();
-    const found = Promise.withResolvers<void>();
     const server = await FakeServer.open(app.socket, {
       "content.file": async (params) => {
+        if (lookups++) return store.handler(params);
         asked.resolve();
-        await found.promise;
-        return store.handler(params);
+        return new Promise(() => {});
       },
       "mirror.checkpoints": () => ({ channels: {} }),
       "mirror.channel": () => ({}),
@@ -349,7 +349,6 @@ describe("the host interface", () => {
       const sent = expect(server.request("message.send", fields)).rejects.toThrow(/Stopped before/);
       await asked.promise;
       await server.request("conversation.abort", { channelId: channel.id });
-      found.resolve();
       await sent;
       const main = await (await app.manager.get(channel.id)).main();
       await main.waitForIdle(BACKGROUND_CONTEXT);
@@ -358,6 +357,158 @@ describe("the host interface", () => {
       // The next one goes.
       await server.request("message.send", fields);
       await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("lets go of the files a request looks up at once when it is stopped or its channel closes", async () => {
+    const pdfs = ["one", "two", "three"].map((words) => Buffer.from(`%PDF ${words}`));
+    const files = pdfs.map((pdf, index) => attached(`${index}.pdf`, "application/pdf", pdf));
+    const store = await contentStore(dir.path, pdfs);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }) });
+    let hanging = false;
+    let lookups = 0;
+    const server = await FakeServer.open(app.socket, {
+      "content.file": async (params) => {
+        lookups++;
+        if (hanging) await new Promise(() => {});
+        // Here as the message is sent, and gone by its first request.
+        if (lookups <= files.length) return store.handler(params);
+        throw new Error("That attachment is not on this machine.");
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    const prompt = async (work: Promise<unknown>) => {
+      const since = Date.now();
+      await work;
+      expect(Date.now() - since).toBeLessThan(1000);
+    };
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const main = await (await app.manager.get(channel.id)).main();
+      await server.request("message.send", { channelId: channel.id, text: "Read these", attachments: files });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen).toHaveLength(1);
+
+      // Every file is asked for at once, and Stop waits for none of them.
+      hanging = true;
+      lookups = 0;
+      await server.request("message.send", { channelId: channel.id, text: "And now?" });
+      await vi.waitFor(() => expect(lookups).toBe(files.length));
+      await prompt(server.request("conversation.abort", { channelId: channel.id }));
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+
+      // Nor does closing the channel, for a summary being prepared.
+      const compacting = main.compact(undefined, BACKGROUND_CONTEXT).catch(() => {});
+      await vi.waitFor(() => expect(lookups).toBe(2 * files.length));
+      await prompt(app.manager.suspend(channel.id));
+      await compacting;
+      expect(lookups).toBe(2 * files.length);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("takes a timer's message in time whatever files a send or request still waits for, and Stop ends only those", async () => {
+    const pdf = Buffer.from("%PDF");
+    const file = attached("report.pdf", "application/pdf", pdf);
+    const store = await contentStore(dir.path, [pdf]);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    let lookups = 0;
+    // Found as the first message is sent, then never answered.
+    const server = await FakeServer.open(app.socket, {
+      "content.file": (params) => {
+        if (lookups++) return new Promise(() => {});
+        return store.handler(params);
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const ada = await app.manager.get(channel.id);
+      const main = await ada.main();
+      const timer = (time: number, expiresAt = Date.now() + 1000) => ({
+        channelId: channel.id, conversationId: main.id, text: `Timer ${time}`, from: { name: "Build check", source: "timer" },
+        whenBusy: "reject", deliveryId: `timer:t-1@${time}`, expiresAt,
+      });
+      const person = { channelId: channel.id, text: "Read it", attachments: [file] };
+      const stop = () => server.request("conversation.abort", { channelId: channel.id });
+      // The request of the person's turn looks the file up, so the chat is in a turn until it is stopped.
+      await server.request("message.send", person);
+      await vi.waitFor(() => expect(lookups).toBe(2));
+      expect(await server.request("message.send", timer(1))).toEqual({ busy: true });
+      await stop();
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+
+      // The person's next message still reads its file, before its turn: the timer's does not wait for it, and
+      // has its answer before its own request looks the file up.
+      const stopped = expect(server.request("message.send", person)).rejects.toThrow(/Stopped before/);
+      await vi.waitFor(() => expect(lookups).toBe(3));
+      const taken = await server.request<{ acceptedAt: number }>("message.send", timer(1));
+      expect(taken).toMatchObject({ conversationId: main.id, acceptedAt: expect.any(Number) });
+      await vi.waitFor(() => expect(lookups).toBe(4));
+      expect(await server.request("message.send", timer(2))).toEqual({ busy: true });
+
+      // Stop ends the person's send and the timer's turn. The timer's message stays the one that came.
+      await stop();
+      await stopped;
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(await server.request("message.send", timer(1))).toEqual({ duplicate: true, acceptedAt: taken.acceptedAt });
+      // Neither a late one is taken for the stop, nor is the next one stopped by it.
+      expect(await server.request("message.send", timer(2, Date.now() - 1))).toEqual({ expired: true });
+      expect(await server.request("message.send", timer(2))).toMatchObject({ conversationId: main.id });
+      await stop();
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      const said: string[] = [];
+      for await (const entry of ada.ownEntries(main.id)) {
+        const shown = displayEntry(entry);
+        if (shown?.role === "user") said.push(shown.text);
+      }
+      expect(said).toEqual(["Read it", "Timer 1", "Timer 2"]);
+      expect(seen).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("asks again for a file that came while a request since stopped still waited for it", async () => {
+    const pdf = Buffer.from("%PDF");
+    const file = attached("report.pdf", "application/pdf", pdf);
+    const store = await contentStore(dir.path, [pdf]);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    const answers = ["here", "missing", "never"];
+    const server = await FakeServer.open(app.socket, {
+      "content.file": async (params) => {
+        const answer = answers.shift() ?? "here";
+        if (answer === "never") await new Promise(() => {});
+        if (answer === "missing") throw new Error("That attachment is not on this machine.");
+        return store.handler(params);
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const main = await (await app.manager.get(channel.id)).main();
+      await server.request("message.send", { channelId: channel.id, text: "Read it", attachments: [file] });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen.at(-1)).toContain("Attached files:\n- report.pdf: not available on this machine yet");
+      await server.request("message.send", { channelId: channel.id, text: "And now?" });
+      await vi.waitFor(() => expect(answers).toEqual([]));
+      await server.request("conversation.abort", { channelId: channel.id });
+
+      await server.request("message.send", { channelId: channel.id, text: "Here it is", attachments: [file] });
+      await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5000 });
+      expect(seen.at(-1)).toContain(`Attached files:\n- report.pdf: ${store.path(file.digest)}`);
     } finally {
       await server.close();
     }

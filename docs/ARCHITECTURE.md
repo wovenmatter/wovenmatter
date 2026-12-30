@@ -1687,7 +1687,7 @@ keeps it for all its channels.
   message's attachments, never the text or path given to the model. The saved
   message has a reference in place of each path; every model request, the
   summarizer's too, puts in the file's path on the machine the channel is on, or
-  says it is not there yet. That is only for files attached in the conversation or
+  says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
   inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
   deletion of its thread, also drops a message whose files are still being read.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,

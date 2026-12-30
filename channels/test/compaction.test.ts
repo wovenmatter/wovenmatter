@@ -54,6 +54,43 @@ describe("compaction hook", () => {
     expect(sent).toEqual({ input: [kept(`/now/${digest}`), output[1]] });
   });
 
+  it("waits for no file once it is cancelled, for a provider's compaction or the window that one left", async () => {
+    const [digest, other] = ["a".repeat(64), "b".repeat(64)];
+    const model = { provider: "openai", id: "m", api: "openai-responses" };
+    let asked = 0;
+    const locateFile = () => {
+      asked++;
+      return new Promise<string>(() => {});
+    };
+    const stop = new Error("stopped");
+    const compacting = new AbortController();
+    const messages = [said(listed("one.pdf", refTo(digest)), listed("two.pdf", refTo(other)))];
+    const compaction = compactNative({ models: {} as Models, model: model as never, messages, locateFile, signal: compacting.signal });
+    expect(asked).toBe(2);
+    compacting.abort(stop);
+    await expect(compaction).rejects.toBe(stop);
+    await expect(compactNative({ models: {} as Models, model: model as never, messages, locateFile, signal: compacting.signal })).rejects.toBe(stop);
+    expect(asked).toBe(2);
+
+    const native = new NativeCompaction(() => ({ getModel: () => model }) as unknown as Models, { locateFile });
+    native.harness.attach({
+      conversation: async () => ({ context: async () => ({ head: { kind: NATIVE_COMPACTION_KIND, data: { id: "1" } } }) }),
+      // biome-ignore lint/suspicious/noExplicitAny: the harness, stood in for.
+    } as any);
+    const route = { provider: model.provider, modelId: model.id, api: model.api, strategy: "openai-responses-compact", endpoint: "" };
+    const ref = refTo(digest);
+    const state = { covered: [], active: { id: "1", route, window: { kind: "responses", output: [], files: { [ref]: `/before (${ref})` } } }, model };
+    const answering = new AbortController();
+    const request = native.beforeRequest(
+      { messages: [{ role: "user", content: "Next", timestamp: 0 }] },
+      // biome-ignore lint/suspicious/noExplicitAny: the hook's API and context, stood in for.
+      { conversationId: 1, snapshot: async () => state } as any, { abortSignal: answering.signal } as any,
+    );
+    await expect.poll(() => asked).toBe(3);
+    answering.abort(stop);
+    await expect(request).rejects.toBe(stop);
+  });
+
   it("names the right file in what a provider kept, whichever messages those are and however it put them", async () => {
     const [a, b] = ["a".repeat(64), "b".repeat(64)];
     // A person's own words that read just as the model reads the files.
