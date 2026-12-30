@@ -116,6 +116,10 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
+        -o "$products/check-shared-on-send"
+      "$products/check-shared-on-send"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
       "$products/check-vault"
@@ -203,6 +207,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
+          scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"
+        "$scratch/check-panel-machine"
       )
     fi
     run_swift_tests "${1:---all}"

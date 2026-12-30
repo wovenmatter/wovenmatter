@@ -20,8 +20,9 @@ const SHARED = [
     key: "channel_id",
     columns: "channel_id, conversation_id, parent_conversation_id, forked_at_entry, title, created_at, is_pinned",
   },
-  { table: "channel_deleted_threads", moved: "move_deleted_threads", key: "channel_id", columns: "channel_id, conversation_id" },
+  { table: "channel_deleted_threads", moved: "move_deleted_threads", key: "channel_id", columns: "channel_id, conversation_id, deleted_at" },
   { table: "channel_memory", moved: "move_memory", key: "channel_id", columns: "channel_id, facts, checkpoint, updated_at" },
+  { table: "channel_deliveries", moved: "move_deliveries", key: "channel_id", columns: "id, created_at, accepted, channel_id" },
 ] as const;
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -40,6 +41,12 @@ function objects(db: DatabaseSync, schema: string, prefix: string): SchemaObject
 
 function hasTable(db: DatabaseSync, schema: string, name: string): boolean {
   return db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(name) !== undefined;
+}
+
+/** Those of `columns` that `table` has: a database an earlier release wrote has fewer. */
+function columnsIn(db: DatabaseSync, schema: string, table: string, columns: string): string[] {
+  const has = db.prepare("SELECT name FROM pragma_table_info(?, ?)").all(table, schema).map((row) => row.name);
+  return columns.split(", ").filter((column) => has.includes(column));
 }
 
 /** Creates `from`'s objects of `prefix` in main and copies their rows. */
@@ -101,8 +108,10 @@ export async function exportChannel(database: string, channelId: string, out: st
       if (!db.prepare("SELECT 1 FROM src.channels WHERE id = ?").get(channelId)) throw new Error(`no channel ${channelId}`);
       copyObjects(db, "src", prefix);
       for (const { table, moved, key, columns } of SHARED) {
+        const present = columnsIn(db, "src", table, columns);
+        if (!present.includes(key)) continue;
         // The id is a checked UUID, so it is safe as a literal here.
-        db.exec(`CREATE TABLE ${moved} AS SELECT ${columns} FROM src.${table} WHERE ${key} = '${channelId}'`);
+        db.exec(`CREATE TABLE ${moved} AS SELECT ${present.join(", ")} FROM src.${table} WHERE ${key} = '${channelId}'`);
       }
     });
     db.exec("DETACH DATABASE src");
@@ -131,8 +140,10 @@ export function importChannel(database: string, file: string): string {
       dropChannel(db, channelId, prefix);
       copyObjects(db, "move", prefix);
       for (const { table, moved, columns } of SHARED) {
-        db.exec(`INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM move.${moved}`);
+        const shared = columnsIn(db, "move", moved, columns).join(", ");
+        if (shared) db.exec(`INSERT OR REPLACE INTO main.${table} (${shared}) SELECT ${shared} FROM move.${moved}`);
       }
+      db.prepare("UPDATE channel_deleted_threads SET deleted_at = ? WHERE deleted_at IS NULL").run(Date.now());
     });
     db.exec("DETACH DATABASE move");
     return channelId;

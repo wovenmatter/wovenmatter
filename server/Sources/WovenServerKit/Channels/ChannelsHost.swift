@@ -738,6 +738,12 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
+    // A move that is given back drops this copy of the channel, and a deletion, which spreads to every
+    // library, cannot be taken back with it. Nothing is awaited between here and the send.
+    if ["thread.delete", "channels.purge"].contains(type), let channelID = request["channelId"]?.string,
+       receiving.contains(channelID) || incoming?.channelID == channelID {
+      throw ProtocolError(.busy, "The channel is moving to this machine. Try again once it has.")
+    }
     return try await runtimeCall(request)
   }
 
@@ -815,9 +821,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
                                            settled: request.settled, inboxPinned: request.inboxPinned,
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
-  // A channel chat is deleted in the runtime first, so it is gone at the source
-  // and the channel never saves it again (on this machine or the next). Replaces
-  // the general handler.
+  // A channel chat is deleted in the runtime, whose next push deletes the saved
+  // chat: only that chat, never a session started from it. Replaces the general
+  // handler.
   router.on(DeleteSession.self) { request, caller in
     if let chat = try await library.savedChannels().chats.first(where: { $0.session.id == request.sessionID }) {
       let delete: JSONValue = switch chat.kind {
@@ -826,9 +832,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
       case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
       }
       _ = try await channels.call(delete, caller: caller)
-    } else {
-      await sessions.close(request.sessionID)
+      return Done()
     }
+    await sessions.close(request.sessionID)
     try await library.deleteSession(request.sessionID)
     return Done()
   }

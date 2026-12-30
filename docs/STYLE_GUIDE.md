@@ -185,6 +185,11 @@ when an intentional design change is accepted.
   channel's row shows theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
   the list's only row, and the channel it makes greets the person.
+  The search field sits under the header as in a project. It finds channels by name and
+  threads by title, and either by its last message, on every machine, one that is away too.
+  A thread it finds shows under its channel, even where the threads or the group are folded,
+  and nothing folds while searching. New channel and groups without a match are hidden; with
+  no match the list says "No channels match".
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
@@ -192,6 +197,9 @@ when an intentional design change is accepted.
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
+  A thread's menu, here and in the Inbox, has Rename and Delete… after its pin. Delete asks
+  first, since a thread has no Trash, and is disabled while the thread runs; both are disabled
+  while the channel's machine is away.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -678,7 +686,10 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. A subagent's chat opens with
+  stop notices and reports from independently managed chats. Channel chats, on
+  iPhone and iPad too, use that row for reports and questions of the sessions they
+  started, and put "From ‹name›" above the bubble of any other message the person did
+  not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -899,7 +910,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
-  trashed anywhere closes.
+  trashed, or whose thread is deleted, anywhere closes.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
@@ -923,7 +934,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   order, under "Channels" and how many there are; a row opens its main chat
   and its chevron its threads. New channel asks which machine runs it when more
   than one could, then its name; a device never runs one. A machine that is
-  away is named once above the rows. At regular width the list sits beside the
+  away is named once above the rows. The search field above the list finds
+  what the Mac's does. At regular width the list sits beside the
   open chat. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,

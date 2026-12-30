@@ -23,25 +23,6 @@ struct ConversationSubagentNotice: View {
 
     private func row(_ mark: SubagentMark) -> some View {
         let title = model?.workspace.conversation(id: mark.sessionID)?.title ?? "A subagent"
-        return HStack(spacing: ConversationMetrics.labelGap) {
-            LucideIcon(glyph: .gitBranch, size: 12)
-            (Text(title).fontWeight(.medium) + Text(" " + Self.words(mark.outcome)))
-                .lineLimit(1)
-            ConversationTextButton("Open") { open(mark.sessionID) }
-                .help("Open this subagent")
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(WovenPalette.mutedForeground)
-    }
-
-    static func words(_ outcome: SubagentMark.Outcome?) -> String {
-        switch outcome {
-        case .failed: "failed"
-        case .stopped: "stopped"
-        case .interrupted: "was cut off"
-        case .question: "needs input"
-        case .unreachable: "could not be reached"
-        case .finished, nil: "finished"
-        }
+        return WorkspaceSessionOutcomeRow(title: title, outcome: mark.outcome, help: "Open this subagent") { open(mark.sessionID) }
     }
 }

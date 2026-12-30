@@ -219,13 +219,32 @@ public enum ChannelsWire {
 
   // MARK: Conversations
 
+  /// Who sent a message, when not the person: an agent session by its id,
+  /// another channel by its id and the conversation it wrote from, a timer or
+  /// wake-up of the channel's own by its `source`, or, with none of these, an
+  /// agent outside Woven Matter.
+  public struct MessageSender: Codable, Sendable, Hashable {
+    /// The session's or channel's name when it sent it.
+    public var name: String
+    public var sessionId: String?
+    public var channelId: String?
+    public var conversationId: Int?
+    /// An `ItemSource`: "subagent" for a session's report to the channel that started it, "timer" or "wakeUp".
+    public var source: String?
+    /// A `SubagentMark.Outcome`, with a report: what it says.
+    public var outcome: String?
+  }
+
   public struct DisplayEntry: Codable, Sendable, Hashable, Identifiable {
     public var id: Int
     /// The conversation that owns the entry; differs from the viewed one for inherited entries.
     public var conversationId: Int
     /// "user" or "assistant".
     public var role: String
+    /// As the channel reads it: a channel's message starts with a line that says so.
     public var text: String
+    /// Who sent a user message, when not the person.
+    public var from: MessageSender?
     /// The saved message timestamp, in epoch milliseconds.
     public var createdAt: Int64
     /// Text in a tool round rather than a final answer.

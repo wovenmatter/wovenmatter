@@ -6,22 +6,14 @@ import type { HostLink } from "./host/link.ts";
 import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import {
-  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageText, publishedVisualReply, replyTime,
+  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageSender, messageText, publishedVisualReply,
+  replyTime,
 } from "./transcript.ts";
 
 /** Items in one push. */
 export const MIRROR_BATCH = 200;
 
 type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
-
-/** The agent session (`message_channel`), or the timer or wake-up, a chat message came from, when not the person. */
-function sender(entry: EntryRecord): MirrorItem["from"] {
-  const data = entry.data as { from?: { name?: unknown; sessionId?: unknown; source?: unknown } } | undefined;
-  const from = data && typeof data === "object" && !Array.isArray(data) ? data.from : undefined;
-  if (typeof from?.name !== "string") return undefined;
-  if (typeof from.sessionId === "string") return { name: from.name, sessionId: from.sessionId };
-  return from.source === "timer" || from.source === "wakeUp" ? { name: from.name, source: from.source } : undefined;
-}
 
 /**
  * The library items of one conversation's own entries, oldest first: user text, assistant text,
@@ -45,7 +37,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
         const text = messageText(message);
-        const from = sender(entry);
+        const from = messageSender(entry);
         const attachments = inputAttachments(entry);
         if (text || attachments.length) {
           built.push({
@@ -159,6 +151,8 @@ export class LibraryMirror {
   readonly #again = new Set<string>();
   /** What was last pushed of each channel's names and conversations. */
   readonly #meta = new Map<string, string>();
+  /** The deleted threads the server was last told of, by channel. */
+  readonly #deleted = new Map<string, string>();
   readonly #sweep: NodeJS.Timeout;
   readonly #stopListening: () => void;
   #checkpoints: Promise<{ channels: Map<string, number> }> | undefined;
@@ -215,12 +209,28 @@ export class LibraryMirror {
     for (const id of ids) await this.flush(id);
   }
 
+  /**
+   * Saves what the library lacks of a deleted channel about to be purged. The purge takes the record of
+   * its deleted threads, without which a copy on a machine that was away would bring one back.
+   */
+  async saveBeforePurge(channelId: string): Promise<void> {
+    while (this.#running.has(channelId)) await this.#running.get(channelId);
+    try {
+      if (!this.#host.connected || this.#manager.isSuspended(channelId)) throw new Error("the server is away, or the channel is moving");
+      await this.#run(channelId);
+    } catch (error) {
+      this.#log(`channel ${channelId}: not saved before its purge: ${(error as Error).message}`);
+      throw new Error("The channel could not be saved in the library before it is purged. Try again.");
+    }
+  }
+
   /** The user purged a channel: the server drops its copy. A failure is retried on the next connection. */
   async purged(channelId: string): Promise<void> {
     try {
       await this.#host.call("mirror.purge", { channelId });
       (await this.#checkpoints)?.channels.delete(channelId);
       this.#meta.delete(channelId);
+      this.#deleted.delete(channelId);
     } catch (error) {
       this.#log(`channel ${channelId}: library copy not removed yet: ${(error as Error).message}`);
     }
@@ -232,6 +242,7 @@ export class LibraryMirror {
     if (timer) clearTimeout(timer);
     this.#timers.delete(channelId);
     this.#meta.delete(channelId);
+    this.#deleted.delete(channelId);
     void this.#checkpoints?.then((checkpoints) => checkpoints.channels.delete(channelId)).catch(() => {});
   }
 
@@ -242,16 +253,23 @@ export class LibraryMirror {
       this.#again.add(key);
       return running;
     }
+    return this.#run(key).catch((error: unknown) => {
+      this.#log(`channel ${key}: library copy: ${(error as Error).message}`);
+    });
+  }
+
+  /** One flush, with none of the channel running. */
+  #run(key: string): Promise<void> {
     const work = this.#flushChannel(key)
       .catch((error: unknown) => {
         this.#forget();
-        this.#log(`channel ${key}: library copy: ${(error as Error).message}`);
+        throw error;
       })
       .finally(() => {
         this.#running.delete(key);
         if (this.#again.delete(key)) this.schedule(key);
       });
-    this.#running.set(key, work);
+    this.#running.set(key, work.catch(() => {}));
     return work;
   }
 
@@ -259,6 +277,7 @@ export class LibraryMirror {
   #forget(): void {
     this.#checkpoints = undefined;
     this.#meta.clear();
+    this.#deleted.clear();
   }
 
   #loadCheckpoints() {
@@ -300,6 +319,8 @@ export class LibraryMirror {
         createdAt: thread.createdAt,
       })),
     ];
+    const deletedThreads = [...(await registry.deletedThreads(channelId))].map(([conversationId, deletedAt]) => ({ conversationId, deletedAt }));
+    const deleted = JSON.stringify(deletedThreads);
     const channel: MirrorChannel["channel"] = {
       id: record.id,
       name: record.name,
@@ -311,7 +332,7 @@ export class LibraryMirror {
     if (live) {
       const open = await this.#manager.get(channelId);
       // Everything up to this watermark is committed; later commits get higher ids.
-      const watermark = await open.latestEntryId();
+      const watermark = await open.latestEntryId({ withDeleted: true });
       if (watermark > from) {
         upTo = watermark;
         for (const { conversationId } of conversations) {
@@ -327,7 +348,7 @@ export class LibraryMirror {
         items = items.filter((built) => built.entry <= upTo).sort((a, b) => a.entry - b.entry || a.n - b.n);
       }
     }
-    const meta = JSON.stringify([channel, conversations]);
+    const meta = JSON.stringify([channel, conversations, deleted]);
     if (upTo <= from && this.#meta.get(channelId) === meta) return;
     const pushes = items.length ? batches(items, (built) => built.entry, upTo) : [{ slice: [], upTo }];
     for (const push of pushes) {
@@ -335,9 +356,11 @@ export class LibraryMirror {
       await this.#host.call("mirror.channel", {
         channel,
         conversations,
+        ...(this.#deleted.get(channelId) === deleted ? {} : { deletedThreads }),
         items: push.slice.map((built) => built.item),
         upTo: push.upTo,
       });
+      this.#deleted.set(channelId, deleted);
       checkpoints.channels.set(channelId, push.upTo);
     }
     this.#meta.set(channelId, meta);

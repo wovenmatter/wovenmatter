@@ -161,6 +161,16 @@ package final class WovenTools: Sendable {
         if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
     }
+    // Never taken for the main chat, whose sessions it could then stop or change.
+    guard forwarded || caller.channelID == nil || caller.channelConversation != nil else {
+      return .error("A channel's call must name the chat it is made from.")
+    }
+    // What is left of a deleted thread's work acts for the channel no more. The runtime refuses it
+    // first; this catches a call it sent as the deletion was made.
+    if !forwarded, let channelID = caller.channelID, let chat = caller.channelConversation,
+       (try? await library.isDeletedChannelThread(channelID, chat.id)) != false {
+      return .error("This thread was deleted, so its work can no longer use tools.")
+    }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
     var caller = caller
     if !forwarded {

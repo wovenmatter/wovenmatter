@@ -137,6 +137,34 @@ describe("running chats", () => {
     expect(JSON.stringify(entries)).toContain("A timer you set has fired.");
   });
 
+  it("never sends a deleted thread's timer to another chat, and stops one it took before", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await server.request("message.send", { channelId: channel.id, text: "hello" });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const ada = await app.manager.get(channel.id);
+    const main = await server.request<ConversationSnapshot>("conversation.open", { channelId: channel.id });
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", {
+      channelId: channel.id,
+      entryId: main.entries.at(-1)?.id ?? 0,
+    });
+    const { conversationId } = thread;
+    const timer = (time: number) => ({
+      channelId: channel.id, conversationId, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject", deliveryId: `timer:t-1@${time}`, expiresAt: Date.now() + 60_000,
+    });
+    hold();
+    expect(await server.request("message.send", timer(1))).toMatchObject({ conversationId });
+    await server.request("thread.delete", { channelId: channel.id, conversationId });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    letGo();
+    await expect(server.request("message.send", timer(2))).rejects.toThrow("no thread");
+    // It is still known to have come, so its occurrence is done.
+    expect(await server.request("message.send", timer(1))).toMatchObject({ duplicate: true });
+    const said: string[] = [];
+    for await (const entry of ada.ownEntries((await ada.main()).id)) said.push(JSON.stringify(entry));
+    expect(said.join()).not.toContain("Check the build.");
+  });
+
   it("refuses a timer's message that waited past its time, and a report's repeat after its record is lost", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
     const main = await (await app.manager.get(channel.id)).main();
@@ -270,9 +298,10 @@ describe("running chats", () => {
     for (let steps = 0; steps < 16; steps++) {
       const { channel: gone } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Bo" });
       await server.request("channels.delete", { channelId: gone.id });
+      const { registry } = app.manager, told = await registry.deletions(gone.id);
       const looking = app.manager.accepted(gone.id, main.id, "timer:t-1@1");
       for (let step = 0; step < steps; step++) await Promise.resolve();
-      await Promise.all([looking, app.manager.purge(gone.id)]);
+      await Promise.all([looking, registry.purge(gone.id, told)]);
     }
     // The server can hold one stopped that is not here.
     vi.spyOn(app.manager, "notRunning").mockResolvedValue("moving");

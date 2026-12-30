@@ -340,7 +340,10 @@ struct SidebarInboxPage: View {
                 selected: isSelected(item),
                 isRunning: activity(item) != .idle,
                 inboxAction: inboxAction(item, order: order),
-                inboxPin: pin(item, neighbors: pinnedNeighbors)
+                inboxPin: pin(item, neighbors: pinnedNeighbors),
+                threadMenu: chat.kind == .thread
+                    ? ChannelThreadMenuButtons(channels: channels, target: chat.target, title: chat.title, onAction: actions.onThreadAction)
+                    : nil
             ) {
                 actions.onSelectChannel(chat.target)
             }

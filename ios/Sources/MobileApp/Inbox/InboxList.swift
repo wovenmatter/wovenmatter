@@ -218,6 +218,7 @@ struct InboxList: View {
                 settleButton(item, glyph: false)
                 let pin = pin(item, neighbors: neighbors)
                 PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
+                if chat.kind == .thread { menus.thread(chat.target, title: chat.title) }
             }
             .modifier(InboxRowGestures(settle: settleButton(item), pin: pinButton(item), first: first))
         }

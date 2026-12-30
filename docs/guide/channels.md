@@ -28,12 +28,19 @@ another on its own machine, rename channels and choose their profiles.
 On Mac, right-click a channel to rename, reorder, group, move or delete it.
 Restore deleted channels in **Settings → Channels → Channels**.
 
+To rename or delete a thread, right-click it on Mac or touch and hold it
+on iPhone and iPad, in Channels or the Inbox. The channel’s machine must be
+online. A deleted thread can’t be restored.
+
 Drag channels to reorder or group them. The order syncs across machines.
 You can also ask a channel or session to do it: “put Eli in the same group
 as Cleo” or “make a group called Work”. It can move channels on any of your
 machines, and create, rename and remove groups, even while your Mac is locked.
 Removing a group keeps its channels.
 Saved chats remain readable offline. Inbox includes unsettled channel chats.
+
+Search above the list to find channels by name and threads by title, or either
+by its last message. It also finds those on a machine that is offline.
 
 ### Your name
 
@@ -88,6 +95,11 @@ With `message_channel`, sessions reply to the last chat the channel wrote
 from. Channels look for the other channel’s last message in the current
 chat, even across machines. Both fall back to the main chat if there’s no
 match or the thread was deleted. Choose an existing thread with `threadID`
-or the main chat with `mainChat`.
+or the main chat with `mainChat`. In the channel’s chat, a message from a
+session, another channel or an outside agent says who it’s from, and one from
+a timer or wake-up the channel set says **Timer**. Click a session’s or
+channel’s name to open it.
+When a session the channel started finishes or needs input, the chat shows
+one line with **Open**.
 
 Next: [Your machines](machines.md) or [Updates](updates.md).

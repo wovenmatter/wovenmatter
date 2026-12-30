@@ -3,7 +3,7 @@ import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
-import type { DisplayEntry } from "./transcript.ts";
+import { type DisplayEntry, type MessageSender, REPORT_OUTCOMES } from "./transcript.ts";
 
 const channelId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
@@ -18,7 +18,6 @@ const messageFrom = z.union([
   z.strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) }),
   z.strictObject({ name: z.string().trim().min(1).max(200), source: z.enum(["timer", "wakeUp"]) }),
 ]);
-export type MessageFrom = z.infer<typeof messageFrom>;
 const messageRouting = z.enum(["thread", "reply"]);
 export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
@@ -168,6 +167,13 @@ export const requestSchema = z.discriminatedUnion("type", [
     fromMachine: machineId.optional(),
     /** Set by the server: who sent this, when not the person. Saved with the message. */
     from: messageFrom.optional(),
+    /**
+     * Set by the server: the message is the report of the session `from` names, and what its turn came
+     * to. Beside `from`, not in it, so a runtime of another release still takes the message.
+     */
+    report: z.enum(REPORT_OUTCOMES).optional(),
+    /** Set by the server: an agent outside Woven Matter sent this, by what it is called. */
+    outsideAgent: z.string().trim().min(1).max(200).optional(),
     /** Set by the server for a timer: a message that finds a turn running is not sent (`busy`), instead of steering it. */
     whenBusy: z.literal("reject").optional(),
     /** Set by the server: a retry with the same id is accepted without submitting again. */
@@ -545,8 +551,8 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: joined a turn that was already running. */
   steering?: true;
-  /** user: an agent session (`message_channel`), or a timer or wake-up, that sent it, not the person. */
-  from?: MessageFrom;
+  /** user: who sent it, when not the person. */
+  from?: MessageSender;
   /**
    * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.
@@ -565,6 +571,11 @@ export type MirrorChannel = {
   };
   /** The main chat and every thread (subagents are never mirrored). */
   conversations: MirrorConversation[];
+  /**
+   * Every thread deleted so far, and when (Unix ms): the server deletes the copy it has of any.
+   * Left out once this connection's server has them.
+   */
+  deletedThreads?: { conversationId: number; deletedAt: number }[];
   /** Sorted by entry, then n. At most 200. */
   items: MirrorItem[];
   /** Entries through this id are covered. */
@@ -620,7 +631,8 @@ export type HostMethods = {
       channelId: string;
       name: string;
       arguments: Record<string, unknown>;
-      conversation?: ChannelConversation;
+      /** The chat the call is made from. */
+      conversation: ChannelConversation;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
