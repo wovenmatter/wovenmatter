@@ -78,29 +78,54 @@ struct RecentItemTests {
             lists.channels(on: ["m"], ready: { _ in ready }, saved: saved).map(\.id)
         }
         precondition(names([savedChannel("c")]) == ["c"] && !lists.hasRead("m"))
-        lists.set(channels: [channel("c"), channel("trashed")], on: "m")
+        lists.set(channels: [channel("c"), channel("trashed")], on: "m", asked: lists.asking("m"))
         precondition(names([]) == ["c", "trashed"] && lists.hasRead("m"))
+        let beforeDrop = lists.asking("m")
         lists.drop("m")
+        // Not read until it has answered anew: a channel not saved yet may be missing, and none is the first.
+        precondition(!lists.hasRead("m"))
         // Away, one channel was restored and another trashed. No row drops out while its list is read again.
         let changed = [savedChannel("c"), savedChannel("restored"), savedChannel("trashed", trashed: true)]
         precondition(names(changed, ready: false) == ["c", "restored"] && names(changed) == ["c", "restored"])
-        precondition(lists.hasRead("m"))
-        lists.set(channels: [channel("restored"), channel("c")], on: "m")
-        precondition(names(changed) == ["restored", "c"])
+        // An answer to what was asked before counts no more.
+        lists.set(channels: [channel("trashed")], on: "m", asked: beforeDrop)
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: beforeDrop)
+        precondition(!lists.hasRead("m") && lists.threads(of: "c", on: "m") == nil)
+        lists.set(channels: [channel("restored"), channel("c")], on: "m", asked: lists.asking("m"))
+        precondition(names(changed) == ["restored", "c"] && lists.hasRead("m"))
 
         // A channel that moved has its new machine's threads: those saved, until that machine lists them.
         func pin(on machine: String) -> Bool? {
             summaries(threads: lists.threads(of: "c", on: machine).map { ["c": $0] } ?? [:]).last?.isPinned
         }
-        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m")
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking("m"))
         precondition(pin(on: "m") == true && pin(on: "other") == false)
-        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "other")
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "other", asked: lists.asking("other"))
         precondition(pin(on: "other") == true)
         // Its old machine lets it go, and the threads it listed with it.
-        lists.set(channels: [channel("restored")], on: "m")
+        lists.set(channels: [channel("restored")], on: "m", asked: lists.asking("m"))
         precondition(lists.threads(of: "c", on: "m") == nil && lists.threads(of: "c", on: "other") != nil)
         lists.drop("other")
         precondition(pin(on: "other") == false)
+
+        // Threads asked for are missing until the channel's machine has listed them, wherever it moved.
+        func missing(_ asked: Set<String>, saved machine: String) -> [String] {
+            lists.missingThreads(of: asked) { lists.machineID(of: $0, saved: machine) }.map { "\($0.channelID) on \($0.machineID)" }
+        }
+        lists = ChannelLists()
+        precondition(missing(["c"], saved: "m").isEmpty)
+        lists.set(channels: [channel("c")], on: "m", asked: lists.asking("m"))
+        precondition(missing([], saved: "m").isEmpty && missing(["c"], saved: "m") == ["c on m"])
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking("m"))
+        precondition(missing(["c"], saved: "m").isEmpty)
+        // Both list it while it moves; it is on the one the library names, or the one left listing it.
+        lists.set(channels: [channel("c")], on: "other", asked: lists.asking("other"))
+        precondition(missing(["c"], saved: "m").isEmpty && missing(["c"], saved: "other") == ["c on other"])
+        lists.set(channels: [], on: "m", asked: lists.asking("m"))
+        precondition(missing(["c"], saved: "m") == ["c on other"])
+        // A trashed channel, which the library still names a machine for, is asked for nothing.
+        lists.set(channels: [], on: "other", asked: lists.asking("other"))
+        precondition(lists.machineID(of: "c", saved: "other") == "other" && missing(["c"], saved: "other").isEmpty)
 
         // The row of the open chat stays selected beside the main chat, and once its channel moved.
         let row = ChannelTarget(machineID: "m", channelID: "c", conversationID: 7)

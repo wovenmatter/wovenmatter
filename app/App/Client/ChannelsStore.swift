@@ -124,7 +124,7 @@ final class ChannelsStore {
     }
 
     private func hostsChannels(_ machineID: String) -> Bool {
-        savedChannels.contains { $0.hostMachineID == machineID && !$0.trashed } || lists.channels[machineID]?.isEmpty == false
+        savedChannels.contains { $0.hostMachineID == machineID && !$0.trashed }
     }
 
     private func isReady(_ machineID: String) -> Bool { state(of: machineID) == .ready }
@@ -132,11 +132,7 @@ final class ChannelsStore {
     /// The machine a channel runs on. While it moves, both machines list it until the old one
     /// lets it go: the library names the one it runs on.
     func machineID(of channelID: String) -> String? {
-        let live = lists.channels.filter { $0.value.contains { $0.id == channelID } }.map(\.key).sorted()
-        let saved = savedChannels.first { $0.id == channelID }?.hostMachineID
-        if live.count == 1 { return live[0] }
-        if let saved, live.isEmpty || live.contains(saved) { return saved }
-        return live.first
+        lists.machineID(of: channelID, saved: savedChannels.first { $0.id == channelID }?.hostMachineID)
     }
 
     /// The server of the channel's machine.
@@ -246,7 +242,7 @@ final class ChannelsStore {
     /// Each channel's chosen icon (nil: none) while it is being saved.
     private var pendingIcons: [String: String?] = [:]
 
-    /// Every channel's list has been read once.
+    /// Every machine has listed its channels, or is away and shows those saved.
     var hasLoadedChannels: Bool { savedLoaded && channelMachines.allSatisfy { !isReady($0) || lists.hasRead($0) } }
     /// Some channel exists, live or saved.
     var hasChannels: Bool { !channels.isEmpty || savedChannels.contains { !$0.trashed } }
@@ -288,7 +284,8 @@ final class ChannelsStore {
         return chatIndex.savedThreads[channelID] ?? (savedLoaded && !ready ? [] : nil)
     }
 
-    /// Its threads have been asked for, and are read again whenever they may have changed.
+    /// Its threads have been asked for: they are read once its machine lists it, and again whenever
+    /// they may have changed.
     func hasAskedForThreads(of channelID: String) -> Bool { loadedThreads.contains(channelID) }
 
     /// Channel chats as the library holds them, each saved by its channel's machine.
@@ -305,6 +302,8 @@ final class ChannelsStore {
     }
     /// Channels whose threads have been asked for, so a change reads them again.
     @ObservationIgnored private var loadedThreads: Set<String> = []
+    /// Those `readMissingThreads` is reading.
+    @ObservationIgnored private var readingThreads: Set<ChannelLists.Threads> = []
     /// The machines whose runtime was live when last looked at; a change reopens their open chats.
     @ObservationIgnored private var liveMachines: Set<String> = []
 
@@ -333,7 +332,10 @@ final class ChannelsStore {
         statuses[machine] = status
         let changed = refreshLiveness()
         // A new connection: what the machine listed on the last one may have changed since.
-        if reload { lists.drop(machine) }
+        if reload {
+            lists.drop(machine)
+            readMissingThreads()
+        }
         if reload || changed.contains(machine) {
             Task { [weak self] in
                 guard let self else { return }
@@ -349,6 +351,7 @@ final class ChannelsStore {
         statuses[machine] = nil
         refreshLiveness()
         lists.drop(machine)
+        readMissingThreads()
     }
 
     /// Notes which machines are live; the open chats of one that changed follow it again, and a
@@ -364,6 +367,7 @@ final class ChannelsStore {
             for channelID in runs.keys where machineID(of: channelID) == machine { runs[channelID] = nil }
             lists.drop(machine)
         }
+        readMissingThreads()
         for chat in chats.values where changed.contains(machineID(of: chat.key.channelID) ?? chat.key.machineID) { chat.reopen() }
         return changed
     }
@@ -383,13 +387,7 @@ final class ChannelsStore {
         switch message {
         case .channelsChanged:
             settingsRevision += 1
-            Task {
-                await loadChannels(on: machine)
-                // A channel that moved here: its old machine's threads count no more.
-                for channelID in loadedThreads where machineID(of: channelID) == machine && lists.threads(of: channelID, on: machine) == nil {
-                    await loadThreads(channelID: channelID)
-                }
-            }
+            Task { await loadChannels(on: machine) }
         case .threadsChanged(let channelID):
             if loadedThreads.contains(channelID) { Task { await loadThreads(channelID: channelID) } }
         case .memoryChanged: memoryRevision += 1
@@ -406,16 +404,37 @@ final class ChannelsStore {
     }
 
     private func loadLive(_ machine: String) async {
-        await loadChannels(on: machine)
+        await listChannels(on: machine)
         await loadRuns(on: machine)
         for channelID in loadedThreads where machineID(of: channelID) == machine { await loadThreads(channelID: channelID) }
+        readMissingThreads()
     }
 
     private func loadChannels(on machine: String) async {
+        await listChannels(on: machine)
+        readMissingThreads()
+    }
+
+    /// Reads the threads asked for that their channel's machine has not listed yet. Called wherever a
+    /// channel's machine can change: with the lists, and with the machine the library names.
+    private func readMissingThreads() {
+        let missing = lists.missingThreads(of: loadedThreads, machineID: machineID(of:)).filter { !readingThreads.contains($0) }
+        guard !missing.isEmpty else { return }
+        readingThreads.formUnion(missing)
+        Task {
+            for threads in missing {
+                await loadThreads(channelID: threads.channelID)
+                readingThreads.remove(threads)
+            }
+        }
+    }
+
+    private func listChannels(on machine: String) async {
+        let asked = lists.asking(machine)
         await load { [self] in
             let list = try await call(on: machine, "channels.list", as: ChannelsWire.ChannelsList.self)
             guard isReady(machine) else { return }
-            lists.set(channels: list.channels.map { ChannelSummary($0, machineID: machine) }, on: machine)
+            lists.set(channels: list.channels.map { ChannelSummary($0, machineID: machine) }, on: machine, asked: asked)
         }
     }
 
@@ -430,12 +449,12 @@ final class ChannelsStore {
     /// anew; `runs.changed` keeps it level after that. A push that arrives while the list is
     /// read is newer than it and stays.
     private func loadRuns(on machine: String) async {
-        let listing = UUID()
+        let listing = UUID(), asked = lists.asking(machine)
         runsPushedWhileListing[listing] = []
         defer { runsPushedWhileListing[listing] = nil }
         await load { [self] in
             let list = try await call(on: machine, "runs.list", as: ChannelsWire.RunsList.self)
-            guard isReady(machine) else { return }
+            guard isReady(machine), lists.isCurrent(asked, on: machine) else { return }
             let pushed = runsPushedWhileListing[listing] ?? []
             for channelID in runs.keys where machineID(of: channelID) == machine && !pushed.contains(channelID) { runs[channelID] = nil }
             for run in list.runs where !pushed.contains(run.channelId) {
@@ -453,6 +472,7 @@ final class ChannelsStore {
         if saved.channels != savedChannels { savedChannels = saved.channels }
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
+        readMissingThreads()
     }
 
     // MARK: Activity
@@ -789,11 +809,13 @@ final class ChannelsStore {
     }
 
     func loadThreads(channelID: String) async {
-        guard let machine = machineID(of: channelID), isReady(machine) else { return }
         loadedThreads.insert(channelID)
+        // One its machine does not list was deleted, or is read once it does.
+        guard let machine = machineID(of: channelID), isReady(machine), lists.lists(channelID, on: machine) else { return }
+        let asked = lists.asking(machine)
         await load { [self] in
             let list = try await call(on: machine, "threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
-            if isReady(machine) { lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine) }
+            if isReady(machine) { lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine, asked: asked) }
         }
     }
 
