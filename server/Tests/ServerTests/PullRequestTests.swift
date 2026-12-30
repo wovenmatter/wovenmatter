@@ -255,10 +255,6 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   }
   #expect(try await eventually { !machine.isRunning(chat) })
 
-  // What an earlier release left to settle the chat by settles nothing either.
-  let kept = try #require(try await machine.rows(chat).first { $0.number == 11 })
-  try await machine.server.library.put("pull_requests", id: kept.id, ["settles": .integer(1)])
-
   var closed = open()
   closed.state = .closed
   github.set("acme/widgets#10", closed)

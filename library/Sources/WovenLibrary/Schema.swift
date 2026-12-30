@@ -404,9 +404,6 @@ public enum Schema {
       .integer("quiet_wakes", 0),
       // The chat's agent merged or closed it, so no news of that wakes it.
       .integer("closed_by_agent", 0),
-      // Unused: earlier releases settled the chat by it. It stays declared
-      // because removing it changes `shape`, and they would no longer sync.
-      .integer("settles", 0),
     ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
 
     // Newest write wins, loser kept: notes and apps.
@@ -687,7 +684,8 @@ public enum Schema {
   /// Brings the file up to the declaration: creates missing tables, adds
   /// missing columns and indexes. Changes only what
   /// `ChannelsConversion.convertLibrary`, `convertFolders` and
-  /// `convertPagesAndSheets` find.
+  /// `convertPagesAndSheets` find, and drops the mark by which earlier
+  /// releases settled a chat for its pull request.
   static func apply(to connection: Connection) throws {
     try ChannelsConversion.convertLibrary(connection)
     for table in tables {
@@ -705,6 +703,9 @@ public enum Schema {
         let name = ([table.name] + columns).joined(separator: "_")
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
+    }
+    if try !connection.query("SELECT 1 FROM pragma_table_info('pull_requests') WHERE name = 'settles'").isEmpty {
+      try connection.execute("ALTER TABLE pull_requests DROP COLUMN settles")
     }
     try convertFolders(connection)
     try convertPagesAndSheets(connection)
