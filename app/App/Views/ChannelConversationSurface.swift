@@ -227,10 +227,13 @@ private struct ChannelConversationWorkspace: View {
                         .modifier(MarksChannelChatRead(channels: channels, target: ChannelTarget(machineID: channel.machineID, channelID: channel.id),
                                                    active: isActive))
                     ChannelThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
-                    threadPane(wide: wide, split: true, insets: ChannelHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
-                        .frame(width: ChannelThreadSplit.clamped(threadWidth, available: geometry.size.width))
-                } else if target.conversationID != nil {
-                    threadPane(wide: wide, split: false, insets: headerInsets, showsClose: showsClosePanel, showsAdd: showsAddPanel)
+                }
+                // One view, beside the main chat or alone: the reader keeps
+                // their place in the thread when the panel gets too narrow for both.
+                if target.conversationID != nil {
+                    threadPane(wide: wide, split: split, insets: ChannelHeaderInsets(left: split ? 0 : headerInsets.left, right: headerInsets.right),
+                               showsClose: !split && showsClosePanel, showsAdd: showsAddPanel)
+                        .frame(width: split ? ChannelThreadSplit.clamped(threadWidth, available: geometry.size.width) : nil)
                 } else {
                     pane(conversationID: nil, insets: headerInsets, showsClose: showsClosePanel, showsAdd: showsAddPanel)
                 }
@@ -454,6 +457,10 @@ private struct ChannelConversationPane: View {
                     .coordinateSpace(.named("channel-history"))
                 Color.clear
                     .frame(height: bottomClearance)
+                    .background(ConversationReadingPlace(follows: { following }) { y in
+                        guard !isUserScrolling else { return }
+                        position.scrollTo(y: y)
+                    })
             }
             .frame(maxWidth: ConversationMetrics.column)
             .frame(maxWidth: .infinity)

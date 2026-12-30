@@ -26,6 +26,13 @@ final class DebugBenchmark {
         let prepare: (String) -> Void
         /// Lays out one panel per chat, the first in the primary panel.
         let showPanels: ([String]) -> Void
+        /// Opens a link from a chat's panel in the browser pane, or changes
+        /// how the pane shows; whether it shows then.
+        let pane: (PaneStep) -> Bool
+    }
+
+    enum PaneStep {
+        case hide, link(chat: String), expand(Bool), closeTab
     }
 
     var workspace: Workspace?
@@ -104,6 +111,7 @@ final class DebugBenchmark {
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
             case "steady": result = await steadiness(arguments.first ?? "", messages: Int(arguments.dropFirst().first ?? "") ?? 300,
                                                      resize: arguments.dropFirst(2).first == "resize")
+            case "panes": result = await panes(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 100)
             case "stress": result = await stress(ids(arguments.first), rounds: Int(arguments.dropFirst().first ?? "") ?? 12,
                                                  interval: Double(arguments.dropFirst(2).first ?? "") ?? 0.1, path: path)
             default: result = ["error": "unknown benchmark \(name)"]
@@ -485,6 +493,90 @@ final class DebugBenchmark {
         return ["steps": moves.count, "maxMove": moves.max() ?? 0, "moved": moves.filter { $0 > 1 }.count,
                 "moves": moves.map { ($0 * 10).rounded() / 10 }, "scrolls": scrolls.map { ($0 * 10).rounded() / 10 },
                 "messages": session.messages.count]
+    }
+
+    /// Reads the middle of the last chat, beside the others when there are
+    /// more, while a link opens the browser pane beside it, the pane fills the
+    /// window, goes back beside the chat and closes: how far each moved the
+    /// line at the top of what shows, and the main thread's longest stall.
+    private func panes(_ chats: [String], messages: Int) async -> [String: Any] {
+        guard let workspace, let chat = chats.last else { return ["error": "no workspace or chat"] }
+        _ = workspace.pane(.hide)
+        workspace.showPanels(chats)
+        _ = await waitUntilDrawn(chat, timeout: 15)
+        guard let session = workspace.model.sessions.conversationState(for: chat) else { return ["error": "no chat"] }
+        for _ in 0..<1_500 where !session.hasLoaded { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where session.messages.count < messages && session.hasOlderMessages {
+            _ = await session.loadOlderMessages()
+        }
+        NotificationCenter.default.post(name: Self.drawAllRows, object: nil)
+        try? await Task.sleep(for: .seconds(2))
+        guard let document = scrollViews[chat]?.view?.documentView else { return ["error": "no transcript"] }
+        // The middle of the reply nearest the chat's.
+        let middles = Self.replies(in: document).map { $0.convert($0.bounds, to: document).midY }
+        let middle = middles.min { abs($0 - document.frame.height / 2) < abs($1 - document.frame.height / 2) } ?? 0
+        NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-y:\(Int(middle))")
+        try? await Task.sleep(for: .seconds(1))
+        guard let clip = scrollViews[chat]?.view?.contentView,
+              let line = Self.replies(in: document).lazy.compactMap({ Line(atTopOf: clip, in: $0) }).first else {
+            return ["error": "no line to follow"]
+        }
+        let top = line.top(in: clip) ?? 0
+        var steps: [[String: Any]] = []
+        for (name, step) in [("open", PaneStep.link(chat: chat)), ("expand", .expand(true)), ("restore", .expand(false)),
+                             ("close", .closeTab)] {
+            let meter = MainThreadMeter()
+            meter.start()
+            let shows = workspace.pane(step)
+            // Such as at the most tabs there can be.
+            if name == "open", !shows { return ["error": "the browser did not open"] }
+            try? await Task.sleep(for: .seconds(2))
+            meter.stop()
+            // The browser fills the window: no chat shows.
+            if name == "expand" { continue }
+            let clip = scrollViews[chat]?.view?.contentView
+            let now = clip.flatMap { clip in
+                Self.replies(in: clip).lazy.compactMap { line.found(in: $0)?.top(in: clip) }.first
+            }
+            steps.append(["step": name, "move": now.map { Double(abs($0 - top)) } ?? -1, "width": Double(clip?.bounds.width ?? 0),
+                          "fromEnd": Double((clip?.documentRect.maxY ?? 0) - (clip?.bounds.maxY ?? 0)),
+                          "sameTranscript": clip?.documentView === document, "longestStallMs": meter.longest * 1000])
+        }
+        return ["steps": steps, "top": Double(top), "messages": session.messages.count]
+    }
+
+    /// A line of a reply, by its text, so it is the same line in a transcript made again.
+    @MainActor private struct Line {
+        let text: String
+        let character: Int
+        let view: ConversationResponseViewport
+
+        init?(atTopOf clip: NSView, in view: NSView) {
+            guard let view = view as? ConversationResponseViewport, let layout = view.textView.layoutManager,
+                  let container = view.textView.textContainer else { return nil }
+            let frame = view.convert(view.bounds, to: clip)
+            guard frame.minY < clip.bounds.minY, frame.maxY > clip.bounds.minY + 40 else { return nil }
+            let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: clip.bounds.minY - frame.minY + 1), in: container)
+            self.init(text: view.textView.string, character: layout.characterIndexForGlyph(at: glyph), view: view)
+        }
+
+        private init(text: String, character: Int, view: ConversationResponseViewport) {
+            self.text = text
+            self.character = character
+            self.view = view
+        }
+
+        func found(in other: NSView) -> Line? {
+            guard let other = other as? ConversationResponseViewport, other.textView.string == text else { return nil }
+            return Line(text: text, character: character, view: other)
+        }
+
+        /// Where the line starts below the top of what shows.
+        func top(in clip: NSView) -> CGFloat? {
+            guard let layout = view.textView.layoutManager else { return nil }
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: character), effectiveRange: nil)
+            return view.convert(line.origin, to: clip).y - clip.bounds.minY
+        }
     }
 
     /// Clicks down the sidebar quickly, each chat pressed and let go, then

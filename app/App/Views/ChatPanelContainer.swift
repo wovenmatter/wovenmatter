@@ -136,6 +136,15 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         #endif
     }
 
+    /// Hides what shows while something else fills the panel's place, as a
+    /// kept hierarchy is hidden: it is not laid out until it shows again.
+    func cover(_ covered: Bool) {
+        guard let current, current.host.isHidden != covered else { return }
+        if covered, holdsKeyboard(current.host) { window?.makeFirstResponder(nil) }
+        current.presence.isShown = !covered
+        current.host.isHidden = covered
+    }
+
     /// Makes what `key` names ready to show, from `shown`, unless it shows:
     /// its kept hierarchy, or a new one kept as one. Until it shows it is in
     /// the window, transparent and below what shows: a hidden hierarchy is
@@ -256,13 +265,34 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
     }
 }
 
+/// A view that keeps something in place as its panel's width changes.
+@MainActor protocol ChatPanelWidthObserver: NSView {
+    /// Everything is still laid out for the width before.
+    func panelWidthWillChange()
+    /// After each layout that follows the change, until the end of that turn of the run loop.
+    func panelLaidOut()
+}
+
+/// Holds the views to tell, weakly: each adds itself when it joins the panel.
+@MainActor protocol ChatPanelWidthHost: NSView {
+    var widthObservers: NSHashTable<NSView> { get }
+}
+
 /// A panel's hosting view. Transparent, while it is made ready below what
 /// shows, it takes no clicks: they go to what shows.
 ///
 /// Hidden, it is not laid out: the window would otherwise lay out every
 /// kept hierarchy each time something they all read changes, such as the
 /// chat chosen. What changed meanwhile is laid out once, when it shows again.
-final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
+///
+/// Views in it that keep the reader's place are told as its width changes.
+final class ChatPanelHostingView<Root: View>: NSHostingView<Root>, ChatPanelWidthHost {
+    let widthObservers = NSHashTable<NSView>.weakObjects()
+    /// The width changed, and the observers are told of the layouts for it:
+    /// no other layout, such as a scrolled frame's, asks them anything.
+    private var isWidthNew = false
+    private var isWidthSettling = false
+
     /// A layout was asked for while it was hidden.
     private var owesLayout = false
 
@@ -270,12 +300,43 @@ final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
         alphaValue == 0 ? nil : super.hitTest(point)
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width {
+            tellObservers { $0.panelWidthWillChange() }
+            isWidthNew = true
+        }
+        super.setFrameSize(newSize)
+    }
+
     override func layout() {
-        guard isHidden else { return super.layout() }
+        guard isHidden else {
+            super.layout()
+            if isWidthNew { widthLaidOut() }
+            return
+        }
         owesLayout = true
         #if DEBUG
         DebugBenchmark.shared.hiddenPanelLayoutPassed()
         #endif
+    }
+
+    private func widthLaidOut() {
+        tellObservers { $0.panelLaidOut() }
+        // What they changed, such as a scroll, is laid out in this pass too:
+        // a frame later it would show as a jump, and the next step of an
+        // animated width would come before it.
+        super.layout()
+        guard !isWidthSettling else { return }
+        // One layout can ask for another in the same turn.
+        isWidthSettling = true
+        DispatchQueue.main.async { [weak self] in
+            self?.isWidthNew = false
+            self?.isWidthSettling = false
+        }
+    }
+
+    private func tellObservers(_ tell: (any ChatPanelWidthObserver) -> Void) {
+        for case let observer as any ChatPanelWidthObserver in widthObservers.allObjects { tell(observer) }
     }
 
     /// Shown again: laid out now if it was asked to be while hidden.
