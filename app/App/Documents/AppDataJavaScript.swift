@@ -11,8 +11,8 @@ public enum AppDataJavaScript {
       if (!config || window.wovenData) return;
       const watches = new Set();
       const encode = request => {
-        const text = JSON.stringify(request === undefined ? null : request);
-        if (text === undefined) throw new Error('A request must be JSON.');
+        const text = JSON.stringify(request);
+        if (!text || text[0] !== '{') throw new Error('A request must be an object.');
         return text;
       };
       const send = async (action, request, known = null) =>

@@ -145,7 +145,7 @@ saves it, and links the app to that script.
   as its storage allows.
 - The line above the app says whether it is live. While that machine is offline,
   the app shows what it last showed on this device and since when. What you
-  never opened here has no data yet, and saving waits until the machine is back.
+  never opened here has no data yet, and saving fails until the machine is back.
 - Other agents, on any machine, can read and change the same data through the app.
 - An agent whose permissions ask you first asks before it links a script,
   because the script then runs whenever the app needs it.

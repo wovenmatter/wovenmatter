@@ -8,7 +8,7 @@ public struct AppDataLink: Codable, Equatable, Sendable {
   /// The machine that holds the data and runs the script.
   public var machineID: String
   /// The script's absolute path there: an executable file that reads one
-  /// JSON request from its standard input and writes one JSON answer to its
+  /// JSON object from its standard input and writes one JSON answer to its
   /// standard output.
   public var script: String
 
@@ -24,7 +24,10 @@ public struct AskAppData: Request {
   public static let method = "apps.data"
   public typealias Reply = AppDataAnswer
   public var artifactID: String
-  /// The request as JSON text, given to the script as it is.
+  /// Where the caller takes the app's data to be. An app linked to other
+  /// data since then is refused, so nothing meant for one script reaches another.
+  public var link: AppDataLink
+  /// The request as the text of a JSON object, given to the script as it is.
   public var request: String
   /// The app keeps showing this answer, so the server asked keeps the last
   /// one and gives it while the machine cannot be reached. Any other
@@ -34,8 +37,9 @@ public struct AskAppData: Request {
   /// back without its text.
   public var known: String?
 
-  public init(artifactID: String, request: String, watching: Bool = false, known: String? = nil) {
+  public init(artifactID: String, link: AppDataLink, request: String, watching: Bool = false, known: String? = nil) {
     self.artifactID = artifactID
+    self.link = link
     self.request = request
     self.watching = watching
     self.known = known

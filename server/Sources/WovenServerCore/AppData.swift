@@ -45,6 +45,10 @@ package final class AppData: Sendable {
   package func answer(_ request: AskAppData, forwarded: Bool) async throws -> AppDataAnswer {
     let body = NoteDocument.decode(try await library.artifact(request.artifactID).body)
     guard let link = body.dataLink else { throw ProtocolError(.notFound, "This app isn't linked to any data.") }
+    guard link == request.link else { throw ProtocolError(.conflict, "This app now uses other data. Open it again.") }
+    guard (try? JSONSerialization.jsonObject(with: Data(request.request.utf8))) is [String: Any] else {
+      throw ProtocolError(.badRequest, "A request to an app's data must be a JSON object.")
+    }
     if link.machineID == library.machineID { return try await run(link.script, request) }
     guard !forwarded else {
       throw ProtocolError(.notOwner, "This app's data is on another machine.", machineID: link.machineID)
@@ -72,9 +76,12 @@ package final class AppData: Sendable {
     if request.known == nil, let last { return AppDataAnswer(answer: last.answer, digest: last.digest, at: last.at, kept: .opening) }
     let name = (try? await library.machine(link.machineID))?.name ?? "The machine with this app's data"
     let failure: ProtocolError
+    var sent = request
+    // An answer without its text can only confirm the one that is kept.
+    if request.watching, last?.digest != request.known { sent.known = nil }
     if let client = await peers?.client(for: link.machineID) {
       do {
-        var reply = try await client.call(request, timeout: Self.scriptLimit + .seconds(15))
+        var reply = try await client.call(sent, timeout: Self.scriptLimit + .seconds(15))
         reply.at = Date()
         if request.watching { await kept.write(reply, for: key) }
         return reply
@@ -125,10 +132,11 @@ private actor KeptAnswers {
     return (answer, Library.digest(of: data), at)
   }
 
-  /// Keeps a new answer, or notes that the kept one is still current.
+  /// Keeps a new answer, or notes that the kept one is still current if it is the one meant.
   func write(_ reply: AppDataAnswer, for key: Key) {
     let file = file(key), manager = FileManager.default
     guard let answer = reply.answer else {
+      guard read(key)?.digest == reply.digest else { return }
       try? manager.setAttributes([.modificationDate: reply.at], ofItemAtPath: file.path)
       return
     }

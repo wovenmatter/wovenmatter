@@ -1218,7 +1218,7 @@ private let artifactTools: [WovenTool] = [
     description: """
       Create a note (plain text) or an app (a whole HTML document).
       Returns its `artifactID` and `basedOn` stamp. An app can read and save data you keep on this machine in any \
-      form. Write a small executable script (with a `#!` line) that reads one JSON request from standard input and \
+      form. Write a small executable script (with a `#!` line) that reads one JSON object from standard input and \
       writes one JSON answer to standard output, and give its path as `dataScript`. It runs in its own folder, a \
       process per request, for up to 60 seconds; a nonzero exit fails the request with its standard error. You \
       decide what the requests are: treat their values as untrusted (bind SQL parameters), and answer with only what \
@@ -1311,12 +1311,16 @@ private let artifactTools: [WovenTool] = [
     run: { call in
       guard let request = call.arguments["request"], request.objectValue != nil else { throw ToolFailure("Give `request` as an object.") }
       let text = String(decoding: try Wire.encoder.encode(request), as: UTF8.self)
-      let answer = try await call.tools.appData.answer(AskAppData(artifactID: try call.arguments.string("artifactID"), request: text),
-                                                       forwarded: false).answer ?? "null"
+      let id = try call.arguments.string("artifactID")
+      guard let link = NoteDocument.decode(try await call.tools.library.artifact(id).body).dataLink else {
+        throw ToolFailure("This app isn't linked to any data.")
+      }
+      let answer = try await call.tools.appData.answer(AskAppData(artifactID: id, link: link, request: text), forwarded: false).answer ?? "null"
       guard answer.utf8.count <= 256 << 10 else {
         throw ToolFailure("The answer is \(answer.utf8.count >> 10) KB, too much to read here. If the request only reads, ask for less at a time.")
       }
-      return appDataShape.result(["answer": try JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8))])
+      // Not through the shape, which leaves out what is false.
+      return .structured(.object(["answer": try JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8))]))
     }),
 ]
 

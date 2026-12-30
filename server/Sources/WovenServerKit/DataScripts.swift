@@ -75,7 +75,6 @@ struct DataScripts: AppDataScripts {
     do { try process.run() } catch {
       throw ProtocolError(.failed, "The app's data script could not start: \(error.localizedDescription)")
     }
-    let pid = process.processIdentifier
     let limit = limit
     let watch = Task { () -> String? in
       let deadline = ContinuousClock.now + limit
@@ -89,9 +88,7 @@ struct DataScripts: AppDataScripts {
           problem = Self.tooLarge
         }
       }
-      if killpg(pid, SIGTERM) != 0 { kill(pid, SIGTERM) }
-      try? await Task.sleep(for: .seconds(2))
-      if !Task.isCancelled, killpg(pid, SIGKILL) != 0 { kill(pid, SIGKILL) }
+      await Self.stop(process)
       return problem
     }
     for await _ in ended {}
@@ -104,6 +101,19 @@ struct DataScripts: AppDataScripts {
     }
     guard Self.size(output) <= AppData.maximumAnswer else { throw ProtocolError(.failed, Self.tooLarge) }
     return try Data(contentsOf: output)
+  }
+
+  /// Ends the script and everything it started, whichever of them goes first.
+  private static func stop(_ process: Process) async {
+    let group = process.processIdentifier
+    func signal(_ number: Int32) { if killpg(group, number) != 0, process.isRunning { kill(group, number) } }
+    signal(SIGTERM)
+    for _ in 0..<40 {
+      guard process.isRunning || killpg(group, 0) == 0 else { return }
+      // Its own task, as the script's own end cancels the one waiting here.
+      await Task.detached { try? await Task.sleep(for: .milliseconds(50)) }.value
+    }
+    signal(SIGKILL)
   }
 
   private static let tooLarge = "The app's data script answered with more than \(AppData.maximumAnswer >> 20) MB. Ask it for less at a time."

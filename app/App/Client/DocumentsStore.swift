@@ -227,7 +227,7 @@ final class DocumentsStore {
             AppDataAccess(link: link, machine: machines?.machine(id: link.machineID)?.name ?? "Another machine") {
                 [weak self] request, watching, known in
                 guard let self else { throw ClientError.notConnected }
-                return try await connected().call(AskAppData(artifactID: noteID, request: request, watching: watching, known: known))
+                return try await connected().call(AskAppData(artifactID: noteID, link: link, request: request, watching: watching, known: known))
             }
         }
     }

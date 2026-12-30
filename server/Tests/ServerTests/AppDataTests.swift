@@ -44,12 +44,22 @@ private struct TestServer {
   }
 
   /// An app a chat here linked to `script`.
-  func linkedApp(_ script: URL) async throws -> String {
+  func linkedApp(_ script: URL) async throws -> LinkedApp {
     let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Builder"))
     let made = try await tool("create_artifact", .object(["kind": .string("app"), "title": .string("Hub"), "html": .string("<p>Hub</p>"),
                                                           "dataScript": .string(script.path)]), from: chat.id)
     #expect(!made.failed, "\(made.output ?? "")")
-    return try #require(try JSONDecoder().decode(JSONValue.self, from: Data((made.output ?? "").utf8))["artifactID"]?.string)
+    let id = try #require(try JSONDecoder().decode(JSONValue.self, from: Data((made.output ?? "").utf8))["artifactID"]?.string)
+    return LinkedApp(id: id, link: AppDataLink(machineID: server.machineID, script: script.path))
+  }
+}
+
+private struct LinkedApp {
+  let id: String
+  let link: AppDataLink
+
+  func ask(_ request: String, watching: Bool = false, known: String? = nil) -> AskAppData {
+    AskAppData(artifactID: id, link: link, request: request, watching: watching, known: known)
   }
 }
 
@@ -67,6 +77,8 @@ private func dataScript() throws -> URL {
       *fail*) echo "no such table: posts" >&2; exit 3 ;;
       *words*) echo hello ;;
       *slow*) sleep 30 ;;
+      *stubborn*) (trap '' TERM; sh -c 'echo $PPID' > child; exec sleep 30) & wait ;;
+      *no*) echo false ;;
       *big*) dd if=/dev/zero bs=1048576 count=40 2>/dev/null ;;
       *) cat posts.json ;;
     esac
@@ -86,24 +98,26 @@ func anAppReadsAndSavesItsDataThroughTheScriptAChatLinked() async throws {
   defer { machine.server.stopLater() }
   let app = try await machine.linkedApp(script), client = machine.client
 
-  let first = try await client.call(AskAppData(artifactID: app, request: #"{"read":"posts"}"#, watching: true))
+  let first = try await client.call(app.ask(#"{"read":"posts"}"#, watching: true))
   #expect(first.answer?.contains(#""posts":1"#) == true && first.kept == nil)
   // The same answer is not sent again, and a change made beside Woven Matter is.
-  let same = try await client.call(AskAppData(artifactID: app, request: #"{"read":"posts"}"#, watching: true, known: first.digest))
+  let same = try await client.call(app.ask(#"{"read":"posts"}"#, watching: true, known: first.digest))
   #expect(same.answer == nil && same.digest == first.digest)
   try Data(#"{"posts":2}"#.utf8).write(to: script.deletingLastPathComponent().appendingPathComponent("posts.json"))
-  let changed = try await client.call(AskAppData(artifactID: app, request: #"{"read":"posts"}"#, watching: true, known: first.digest))
+  let changed = try await client.call(app.ask(#"{"read":"posts"}"#, watching: true, known: first.digest))
   #expect(changed.answer == #"{"posts":2}"#)
 
-  let saved = try await client.call(AskAppData(artifactID: app, request: #"{"save":"To Try"}"#))
+  let saved = try await client.call(app.ask(#"{"save":"To Try"}"#))
   #expect(saved.answer?.contains(#""saved":true"#) == true)
-  #expect(try await client.call(AskAppData(artifactID: app, request: "{}")).answer == #"{"save":"To Try"}"#)
+  #expect(try await client.call(app.ask("{}")).answer == #"{"save":"To Try"}"#)
 
   // Another agent reaches the same data, and sees where it is.
   let other = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Analyst"))
-  let read = try await machine.tool("ask_app_data", .object(["artifactID": .string(app), "request": .object([:])]), from: other.id)
+  let read = try await machine.tool("ask_app_data", .object(["artifactID": .string(app.id), "request": .object([:])]), from: other.id)
   #expect(read.output == #"{"answer":{"save":"To Try"}}"#, "\(read.output ?? "")")
-  let shown = try await machine.tool("read_artifact", .object(["artifactID": .string(app)]), from: other.id)
+  let no = try await machine.tool("ask_app_data", .object(["artifactID": .string(app.id), "request": .object(["no": .bool(true)])]), from: other.id)
+  #expect(no.output == #"{"answer":false}"#, "\(no.output ?? "")")
+  let shown = try await machine.tool("read_artifact", .object(["artifactID": .string(app.id)]), from: other.id)
   #expect(shown.output?.contains(script.lastPathComponent) == true && shown.output?.contains("this machine") == true)
 }
 
@@ -114,16 +128,17 @@ func aDataScriptThatFailsSaysWhy() async throws {
   defer { machine.server.stopLater() }
   let app = try await machine.linkedApp(script), client = machine.client
   func problem(_ request: String) async -> String {
-    await failure { try await client.call(AskAppData(artifactID: app, request: request)) }?.message ?? ""
+    await failure { try await client.call(app.ask(request)) }?.message ?? ""
   }
   #expect(await problem(#"{"fail":1}"#).contains("no such table: posts"))
+  #expect(await problem("[1]").contains("must be a JSON object"))
   #expect(await problem(#"{"words":1}"#).contains("didn't write JSON"))
   #expect(await problem(#"{"big":1}"#).contains("more than 30 MB"))
   try FileManager.default.removeItem(at: script)
   #expect(await problem("{}").contains("There is no data script at"))
 
   let plain = try await client.call(CreateArtifact(kind: .html, title: "Plain"))
-  let unlinked = await failure { try await client.call(AskAppData(artifactID: plain.artifact.id, request: "{}")) }
+  let unlinked = await failure { try await client.call(AskAppData(artifactID: plain.artifact.id, link: app.link, request: "{}")) }
   #expect(unlinked?.message == "This app isn't linked to any data.")
 }
 
@@ -136,6 +151,12 @@ func aDataScriptThatTakesTooLongIsStoppedWithWhatItStarted() async throws {
   let stopped = await failure { try await scripts.run(script.path, request: Data(#"{"slow":1}"#.utf8)) }
   #expect(stopped?.message.contains("took longer than 1 seconds") == true, "\(stopped?.message ?? "")")
   #expect(ContinuousClock.now - began < .seconds(10))
+  // What it started is ended even when the script itself goes first.
+  _ = await failure { try await scripts.run(script.path, request: Data(#"{"stubborn":1}"#.utf8)) }
+  let child = try String(contentsOf: script.deletingLastPathComponent().appendingPathComponent("child"), encoding: .utf8)
+  let pid = try #require(Int32(child.trimmingCharacters(in: .whitespacesAndNewlines)))
+  for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+  #expect(kill(pid, 0) != 0)
   #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
 }
 
@@ -151,20 +172,28 @@ func anotherMachineUsesTheDataAndKeepsItsLastAnswerWhileTheOwnerIsAway() async t
   await a.server.discoverMachines()
   await b.server.discoverMachines()
   let app = try await a.linkedApp(script), onB = b.client
-  for _ in 0..<400 where await failure({ try await onB.call(ReadArtifact(artifactID: app)) }) != nil {
+  for _ in 0..<400 where await failure({ try await onB.call(ReadArtifact(artifactID: app.id)) }) != nil {
     try await Task.sleep(for: .milliseconds(25))
   }
 
-  let read = AskAppData(artifactID: app, request: #"{"read":"posts"}"#, watching: true)
+  let read = app.ask(#"{"read":"posts"}"#, watching: true)
   let live = try await onB.call(read)
   #expect(live.answer == #"{"posts":1}"# && live.kept == nil)
   // The Laptop saves through the same script, which runs on the Studio.
-  #expect(try await onB.call(AskAppData(artifactID: app, request: #"{"save":2}"#)).answer?.contains("saved") == true)
+  #expect(try await onB.call(app.ask(#"{"save":2}"#)).answer?.contains("saved") == true)
   // Opened again, the app has what it last showed at once, then what is there now.
   let opened = try await onB.call(read)
   #expect(opened.answer == live.answer && opened.kept == .opening)
   var next = read
   next.known = opened.digest
+  #expect(try await onB.call(next).answer == #"{"save":2}"#)
+  // A window that still has an older answer cannot pass it off as the kept one.
+  let posts = script.deletingLastPathComponent().appendingPathComponent("posts.json")
+  try Data(#"{"posts":1}"#.utf8).write(to: posts)
+  next.known = live.digest
+  _ = try await onB.call(next)
+  #expect(try await onB.call(read).answer == live.answer)
+  try Data(#"{"save":2}"#.utf8).write(to: posts)
   let now = try await onB.call(next)
   #expect(now.answer == #"{"save":2}"# && now.kept == nil)
 
@@ -181,15 +210,15 @@ func anotherMachineUsesTheDataAndKeepsItsLastAnswerWhileTheOwnerIsAway() async t
   next.known = now.digest
   let away = try await onB.call(next)
   #expect(away.kept == .unreachable && away.answer == nil && abs(away.at.timeIntervalSince(now.at)) < 2)
-  let save = await failure { try await onB.call(AskAppData(artifactID: app, request: #"{"save":3}"#)) }
+  let save = await failure { try await onB.call(app.ask(#"{"save":3}"#)) }
   #expect(save?.code == .ownerUnreachable && save?.message.contains("Studio is offline") == true)
-  let unseen = await failure { try await onB.call(AskAppData(artifactID: app, request: #"{"read":"other"}"#, watching: true)) }
+  let unseen = await failure { try await onB.call(app.ask(#"{"read":"other"}"#, watching: true)) }
   #expect(unseen?.message.contains("hasn't been shown on this device before") == true)
 
   // Its kept answers go with the app.
   let folder = b.folder.appendingPathComponent(Library.appDataFolder)
   #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
-  try await onB.call(DeleteArtifact(artifactID: app))
+  try await onB.call(DeleteArtifact(artifactID: app.id))
   await b.server.appData.prune()
   #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
 }
@@ -233,6 +262,14 @@ func onlyAChatOnTheMachineLinksAScriptAndOneThatMustAskAsksThePerson() async thr
     return NoteDocument.decode(try await client.call(ReadArtifact(artifactID: made.id)).body)
   }
   #expect(try await edit(["html": .string("<p>New</p>"), "dataScript": .string(script.path)]).dataLink?.script == script.path)
+  // Nothing but the tool links an app, and a request meant for other data is refused.
+  let link = AppDataLink(machineID: id, script: script.path), other = AppDataLink(machineID: id, script: "/bin/cat")
+  let body = try NoteDocument(kind: .html, html: "<p>Hub</p>", dataLink: other).encoded()
+  #expect(await failure { try await client.call(CreateArtifact(kind: .html, title: "Other", body: body)) }?.code == .refused)
+  let stamp = try await client.call(ReadArtifact(artifactID: made.id)).artifact.stamp
+  #expect(await failure { try await client.call(WriteArtifact(artifactID: made.id, basedOn: stamp, body: body)) }?.code == .refused)
+  #expect(await failure { try await client.call(AskAppData(artifactID: made.id, link: other, request: "{}")) }?.code == .conflict)
+  #expect(try await client.call(AskAppData(artifactID: made.id, link: link, request: "{}")).answer == #"{"posts":1}"#)
   #expect(try await edit(["dataScript": .string("")]).dataLink == nil)
 }
 
@@ -266,8 +303,8 @@ func aPhoneReadsAnAppsDataFromTheMachineThatHoldsIt() async throws {
   let ui = Client(transport: uiEnd)
   _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: appVersion))
 
-  let read = AskAppData(artifactID: app, request: "{}", watching: true)
+  let read = app.ask("{}", watching: true)
   #expect(try await ui.call(read).answer == #"{"posts":1}"#)
-  #expect(try await ui.call(AskAppData(artifactID: app, request: #"{"save":4}"#)).answer?.contains("saved") == true)
+  #expect(try await ui.call(app.ask(#"{"save":4}"#)).answer?.contains("saved") == true)
   #expect(try await ui.call(read).kept == .opening)
 }

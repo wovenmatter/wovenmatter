@@ -431,7 +431,11 @@ do {
                                                                                                expectedVersion: current)]))
     out("version \(result.version)")
   case "app-data":
-    let answer = try await client.call(AskAppData(artifactID: argument(0, "ID"), request: argument(1, "JSON")))
+    let id = argument(0, "ID")
+    guard let link = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).dataLink else {
+      throw ProtocolError(.notFound, "This app isn't linked to any data.")
+    }
+    let answer = try await client.call(AskAppData(artifactID: id, link: link, request: argument(1, "JSON")))
     out(answer.answer ?? "null")
   case "channels":
     let saved = try await client.call(ListSavedChannels())
