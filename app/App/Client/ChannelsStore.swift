@@ -573,6 +573,40 @@ final class ChannelsStore {
         }
     }
 
+    /// A channel's main chat or own thread as "Export messages" saves it, staged, with the name it goes by.
+    /// The whole chat is read as an open one is, whatever its panel has loaded: from its machine, else as
+    /// the library holds it. It has no full run, as its thinking and tool calls never show.
+    func exportMessages(_ target: ChannelTarget) async throws -> (url: URL, title: String) {
+        let saved = savedChat(channelID: target.channelID, conversationID: target.conversationID)
+        guard let conversationID = target.conversationID ?? saved?.conversationID else { throw Self.notSaved }
+        let title = target.conversationID == nil
+            ? channels.first { $0.id == target.channelID }?.name ?? saved?.session.title ?? "Channel"
+            : threads(for: target.channelID).first { $0.conversationId == conversationID }?.label
+                ?? saved.map { ChannelThread(saved: $0).label } ?? "Untitled thread"
+        var entries: [ChannelDisplayEntry] = []
+        if isLive(target.channelID) {
+            // The runtime reads back from an entry; its ids are JavaScript's whole numbers.
+            var before: Int? = (1 << 53) - 1
+            while let cursor = before {
+                let page = try await call("conversation.history", [
+                    "channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID)),
+                    "beforeEntryId": .integer(Int64(cursor)),
+                ], as: ChannelsWire.ConversationHistory.self)
+                entries.insert(contentsOf: page.entries.map(ChannelDisplayEntry.init), at: 0)
+                before = page.beforeEntryId.flatMap { $0 > 0 && $0 < cursor ? $0 : nil }
+            }
+        } else {
+            guard let saved, let library else { throw Self.notSaved }
+            var toolEntry: String?
+            entries = ChannelDisplayEntry.saved(try await library.savedItems(of: saved.session.id), conversationID: conversationID,
+                                                continuing: &toolEntry)
+        }
+        let data = ExportedMessage.markdown(title: title, entries.compactMap(\.exported))
+        return (try WorkspaceConversationExportFormat.messages.stage(data), title)
+    }
+
+    private static let notSaved = ChannelsCallError(message: "This chat is not saved on this Mac yet.")
+
     // MARK: Requests
 
     /// One request of `channels/src/protocol.ts`: one about a channel (`channelId`) to its machine's

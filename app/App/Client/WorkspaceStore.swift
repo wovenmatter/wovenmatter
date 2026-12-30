@@ -731,10 +731,7 @@ final class WorkspaceStore {
             encoder.dateEncodingStrategy = .iso8601
             data = try encoder.encode(FullRun(exportedAt: Date(), session: session, items: items))
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-export-\(UUID().uuidString)")
-            .appendingPathExtension(format.fileExtension)
-        try data.write(to: url, options: .atomic)
-        return url
+        return try format.stage(data)
     }
 
     /// A chat and every item saved of it, from this Mac's library.
@@ -743,32 +740,19 @@ final class WorkspaceStore {
         guard let session = try await server.call(ListSessions(includeArchived: true)).first(where: { $0.id == id }) else {
             throw ProtocolError(.notFound, "No chat \(id).")
         }
-        var items: [SessionItem] = []
-        while true {
-            let page = try await server.call(SessionItems(sessionID: id, afterSequence: items.last?.sequence ?? 0, limit: 1000))
-            items += page
-            if page.count < 1000 { break }
-        }
-        return (session, items)
+        return (session, try await server.savedItems(of: id))
     }
 
     private static func messagesMarkdown(_ session: Session, _ items: [SessionItem]) -> Data {
-        let dates = ISO8601DateFormatter()
-        var sections = ["# " + session.title]
-        for item in items {
-            let role: String, text: String, attachments: [Attachment]
+        ExportedMessage.markdown(title: session.title, items.compactMap { item in
             switch item.content {
-            case .userMessage(let body, let files, _): (role, text, attachments) = ("User", body, files)
-            case .assistantMessage(let body, let files): (role, text, attachments) = ("Assistant", body, files)
-            default: continue
+            case .userMessage(let text, let files, _):
+                ExportedMessage(sender: "User", createdAt: item.createdAt, text: text, attachments: files)
+            case .assistantMessage(let text, let files):
+                ExportedMessage(sender: "Assistant", createdAt: item.createdAt, text: text, attachments: files)
+            default: nil
             }
-            var section = "## \(role) · \(dates.string(from: item.createdAt))\n\n\(text)"
-            for file in attachments {
-                section += "\n\nAttachment: \(file.name) (\(file.mimeType), \(file.size) bytes)"
-            }
-            sections.append(section)
-        }
-        return Data((sections.joined(separator: "\n\n") + "\n").utf8)
+        })
     }
 
     /// A note or chat attached to a message, as the file the runtime is
@@ -978,11 +962,31 @@ enum WorkspaceConversationMutation: Sendable {
     case delete
 }
 
+extension ServerConnection {
+    /// Every item the library holds of a session, oldest first.
+    func savedItems(of sessionID: String) async throws -> [SessionItem] {
+        var items: [SessionItem] = []
+        while true {
+            let page = try await call(SessionItems(sessionID: sessionID, afterSequence: items.last?.sequence ?? 0, limit: 1000))
+            items += page
+            if page.count < 1000 { return items }
+        }
+    }
+}
+
 enum WorkspaceConversationExportFormat: String, Sendable {
     case messages
     case fullRun
 
     var fileExtension: String { self == .messages ? "md" : "json" }
+
+    /// Writes an export to a temporary file, to be saved where the person chooses.
+    func stage(_ data: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-export-\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
 
     func suggestedFilename(title: String) -> String {
         let clean = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")

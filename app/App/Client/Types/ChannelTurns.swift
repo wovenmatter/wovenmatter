@@ -267,3 +267,51 @@ extension ChannelConversationState {
         }
     }
 }
+
+// MARK: - Export
+
+/// One message of a chat or channel as "Export messages" saves it.
+struct ExportedMessage {
+    let sender: String
+    let createdAt: Date
+    let text: String
+    let attachments: [Attachment]
+
+    static func markdown(title: String, _ messages: [ExportedMessage]) -> Data {
+        let dates = ISO8601DateFormatter()
+        let sections = ["# " + title] + messages.map { message in
+            (["## \(message.sender) · \(dates.string(from: message.createdAt))", message.text]
+                + message.attachments.map { "Attachment: \($0.name) (\($0.mimeType), \($0.size) bytes)" })
+                .joined(separator: "\n\n")
+        }
+        return Data((sections.joined(separator: "\n\n") + "\n").utf8)
+    }
+}
+
+extension ChannelDisplayEntry {
+    /// What an export has of it: its words and files, without what the server and the runtime write
+    /// into a message for the model. Nil when it has neither, as for a stop or a visual reply.
+    var exported: ExportedMessage? {
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
+        var sender = isUser ? "User" : "Assistant"
+        var text = text
+        // The line `message_channel` starts another channel's message with (`channels/src/tools.ts`).
+        if isUser, let line = text.prefixMatch(of: #/\[Message from channel "([^\n]*?)" \(id [0-9a-fA-F-]{36}\)[^\n]*\]\n/#) {
+            sender = "From \(line.1)"
+            text = String(text[line.range.upperBound...])
+        // A session's report to the channel that started it (`Subagents.report`): what it came to, never its text.
+        } else if isUser, let report = text.prefixMatch(of:
+            #/This message is from Woven Matter, not the person: the sessions you started report\.\n\nSession “([^\n]*)” \(session [^\s,]+, \w+\)(?: \[(\w+)\])?/#) {
+            sender = "From \(report.1)"
+            text = switch report.2 {
+            case "finished": "Finished"
+            case "failed": "Failed"
+            case "stopped": "Stopped"
+            case "interrupted": "Was cut off"
+            case "unreachable": "Could not be reached"
+            default: "Needs input"
+            }
+        }
+        return ExportedMessage(sender: sender, createdAt: createdAt, text: text, attachments: attachments)
+    }
+}

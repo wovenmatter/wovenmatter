@@ -406,7 +406,9 @@ struct ChannelsSidebarSection: View {
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                    }
+                    },
+                    exportMenuTitle: "Export messages",
+                    onExport: { ConversationExport.saveMessages(of: target, in: channels) }
                 ) {
                     onSelect(target)
                 }
@@ -428,6 +430,10 @@ struct ChannelsSidebarSection: View {
         Divider()
         moveToGroupMenu(channel)
         moveToMachineMenu(channel)
+        Divider()
+        Button("Export messages") {
+            ConversationExport.saveMessages(of: ChannelTarget(machineID: channel.machineID, channelID: channel.id), in: channels)
+        }
         Divider()
         Button("Delete…", role: .destructive) { deletingChannel = channel }
     }

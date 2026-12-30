@@ -189,7 +189,7 @@ when an intentional design change is accepted.
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
   machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
-  (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
+  (the other machines; offline ones disabled), Export messages and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
   Wording: a channel whose models are all at a usage limit is

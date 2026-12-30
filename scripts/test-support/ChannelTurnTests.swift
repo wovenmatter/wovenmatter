@@ -150,6 +150,48 @@ struct ChannelTurnTests {
             precondition(rows().last?.commentary.map(\.text) == (steering ? ["One"] : []))
             precondition(rows().last?.startedAt == Date(timeIntervalSince1970: steering ? 1 : 7))
         }
+        // An export keeps the words and files a chat shows, and nothing the server or runtime wrote for the model.
+        let plan = Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: "d", size: 12)
+        let started = "This message is from Woven Matter, not the person: the sessions you started report.\n\n"
+        let transcript = [
+            item(1, "1", .userMessage(text: "Go", attachments: [plan])),
+            item(2, "2", .toolCall(ToolCall(name: "bash", input: "hidden", output: "hidden"))),
+            item(3, "3", .assistantMessage(text: "Done")),
+            item(4, "4", .userMessage(text: "[Message from channel \"Ada\" (id 0b5f8f0e-6c1c-4f43-9a55-0d3a6f0f2c11) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease")),
+            item(5, "5", .userMessage(text: started + "Session “Tests” (session s-1, codex) [failed]:\nraw text")),
+            item(6, "6", .userMessage(text: started + "Session “Build” (session s-2, codex) is blocked on a question (promptID p): raw text")),
+            item(7, "7", .notice(Notice(kind: .interrupted, text: "stopped"))),
+        ]
+        boundary = nil
+        let exported = String(decoding: ExportedMessage.markdown(
+            title: "Eli", ChannelDisplayEntry.saved(transcript, conversationID: 4, continuing: &boundary).compactMap(\.exported)), as: UTF8.self)
+        precondition(exported == """
+            # Eli
+
+            ## User · 1970-01-01T00:00:01Z
+
+            Go
+
+            Attachment: plan.pdf (application/pdf, 12 bytes)
+
+            ## Assistant · 1970-01-01T00:00:03Z
+
+            Done
+
+            ## From Ada · 1970-01-01T00:00:04Z
+
+            Look [here]
+            please
+
+            ## From Tests · 1970-01-01T00:00:05Z
+
+            Failed
+
+            ## From Build · 1970-01-01T00:00:06Z
+
+            Needs input
+
+            """, exported)
         print("Channel turn checks passed")
     }
 }

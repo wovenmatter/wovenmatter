@@ -25,7 +25,8 @@ model profiles sync across machines.
 
 Start a thread from a reply to work separately. A channel can create
 another on its own machine, rename channels and choose their profiles.
-On Mac, right-click a channel to rename, reorder, group, move or delete it.
+On Mac, right-click a channel to rename, reorder, group, move, export or
+delete it. Right-click a thread to pin or export it.
 Restore deleted channels in **Settings → Channels → Channels**.
 
 Drag channels to reorder or group them. The order syncs across machines.

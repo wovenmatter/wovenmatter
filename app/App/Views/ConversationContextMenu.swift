@@ -330,6 +330,20 @@ enum ConversationExport {
             contentType: format == .messages ? UTType(filenameExtension: "md") ?? .plainText : .json
         )
     }
+
+    /// "Export messages" in a channel's or thread's menu.
+    static func saveMessages(of target: ChannelTarget, in channels: ChannelsStore) {
+        Task {
+            do {
+                let (url, title) = try await channels.exportMessages(target)
+                if try await save(url: url, title: title, format: .messages) {
+                    channels.notice = target.conversationID == nil ? "Channel exported." : "Thread exported."
+                }
+            } catch {
+                channels.notice = error.localizedDescription
+            }
+        }
+    }
 }
 
 @MainActor

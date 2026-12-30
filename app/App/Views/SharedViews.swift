@@ -684,6 +684,7 @@ struct ChannelChatRow: View {
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
+    let onExport: () -> Void
     let action: () -> Void
 
     var body: some View {
@@ -717,6 +718,8 @@ struct ChannelChatRow: View {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
             PinMenuButtons(isPinned: inboxPin.isPinned, neighbors: inboxPin.neighbors,
                            onSetPinned: inboxPin.setPinned, onMove: inboxPin.move)
+            Divider()
+            Button("Export messages", action: onExport)
         }
         .id(RowMenuIdentity(id: chat.id, title: title, isPinned: inboxPin.isPinned, actionsRestricted: false,
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))

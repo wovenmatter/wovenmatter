@@ -340,7 +340,8 @@ struct SidebarInboxPage: View {
                 selected: isSelected(item),
                 isRunning: activity(item) != .idle,
                 inboxAction: inboxAction(item, order: order),
-                inboxPin: pin(item, neighbors: pinnedNeighbors)
+                inboxPin: pin(item, neighbors: pinnedNeighbors),
+                onExport: { ConversationExport.saveMessages(of: chat.target, in: channels) }
             ) {
                 actions.onSelectChannel(chat.target)
             }
