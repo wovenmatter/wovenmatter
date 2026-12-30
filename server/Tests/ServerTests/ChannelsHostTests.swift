@@ -1264,6 +1264,10 @@ func timersTooLargeToGoWithTheirChannelFollowItBySync() async throws {
       machineID: a.server.machineID, kind: .timer, title: "\(number)", prompt: prompt, sessionID: chat,
       startsAt: Date().addingTimeInterval(86_400), timeZone: "UTC"))
   }
+  // The switch carries what fits in one piece of a move, well below the largest message a server takes.
+  let sent = await a.server.channels.commit("m1", "b1")
+  #expect((1..<45).contains(sent.timers?.count ?? 0))
+  #expect(try Wire.encoder.encode(sent).count < ChannelsHost.pieceSize + 1024)
   try await move(machines.onA, "b1", to: b)
   try await scheduler(b) {
     try await b.server.library.schedules().filter { $0.machineID == b.server.machineID && $0.draft.prompt == prompt }.count == 45

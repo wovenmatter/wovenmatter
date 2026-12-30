@@ -259,7 +259,7 @@ extension ChannelsHost {
 
   /// The commit, with the channel's timers as they are now, no more than one piece of a file holds.
   /// This machine's scheduler hands over any other, which then arrives by sync.
-  private func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
+  func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
     var room = Self.pieceSize
     let timers = try? await library.channelTimersToMove(channelID).filter { timer in
       guard let size = try? Wire.encoder.encode(timer).count, size <= room else { return false }
