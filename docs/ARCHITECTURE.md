@@ -1557,7 +1557,8 @@ runtime when it has saved the channel's chats itself, which a move deletes on th
 machine it leaves, and no move holds the channel there. A move given back holds it
 on the new machine until the copy there is removed, whatever machine the library
 names: the runtime does not open that copy when it starts, and nothing it says is
-saved. The runtime takes a timer only
+saved. The new machine removes nothing, and does not answer that it gave the move
+back, before it has saved that it did. The runtime takes a timer only
 if it runs the channel, and refuses one for a channel in the Trash, stopped for a
 move or not on that machine, in the same commit that would add it. If the channel
 is stopped just after that, the answer is still that it was taken. A refused timer

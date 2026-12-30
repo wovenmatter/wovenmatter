@@ -396,7 +396,7 @@ extension ChannelsHost {
     await ending?.value
     if let incoming {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That move has begun.") }
-      guard await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is taking another channel.") }
+      guard try await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is taking another channel.") }
     }
     // Its marker is needed for as long as that copy is here.
     endLeftIncoming()
@@ -466,7 +466,8 @@ extension ChannelsHost {
     do {
       try await work.value
     } catch {
-      await abortIncoming(id)
+      // One that cannot be given back yet is when the machine it comes from asks for that, or goes silent.
+      _ = try? await abortIncoming(id)
       throw ProtocolError(error)
     }
   }
@@ -559,10 +560,11 @@ extension ChannelsHost {
   }
 
   /// `AbortReceivedChannels`: replies once this machine holds nothing of the
-  /// move; refused once it has begun to take the channel.
+  /// move; refused once it has begun to take the channel. It fails, to be asked
+  /// again, while this machine cannot save that the move was given back.
   func abortReceived(_ id: String) async throws {
     try answerableAfterConversion()
-    guard !committed(id), await abortIncoming(id) else {
+    guard !committed(id), try await abortIncoming(id) else {
       throw ProtocolError(.busy, "\(await name(of: thisMachine)) is taking the channel.")
     }
   }
@@ -577,18 +579,19 @@ extension ChannelsHost {
 
   /// Gives move `id` back: from now on it is not current, so the install
   /// stops at its next step; once the install has ended, what it started is
-  /// removed. False when the commit has begun.
+  /// removed. False when the commit has begun. Throws, with nothing changed or
+  /// removed, when it cannot save that the move was given back.
   @discardableResult
-  func abortIncoming(_ id: String) async -> Bool {
+  func abortIncoming(_ id: String) async throws -> Bool {
     guard let move = incoming, move.id == id else {
       await ending?.value
       return true
     }
     guard move.phase != .committing else { return false }
+    if move.work != nil { try markGivenBack(id, move.channelID, move.source) }
     incoming = nil
     watchdog?.cancel()
     watchdog = nil
-    if move.work != nil { markGivenBack(id, move.channelID, move.source) }
     await beginEnding { await self.giveBack(move) }.value
     return true
   }
@@ -611,8 +614,13 @@ extension ChannelsHost {
 
   /// Before anything of it is removed: a library can name this machine for the channel by an older record,
   /// and a marker that does not say so would then be read as a move that was committed.
-  private func markGivenBack(_ id: String, _ channelID: String, _ source: String) {
-    try? writeMarker(MoveMarker(id: id, channelID: channelID, machineID: source, step: IncomingStep.gaveBack), to: incomingMarker)
+  private func markGivenBack(_ id: String, _ channelID: String, _ source: String) throws {
+    do {
+      try writeMarker(MoveMarker(id: id, channelID: channelID, machineID: source, step: IncomingStep.gaveBack), to: incomingMarker)
+    } catch {
+      // Never `.busy`: that tells the source it has begun to take the channel.
+      throw ProtocolError(.failed, "The move could not be given back yet: \(error.localizedDescription)")
+    }
   }
 
   private func giveBack(_ move: IncomingMove) async {
@@ -654,8 +662,7 @@ extension ChannelsHost {
         try? await Task.sleep(for: .seconds(1))
         guard let self, let move = await self.incoming else { return }
         if move.phase != .committing, ContinuousClock.now - move.lastHeard > Self.targetSilence {
-          await self.abortIncoming(move.id)
-          return
+          if (try? await self.abortIncoming(move.id)) != nil { return }
         }
       }
     }
@@ -690,7 +697,8 @@ extension ChannelsHost {
       // It took the channel just before the restart.
       try? marker.id.write(to: committedFile, atomically: true, encoding: .utf8)
     } else if marker.step != .receiving {
-      markGivenBack(marker.id, marker.channelID, marker.machineID)
+      // Until this is saved nothing is removed: `endLeftIncoming` tries again.
+      guard (try? markGivenBack(marker.id, marker.channelID, marker.machineID)) != nil else { return }
       try? await ensureRunning()
       guard await removeReceived(marker.channelID, imported: true) else { return remove(incomingFolder) }
     }
