@@ -219,6 +219,11 @@ export class Channel {
       readonly from?: MessageFrom;
       /** Throws `ConversationBusy` while the conversation works, instead of steering it. */
       readonly whenBusy?: "reject";
+      /**
+       * Names this message: sent again to the same conversation with the same id, it is the one
+       * already there. Pi Durable keeps it with the message, in the channel's own tables.
+       */
+      readonly requestId?: string;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */
@@ -248,6 +253,7 @@ export class Channel {
           ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
           : words,
         whenBusy: options.whenBusy ?? "steer",
+        ...(options.requestId ? { requestId: options.requestId } : {}),
         // Hidden inputs reach the model but never the chat (transcript.ts).
         entry: {
           kind: "channel.input",

@@ -524,7 +524,7 @@ extension ChannelsHost {
     incoming?.phase = .committing
     await hosting.committing()
     do {
-      try await library.setChannelHost(move.channelID, thisMachine)
+      try await library.setChannelHost(move.channelID, thisMachine, timers: move.expected.timers ?? [:])
     } catch {
       incoming?.phase = .confirmed
       throw error

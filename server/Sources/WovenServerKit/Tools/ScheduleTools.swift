@@ -86,6 +86,24 @@ private extension ToolRequest {
   }
 }
 
+extension ToolRequest {
+  /// The chat that writes an entry, saved as its author; nil for an agent outside Woven Matter.
+  fileprivate func writer() async throws -> String? {
+    if let id = caller.sessionID ?? caller.channelChatID { return id }
+    return caller.channelID == nil ? nil : try await callingChat().id
+  }
+
+  /// What a timer or wake-up will say, refused when the channels runtime would not take it
+  /// (`message.send`'s text, in UTF-16 units).
+  fileprivate func instruction(_ name: String) throws -> String {
+    let text = try arguments.string(name)
+    guard caller.channelID == nil || text.utf16.count <= 100_000 else {
+      throw ToolFailure("`\(name)` is too long: at most 100,000 characters. Save the details in a file or note and name it here.")
+    }
+    return text
+  }
+}
+
 /// A listing previews long prompts. Looking up one id returns its full text.
 private let entryShape = Shape([
   "id": Field.string, "kind": Field.choice(scheduleKinds), "title": Field.string,
@@ -160,7 +178,7 @@ let scheduleTools: [WovenTool] = [
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
         enabled: arguments.bool("enabled") ?? true)
       try await call.applyTaskSettings(to: &draft)
-      let entry = try await ScheduleBook.save(nil, draft, by: call.caller.sessionID ?? call.caller.channelChatID, library: tools.library, sessions: tools.sessions)
+      let entry = try await ScheduleBook.save(nil, draft, by: call.writer(), library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": firesAt(entry)])
     }),
   WovenTool(
@@ -186,7 +204,7 @@ let scheduleTools: [WovenTool] = [
       try await call.applyTaskSettings(to: &draft)
       if let each = arguments.bool("newSessionEachRun") { draft.newSessionEachRun = each }
       if let enabled = arguments.bool("enabled") { draft.enabled = enabled }
-      let saved = try await ScheduleBook.save(id, draft, by: call.caller.sessionID ?? call.caller.channelChatID, library: tools.library, sessions: tools.sessions)
+      let saved = try await ScheduleBook.save(id, draft, by: call.writer(), library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(saved.id), "firesAt": firesAt(saved)])
     }),
   WovenTool(
@@ -217,7 +235,7 @@ let scheduleTools: [WovenTool] = [
       guard let seconds = call.arguments.int("afterSeconds"), seconds >= 0 else { throw ToolFailure("Give `afterSeconds`, 0 or more.") }
       let repeatMinutes = call.arguments.int("repeatMinutes")
       let draft = ScheduleDraft(machineID: session.machineID, kind: .timer, title: call.arguments.optionalString("title") ?? "Timer",
-                                prompt: try call.arguments.string("instruction"), sessionID: session.id,
+                                prompt: try call.instruction("instruction"), sessionID: session.id,
                                 startsAt: Date().addingTimeInterval(TimeInterval(seconds)),
                                 recurrence: repeatMinutes.map { Recurrence(unit: .minute, interval: max($0, 1)) })
       let entry = try await ScheduleBook.save(nil, draft, by: session.id, library: tools.library, sessions: tools.sessions)
@@ -235,7 +253,7 @@ let scheduleTools: [WovenTool] = [
       let session = try await call.callingChat()
       let at = try date(call.arguments.string("at"), "at")!
       let draft = ScheduleDraft(machineID: session.machineID, kind: .wakeUp, title: "Wake-up",
-                                prompt: try call.arguments.string("message"), sessionID: session.id, startsAt: at)
+                                prompt: try call.instruction("message"), sessionID: session.id, startsAt: at)
       let entry = try await ScheduleBook.save(nil, draft, by: session.id, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": .time(at)])
     }),

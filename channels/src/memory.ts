@@ -3,7 +3,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { ChannelManager } from "./channels.ts";
 import { DEFAULT_MEMORY_REASONING, parseModelRef } from "./config.ts";
 import { type CronSchedule, parseCron, zonedParts } from "./cron.ts";
-import { displayEntry } from "./transcript.ts";
+import { displayEntry, timerSource } from "./transcript.ts";
 import { replyUsage } from "./usage.ts";
 
 /** Facts kept per channel; the oldest are dropped beyond this. */
@@ -260,7 +260,7 @@ export class MemoryExtractor {
       for await (const entry of channel.ownEntries(conversationId, memory.checkpoint)) {
         checkpoint = Math.max(checkpoint, entry.id);
         // A timer's words are the channel's own to itself, not the user's.
-        if (entry.kind === "channel.input" && (entry.data as { from?: { source?: unknown } } | undefined)?.from?.source) continue;
+        if (timerSource(entry)) continue;
         const shown = displayEntry(entry);
         const text = shown?.text.trim();
         if (!shown || !text) continue;

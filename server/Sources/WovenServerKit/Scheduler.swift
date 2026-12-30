@@ -34,9 +34,10 @@ import WovenProtocol
 ///   is deleted once delivered.
 /// - A channel chat's timer or wake-up is delivered first and moved on after: the
 ///   channels runtime accepts an occurrence's delivery id once, so one that could not be
-///   delivered, or whose delivery was not heard of, is sent again. It follows its channel to
-///   the machine it moves to, waits while the channel or its Timers tools are
-///   off or in the Trash, and then fires once, late.
+///   delivered, or whose delivery was not heard of, is sent again. Each is delivered beside
+///   the passes, so a runtime that is slow or never answers holds up nothing else. It
+///   follows its channel to the machine it moves to, waits while the channel or its Timers
+///   tools are off or in the Trash, and then fires once, late.
 actor Scheduler {
   /// How far into the past a new or edited entry's start still counts.
   static let grace: TimeInterval = 60
@@ -66,6 +67,8 @@ actor Scheduler {
   private var retries: [String: Date] = [:]
   /// The same for channel chats' timers, by entry and the stamp it was tried with.
   private var channelRetries: [String: (stamp: String, at: Date)] = [:]
+  /// Channel chats' entries being delivered now.
+  private var delivering: Set<String> = []
   /// Sends a request to this machine's channels runtime, once there is one.
   private var toChannels: (@Sendable (JSONValue) async throws -> JSONValue)?
   /// Reads this machine's chats' pull requests and runs on each pass.
@@ -216,16 +219,13 @@ actor Scheduler {
         continue
       }
       if ofChannel {
-        // Held, still due, while the channel is in the Trash or may not use timers.
-        guard let timer = channelTimers?[item.entry.id], !timer.trashed, let channelTools, channelTools.allows(timer.channelID),
-              channelTools.groups(for: timer.channelID).contains(.timers) else { continue }
+        guard !delivering.contains(item.entry.id), let timer = channelTimers?[item.entry.id],
+              let channelTools, Self.mayFire(timer, channelTools) else { continue }
         if let retry = channelRetries[item.entry.id], retry.at > now {
           soonest = min(soonest, retry.at.timeIntervalSince(now))
-        } else if await fire(item, in: timer, due: due, at: now) {
-          soonest = 0
         } else {
-          channelRetries[item.entry.id] = (item.stamp, now.addingTimeInterval(Self.retry))
-          soonest = min(soonest, Self.retry)
+          delivering.insert(item.entry.id)
+          Task { await self.fire(item, due: due) }
         }
         continue
       }
@@ -291,16 +291,33 @@ actor Scheduler {
     return true
   }
 
-  /// Sends a channel chat's timer or wake-up to it, then moves the entry on. Returns whether the
-  /// channel has it: not while the chat is in a turn, or its runtime cannot be reached.
-  private func fire(_ item: Library.RunnableSchedule, in timer: Library.ChannelTimer, due: Date, at now: Date) async -> Bool {
+  /// A channel's timer is held, still due, while the channel is in the Trash or may not use timers.
+  private static func mayFire(_ timer: Library.ChannelTimer, _ tools: ChannelsWovenTools) -> Bool {
+    !timer.trashed && tools.allows(timer.channelID) && tools.groups(for: timer.channelID).contains(.timers)
+  }
+
+  /// Delivers a channel chat's timer or wake-up, and has the next pass look at it again.
+  private func fire(_ item: Library.RunnableSchedule, due: Date) async {
+    if await !deliver(item, due: due) {
+      channelRetries[item.entry.id] = (item.stamp, now().addingTimeInterval(Self.retry))
+    }
+    delivering.remove(item.entry.id)
+    poke()
+  }
+
+  /// Sends a channel chat's timer or wake-up to it, then moves the entry on. False when it is to be
+  /// tried again: the chat is in a turn, or its runtime did not take it.
+  private func deliver(_ item: Library.RunnableSchedule, due: Date) async -> Bool {
     let entry = item.entry
     do {
       guard let toChannels else { return false }
+      // As they are now: the pass may have read them a while ago.
+      guard let timer = try await library.channelTimers()[entry.id], timer.stamp == item.stamp,
+            Self.mayFire(timer, try await library.channelsWovenTools()) else { return true }
       let reply = try await toChannels(.object([
         "type": .string("message.send"), "channelId": .string(timer.channelID), "conversationId": .integer(Int64(timer.conversationID)),
         "text": .string(entry.draft.prompt), "context": .string(Self.channelContext(entry)),
-        "from": .object(["name": .string(String(entry.draft.title.prefix(100))),
+        "from": .object(["name": .string(Self.senderName(entry.draft.title)),
                          "source": .string(entry.kind == .wakeUp ? "wakeUp" : "timer")]),
         "whenBusy": .string("reject"),
         "deliveryId": .string("timer:\(entry.id)@\(Int64((due.timeIntervalSince1970 * 1000).rounded()))"),
@@ -308,13 +325,24 @@ actor Scheduler {
       if reply["busy"]?.bool == true { return false }
     } catch {
       let message = ProtocolError(error).message
-      if entry.state?.lastError != message { try? await library.recordRun(entry.id, sessionID: nil, error: message) }
+      if !stopped, entry.state?.lastError != message {
+        try? await library.recordRun(entry.id, sessionID: nil, error: message)
+      }
       return false
     }
     if entry.draft.recurrence == nil {
       return (try? await library.deleteSchedule(entry.id)) != nil
     }
+    // From when it was delivered, which can be long after it was due.
+    let now = now()
     return (try? await library.takeFire(entry.id, due: due, next: entry.draft.firstOccurrence(after: now), at: now, stamp: item.stamp)) != nil
+  }
+
+  /// A title as the channels runtime takes a sender's name: at most 200 UTF-16 units.
+  private static func senderName(_ title: String) -> String {
+    var name = title
+    while name.utf16.count > 200 { name.removeLast() }
+    return name
   }
 
   /// What the model is told beside a channel's timer or wake-up; the chat shows its prompt alone.

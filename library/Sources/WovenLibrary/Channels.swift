@@ -190,13 +190,18 @@ extension Library {
     }
   }
 
-  /// A move's switch: channel `channelID` runs on `machineID` from now on.
-  public func setChannelHost(_ channelID: String, _ machineID: String) async throws {
+  /// A move's switch: channel `channelID` runs on `machineID` from now on, and so do the
+  /// old machine's `timers` for it (`ChannelsTransferExpected.timers`), in the same write.
+  public func setChannelHost(_ channelID: String, _ machineID: String, timers: [String: Int64] = [:]) async throws {
     try await write { writer in
       guard let row = try writer.row("channels", channelID), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No channel \(channelID).")
       }
       try Self.putChanged("channels", id: channelID, ["machine_id": .text(machineID)], writer)
+      for (id, fired) in timers {
+        guard let row = try writer.row("schedules", id), !row.bool("deleted") else { continue }
+        try writer.put("schedules", id: id, Self.handOver(row, to: machineID, fired: fired))
+      }
     }
   }
 
@@ -228,7 +233,9 @@ extension Library {
       if let row = try db.query("SELECT entry FROM channel_checkpoints WHERE key = ?", [.text(key)]).first {
         checkpoints[key] = row.integer("entry") ?? 0
       }
-      return ChannelsTransferExpected(channels: [channelID], chats: chats, checkpoints: checkpoints)
+      let timers = try Self.channelTimerRows(db, here: machineID).filter { $0.channelID == channelID }
+      return ChannelsTransferExpected(channels: [channelID], chats: chats, checkpoints: checkpoints,
+                                      timers: Dictionary(uniqueKeysWithValues: timers.map { ($0.id, $0.fired) }))
     }
   }
 
@@ -278,6 +285,8 @@ extension Library {
       where key.hasPrefix("channel:") && live.contains(String(key.dropFirst("channel:".count))) {
         if (held[key] ?? 0) < entry { return "the entries of \(key)" }
       }
+      for id in (expected.timers ?? [:]).keys
+      where try db.query("SELECT id FROM schedules WHERE id = ?", [.text(id)]).isEmpty { return "timer \(id)" }
       return nil
     }
   }

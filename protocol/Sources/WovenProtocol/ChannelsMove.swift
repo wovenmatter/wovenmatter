@@ -128,11 +128,15 @@ public struct ChannelsTransferExpected: Codable, Sendable, Hashable {
   public var chats: [Chat]
   /// How far the old machine's library held the channel's entries (`channel:<id>`).
   public var checkpoints: [String: Int64]
+  /// The old machine's timers and wake-ups for the channel's chats, which the new machine takes over,
+  /// by id: when each last fired, in milliseconds, which only the old machine knows; 0 for never.
+  public var timers: [String: Int64]?
 
-  public init(channels: [String], chats: [Chat], checkpoints: [String: Int64]) {
+  public init(channels: [String], chats: [Chat], checkpoints: [String: Int64], timers: [String: Int64]? = nil) {
     self.channels = channels
     self.chats = chats
     self.checkpoints = checkpoints
+    self.timers = timers
   }
 }
 

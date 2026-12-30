@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Channel, ChannelRuleError, NotFoundError } from "../src/channels.ts";
+import { exportChannel, importChannel } from "../src/move.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import {
   ChannelRegistry,
@@ -63,6 +64,35 @@ describe("channel lifecycle", () => {
       expect((await main.agent(ctx)).model).toMatchObject(FAUX_MODEL);
     } finally {
       await t.close();
+    }
+  });
+
+  it("takes a message named by its request id once, here and on the machine it moves to", async () => {
+    const from = await openTestManager(join(dir.path, "channels.sqlite"));
+    const out = join(dir.path, "channel.sqlite");
+    const there = join(dir.path, "there.sqlite");
+    let id = "";
+    let first = 0;
+    try {
+      id = (await from.manager.create("Ada")).id;
+      const { submission } = await (await from.manager.get(id)).send("Check the build.", undefined, 0, undefined, { requestId: "timer:1@1" });
+      first = submission.id;
+      await submission.wait(ctx);
+    } finally {
+      await from.close();
+    }
+    await exportChannel(join(dir.path, "channels.sqlite"), id, out);
+    await (await openTestManager(there)).close();
+    importChannel(there, out);
+    const to = await openTestManager(there);
+    try {
+      const channel = await to.manager.get(id);
+      const again = await channel.send("Check the build.", undefined, 0, undefined, { requestId: "timer:1@1", whenBusy: "reject" });
+      expect(again.submission.id).toBe(first);
+      const sent = (await (await channel.main()).entries({ order: "ascending" }, 50, undefined, ctx)).items.filter((entry) => entry.kind === "channel.input");
+      expect(sent.length).toBe(1);
+    } finally {
+      await to.close();
     }
   });
 

@@ -509,6 +509,7 @@ class Connection {
               routing: request.routing,
               from: request.from,
               ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
+              ...(request.deliveryId ? { requestId: request.deliveryId } : {}),
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },
@@ -699,7 +700,8 @@ function isHostReply(value: unknown): value is HostReply {
 class Server {
   /**
    * One submission per delivery id. A retry that overlaps the original joins it, a later one
-   * finds it accepted, and only a retry after a crash in between can repeat it.
+   * finds it accepted. One this record does not know (a crash came in between, the record expired,
+   * or the channel has moved) is submitted again, and is still the same message by its `requestId`.
    */
   delivery<T>(id: string, submit: () => Promise<T>): Promise<T | { duplicate: true }> {
     const running = this.#deliveries.get(id) as Promise<T | { duplicate: true }> | undefined;

@@ -104,6 +104,10 @@ describe("running chats", () => {
     // Refused while busy, the same delivery goes through now, and only once.
     expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
     expect(await server.request("message.send", timer)).toEqual({ duplicate: true });
+    // The record of the delivery was never written, or has expired: the channel still has the message.
+    await app.manager.registry.releaseDelivery(timer.deliveryId);
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
     await expect.poll(async () => (await listed()).length).toBe(0);
     const entries: EntryRecord[] = [];
     for await (const entry of ada.ownEntries(main.id)) entries.push(entry);

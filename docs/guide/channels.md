@@ -70,7 +70,8 @@ Choose **Woven MCP access** or open **Settings → MCP → Woven MCP**.
 **Tools for every channel** to set defaults, or select a channel to override
 them or revoke access. Computer Use starts off. Changes apply immediately.
 **Timers** and **Scheduled tasks** let a channel prompt itself later and
-[schedule work](schedules-and-usage.md); both start on.
+[schedule work](schedules-and-usage.md); both start on. With either one on, a
+channel can also list and delete timers and tasks of both kinds.
 
 Channels can preview and show interactive replies and send files to your
 chat and Library. Browser Use reaches the Mac window you messaged from,

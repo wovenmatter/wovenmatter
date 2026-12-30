@@ -661,10 +661,24 @@ actor ChannelsHost {
   // MARK: Requests
 
   /// One request to this machine's runtime.
-  func runtimeCall(_ request: JSONValue) async throws -> JSONValue {
+  func runtimeCall(_ request: JSONValue, limit: Duration? = nil) async throws -> JSONValue {
     try await withCheckedThrowingContinuation { continuation in
-      do { try send(request, .call(continuation)) } catch { continuation.resume(throwing: error) }
+      do {
+        let id = try send(request, .call(continuation))
+        guard let limit else { return }
+        Task {
+          try? await Task.sleep(for: limit)
+          self.stopWaiting(id)
+        }
+      } catch { continuation.resume(throwing: error) }
     }
+  }
+
+  /// The runtime has not answered call `id` in its time; an answer that comes later is dropped.
+  private func stopWaiting(_ id: String) {
+    guard case .call(let continuation)? = pending[id] else { return }
+    pending[id] = nil
+    continuation.resume(throwing: ProtocolError(.failed, "The channels runtime did not answer."))
   }
 
   /// The machine `channelID` runs on, when it is not this one: nil for a channel
@@ -680,8 +694,9 @@ actor ChannelsHost {
     try await call(request, relayed: caller.hello.role == .server)
   }
 
-  /// `relayed`: another server sent it, so it is never sent on again.
-  func call(_ request: JSONValue, relayed: Bool) async throws -> JSONValue {
+  /// `relayed`: another server sent it, so it is never sent on again. `limit`: how long this machine's
+  /// runtime has to answer.
+  func call(_ request: JSONValue, relayed: Bool, limit: Duration? = nil) async throws -> JSONValue {
     let type = request["type"]?.string
     if ["conversation.open", "conversation.close"].contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeChannels.")
@@ -712,7 +727,7 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
-    return try await runtimeCall(request)
+    return try await runtimeCall(request, limit: limit)
   }
 
   /// `SubscribeChannels`: the status and the messages for everyone, or with

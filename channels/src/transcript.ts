@@ -98,6 +98,13 @@ export function isSteering(entry: EntryRecord): boolean {
   return entry.kind === "channel.input" && entry.byTaskId !== undefined;
 }
 
+/** The timer or wake-up of the channel's own that sent a message, when one did (`Channel.send`). */
+export function timerSource(entry: EntryRecord): "timer" | "wakeUp" | undefined {
+  if (entry.kind !== "channel.input") return undefined;
+  const source = (entry.data as { from?: { source?: unknown } } | undefined)?.from?.source;
+  return source === "timer" || source === "wakeUp" ? source : undefined;
+}
+
 /** A clean finish with no words (for example after publishing a file) still ends the clock. */
 export function endsWithoutText(message: Message): boolean {
   return message.role === "assistant" && message.stopReason === "stop" &&
