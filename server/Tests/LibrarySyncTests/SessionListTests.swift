@@ -183,3 +183,34 @@ import WovenProtocol
   try await library.setTurnRunning(chat.id, false)
   #expect(try await library.session(chat.id)?.settled == false)
 }
+
+@Test func aSessionsReportIsNoPreviewInAChatOrAChannel() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
+  let started = ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")
+  let report = SessionReport.lead + SessionReport.label("Session", title: "Tests", sessionID: "s-1", runtime: .codex) + " [finished]:\nIt’s done."
+
+  // A chat saves the report as a notice.
+  let session = try await library.createSession(runtime: .codex, title: "Chat")
+  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "Started."))
+  _ = try await library.appendItem(sessionID: session.id, content: .notice(Notice(kind: .subagentReport, text: "“Tests” finished.")), author: started)
+  #expect(try await library.session(session.id)?.preview == "Started.")
+
+  // A channel has it as a message from the session.
+  let chat = ChannelMirror.Chat(sessionID: "channel:a:c:1", channelID: "c", conversationID: 1, kind: .main,
+                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date())
+  var said = 0
+  func preview(after text: String, from author: ItemAuthor? = nil, isReply: Bool = false) async throws -> String? {
+    said += 1
+    try await library.saveChannelMirror(ChannelMirror(channel: nil, chats: [chat], items: [.init(
+      id: "\(chat.sessionID):\(said)", sessionID: chat.sessionID, content: isReply ? .assistantMessage(text: text) : .userMessage(text: text),
+      author: author, createdAt: Date())], checkpoint: "channel:c", upTo: Int64(said)))
+    return try await library.session(chat.sessionID)?.preview
+  }
+  #expect(try await preview(after: report, from: started) == nil)
+  #expect(try await preview(after: "Started.", isReply: true) == "Started.")
+  #expect(try await preview(after: report, from: started) == "Started.")
+  #expect(try await preview(after: "Is it done?", from: started) == "Is it done?")
+  // The person's own copy of a report is what they said.
+  #expect(try await preview(after: report)?.hasPrefix("This message is from Woven Matter") == true)
+}
