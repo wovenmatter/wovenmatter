@@ -115,6 +115,8 @@ struct ChannelsPage: View {
         Task {
             if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
                 open(ChannelTarget(machineID: machineID, channelID: channel.id))
+            } else if let failure = channels.notice {
+                channels.notice = "“\(name)” wasn’t created. \(failure)"
             }
         }
     }

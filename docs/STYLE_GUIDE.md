@@ -947,11 +947,13 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   away is named once above the rows. The search field above the list finds
   what the Mac's does. At regular width the list sits beside the
   open chat. An open channel has a chat's "…" menu: Rename, Move to (its machine
-  checked, offline ones disabled) and Delete…, which asks first and is disabled while the
-  channel or a thread runs. All three are disabled while its machine is away or it moves;
-  its subtitle then says how far, as its row does. An open thread's menu has its row's
-  actions. A channel deleted from its menu closes its page; one deleted elsewhere says so
-  there. With no channels it says what channels are, with New channel, or
+  checked; those offline or on a release that can't sync disabled, and saying which) and
+  Delete…, which asks first and is disabled while the channel or a thread runs. All three are
+  disabled while its machine is away or it moves; its subtitle then says how far, as its row
+  does. An open thread's menu has its row's actions. What the menu checked is checked again as
+  the change is made: one refused says which channel or thread, what was not done and why, and
+  a refused rename keeps the name typed. A channel deleted from its menu closes its page; one
+  deleted elsewhere says so there. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,

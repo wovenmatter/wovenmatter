@@ -123,10 +123,7 @@ struct ChannelsList: View {
                                   selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
                                   onOpen: { onOpen(target) })
                     .contextMenu {
-                        Button(thread.isPinned ? "Unpin thread" : "Pin thread") {
-                            Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                        }
-                        .disabled(!channels.isLive(channel.id))
+                        menus.threadPin(target, title: thread.label, isPinned: thread.isPinned)
                         menus.thread(target, title: thread.label)
                     }
                     .accessibilityIdentifier("channels-thread-\(channel.id)-\(thread.conversationId)")

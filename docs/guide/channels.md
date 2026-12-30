@@ -16,7 +16,8 @@ memory and a folder. Give it ongoing work, like tracking a project.
 On Mac, right-click a channel and choose **Move to**. On iPhone and iPad,
 open the channel and use its **…** menu. Its chats, memory
 and folder move together. Other channels keep running. Check subscription
-sign-ins on the destination before moving.
+sign-ins on the destination before moving. Both machines should run the
+same release.
 
 Channels run as you. Their shell and file tools start in the channel’s
 folder and can reach anything you can on that machine. They use its

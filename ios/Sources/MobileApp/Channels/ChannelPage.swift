@@ -13,7 +13,9 @@ struct ChannelPage: View {
     private var channel: ChannelSummary? { channels.channels.first { $0.id == target.channelID } }
 
     var body: some View {
-        Group {
+        // Not a Group, which would give its prompts to the chat: that is another view once the channel has
+        // moved, and an open prompt would stay on screen with buttons that do nothing.
+        ZStack {
             if let channel {
                 if channels.isLive(channel.id), channels.onboarding?.needed == true {
                     ChannelPageFrame(title: channel.name, embedded: embedded, actions: { menu }) {
@@ -72,8 +74,9 @@ struct ChannelPageMenu: View {
             let menus = HomeMenus(model: model, actions: actions)
             if let id = target.conversationID {
                 let thread = channels.threads(for: target.channelID).first { $0.conversationId == id }
-                menus.threadPin(target, isPinned: thread?.isPinned == true)
-                menus.thread(target, title: thread?.label ?? "Untitled thread")
+                let title = thread?.label ?? "Untitled thread"
+                menus.threadPin(target, title: title, isPinned: thread?.isPinned == true)
+                menus.thread(target, title: title)
             } else if let channel = channels.channels.first(where: { $0.id == target.channelID }) {
                 menus.channel(channel)
             }

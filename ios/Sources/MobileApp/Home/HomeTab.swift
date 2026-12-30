@@ -128,7 +128,7 @@ struct HomeTab: View {
         }
         if chat.kind == .thread {
             row.contextMenu {
-                menus.threadPin(chat.target, isPinned: chat.isPinned)
+                menus.threadPin(chat.target, title: chat.title, isPinned: chat.isPinned)
                 menus.thread(chat.target, title: chat.title)
             }
         } else {
