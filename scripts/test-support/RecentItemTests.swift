@@ -76,18 +76,17 @@ struct RecentItemTests {
             SavedChannel(id: id, hostMachineID: "m", name: id, trashed: trashed, createdAt: at(0))
         }
         var lists = ChannelLists()
-        var readings = 0
         func read(threads: [ChannelThread], of channelID: String, on machine: String, asked: Int) {
-            readings += 1
-            _ = lists.set(threads: threads, of: channelID, on: machine, asked: asked, reading: readings, known: [])
+            var deleted = DeletedChannelThreads()
+            lists.set(threads: threads, of: channelID, on: machine, asked: asked, known: [], deleted: &deleted)
         }
         func names(_ saved: [SavedChannel], ready: Bool = true) -> [String] {
             lists.channels(on: ["m"], ready: { _ in ready }, saved: saved).map(\.id)
         }
         precondition(names([savedChannel("c")]) == ["c"] && !lists.hasRead("m"))
-        lists.set(channels: [channel("c"), channel("trashed")], on: "m", asked: lists.asking("m"))
+        lists.set(channels: [channel("c"), channel("trashed")], on: "m", asked: lists.reads.ask())
         precondition(names([]) == ["c", "trashed"] && lists.hasRead("m"))
-        let beforeDrop = lists.asking("m")
+        let beforeDrop = lists.reads.ask()
         lists.drop("m")
         // Not read until it has answered anew: a channel not saved yet may be missing, and none is the first.
         precondition(!lists.hasRead("m"))
@@ -98,19 +97,19 @@ struct RecentItemTests {
         lists.set(channels: [channel("trashed")], on: "m", asked: beforeDrop)
         read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: beforeDrop)
         precondition(!lists.hasRead("m") && lists.threads(of: "c", on: "m") == nil)
-        lists.set(channels: [channel("restored"), channel("c")], on: "m", asked: lists.asking("m"))
+        lists.set(channels: [channel("restored"), channel("c")], on: "m", asked: lists.reads.ask())
         precondition(names(changed) == ["restored", "c"] && lists.hasRead("m"))
 
         // A channel that moved has its new machine's threads: those saved, until that machine lists them.
         func pin(on machine: String) -> Bool? {
             summaries(threads: lists.threads(of: "c", on: machine).map { ["c": $0] } ?? [:]).last?.isPinned
         }
-        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
+        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.reads.ask())
         precondition(pin(on: "m") == true && pin(on: "other") == false)
-        read(threads: [thread(7, pinned: true)], of: "c", on: "other", asked: lists.asking(threadsOf: "c", on: "other"))
+        read(threads: [thread(7, pinned: true)], of: "c", on: "other", asked: lists.reads.ask())
         precondition(pin(on: "other") == true)
         // Its old machine lets it go, and the threads it listed with it.
-        lists.set(channels: [channel("restored")], on: "m", asked: lists.asking("m"))
+        lists.set(channels: [channel("restored")], on: "m", asked: lists.reads.ask())
         precondition(lists.threads(of: "c", on: "m") == nil && lists.threads(of: "c", on: "other") != nil)
         lists.drop("other")
         precondition(pin(on: "other") == false)
@@ -121,32 +120,32 @@ struct RecentItemTests {
         }
         lists = ChannelLists()
         precondition(missing(["c"], saved: "m").isEmpty)
-        lists.set(channels: [channel("c")], on: "m", asked: lists.asking("m"))
+        lists.set(channels: [channel("c")], on: "m", asked: lists.reads.ask())
         precondition(missing([], saved: "m").isEmpty && missing(["c"], saved: "m") == ["c on m"])
-        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
+        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.reads.ask())
         precondition(missing(["c"], saved: "m").isEmpty)
         // Both list it while it moves; it is on the one the library names, or the one left listing it.
-        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.asking("other"))
+        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.reads.ask())
         precondition(missing(["c"], saved: "m").isEmpty && missing(["c"], saved: "other") == ["c on other"])
-        lists.set(channels: [], on: "m", asked: lists.asking("m"))
+        lists.set(channels: [], on: "m", asked: lists.reads.ask())
         precondition(missing(["c"], saved: "m") == ["c on other"])
         // A trashed channel, which the library still names a machine for, is asked for nothing.
-        lists.set(channels: [], on: "other", asked: lists.asking("other"))
+        lists.set(channels: [], on: "other", asked: lists.reads.ask())
         precondition(lists.machineID(of: "c", saved: "other") == "other" && missing(["c"], saved: "other").isEmpty)
 
         // A channel leaves a machine while its threads are read there: that answer is old once it is back,
         // and they are missing again though the reading had not ended.
-        func relist(_ channels: [ChannelSummary]) { lists.set(channels: channels, on: "m", asked: lists.asking("m")) }
+        func relist(_ channels: [ChannelSummary]) { lists.set(channels: channels, on: "m", asked: lists.reads.ask()) }
         lists = ChannelLists()
         relist([channel("c"), channel("d")])
         lists.setTried(channel("c"))
-        let beforeLeaving = lists.asking(threadsOf: "c", on: "m"), other = lists.asking(threadsOf: "d", on: "m")
+        let beforeLeaving = lists.reads.ask(), other = lists.reads.ask()
         precondition(missing(["c"], saved: "m").isEmpty)
         relist([channel("d")])
         relist([channel("c"), channel("d")])
         read(threads: [thread(7, pinned: false)], of: "c", on: "m", asked: beforeLeaving)
         precondition(lists.threads(of: "c", on: "m") == nil && missing(["c"], saved: "m") == ["c on m"])
-        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.asking(threadsOf: "c", on: "m"))
+        read(threads: [thread(7, pinned: true)], of: "c", on: "m", asked: lists.reads.ask())
         precondition(lists.threads(of: "c", on: "m")?.first?.isPinned == true)
         // One that stayed keeps its answer.
         read(threads: [], of: "d", on: "m", asked: other)
@@ -166,38 +165,108 @@ struct RecentItemTests {
         precondition(missing(["c"], saved: "m") == ["c on m"])
         lists.setTried(channel("c", name: "Renamed"))
         precondition(missing(["c"], saved: "m").isEmpty)
-        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.asking("other"))
+        lists.set(channels: [channel("c", on: "other")], on: "other", asked: lists.reads.ask())
         precondition(missing(["c"], saved: "other") == ["c on other"])
         lists.drop("m")
         relist([channel("c", name: "Renamed")])
         precondition(missing(["c"], saved: "m") == ["c on m"])
 
-        // A thread its runtime listed before, on this connection or an earlier one, and lists no more was deleted.
-        func ask() -> (asked: Int, reading: Int, known: Set<Int>) {
-            readings += 1
-            return (lists.asking(threadsOf: "c", on: "m"), readings, lists.lastThreads(of: "c"))
+        // Which threads were deleted, from the lists of the channel's runtime and the library's chats. An
+        // answer counts only when it was asked for after the last one of its list that did.
+        var deleted = DeletedChannelThreads()
+        var savedChats: [SavedChannelChat] = []
+        func gone() -> [Int] { (1...9).filter { deleted.contains($0, in: "c") } }
+        func ask() -> (asked: Int, known: Set<Int>) { (lists.reads.ask(), lists.known(in: "c", saved: savedChats, open: [])) }
+        func answer(_ question: (asked: Int, known: Set<Int>), _ ids: [Int]) {
+            lists.set(threads: ids.map { thread($0, pinned: false) }, of: "c", on: "m", asked: question.asked, known: question.known,
+                      deleted: &deleted)
         }
-        func answer(_ question: (asked: Int, reading: Int, known: Set<Int>), _ ids: [Int]) -> Set<Int> {
-            lists.set(threads: ids.map { thread($0, pinned: false) }, of: "c", on: "m", asked: question.asked,
-                      reading: question.reading, known: question.known)
+        func library(_ asked: Int, _ ids: [Int]) {
+            let answer = SavedChannels(channels: [savedChannel("c")], chats: [saved("main", "c")] + ids.map { saved("t\($0)", "c", thread: $0) })
+            if let chats = lists.chats(answer, after: savedChats, asked: asked, deleted: &deleted) { savedChats = chats }
         }
+        func inLibrary() -> [Int] { savedChats.filter { $0.kind == .thread }.map(\.conversationID) }
         func listed() -> [Int]? { lists.threads(of: "c", on: "m")?.map(\.conversationId) }
-        lists = ChannelLists()
-        relist([channel("c")])
-        precondition(answer(ask(), [7, 8]).isEmpty && listed() == [7, 8])
+        func start() {
+            lists = ChannelLists()
+            deleted = DeletedChannelThreads()
+            savedChats = []
+            relist([channel("c")])
+        }
+        // One its runtime listed before, on this connection or an earlier one, and lists no more.
+        start()
+        answer(ask(), [7, 8])
+        precondition(gone() == [] && listed() == [7, 8])
         let stale = ask()
         lists.drop("m")
         relist([channel("c")])
-        // An answer from the earlier connection tells nothing; the one on this connection does.
-        precondition(answer(stale, []).isEmpty && listed() == nil)
-        precondition(answer(ask(), [8]) == [7] && listed() == [8])
+        answer(stale, [])
+        precondition(gone() == [] && listed() == nil)
+        answer(ask(), [8])
+        precondition(gone() == [7] && listed() == [8])
         // Answered in the other order, the list asked for last stays, and the thread begun since is not deleted.
         let earlier = ask(), later = ask()
-        precondition(answer(later, [8, 9]).isEmpty && answer(earlier, [8]).isEmpty && listed() == [8, 9])
+        answer(later, [8, 9])
+        answer(earlier, [8])
+        precondition(gone() == [7] && listed() == [8, 9])
+
+        // The library is read twice around a thread's beginning, and the older answer comes last: it changes nothing.
+        start()
+        library(lists.reads.ask(), [8])
+        let before = lists.reads.ask(), after = lists.reads.ask()
+        library(after, [7, 8])
+        library(before, [8])
+        precondition(gone() == [] && inLibrary() == [7, 8])
+        // Gone from a newer one, it was deleted; back in one newer still, or in its runtime's list, it is there.
+        library(lists.reads.ask(), [8])
+        precondition(gone() == [7])
+        library(lists.reads.ask(), [7, 8])
+        precondition(gone() == [])
+        library(lists.reads.ask(), [8])
+        answer(ask(), [7, 8])
+        precondition(gone() == [])
+        // The runtime listed it after the library was asked, so it is there.
+        library(lists.reads.ask(), [7, 8])
+        let behind = lists.reads.ask()
+        answer(ask(), [7, 8])
+        library(behind, [8])
+        precondition(gone() == [])
+
+        // Known only as saved, and deleted on another machine: the first list of its runtime tells, and
+        // Recents, the channel list, search and the sender's link agree while the library still has it.
+        start()
+        library(lists.reads.ask(), [7, 8])
+        answer(ask(), [8])
+        library(lists.reads.ask(), [7, 8])
+        precondition(gone() == [7] && inLibrary() == [7, 8])
+        let recent = list.summaries(chats: savedChats, records: [chat("main", 3), chat("t7", 2), chat("t8", 1)], channels: [channel("c")],
+                                    threads: [:], deleted: deleted)
+        precondition(recent.map(\.sessionID) == ["main", "t8"] && listed() == [8])
+        precondition(deleted.left(of: [thread(7, pinned: false), thread(8, pinned: false)], in: "c").map(\.conversationId) == [8])
+        precondition(deleted.openableChat(channelID: "c", conversationID: 7, channels: [channel("c")], chats: savedChats) == nil)
+        // One begun while the list is read is not deleted. One the person deleted stays so in a list asked for before.
+        let reading = ask()
+        library(lists.reads.ask(), [7, 8, 9])
+        answer(reading, [8])
+        precondition(gone() == [7])
+        let beforeDeleting = ask()
+        deleted.listed([], known: [8], in: "c", asked: lists.reads.ask(), by: .runtime)
+        answer(beforeDeleting, [8, 9])
+        precondition(gone() == [7, 8])
+
+        // A channel list asked for before the channel went to Trash does not bring it back when it comes last.
+        start()
+        let beforeTrash = lists.reads.ask(), afterTrash = lists.reads.ask()
+        lists.set(channels: [], on: "m", asked: afterTrash)
+        lists.set(channels: [channel("c")], on: "m", asked: beforeTrash)
+        precondition(names([savedChannel("c", trashed: true)]) == [])
+        // Restored, it is back with the next one.
+        relist([channel("c")])
+        precondition(names([]) == ["c"])
 
         // A deleted thread leaves Recents and the Inbox, a search and what a message's sender opens at once,
         // while the library still holds it. The channel's other chats, and other channels' threads, stay.
-        var deleted = DeletedChannelThreads()
+        deleted = DeletedChannelThreads()
         let threads = [thread(7, pinned: false), thread(8, pinned: false)]
         func found() -> [Int] {
             ChannelSearchResults("untitled", channels: [channel("c")], groups: []) { deleted.left(of: threads, in: $0) } lastMessage: { _, _ in nil }
@@ -208,9 +277,9 @@ struct RecentItemTests {
                                  chats: kept + [saved("trashed", "gone", thread: 7)])?.session.id
         }
         precondition(found() == [7, 8] && opens(7) == "thread" && opens(1) == "main" && opens(nil) == nil && opens(7, in: "gone") == nil)
-        deleted.insert([7], in: "other")
+        deleted.listed([], known: [7], in: "other", asked: 1, by: .runtime)
         precondition(found() == [7, 8] && opens(7) == "thread" && summaries(deleted: deleted).count == 2)
-        deleted.insert([7], in: "c")
+        deleted.listed([], known: [7], in: "c", asked: 1, by: .runtime)
         precondition(found() == [8] && opens(7) == nil && opens(1) == "main")
         precondition(summaries(deleted: deleted).map(\.sessionID) == ["main"])
         precondition(deleted.contains(ChannelTarget(machineID: "m", channelID: "c", conversationID: 7))

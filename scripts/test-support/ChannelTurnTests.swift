@@ -222,6 +222,12 @@ struct ChannelTurnTests {
         for entry in try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other) {
             precondition(entry.text == "Look [here]\nplease" && entry.sender?.channelID == "a-1" && entry.sender?.conversationID == 4)
         }
+        // A name may hold the end of the line.
+        for line in ["[Message from channel \"Ops]\nTeam\" (id a-1) in its main chat (conversation 1)]\n",
+                     "[Message from channel \"Ada\" (id a-1) in its thread “a]\nb” (conversation 4)]\n"] {
+            for entry in try sent(line + "Hello]\nthere", from: other) { precondition(entry.text == "Hello]\nthere") }
+        }
+        for entry in try sent("[Message from support]\nHello", from: other) { precondition(entry.text == "[Message from support]\nHello") }
         for entry in try sent(report, from: nil) { precondition(entry.sender == nil && entry.text == report) }
 
         // An export keeps the words and files a chat shows, and nothing written for the model: the same from

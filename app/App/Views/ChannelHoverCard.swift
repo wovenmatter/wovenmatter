@@ -111,7 +111,8 @@ struct ChannelHoverPreview: ViewModifier {
                 dismiss()
                 guard resting else { return }
                 delay = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(440))
+                    // The 60 and 440 a chat's row waits (`readAheadAfterHover`).
+                    try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled, HoverCardPointer.isFree else { return }
                     isPresented = true
                 }

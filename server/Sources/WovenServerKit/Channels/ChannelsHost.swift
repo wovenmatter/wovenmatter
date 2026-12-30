@@ -697,15 +697,13 @@ actor ChannelsHost {
   /// One request to this machine's runtime. With `limit` it fails with `didNotAnswer` once that has
   /// passed without an answer.
   func runtimeCall(_ request: JSONValue, limit: Duration? = nil) async throws -> JSONValue {
+    // First, as closing a chat's cards and dropping its references is not undone.
+    try refuseWhileArriving(request)
     // What stops a chat's turn closes its cards first, and no new one opens meanwhile.
     let hold = await cards.hold(for: request)
     defer { if let hold { cards.release(hold) } }
-    // A move that is given back drops this copy of the channel, and a deletion, which spreads to every
-    // library, cannot be taken back with it. Nothing is awaited between here and the send.
-    if ["thread.delete", "channels.purge"].contains(request["type"]?.string), let channelID = request["channelId"]?.string,
-       receiving.contains(channelID) || incoming?.channelID == channelID {
-      throw ProtocolError(.busy, "The channel is moving to this machine. Try again once it has.")
-    }
+    // Again, as a move may have begun meanwhile. Nothing is awaited between here and the send.
+    try refuseWhileArriving(request)
     return try await withCheckedThrowingContinuation { continuation in
       do {
         let id = try send(request, .call(continuation))
@@ -725,6 +723,14 @@ actor ChannelsHost {
     guard case .call(let continuation)? = pending[id] else { return }
     pending[id] = nil
     continuation.resume(throwing: Self.didNotAnswer)
+  }
+
+  /// A move that is given back drops this copy of the channel, and a deletion, which spreads to every
+  /// library, cannot be taken back with it.
+  private func refuseWhileArriving(_ request: JSONValue) throws {
+    guard ["thread.delete", "channels.purge"].contains(request["type"]?.string), let channelID = request["channelId"]?.string,
+          receiving.contains(channelID) || incoming?.channelID == channelID else { return }
+    throw ProtocolError(.busy, "The channel is moving to this machine. Try again once it has.")
   }
 
   /// The machine `channelID` runs on, when it is not this one: nil for a channel

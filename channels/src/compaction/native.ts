@@ -6,7 +6,7 @@ import type {
   Models,
   UserMessage,
 } from "@earendil-works/pi-ai";
-import { type FileLocator, placeOf, withLocalFiles } from "../attachments.ts";
+import { type FileLocator, forRequest, placesOf, withLocalFiles } from "../attachments.ts";
 import type { Reasoning } from "../config.ts";
 
 /**
@@ -295,9 +295,8 @@ export async function localWindow(
 ): Promise<NativeWindow> {
   if (!locate || window.kind !== "responses" || !window.files) return window;
   let output = JSON.stringify(window.output);
-  for (const [ref, written] of Object.entries(window.files)) {
-    const place = await placeOf(ref, locate);
-    output = output.replaceAll(inJson(written), () => inJson(write ? write(place, ref) : place));
+  for (const [ref, place] of await placesOf(Object.keys(window.files), locate)) {
+    output = output.replaceAll(inJson(window.files[ref] as string), () => inJson(write ? write(place, ref) : place));
   }
   return { ...window, output: JSON.parse(output) as Json[] };
 }
@@ -310,7 +309,7 @@ export async function compactNative(request: CompactRequest): Promise<NativeOutc
   const keeps = strategy !== "claude-agent-sdk-compact" && strategy !== "anthropic-compaction";
   const files: Record<string, string> = {};
   const write = keeps ? (place: string, ref: string) => (files[ref] = `${place} (${ref})`) : undefined;
-  const locate = request.locateFile;
+  const locate = request.locateFile && forRequest(request.locateFile, request.signal);
   const messages = (locate && (await withLocalFiles(request.messages, locate, write))) ?? request.messages;
   if (strategy === "claude-agent-sdk-compact") return claudeAgentCompact({ ...request, messages });
   const prior = request.prior && (await localWindow(request.prior, locate, write));

@@ -49,11 +49,10 @@ extension ApplicationModel {
                       besides shown: [ChannelThread] = []) -> Int {
         guard !agentTools.timers.isEmpty, let access = channels.wovenTools, access.allows(channelID),
               access.groups(for: channelID).contains(.timers) else { return 0 }
-        let chats = includingThreads
-            ? channels.savedChats.filter { chat in
-                chat.channelID == channelID && !shown.contains { $0.conversationId == chat.conversationID }
-            }
-            : [channels.savedChat(channelID: channelID, conversationID: conversationID)].compactMap { $0 }
+        let chats = channels.savedChats.withTimers(channelID: channelID, conversationID: conversationID,
+                                                   includingThreads: includingThreads, besides: shown) {
+            channels.isDeleted(ChannelTarget(machineID: "", channelID: channelID, conversationID: $0))
+        }
         return agentTools.timers.count { timer in !timer.isPaused && chats.contains { $0.session.id == timer.sessionID } }
     }
 }

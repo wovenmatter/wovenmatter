@@ -1,5 +1,50 @@
 import WovenProtocol
 
+/// The order the channels' lists were asked for. Answers may arrive in another one, so an answer
+/// counts only when it was asked for after the last that counted, and after its list was dropped.
+final class ChannelReads {
+    enum List: Hashable {
+        /// The channels and chats the library holds.
+        case saved
+        case channels(on: String)
+        case runs(on: String)
+        case threads(of: String, on: String)
+
+        var machineID: String? {
+            switch self {
+            case .saved: nil
+            case .channels(let machineID), .runs(let machineID), .threads(_, let machineID): machineID
+            }
+        }
+    }
+
+    private var last = 0
+    private var counted: [List: Int] = [:]
+    private var dropped: [String: Int] = [:]
+
+    /// The place of a question asked now, to give back with its answer.
+    func ask() -> Int {
+        last += 1
+        return last
+    }
+
+    /// Whether the answer to what was asked at `asked` still counts.
+    func counts(_ asked: Int, for list: List) -> Bool {
+        asked > max(counted[list] ?? 0, list.machineID.flatMap { dropped[$0] } ?? 0)
+    }
+
+    /// The same, and from now on no older answer counts.
+    func take(_ asked: Int, for list: List) -> Bool {
+        guard counts(asked, for: list) else { return false }
+        counted[list] = asked
+        return true
+    }
+
+    /// Nothing asked of the list so far counts, or of any list of a machine.
+    func drop(_ list: List) { counted[list] = last }
+    func drop(machine machineID: String) { dropped[machineID] = last }
+}
+
 /// What each machine's channels runtime listed on the connection open now. A list counts only for
 /// the machine it was read from, and only until that machine disconnects, restarts or connects
 /// again. Until it has answered anew, what the library holds counts.
@@ -10,17 +55,14 @@ struct ChannelLists {
         let machineID: String
     }
 
+    /// The order of every read, the library's too.
+    let reads = ChannelReads()
     /// Each machine's channels; none for a machine that has not listed them yet.
     private(set) var channels: [String: [ChannelSummary]] = [:]
-    /// Each list with which reading it came from.
-    private var threads: [Threads: (list: [ChannelThread], reading: Int)] = [:]
+    private var threads: [Threads: [ChannelThread]] = [:]
     /// The threads each channel's runtime last listed, on this connection or an earlier one, by which
-    /// one deleted meanwhile is told.
-    private var lastThreads: [String: Set<Int>] = [:]
-    /// How often each machine's lists were dropped, by which an answer to an earlier question is told.
-    private var drops: [String: Int] = [:]
-    /// How often each channel left a machine's list, by which an answer from before it did is told.
-    private var departures: [Threads: Int] = [:]
+    /// one deleted meanwhile is told, and when that list was asked for.
+    private var lastThreads: [String: (ids: Set<Int>, asked: Int)] = [:]
     /// The threads being read or refused, with the channel as it was listed when they were asked for.
     private var tried: [Threads: ChannelSummary] = [:]
 
@@ -31,47 +73,56 @@ struct ChannelLists {
     }
 
     func threads(of channelID: String, on machineID: String) -> [ChannelThread]? {
-        threads[Threads(channelID: channelID, machineID: machineID)]?.list
+        threads[Threads(channelID: channelID, machineID: machineID)]
     }
 
-    func lastThreads(of channelID: String) -> Set<Int> { lastThreads[channelID] ?? [] }
-
-    /// What to take along when asking a machine, and to give back with its answer.
-    func asking(_ machineID: String) -> Int { drops[machineID, default: 0] }
-
-    /// The same, for a channel's threads.
-    func asking(threadsOf channelID: String, on machineID: String) -> Int {
-        asking(machineID) + departures[Threads(channelID: channelID, machineID: machineID), default: 0]
+    /// The threads a channel has as far as is known when they are asked for: those its runtime last
+    /// listed, those `saved` and those `open`. One of them that is listed no more was deleted, where one
+    /// begun while the list is read is not.
+    func known(in channelID: String, saved: [SavedChannelChat], open: [Int]) -> Set<Int> {
+        (lastThreads[channelID]?.ids ?? []).union(Self.threads(of: saved)[channelID] ?? []).union(open)
     }
-
-    /// Whether an answer asked for at `asked` still counts.
-    func isCurrent(_ asked: Int, on machineID: String) -> Bool { asked == asking(machineID) }
 
     mutating func set(channels listed: [ChannelSummary], on machineID: String, asked: Int) {
-        guard isCurrent(asked, on: machineID) else { return }
+        guard reads.take(asked, for: .channels(on: machineID)) else { return }
         // What was read or asked of a channel that left would be old if it came back.
         for channelID in Set((channels[machineID] ?? []).map(\.id)).subtracting(listed.map(\.id)) {
             let left = Threads(channelID: channelID, machineID: machineID)
             threads[left] = nil
             tried[left] = nil
-            departures[left, default: 0] += 1
+            reads.drop(.threads(of: channelID, on: machineID))
         }
         channels[machineID] = listed
     }
 
-    /// `reading` counts up with each question, and `known` are the threads there were when it was asked.
-    /// Returns those of them deleted since, which are listed no more.
+    /// `known` are the threads there were when these were asked for (`known(in:saved:open:)`).
     mutating func set(threads listed: [ChannelThread], of channelID: String, on machineID: String, asked: Int,
-                      reading: Int, known: Set<Int>) -> Set<Int> {
-        guard asked == asking(threadsOf: channelID, on: machineID) else { return [] }
-        let key = Threads(channelID: channelID, machineID: machineID)
+                      known: Set<Int>, deleted: inout DeletedChannelThreads) {
+        guard reads.take(asked, for: .threads(of: channelID, on: machineID)) else { return }
         let ids = Set(listed.map(\.conversationId))
-        // A list asked for earlier than the one shown may lack a thread begun since.
-        if reading > threads[key]?.reading ?? 0 {
-            threads[key] = (listed, reading)
-            lastThreads[channelID] = ids
+        threads[Threads(channelID: channelID, machineID: machineID)] = listed
+        lastThreads[channelID] = (ids, asked)
+        deleted.listed(ids, known: known, in: channelID, asked: asked, by: .runtime)
+    }
+
+    /// The chats the library holds now, each of a channel by the machine it is on; nil when a newer
+    /// answer came first. A thread gone since `before` from a channel that is still there was deleted,
+    /// here or on another machine.
+    func chats(_ saved: SavedChannels, after before: [SavedChannelChat], asked: Int, deleted: inout DeletedChannelThreads) -> [SavedChannelChat]? {
+        guard reads.take(asked, for: .saved) else { return nil }
+        let hosts = Dictionary(saved.channels.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
+        let chats = saved.chats.filter { hosts[$0.channelID] == $0.session.machineID }
+        let now = Self.threads(of: chats), known = Self.threads(of: before.filter { hosts[$0.channelID] == $0.session.machineID })
+        for channelID in Set(now.keys).union(known.keys) {
+            // Its runtime listed some after the library was asked: those are there.
+            let later = lastThreads[channelID].flatMap { $0.asked > asked ? $0.ids : nil } ?? []
+            deleted.listed(now[channelID] ?? [], known: (known[channelID] ?? []).subtracting(later), in: channelID, asked: asked, by: .library)
         }
-        return known.subtracting(ids)
+        return chats
+    }
+
+    private static func threads(of chats: [SavedChannelChat]) -> [String: Set<Int>] {
+        chats.reduce(into: [:]) { if $1.kind == .thread { $0[$1.channelID, default: []].insert($1.conversationID) } }
     }
 
     /// A channel's threads are being read, or were refused, as `channel` was listed: they are not
@@ -86,7 +137,7 @@ struct ChannelLists {
         channels[machineID] = nil
         threads = threads.filter { $0.key.machineID != machineID }
         tried = tried.filter { $0.key.machineID != machineID }
-        drops[machineID, default: 0] += 1
+        reads.drop(machine: machineID)
     }
 
     /// The machine a channel runs on, `saved` being the one the library names. While it moves, both
