@@ -42,6 +42,7 @@
 		32EF973480AADDBB67766F4E /* DictationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310CECC7376533CD0BD7994B /* DictationSession.swift */; };
 		3460058F91160CA362D82B90 /* ChannelsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C1A5B2F52CA6BCD0EC144AD /* ChannelsStore.swift */; };
 		34B667178E203648DF6E1B2B /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F6295A01CA4FC396D07187 /* VaultStore.swift */; };
+		366A8B9D483D8A16ADEAB8AC /* ConversationTasksBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76C4A6A92FC43807D6A4126F /* ConversationTasksBadge.swift */; };
 		3812F7E48AA2CDFAEF94BECB /* ConversationWorkTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C704E61D4F27F662004FB /* ConversationWorkTranscript.swift */; };
 		397B81B3CA47F300FA87FDF4 /* Usage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9705F868819418AC8C38B03A /* Usage.swift */; };
 		3981E4B9734EC79330504D90 /* WovenStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C58737E48D59FEFF97F7D18 /* WovenStyle.swift */; };
@@ -298,6 +299,7 @@
 		722462D0F5FD81E35674920D /* SettingsStore+AgentDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsStore+AgentDefaults.swift"; sourceTree = "<group>"; };
 		74135371E3453223C40E302F /* AppBuildPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBuildPrompt.swift; sourceTree = "<group>"; };
 		753145AECF74EE86BE59E1A0 /* MessageAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageAttachments.swift; sourceTree = "<group>"; };
+		76C4A6A92FC43807D6A4126F /* ConversationTasksBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTasksBadge.swift; sourceTree = "<group>"; };
 		78807F51BB6A63C25942B226 /* HomeItemActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeItemActions.swift; sourceTree = "<group>"; };
 		78DD95C4498CF1D2AAF08E98 /* MobileRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileRoute.swift; sourceTree = "<group>"; };
 		78E7D188B8C7C5E99FBF0E2D /* WebLinkDestination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebLinkDestination.swift; sourceTree = "<group>"; };
@@ -662,6 +664,7 @@
 				A66CB5ED0EDC6BE074031FD7 /* ConversationResponse.swift */,
 				2208A9B074A2E1AF51A1F0B7 /* ConversationRunningDots.swift */,
 				7DA3EA781BD7558081698342 /* ConversationSubagentRow.swift */,
+				76C4A6A92FC43807D6A4126F /* ConversationTasksBadge.swift */,
 				122C704E61D4F27F662004FB /* ConversationWorkTranscript.swift */,
 				FFEAAFCBD34151A7D204DE21 /* HTMLArtifactDocument.swift */,
 				866006F903905BBA5A1C547A /* PersistentArtifactView.swift */,
@@ -1003,6 +1006,7 @@
 				81F8CBD46F46A0CB5C2E985D /* ConversationShellOperation.swift in Sources */,
 				FF238A34E7539D1FE9289C0B /* ConversationSubagentRow.swift in Sources */,
 				CE67D940F47AD89E5FF16BBE /* ConversationTaskProgress.swift in Sources */,
+				366A8B9D483D8A16ADEAB8AC /* ConversationTasksBadge.swift in Sources */,
 				9DF377B89BB55892F53625F8 /* ConversationTranscriptState.swift in Sources */,
 				049E0A19CECE0B26F0E9CA84 /* ConversationWorkTimeline.swift in Sources */,
 				3812F7E48AA2CDFAEF94BECB /* ConversationWorkTranscript.swift in Sources */,

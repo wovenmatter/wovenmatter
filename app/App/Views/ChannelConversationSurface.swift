@@ -690,6 +690,8 @@ private struct ChannelConversationPane: View {
                 ChannelDismissibleError(text: error) { controller.error = nil }
                     .frame(maxWidth: ConversationMetrics.column)
             }
+            ChannelSecretCard(channels: channels, controller: controller)
+                .conversationCoverSnapshot()
             composer
                 .frame(maxWidth: ConversationMetrics.column)
         }
@@ -766,6 +768,7 @@ private struct ChannelConversationPane: View {
             directAttachmentLabel: "Add files or photos",
             onEscapeKey: escapeAction
         )
+        .environment(\.conversationTaskProgress, channels.interaction(for: key) == nil ? controller.taskProgress : nil)
     }
 
     /// Adds text cited from a reply to this conversation's next message, and

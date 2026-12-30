@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { z } from "zod";
+import { type Speed, speedNames, standard } from "../../default-agent/src/speed.mjs";
 import { isCronExpression } from "./cron.ts";
 
 /** `provider/model-id`, e.g. `openai/gpt-6-sol`. The model id may contain further slashes. */
@@ -137,6 +138,14 @@ export const isReasoning = (value: unknown): value is Reasoning =>
 /** A profile's memory extraction level until the user picks another. */
 export const DEFAULT_MEMORY_REASONING: Reasoning = "medium";
 
+export type { Speed };
+
+/** Speeds a profile's main model may run at, slowest first: the ones chats offer. */
+export const SPEEDS = Object.keys(speedNames) as [Speed, ...Speed[]];
+
+/** The speed of a profile that names none, and of any model that offers no other. */
+export const STANDARD_SPEED = standard;
+
 /** The longest account notes. */
 export const ACCOUNT_NOTES_CHARS = 8000;
 
@@ -169,6 +178,8 @@ export const settingsSchema = z.strictObject({
         main: modelRef.optional(),
         // The main model's and fallbacks' reasoning level.
         reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
+        // The main model's and fallbacks' speed, saved only when it is not Standard.
+        speed: z.enum(SPEEDS).optional(),
         fallbacks: z.array(modelRef).max(5, "at most 5 fallbacks").default([]),
         memoryModel: modelRef.optional(),
         // Memory extraction's reasoning level, on whichever model extracts.
@@ -247,6 +258,11 @@ export type Profile = {
   readonly main?: string;
   /** The reasoning level of the main model and its fallbacks (each runs its nearest supported level). */
   readonly reasoning: Reasoning;
+  /**
+   * The speed the main model, or the fallback in its place, runs at where it offers it; unset:
+   * Standard. Kept when this machine's sign-in doesn't offer it: another machine's may.
+   */
+  readonly speed?: Speed;
   /** Ordered main-model fallbacks for usage limits (0–5); none: the channel is out of usage at a limit. */
   readonly fallbacks?: readonly string[];
   /** Memory extraction model. Unset: the main model the channel runs at that moment. */
@@ -282,6 +298,7 @@ export function normalizeProfiles(raw: RawSettings): ProfileSet {
     name: value.name,
     ...(value.main ? { main: value.main } : {}),
     reasoning: value.reasoning,
+    ...(value.speed && value.speed !== STANDARD_SPEED ? { speed: value.speed } : {}),
     ...(value.fallbacks.length ? { fallbacks: checkFallbacks(id, value.main, value.fallbacks) } : {}),
     ...(value.memoryModel ? { memoryModel: value.memoryModel } : {}),
     memoryReasoning: value.memoryReasoning,
@@ -306,6 +323,7 @@ export function profilesToRaw(set: ProfileSet): Pick<RawSettings, "defaultProfil
           name: profile.name,
           ...(profile.main ? { main: profile.main } : {}),
           reasoning: profile.reasoning,
+          ...(profile.speed ? { speed: profile.speed } : {}),
           fallbacks: [...(profile.fallbacks ?? [])],
           ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
           memoryReasoning: profile.memoryReasoning,

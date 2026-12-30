@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, defineTool, section, type Extension } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, LiveDoc, section, type Extension } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 import { MAX_FILE_BYTES } from "./attachments.ts";
@@ -154,13 +154,18 @@ function extension(
             // The file is read from the channel's environment and goes with the call.
             const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
+            // The same through the turn's tool rounds, and known once it calls a tool.
+            const turn = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run?.first;
             // Last, as reading a file takes a while: the thread may be deleted meanwhile.
             const conversation = await chats.chat(conversationId);
+            // A turn stopped meanwhile asks the server for nothing more.
+            ctx.abortSignal?.throwIfAborted();
             const result = await host.call("tools.call", {
               channelId,
               name: tool.name,
               arguments: args ?? {},
               conversation,
+              ...(turn === undefined ? {} : { turn: Number(turn) }),
               ...(file ? { file } : {}),
               ...(fromMachine ? { fromMachine } : {}),
             }, { timeoutMs: CALL_TIMEOUT_MS });

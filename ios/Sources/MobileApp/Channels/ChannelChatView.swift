@@ -19,6 +19,7 @@ struct ChannelChatView: View {
     @State private var expanded: Set<ChannelTurn.ID> = []
     @State private var loadingEarlier = false
     @State private var dismissedStatus: String?
+    @State private var tasksExpanded = false
 
     private var channels: ChannelsStore { model.app.channels }
     private var controller: ChannelChatStore { channels.conversation(channelID: channel.id, conversationID: conversationID) }
@@ -156,11 +157,13 @@ struct ChannelChatView: View {
                              error: channels.isLive(channel.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
+            ChannelSecretCard(channels: channels, controller: controller)
             ChannelComposer(draft: draftBinding, server: channels.library, identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
                         onSend: send, onAttachFailed: { controller.error = $0 })
+                .conversationTasksBadge(channels.interaction(for: key) == nil ? controller.taskProgress : nil, isExpanded: $tasksExpanded)
         }
         .frame(maxWidth: 768)
         .frame(maxWidth: .infinity)

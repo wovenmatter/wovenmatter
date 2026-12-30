@@ -223,10 +223,45 @@ public struct ChannelsOpened: Codable, Sendable, Hashable {
   public var status: ChannelsStatus
   /// The runtime's reply to `open`, when the runtime is ready.
   public var opened: JSONValue?
+  /// Without `open`: the chats of this machine's channels that wait on the person now.
+  public var prompts: [ChannelPrompts]?
 
-  public init(status: ChannelsStatus, opened: JSONValue? = nil) {
+  public init(status: ChannelsStatus, opened: JSONValue? = nil, prompts: [ChannelPrompts]? = nil) {
     self.status = status
     self.opened = opened
+    self.prompts = prompts
+  }
+}
+
+/// The private cards one of a channel's chats has open, none once they are
+/// answered or closed. Live state of the server of the channel's machine: the
+/// runtime never hears of it. A change goes to everyone who follows the
+/// channels, as a message of type `prompts.changed`.
+public struct ChannelPrompts: Codable, Sendable, Hashable {
+  public var channelID: String
+  public var conversationID: Int
+  /// The channel's main chat, rather than a thread.
+  public var main: Bool
+  public var prompts: [Prompt]
+
+  public init(channelID: String, conversationID: Int, main: Bool, prompts: [Prompt]) {
+    self.channelID = channelID
+    self.conversationID = conversationID
+    self.main = main
+    self.prompts = prompts
+  }
+
+  private static let changed = "prompts.changed"
+
+  /// The change as a message says it.
+  public func message() throws -> JSONValue {
+    .object(["type": .string(Self.changed), "chat": try JSONValue(encoding: self)])
+  }
+
+  /// Nil for any other message.
+  public init?(message: JSONValue) {
+    guard message["type"]?.string == Self.changed, let chat = try? message["chat"]?.decode(ChannelPrompts.self) else { return nil }
+    self = chat
   }
 }
 
