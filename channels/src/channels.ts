@@ -207,8 +207,8 @@ export class Channel {
    * channel-to-channel message. While the channel works, it steers that turn, joining it after the current
    * tool round. The first message of an untitled thread also starts its title generation,
    * as Woven titles a conversation from its first prompt. While the channel runs a fallback main model,
-   * the stored input starts with the fallback note (the chat hides it). `acceptedAt`: when it was
-   * added, now or, when `repeated`, before (`requestId`).
+   * the stored input starts with the fallback note (the chat hides it). `repeated`: it was already
+   * there. `acceptedAt`: when a message with a `requestId` was added, as saved with it.
    */
   async send(
     text: string,
@@ -272,19 +272,22 @@ export class Channel {
       },
     };
     // What decides whether it is sent is read in the commit that sends it, however long that waited.
-    const { id, repeated, acceptedAt } = await conversation.commit(async (tx) => {
+    const { id, repeated } = await conversation.commit(async (tx) => {
       const sent = options.requestId ? await tx.submissionByRequest(conversation.id, options.requestId) : undefined;
-      if (sent) {
-        const entry = sent.entry === undefined ? undefined : await tx.entry(sent.entry);
-        return { id: sent.id, repeated: true, acceptedAt: entry?.model?.[0]?.timestamp };
-      }
+      if (sent) return { id: sent.id, repeated: true };
       if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
       const id = await conversation.admit(tx, draft);
       // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
       if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
       else this.#sendingMachines.delete(conversation.id);
-      return { id, repeated: false, acceptedAt: Date.now() };
+      return { id, repeated: false };
     }, ctx);
+    const acceptedAt = options.requestId
+      ? await conversation.commit(async (tx) => {
+          const entry = (await tx.submission(id))?.entry;
+          return entry === undefined ? undefined : (await tx.entry(entry))?.model?.[0]?.timestamp;
+        }, ctx)
+      : undefined;
     const submission = await this.harness.submission(id, ctx);
     if (!submission) throw new Error(`no submission ${id} on channel ${this.id}`);
     const main = await this.main();

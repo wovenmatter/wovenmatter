@@ -1502,14 +1502,15 @@ runs gets them, whatever its harness. Agents never connect to them directly.
 
 ## Scheduling
 
-Each server has one scheduler. Scheduled tasks, timers and wake-ups are
-entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
-only that machine's server writes and fires it. A scheduled task belongs to its
-project and runs only on the project's devices: its preferred device while
-that is online and one of them, else the first of them online, in the order
-they joined it. A linked machine counts as online even when its library
-cannot sync. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones.
+Each server has one scheduler. Scheduled tasks, timers and wake-ups are entries
+in `schedules`. A timer or wake-up belongs to its chat's machine, and only that
+machine's server writes and fires it. One of a channel's chat belongs to the
+channel (below). A scheduled task belongs to its project and runs only on the
+project's devices: its preferred device while that is online and one of them,
+else the first of them online, in the order they joined it. A linked machine
+counts as online even when its library cannot sync. A new or edited entry counts
+its occurrences from when it was written, so every machine works out the same
+ones.
 
 A server that has just started, or woken from sleep, runs no task until it has
 pulled afresh from every machine it can reach. Before taking over a task, or
@@ -1540,20 +1541,23 @@ running or not answering, is tried again a little later, and holds up no other
 entry. A runtime that gets to one more than ten seconds after it was sent
 refuses it, so the scheduler, which stops waiting shortly after that, can look
 again at whether it is still to fire and send it again, ever less often while
-nothing answers. The runtime takes each occurrence once by a delivery id made
-from the entry and its time, which it keeps with the message itself, and says
-since when it has it; the entry moves on only after that, from that time, so
-neither a lost answer, a restart nor a move loses or repeats one. While the
+nothing answers. It keeps one of each timer at most: a repeat adds nothing while
+the one before waits. The runtime takes each occurrence once by a delivery id
+made from the entry and its time, which it keeps with the message itself, and
+says since when it has it; the entry moves on only after that, from that time,
+so neither a lost answer, a restart nor a move loses or repeats one. While the
 channel or chat is in the Trash, or the channel may not use Timers, a timer
-waits, and then fires once, late. The switch of a move carries the channel's
-timers as the old machine has them then, with when each last fired, and the new
-machine takes them over in the write that makes it the channel's machine. It
-does not wait for them to sync: each arrives with its own stamp, as a synced row
-does, so the newest version stays. A change of machine is stamped just after the
-version it was made on, so any other change of the timer, on either machine,
-replaces it. A timer the switch cannot carry follows by sync and does not stop
-the move. A timer goes with a deleted thread or purged channel. A task a channel
-creates runs in a session of its own, as any task does.
+waits, and then fires once, late. Such a timer is the channel's, and names no
+machine: the machine that runs the channel fires it, in the chat it was set in,
+both read when it is listed or due, and any machine may write or delete it. So a
+move changes no timer. Its switch sends the new machine what sync may not have
+brought it yet, as synced rows with their own stamps: the latest deletions, and
+as many of the channel's timers as one piece of a move holds, the latest first.
+It also says when each last fired, which is the machine's own to know. Nothing
+of this can stop the move, and the new machine then needs the old one only for a
+timer that neither sync nor the switch brought it. A timer goes with a deleted
+thread or purged channel. A task a channel creates runs in a session of its own,
+as any task does.
 
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts

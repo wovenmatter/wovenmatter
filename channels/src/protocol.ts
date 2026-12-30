@@ -459,14 +459,16 @@ export type Replies = {
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
   /**
-   * `acceptedAt`: when the message was added, in epoch milliseconds. `duplicate`: a retry of a delivery id already
-   * accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked.
+   * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
+   * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `pending`: a timer's
+   * message sent before with the same id still waits.
    */
   "message.send":
     | { conversationId: number; submissionId: number; acceptedAt?: number }
     | { duplicate: true; acceptedAt?: number }
     | { busy: true }
-    | { expired: true };
+    | { expired: true }
+    | { pending: true };
   "message.fromChannel": { conversationId: number; name: string };
   "thread.fork": { thread: ThreadSummary };
   "thread.setTitle": { thread: ThreadSummary };

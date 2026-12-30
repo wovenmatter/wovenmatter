@@ -740,52 +740,80 @@ private func channelTimer(_ library: Library, _ prompt: String, id: String? = ni
     startsAt: Date().addingTimeInterval(3600), timeZone: "UTC", enabled: enabled)).id
 }
 
-@Test func aChannelsTimerChangedOnTheOldMachineAsItMovesKeepsTheChange() async throws {
+/// The chat of channel b1 that `library` saves once the channel is there.
+private func saveChannelChat(_ library: Library) async throws -> String {
+  let chat = "channel:\(library.machineID):2:b1:1"
+  try await library.put("sessions", id: chat, ["machine_id": .text(library.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+  try await library.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                    "conversation_id": .integer(1), "kind": .text("main")])
+  return chat
+}
+
+@Test func aChannelsTimerChangedAsItMovesKeepsTheChangeWhateverTheClocksSay() async throws {
   let (mac, laptop) = try await channelOnMac()
   let early = try await channelTimer(mac, "Old"), gone = try await channelTimer(mac, "Old")
   let late = try await channelTimer(mac, "Old"), lateGone = try await channelTimer(mac, "Old")
-  let sent = try await mac.channelTimersToMove("b1")
-  #expect(sent.count == 4)
-  // Changed once the timers were read, and here before the switch.
+  // Written by a machine whose clock is a minute ahead.
+  for id in [early, gone, late, lateGone] {
+    var row = try #require(try await mac.row("schedules", id: id))
+    var stamp = try #require(Stamp(text: row.stamp))
+    stamp.time += 60_000
+    row.stamp = stamp.text
+    for library in [mac, laptop] { try await library.apply(SyncPage(rows: [row], next: 0, more: false), from: "ahead") }
+  }
+  let sent = try await mac.channelTimersToMove("b1", size: 1 << 20)
+  #expect(sent.rows.count == 4)
+  // Changed once the timers were read, and known on the new machine before the switch.
   _ = try await channelTimer(mac, "New", id: early, enabled: false)
   try await mac.deleteSchedule(gone)
   try await sync(laptop, from: mac)
-  // Changed as well, and here only after it.
+  // Changed as well, and known there only after it.
   _ = try await channelTimer(mac, "New", id: late, enabled: false)
   try await mac.deleteSchedule(lateGone)
+  let chat = try await saveChannelChat(laptop)
   try await laptop.setChannelHost("b1", laptop.machineID, timers: sent)
-  func moved(_ id: String) async throws -> Bool {
-    let entry = try await laptop.schedule(id)
-    return entry?.machineID == laptop.machineID && entry?.draft.prompt == "New" && entry?.draft.enabled == false
-  }
-  #expect(try await moved(early))
+  _ = try await laptop.channelTimers()
+  #expect(try await laptop.schedule(early)?.draft.enabled == false)
   #expect(try await laptop.schedule(gone) == nil)
 
   try await sync(mac, from: laptop)
   _ = try await mac.channelTimers()
   try await sync(laptop, from: mac)
   try await sync(mac, from: laptop)
-  #expect(try await moved(early))
-  #expect(try await moved(late))
-  #expect(try await laptop.schedules().count == 2)
+  for library in [mac, laptop] {
+    #expect(try await library.schedules().count == 2)
+    for id in [early, late] {
+      let entry = try await library.schedule(id)
+      #expect(entry?.draft.prompt == "New" && entry?.draft.enabled == false)
+      #expect(entry?.machineID == laptop.machineID && entry?.draft.sessionID == chat)
+    }
+  }
   #expect(try await contents(mac) == contents(laptop))
 }
 
-@Test func theOldMachinesCopyOfAChannelsTimerGivesWayToWhatTheNewOneChanged() async throws {
+@Test func aChannelsTimersFireWhereItRunsAndOnlyThereWithNothingFromTheMachineItLeft() async throws {
   let (mac, laptop) = try await channelOnMac()
-  let id = try await channelTimer(mac, "Old"), unsent = try await channelTimer(mac, "Unsent")
-  try await laptop.setChannelHost("b1", laptop.machineID, timers: try await mac.channelTimersToMove("b1").filter { $0.row.id == id })
-  _ = try await channelTimer(laptop, "New", id: id, enabled: false)
-  // The old machine knows of the switch and of nothing since, and has its copies follow.
-  try await mac.setChannelHost("b1", laptop.machineID)
-  _ = try await mac.channelTimers()
-  #expect(try await mac.schedule(id)?.machineID == laptop.machineID)
+  let id = try await channelTimer(mac, "Old")
+  #expect(try await mac.runnableSchedules().map(\.entry.id) == [id])
   try await sync(laptop, from: mac)
-  try await sync(mac, from: laptop)
-  for library in [mac, laptop] {
-    let entry = try await library.schedule(id)
-    #expect(entry?.draft.prompt == "New" && entry?.draft.enabled == false)
-    // One it could not send still goes.
-    #expect(try await library.schedule(unsent)?.machineID == laptop.machineID)
-  }
+  #expect(try await laptop.runnableSchedules().isEmpty)
+  // Deleted there, which the new machine learns from the move alone; the timer it holds already does not fit.
+  let gone = try await channelTimer(mac, "Old")
+  try await sync(laptop, from: mac)
+  try await mac.deleteSchedule(gone)
+  let sent = try await mac.channelTimersToMove("b1", size: 600)
+  #expect(sent.rows.map(\.id) == [gone] && sent.rows[0].deleted)
+
+  let chat = try await saveChannelChat(laptop)
+  try await laptop.setChannelHost("b1", laptop.machineID, timers: sent)
+  let here = try await laptop.runnableSchedules().map(\.entry)
+  #expect(here.map(\.id) == [id] && here.first?.machineID == laptop.machineID && here.first?.draft.sessionID == chat)
+  #expect(try await laptop.channelTimers().keys.sorted() == [id])
+  // The machine it left knows only that it left.
+  try await mac.setChannelHost("b1", laptop.machineID)
+  #expect(try await mac.runnableSchedules().isEmpty)
+  #expect(try await mac.channelTimers().isEmpty)
+  // Nor does the timer go when that machine does.
+  try await laptop.delete("machines", id: mac.machineID)
+  #expect(try await laptop.runnableSchedules().map(\.entry.id) == [id])
 }

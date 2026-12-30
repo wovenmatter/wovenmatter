@@ -4,7 +4,8 @@ import WovenProtocol
 // Typed reads and writes for scheduler entries (`schedules`, synced), a task's latest
 // run (`schedule_runs`, synced) and what this machine has worked out about firing
 // (`schedule_state`, local). A timer or wake-up belongs to its session's machine, and
-// only that machine writes it. A task belongs to its project: any machine writes it,
+// only that machine writes it; a channel's belongs to its channel, whose machine fires it,
+// and any machine writes it. A task belongs to its project: any machine writes it,
 // and the one that runs an occurrence records it in `schedule_runs`.
 
 /// A task's latest run, as the machine that ran it recorded it.
@@ -23,9 +24,9 @@ extension Library {
   public func schedules() async throws -> [ScheduleEntry] {
     let machineID = machineID
     return try await read { db in
-      let map = try ProjectMap(db)
-      return try db.query(Self.scheduleQuery("s.deleted = 0") + " ORDER BY s.starts_at, s.id")
-        .compactMap { try Self.schedule($0, here: machineID, map) }
+      let rows = try db.query(Self.scheduleQuery("s.deleted = 0") + " ORDER BY s.starts_at, s.id")
+      let map = try ProjectMap(db), places = try ChannelPlaces(for: rows, db)
+      return try rows.compactMap { try Self.schedule($0, here: machineID, map, places) }
     }
   }
 
@@ -33,12 +34,12 @@ extension Library {
     try await schedules().first { $0.id == id }
   }
 
-  /// Creates or replaces an entry: any task, or a timer or wake-up of this machine.
+  /// Creates or replaces an entry: any task or channel's timer, or a timer or wake-up of this machine.
   /// `by` is the session that wrote it, or nil for the person.
   @discardableResult
   public func saveSchedule(id: String?, _ draft: ScheduleDraft, by sessionID: String? = nil) async throws -> ScheduleEntry {
     let machineID = machineID
-    guard draft.kind == .task || draft.machineID == machineID else {
+    guard draft.kind == .task || draft.isOfChannel || draft.machineID == machineID else {
       throw LibraryError(.notOwner(machineID: draft.machineID), "Another machine runs this entry.")
     }
     let id = id ?? UUID().uuidString.lowercased()
@@ -80,7 +81,7 @@ extension Library {
     }
   }
 
-  /// Deletes an entry, with its runs and state: any task, or a timer or wake-up of this machine.
+  /// Deletes an entry, with its runs and state: any task or channel's timer, or a timer or wake-up of this machine.
   public func deleteSchedule(_ id: String) async throws {
     let machineID = machineID
     try await write { writer in
@@ -110,13 +111,14 @@ extension Library {
     public var run: ScheduleRun?
   }
 
-  /// Every task, and this machine's timers and wake-ups; forgets the state of any that
-  /// are gone. Which machine runs a task's occurrence is the scheduler's to decide.
+  /// Every task, and the timers and wake-ups of this machine and of the channels it runs; forgets the
+  /// state of any that are gone, but not of one still to arrive (`receive`). Which machine runs a
+  /// task's occurrence is the scheduler's to decide.
   public func runnableSchedules() async throws -> [RunnableSchedule] {
     let machineID = machineID
-    let condition = "s.deleted = 0 AND (s.kind = 'task' OR s.machine_id = ?)"
+    let condition = "s.deleted = 0 AND (s.kind = 'task' OR s.machine_id = ? OR (\(Self.ofChannel)))"
     try await write { writer in
-      try writer.db.run("DELETE FROM schedule_state WHERE schedule_id NOT IN (SELECT s.id FROM schedules s WHERE \(condition))",
+      try writer.db.run("DELETE FROM schedule_state WHERE schedule_id IN (SELECT s.id FROM schedules s WHERE NOT (\(condition)))",
                         [.text(machineID)])
       // A task this machine fired before tasks' runs were recorded: recorded now, so no
       // other machine runs that occurrence again.
@@ -133,15 +135,19 @@ extension Library {
       }
     }
     return try await read { db in
-      let map = try ProjectMap(db)
-      return try db.query(Self.scheduleQuery(condition), [.text(machineID)]).compactMap { row in
-        guard let entry = try Self.schedule(row, here: machineID, map) else { return nil }
+      let rows = try db.query(Self.scheduleQuery(condition), [.text(machineID)])
+      let map = try ProjectMap(db), places = try ChannelPlaces(for: rows, db)
+      return try rows.compactMap { row in
+        guard let entry = try Self.schedule(row, here: machineID, map, places),
+              entry.kind == .task || entry.machineID == machineID else { return nil }
         return RunnableSchedule(entry: entry, stamp: row.text("stamp") ?? "", stateStamp: row.text("st_stamp"),
                                 firedAt: Self.date(row, "st_fired"), yieldedAt: Self.date(row, "st_yielded"),
                                 sessionID: row.text("st_session"), run: Self.run(row))
       }
     }
   }
+
+  // MARK: Channels' timers
 
   /// The channel chat a timer or wake-up prompts.
   public struct ChannelTimer: Sendable, Hashable {
@@ -153,115 +159,86 @@ extension Library {
     public var stamp: String
   }
 
-  /// This machine's timers and wake-ups of channel chats, by entry, once they have followed
-  /// their channels: one whose channel has moved goes to its new machine, one whose chat is saved
-  /// under another session here names that one, and one whose channel or thread is deleted is
-  /// deleted. Following gives way to any other change of the entry, wherever that was made. One
-  /// whose channel is not saved here in full yet is left out, and left alone.
+  /// The timers and wake-ups of the channels this machine runs, by entry. One whose channel or
+  /// thread is deleted is deleted. One whose channel is not saved here in full yet is left out,
+  /// and left alone.
   public func channelTimers() async throws -> [String: ChannelTimer] {
     let machineID = machineID
-    let found = try await read { db in try Self.channelTimers(db, here: machineID) }
-    guard found.contains(where: { $0.change != nil }) else {
-      return Dictionary(uniqueKeysWithValues: found.compactMap { found in found.timer.map { (found.id, $0) } })
-    }
+    let (timers, gone) = try await read { db in try Self.channelTimers(db, here: machineID) }
+    guard !gone.isEmpty else { return timers }
     return try await write { writer in
-      var timers: [String: ChannelTimer] = [:]
-      for found in try Self.channelTimers(writer.db, here: machineID) {
-        timers[found.id] = found.timer
-        switch found.change {
-        case .delete: try writer.delete("schedules", id: found.id)
-        case .put(let values): try writer.put("schedules", id: found.id, values, following: true)
-        case nil: break
-        }
-      }
+      let (timers, gone) = try Self.channelTimers(writer.db, here: machineID)
+      for id in gone { try writer.delete("schedules", id: id) }
       return timers
     }
   }
 
-  private struct FoundChannelTimer: Sendable {
-    enum Change: Sendable { case delete, put([String: SQLValue]) }
-    var id: String
-    var timer: ChannelTimer?
-    var change: Change?
-  }
-
-  struct ChannelTimerRow {
-    var id: String, sessionID: String, stamp: String, channelID: String, conversationID: Int
-    /// When it last fired, in milliseconds; 0 for never.
-    var fired: Int64
-    var written: Int64
-  }
-
-  /// Machine `here`'s timers and wake-ups set in channel chats.
-  static func channelTimerRows(_ db: Connection, here: String) throws -> [ChannelTimerRow] {
-    try db.query("""
-      SELECT s.*, st.last_fired_at AS st_last, st.fired_at AS st_fired
-      FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
-      WHERE s.deleted = 0 AND s.kind != 'task' AND s.machine_id = ? AND s.session_id LIKE 'channel:%'
-      """, [.text(here)]).compactMap { row in
-      // channel:<machine>:<stint>:<channel>:<conversation>
-      let session = row.text("session_id") ?? "", parts = session.split(separator: ":")
-      guard let id = row.text("id"), parts.count >= 4, let conversationID = Int(parts[parts.count - 1]) else { return nil }
-      return ChannelTimerRow(id: id, sessionID: session, stamp: row.text("stamp") ?? "",
-                             channelID: String(parts[parts.count - 2]), conversationID: conversationID,
-                             fired: max(row.integer("st_last") ?? 0, row.integer("st_fired") ?? 0),
-                             written: row.integer("edited_at") ?? row.integer("created_at") ?? 0)
-    }
-  }
-
-  /// What gives a timer or wake-up written at `written` and last fired at `fired` to `machineID`. When it
-  /// fired is known only to the machine it leaves, and a machine counts an entry from a minute before it
-  /// was written: written as of its last firing, it does not repeat there.
-  private static func handOver(written: Int64, fired: Int64, to machineID: String) -> [String: SQLValue] {
-    guard fired > 0 else { return ["machine_id": .text(machineID)] }
-    return ["machine_id": .text(machineID), "edited_at": .integer(max(written, fired + 60_000))]
-  }
-
-  /// Channel `channelID`'s timers and wake-ups on this machine, for the machine it moves to.
-  public func channelTimersToMove(_ channelID: String) async throws -> [ChannelsCarriedTimer] {
-    let machineID = machineID
-    return try await read { db in
-      try Self.channelTimerRows(db, here: machineID).filter { $0.channelID == channelID }.compactMap { timer in
-        try db.query("SELECT * FROM schedules WHERE id = ?", [.text(timer.id)]).first
-          .map { ChannelsCarriedTimer(row: SyncRow($0, table: "schedules"), firedAt: timer.fired) }
-      }
-    }
-  }
-
-  /// Makes `timer` this machine's. Its row arrives as any synced row does: the newer of it and the copy
-  /// here stays, and a deletion is final.
-  static func takeOver(_ timer: ChannelsCarriedTimer, on machineID: String, _ writer: Writer) throws {
-    try writer.apply(timer.row)
-    guard let row = try writer.row("schedules", timer.row.id), !row.bool("deleted") else { return }
-    let written = row.integer("edited_at") ?? row.integer("created_at") ?? 0
-    try writer.put("schedules", id: timer.row.id, handOver(written: written, fired: timer.firedAt, to: machineID), following: true)
-  }
-
-  private static func channelTimers(_ db: Connection, here: String) throws -> [FoundChannelTimer] {
-    try channelTimerRows(db, here: here).compactMap { timer in
-      let id = timer.id
-      guard let channel = try db.query("SELECT machine_id, trashed, deleted FROM channels WHERE id = ?", [.text(timer.channelID)]).first,
-            let host = channel.text("machine_id") else { return nil }
-      if channel.bool("deleted") { return FoundChannelTimer(id: id, change: .delete) }
-      // The machine it moved to took over those it was sent (`setChannelHost`); this copy, or one it was not, follows.
-      if host != here { return FoundChannelTimer(id: id, change: .put(handOver(written: timer.written, fired: timer.fired, to: host))) }
-      let chats = try db.query("""
-        SELECT c.session_id, c.conversation_id, c.kind, s.archived FROM channel_chats c JOIN sessions s ON s.id = c.session_id
-        WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.channel_id = ?
-        """, [.text(here), .text(timer.channelID)])
-      guard let chat = chats.first(where: { $0.integer("conversation_id") == Int64(timer.conversationID) }),
-            let current = chat.text("session_id") else {
+  private static func channelTimers(_ db: Connection, here: String) throws -> (timers: [String: ChannelTimer], gone: [String]) {
+    let rows = try db.query("SELECT id, stamp, session_id FROM schedules s WHERE s.deleted = 0 AND \(ofChannel)")
+    let places = try ChannelPlaces(for: rows, db)
+    var timers: [String: ChannelTimer] = [:], gone: [String] = []
+    for row in rows {
+      guard let id = row.text("id"), let chat = ChannelPlaces.chat(row.text("session_id")),
+            let channel = places.channels[chat.channelID] else { continue }
+      if channel.deleted {
+        gone.append(id)
+      } else if channel.machineID != here {
+        continue
+      } else if let session = places.session(chat) {
+        timers[id] = ChannelTimer(channelID: chat.channelID, conversationID: chat.conversationID,
+                                  trashed: channel.trashed || session.archived, stamp: row.text("stamp") ?? "")
+      } else if places.saved.contains(chat.channelID) {
         // Its main chat is always saved: with it here, a chat that is not has been deleted.
-        let saved = chats.contains { $0.text("kind") == SavedChannelChat.Kind.main.rawValue }
-        return saved ? FoundChannelTimer(id: id, change: .delete) : nil
+        gone.append(id)
       }
-      return FoundChannelTimer(
-        id: id,
-        timer: ChannelTimer(channelID: timer.channelID, conversationID: timer.conversationID,
-                            trashed: channel.bool("trashed") || chat.bool("archived"), stamp: timer.stamp),
-        change: current == timer.sessionID ? nil : .put(["session_id": .text(current)]))
+    }
+    return (timers, gone)
+  }
+
+  /// The latest deletions a move carries: any before these have long synced.
+  static let carriedDeletions = 2000
+
+  /// What the machine channel `channelID` moves to is told of its timers and wake-ups, with no more of
+  /// their rows than `size` bytes, the latest first: those are the ones it may not have yet.
+  public func channelTimersToMove(_ channelID: String, size: Int) async throws -> ChannelsCarriedTimers {
+    try await read { db in
+      let deleted = try db.query("SELECT * FROM schedules WHERE deleted = 1 ORDER BY stamp DESC LIMIT ?",
+                                 [.integer(Int64(Self.carriedDeletions))])
+      let own = try db.query("SELECT * FROM schedules s WHERE s.deleted = 0 AND \(Self.ofChannel) ORDER BY stamp DESC")
+        .filter { ChannelPlaces.chat($0.text("session_id"))?.channelID == channelID }
+      var room = size
+      let rows = (deleted + own).map { SyncRow($0, table: "schedules") }.filter { row in
+        guard let bytes = try? Wire.encoder.encode(row).count, bytes <= room else { return false }
+        room -= bytes
+        return true
+      }
+      var firedAt: [String: Int64] = [:]
+      let states = try db.query("SELECT schedule_id, last_fired_at, fired_at FROM schedule_state")
+      let ids = Set(own.compactMap { $0.text("id") })
+      for state in states {
+        guard let id = state.text("schedule_id"), ids.contains(id) else { continue }
+        let fired = max(state.integer("last_fired_at") ?? 0, state.integer("fired_at") ?? 0)
+        if fired > 0 { firedAt[id] = fired }
+      }
+      return ChannelsCarriedTimers(rows: rows, firedAt: firedAt)
     }
   }
+
+  /// Takes in what the machine a channel leaves sent of its timers: rows as sync brings them, and when
+  /// each last fired, after which this machine works out anew when it fires next. One that cannot be
+  /// taken in does not stop the move.
+  static func receive(_ timers: ChannelsCarriedTimers, _ writer: Writer) {
+    for row in timers.rows where row.table == "schedules" { _ = try? writer.apply(row) }
+    for (id, fired) in timers.firedAt {
+      try? writer.db.run("""
+        INSERT INTO schedule_state (schedule_id, fired_at) VALUES (?1, ?2)
+        ON CONFLICT(schedule_id) DO UPDATE SET fired_at = MAX(COALESCE(fired_at, 0), excluded.fired_at), stamp = ''
+        """, [.text(id), .integer(fired)])
+    }
+  }
+
+  /// The timers and wake-ups of channels' chats, in `schedules s`.
+  private static let ofChannel = "s.kind != 'task' AND s.session_id LIKE 'channel:%'"
 
   /// Sets when an entry next fires, worked out from the row with `stamp`.
   public func setNextFire(_ id: String, at next: Date?, stamp: String) async throws {
@@ -374,9 +351,9 @@ extension Library {
     """
   }
 
-  /// A timer or wake-up is written only by its machine.
+  /// A timer or wake-up is written only by its machine. A task's and a channel's name none.
   private static func checkOwner(_ row: Row, _ machineID: String) throws {
-    guard row.text("kind") != ScheduleKind.task.rawValue, let owner = row.text("machine_id"), owner != machineID else { return }
+    guard let owner = row.text("machine_id"), !owner.isEmpty, owner != machineID else { return }
     throw LibraryError(.notOwner(machineID: owner), "Another machine runs this entry.")
   }
 
@@ -384,7 +361,7 @@ extension Library {
     func text(_ value: String?) -> SQLValue { value.map(SQLValue.text) ?? .null }
     let task = draft.kind == .task
     return [
-      "machine_id": .text(task ? "" : draft.machineID), "preferred_machine_id": task ? .text(draft.machineID) : .null,
+      "machine_id": .text(task || draft.isOfChannel ? "" : draft.machineID), "preferred_machine_id": task ? .text(draft.machineID) : .null,
       "kind": .text(draft.kind.rawValue), "title": .text(draft.title),
       "details": .text(draft.details), "prompt": .text(draft.prompt), "session_id": text(draft.sessionID),
       "new_session": .integer(draft.newSessionEachRun ? 1 : 0), "project_id": text(task ? draft.projectID : nil),
@@ -410,14 +387,17 @@ extension Library {
                        sessionID: row.text("run_session"), error: row.text("run_error"))
   }
 
-  /// An entry from its row. A task's project is the one its stored id stands for now.
-  private static func schedule(_ row: Row, here: String, _ map: ProjectMap) throws -> ScheduleEntry? {
+  /// An entry from its row. A task's project is the one its stored id stands for now, and a channel's
+  /// timer is on the machine that runs the channel now, for the session its chat has there.
+  private static func schedule(_ row: Row, here: String, _ map: ProjectMap, _ places: ChannelPlaces) throws -> ScheduleEntry? {
     guard let name = row.text("kind"), let kind = ScheduleKind(rawValue: name) else { return nil }
     let task = kind == .task
-    let machineID = (task ? row.text("preferred_machine_id") : row.text("machine_id")) ?? ""
+    let chat = task ? nil : ChannelPlaces.chat(row.text("session_id"))
+    let machineID = (task ? row.text("preferred_machine_id") : chat.map { places.channels[$0.channelID]?.machineID } ?? row.text("machine_id")) ?? ""
     let draft = ScheduleDraft(
       machineID: machineID, kind: kind, title: row.text("title") ?? "",
-      details: row.text("details") ?? "", prompt: row.text("prompt") ?? "", sessionID: row.text("session_id"),
+      details: row.text("details") ?? "", prompt: row.text("prompt") ?? "",
+      sessionID: chat.flatMap { places.session($0)?.id } ?? row.text("session_id"),
       newSessionEachRun: row.bool("new_session"), runtime: row.text("runtime").map(RuntimeKind.init(rawValue:)),
       projectID: row.text("project_id").map { map.live($0) ?? $0 }, directory: row.text("directory"), model: row.text("model"),
       thinking: row.text("thinking"), permission: row.text("permission"), startsAt: date(row, "starts_at") ?? .distantPast,
@@ -442,5 +422,51 @@ extension Library {
     return ScheduleEntry(id: row.text("id") ?? "", draft: draft, createdBy: row.text("created_by"),
                          createdAt: row.date("created_at"), editedBy: row.text("edited_by"), editedAt: date(row, "edited_at"),
                          state: state)
+  }
+}
+
+/// Where each channel runs and each of its chats is saved. A channel's timer or wake-up is the
+/// channel's: it names the chat it was set in, whose session is another on each machine the channel
+/// runs on, and the machine and session it is for are read here. So a move changes none.
+struct ChannelPlaces {
+  struct Chat: Hashable {
+    var channelID: String, conversationID: Int
+  }
+  struct Channel {
+    /// Nil once it is deleted.
+    var machineID: String?
+    var trashed: Bool, deleted: Bool
+  }
+
+  private(set) var channels: [String: Channel] = [:]
+  /// The channels whose main chat their machine has saved.
+  private(set) var saved: Set<String> = []
+  private var sessions: [Chat: (id: String, archived: Bool)] = [:]
+
+  /// Reads nothing while none of `rows`, entries, is a channel's.
+  init(for rows: [Row], _ db: Connection) throws {
+    guard rows.contains(where: { $0.text("session_id")?.hasPrefix("channel:") == true }) else { return }
+    for row in try db.query("SELECT id, machine_id, trashed, deleted FROM channels") {
+      guard let id = row.text("id") else { continue }
+      channels[id] = Channel(machineID: row.text("machine_id"), trashed: row.bool("trashed"), deleted: row.bool("deleted"))
+    }
+    for row in try db.query("""
+      SELECT c.session_id, c.channel_id, c.conversation_id, c.kind, s.archived FROM channel_chats c
+      JOIN sessions s ON s.id = c.session_id JOIN channels h ON h.id = c.channel_id AND h.machine_id = s.machine_id
+      WHERE c.deleted = 0 AND s.deleted = 0 AND h.deleted = 0
+      """) {
+      guard let id = row.text("session_id"), let channelID = row.text("channel_id"), let conversation = row.integer("conversation_id") else { continue }
+      sessions[Chat(channelID: channelID, conversationID: Int(conversation))] = (id, row.bool("archived"))
+      if row.text("kind") == SavedChannelChat.Kind.main.rawValue { saved.insert(channelID) }
+    }
+  }
+
+  func session(_ chat: Chat) -> (id: String, archived: Bool)? { sessions[chat] }
+
+  /// The chat a channel chat's session is for: `channel:<machine>:<stint>:<channel>:<conversation>`.
+  static func chat(_ sessionID: String?) -> Chat? {
+    let parts = (sessionID ?? "").split(separator: ":")
+    guard parts.count >= 4, parts[0] == "channel", let conversationID = Int(parts[parts.count - 1]) else { return nil }
+    return Chat(channelID: String(parts[parts.count - 2]), conversationID: conversationID)
   }
 }

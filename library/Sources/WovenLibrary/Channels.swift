@@ -190,15 +190,15 @@ extension Library {
     }
   }
 
-  /// A move's switch: channel `channelID` runs on `machineID` from now on, and so do its `timers`, as the
-  /// machine it leaves sent them, in the same write. One that cannot be written does not stop the move.
-  public func setChannelHost(_ channelID: String, _ machineID: String, timers: [ChannelsCarriedTimer] = []) async throws {
+  /// A move's switch: channel `channelID` runs on `machineID` from now on, and so do its timers and
+  /// wake-ups, of which `timers` is what the machine it leaves sent.
+  public func setChannelHost(_ channelID: String, _ machineID: String, timers: ChannelsCarriedTimers? = nil) async throws {
     try await write { writer in
       guard let row = try writer.row("channels", channelID), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No channel \(channelID).")
       }
       try Self.putChanged("channels", id: channelID, ["machine_id": .text(machineID)], writer)
-      for timer in timers where timer.row.table == "schedules" { try? Self.takeOver(timer, on: machineID, writer) }
+      if let timers { Self.receive(timers, writer) }
     }
   }
 

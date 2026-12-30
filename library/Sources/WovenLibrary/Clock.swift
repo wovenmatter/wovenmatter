@@ -77,15 +77,6 @@ struct HybridClock {
     return above.text
   }
 
-  /// The stamp just after `replaced`, for a write that only follows what the row says: it replaces that
-  /// version on every machine, and any change made since, here or elsewhere, replaces it.
-  mutating func following(_ replaced: String) -> String {
-    guard let stamp = Stamp(text: replaced) else { return tick(over: replaced) }
-    let next = Self.after(stamp, machine: machine).text
-    observe(next)
-    return next
-  }
-
   /// The next stamp after `stamp`; the counter carries into the time part
   /// rather than outgrow its width.
   private static func after(_ stamp: Stamp, machine: String) -> Stamp {

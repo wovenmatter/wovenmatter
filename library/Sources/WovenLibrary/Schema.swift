@@ -246,13 +246,15 @@ public enum Schema {
       .text("value", "null"),
     ], naturalKey: []),
     // Scheduled tasks, timers and wake-ups. A timer or wake-up belongs to its
-    // session's machine, which alone writes and fires it. A task belongs to its
+    // session's machine, which alone writes and fires it. One of a channel's chat
+    // belongs to the channel: the machine that runs the channel fires it, and any
+    // machine may write it. A task belongs to its
     // project: any machine may write it, and it runs on its preferred device while
     // that is online, else on the project's first online device. What a machine
     // has worked out about firing is local (`schedule_state`); a task's runs are
     // `schedule_runs`.
     Table("schedules", .newestWins, [
-      // A timer's or wake-up's machine; empty for a task.
+      // A timer's or wake-up's machine; empty for a task and for a channel's.
       .text("machine_id", ""),
       // "task", "timer" or "wakeUp".
       .text("kind", ""),

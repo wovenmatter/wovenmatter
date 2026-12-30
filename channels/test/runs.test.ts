@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mirrorItems } from "../src/mirror.ts";
 import type {
   ChannelRun,
@@ -104,6 +104,9 @@ describe("running chats", () => {
     await expect.poll(async () => (await listed()).length).toBe(0);
 
     // Refused while busy, the same delivery goes through now, and only once.
+    // Every reading of the clock differs, so only the time saved with the message can be said twice.
+    let time = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => (time += 5));
     const first = await server.request<{ acceptedAt: number }>("message.send", timer);
     expect(first).toMatchObject({ conversationId: main.id, acceptedAt: expect.any(Number) });
     await expect.poll(async () => (await listed()).length).toBe(0);
@@ -112,8 +115,8 @@ describe("running chats", () => {
     hold();
     await server.request("message.send", { channelId: channel.id, text: "and this?", fromMachine: "laptop" });
     const again = await server.request<{ acceptedAt: number }>("message.send", { ...timer, expiresAt: Date.now() - 1 });
-    expect(again).toEqual({ duplicate: true, acceptedAt: expect.any(Number) });
-    expect(Math.abs(first.acceptedAt - again.acceptedAt)).toBeLessThan(5_000);
+    vi.restoreAllMocks();
+    expect(again).toEqual({ duplicate: true, acceptedAt: first.acceptedAt });
     expect(ada.sendingMachine(main.id)).toBe("laptop");
     letGo();
     await expect.poll(async () => (await listed()).length).toBe(0);
@@ -138,7 +141,12 @@ describe("running chats", () => {
     };
     // The channel's store is held up when it comes, and until after its time.
     const stuck = main.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 300)), BACKGROUND_CONTEXT);
-    expect(await server.request("message.send", { ...timer, expiresAt: Date.now() + 100 })).toEqual({ expired: true });
+    const waiting = server.request("message.send", { ...timer, expiresAt: Date.now() + 100 });
+    // Sent again meanwhile, it does not wait as well.
+    for (let i = 0; i < 12; i++) {
+      expect(await server.request("message.send", { ...timer, expiresAt: Date.now() + 60_000 })).toEqual({ pending: true });
+    }
+    expect(await waiting).toEqual({ expired: true });
     await stuck;
     const report = { channelId: channel.id, conversationId: main.id, text: "Done.", deliveryId: "report:1" };
     expect(await server.request("message.send", report)).toMatchObject({ conversationId: main.id });

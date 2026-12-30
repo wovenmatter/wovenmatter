@@ -76,10 +76,9 @@ final class Writer {
   }
 
   /// Writes columns of one synced row: inserts it, or updates the columns
-  /// given. Returns the row's new stamp. `following`: it gives way to any change made since the
-  /// version it is written on (`HybridClock.following`).
+  /// given. Returns the row's new stamp.
   @discardableResult
-  func put(_ tableName: String, id: String, _ values: [String: SQLValue], following: Bool = false) throws -> String {
+  func put(_ tableName: String, id: String, _ values: [String: SQLValue]) throws -> String {
     let table = try synced(tableName)
     let current = try row(table.name, id)
     if current?.bool("deleted") == true { throw LibraryError(.notFound, "\(tableName) \(id) was deleted.") }
@@ -94,8 +93,7 @@ final class Writer {
     guard Self.size(of: whole) <= Self.maximumRowSize else {
       throw LibraryError(.invalid, "This \(tableName) row is too large to sync.")
     }
-    let replaced = current?.text("stamp")
-    let stamp = if following, let replaced { clock.following(replaced) } else { clock.tick(over: replaced) }
+    let stamp = clock.tick(over: current?.text("stamp"))
     columns["stamp"] = .text(stamp)
     columns["changed"] = .integer(nextChanged())
     if table.keepsLoser {

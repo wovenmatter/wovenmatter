@@ -3,7 +3,7 @@ import WovenLibrary
 import WovenProtocol
 
 /// This machine's one scheduler. Timers and wake-ups are rows of `schedules` that
-/// belong to this machine; it alone fires them. A scheduled task belongs to its
+/// belong to this machine, or to a channel it runs; it alone fires them. A scheduled task belongs to its
 /// project and runs on its preferred device while that is online, else on the first
 /// of the project's devices that is, in the order they joined it.
 ///
@@ -37,8 +37,8 @@ import WovenProtocol
 ///   delivered, or whose delivery was not heard of, is sent again. Each is delivered beside
 ///   the passes, so a runtime that is slow or never answers holds up nothing else. One it
 ///   gets to after `channelDelivery` is refused, and looked at again here, as it may have been
-///   deleted or turned off meanwhile; one it does not answer is sent again ever less often. It
-///   follows its channel to the machine it moves to, waits while the channel or its Timers
+///   deleted or turned off meanwhile; one it does not answer is sent again ever less often. The
+///   machine that runs the channel when it is due fires it. It waits while the channel or its Timers
 ///   tools are off or in the Trash, and then fires once, late.
 actor Scheduler {
   /// How far into the past a new or edited entry's start still counts.
@@ -167,7 +167,7 @@ actor Scheduler {
     var pending: Set<Occurrence> = []
     retries = retries.filter { id, _ in items.contains { $0.entry.id == id && $0.stamp == $0.stateStamp } }
     for item in items {
-      let ofChannel = item.entry.kind != .task && item.entry.draft.sessionID?.hasPrefix("channel:") == true
+      let ofChannel = item.entry.draft.isOfChannel
       // A chat moved to Trash has its timers and wake-ups paused; restoring it leaves them paused.
       if !ofChannel, item.entry.kind == .timer || item.entry.kind == .wakeUp, item.entry.draft.enabled,
          let sessionID = item.entry.draft.sessionID, (try? await library.session(sessionID))??.archived == true {
@@ -320,7 +320,7 @@ actor Scheduler {
     case settled
     /// To be tried again: the chat is in a turn, or its runtime did not take it, or not in time.
     case refused
-    /// The same, but its runtime said nothing.
+    /// The same, but its runtime said nothing, or has not dealt with the one before yet.
     case unanswered
   }
 
@@ -344,6 +344,7 @@ actor Scheduler {
         "expiresAt": .integer(Int64((expires.timeIntervalSince1970 * 1000).rounded())),
       ]))
       if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return .refused }
+      if reply["pending"]?.bool == true { return .unanswered }
       // Its answer can be late, or to one it had accepted before: what came due since is still to fire.
       accepted = min(reply["acceptedAt"]?.int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now(), now())
     } catch {

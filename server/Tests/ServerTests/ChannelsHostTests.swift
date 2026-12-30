@@ -524,7 +524,7 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
   let answers: [@Sendable () async throws -> Void] = [
     { _ = try await channels.receivedState("m1") },
     { try await channels.abortReceived("m1") },
-    { try await channels.commitReceived("m1", timers: []) },
+    { try await channels.commitReceived("m1", timers: nil) },
   ]
   for answer in answers {
     let refused = await #expect(throws: ProtocolError.self) { try await answer() }
@@ -1216,6 +1216,19 @@ func aChannelsTimersMoveWithItAndDoNotRepeatWhatFired() async throws {
   try await scheduler(b) { machines.runtimeB.timerMessages.count == 2 }
   #expect(machines.runtimeA.timerMessages.count == 1)
   #expect(machines.runtimeB.timerMessages.last?["conversationId"]?.int == 7)
+
+  // The machine it left lists it where it now is, and can still change and delete it.
+  let chat = try await b.server.library.channelChatSession(channelID: "b1", conversationID: 7)
+  try await scheduler(a) {
+    let entry = try await a.server.library.schedule(id)
+    return entry?.machineID == b.server.machineID && entry?.draft.sessionID == chat
+  }
+  var draft = try #require(try await a.server.library.schedule(id)?.draft)
+  draft.prompt = "Check it twice."
+  _ = try await machines.onA.call(SaveSchedule(id: id, draft: draft))
+  try await scheduler(b) { try await b.server.library.schedule(id)?.draft.prompt == "Check it twice." }
+  _ = try await machines.onA.call(DeleteSchedule(id: id))
+  try await scheduler(b) { try await b.server.library.schedule(id) == nil }
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -1242,8 +1255,8 @@ func aChannelsTimersMoveAsTheyAreThereWhenNoneOfTheirRowsArriveBySync() async th
   try await move(machines.onA, "b1", to: b)
   #expect(try await b.server.library.schedule(new)?.machineID == b.server.machineID)
   #expect(try await b.server.library.schedule(off)?.draft.enabled == false)
-  // It never heard of the deletion, and still does not run it.
-  #expect(try await b.server.library.schedule(deleted)?.machineID == a.server.machineID)
+  // It hears of the deletion from the move itself.
+  #expect(try await b.server.library.schedule(deleted) == nil)
   clock.advance(3601)
   try await scheduler(b) { try await b.server.library.schedule(new) == nil }
   try await schedulerLooks(b)
@@ -1252,8 +1265,9 @@ func aChannelsTimersMoveAsTheyAreThereWhenNoneOfTheirRowsArriveBySync() async th
 }
 
 @Test(.timeLimit(.minutes(1)))
-func timersTooLargeToGoWithTheirChannelFollowItBySync() async throws {
-  let machines = try await TwoMachines.start(channels: [adaWithThread()])
+func everyTimerTheNewMachineHoldsFiresThereWithTheOldOneOfflineHoweverManyTheSwitchCarried() async throws {
+  let clock = TestClock()
+  let machines = try await TwoMachines.start(channels: [adaWithThread()], clock: clock)
   defer { machines.finishLater() }
   let (a, b) = (machines.a, machines.b)
   try await chatsSettle([machines.onA], "b1", count: 2, on: a.server.machineID)
@@ -1262,16 +1276,19 @@ func timersTooLargeToGoWithTheirChannelFollowItBySync() async throws {
   for number in 0..<45 {
     try await a.server.library.saveSchedule(id: nil, ScheduleDraft(
       machineID: a.server.machineID, kind: .timer, title: "\(number)", prompt: prompt, sessionID: chat,
-      startsAt: Date().addingTimeInterval(86_400), timeZone: "UTC"))
+      startsAt: Date().addingTimeInterval(3600), timeZone: "UTC"))
   }
+  try await scheduler(b) { try await b.server.library.schedules().count == 45 }
   // The switch carries what fits in one piece of a move, well below the largest message a server takes.
   let sent = await a.server.channels.commit("m1", "b1")
-  #expect((1..<45).contains(sent.timers?.count ?? 0))
-  #expect(try Wire.encoder.encode(sent).count < ChannelsHost.pieceSize + 1024)
+  #expect((1..<45).contains(sent.timers?.rows.count ?? 0))
+  #expect(try Wire.encoder.encode(sent).count < ChannelsHost.pieceSize + 4096)
   try await move(machines.onA, "b1", to: b)
-  try await scheduler(b) {
-    try await b.server.library.schedules().filter { $0.machineID == b.server.machineID && $0.draft.prompt == prompt }.count == 45
-  }
+  await a.server.stop()
+  clock.advance(3601)
+  try await scheduler(b) { machines.runtimeB.timerMessages.count == 45 }
+  try await scheduler(b) { try await b.server.library.schedules().isEmpty }
+  #expect(machines.runtimeB.timerMessages.count == 45 && machines.runtimeA.timerMessages.isEmpty)
 }
 
 /// A chat with a timer due in `seconds`, by the real clock.

@@ -20,17 +20,17 @@ package func registerSchedules(_ router: inout Router, library: Library, session
 
 /// Entries, for the routes and the Woven tools alike.
 package enum ScheduleBook {
-  /// Checks a draft and saves it: any task, or a timer or wake-up of this machine. `by`
+  /// Checks a draft and saves it: any task or channel's timer, or a timer or wake-up of this machine. `by`
   /// is the session writing it, or nil for the person.
   package static func save(_ id: String?, _ draft: ScheduleDraft, by sessionID: String? = nil, library: Library,
                    sessions: SessionManager) async throws -> ScheduleEntry {
     var draft = draft
     let here = library.machineID
-    guard draft.kind == .task || draft.machineID == here else {
+    guard draft.kind == .task || draft.isOfChannel || draft.machineID == here else {
       throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: draft.machineID)
     }
     if let id, let existing = try await library.schedule(id) {
-      guard existing.kind == .task || existing.machineID == here else {
+      guard existing.kind == .task || existing.draft.isOfChannel || existing.machineID == here else {
         throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: existing.machineID)
       }
       guard existing.kind == draft.kind else { throw ProtocolError(.badRequest, "An entry keeps its kind.") }
@@ -77,7 +77,7 @@ package enum ScheduleBook {
       guard let sessionID = draft.sessionID, let session = try await library.session(sessionID) else {
         throw ProtocolError(.notFound, "A timer or wake-up needs the session it is for.")
       }
-      guard session.machineID == here else {
+      guard draft.isOfChannel || session.machineID == here else {
         throw await notOwner(session.machineID, "That session runs on another machine.", library: library)
       }
       if draft.title.isEmpty { draft.title = draft.kind == .timer ? "Timer" : "Wake-up" }
@@ -85,11 +85,11 @@ package enum ScheduleBook {
     return try await library.saveSchedule(id: id, draft, by: sessionID)
   }
 
-  /// Deletes an entry, or one occurrence of a series: any task, or a timer or wake-up
-  /// this machine runs.
+  /// Deletes an entry, or one occurrence of a series: any task or channel's timer, or a timer or
+  /// wake-up this machine runs.
   package static func delete(_ id: String, occurrence: Int?, library: Library) async throws {
     guard let entry = try await library.schedule(id) else { return }
-    guard entry.kind == .task || entry.machineID == library.machineID else {
+    guard entry.kind == .task || entry.draft.isOfChannel || entry.machineID == library.machineID else {
       throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: entry.machineID)
     }
     if let occurrence, entry.draft.recurrence != nil {

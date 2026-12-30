@@ -183,14 +183,16 @@ public struct StartReceivedChannels: Request {
   public init(transferID: String) { self.transferID = transferID }
 }
 
-/// A timer or wake-up of a channel's chat, as the machine it leaves has it at the switch.
-public struct ChannelsCarriedTimer: Codable, Sendable, Hashable {
-  public var row: SyncRow
-  /// When it last fired, in milliseconds, which only that machine knows; 0 for never.
-  public var firedAt: Int64
+/// What the machine a channel leaves knows of its timers and wake-ups at the switch. They are the
+/// channel's, so nothing of them changes: this is what sync may not have brought the target yet.
+public struct ChannelsCarriedTimers: Codable, Sendable, Hashable {
+  /// The latest deletions of scheduler entries, then the channel's own, as they sync.
+  public var rows: [SyncRow]
+  /// When each of the channel's last fired, in milliseconds, which only that machine knows.
+  public var firedAt: [String: Int64]
 
-  public init(row: SyncRow, firedAt: Int64) {
-    self.row = row
+  public init(rows: [SyncRow], firedAt: [String: Int64]) {
+    self.rows = rows
     self.firedAt = firedAt
   }
 }
@@ -200,10 +202,8 @@ public struct CommitReceivedChannels: Request {
   public static let method = "channels.move.commit"
   public typealias Reply = Done
   public var transferID: String
-  /// The channel's timers and wake-ups, which the target takes over as they are here, whatever
-  /// its library has received of them.
-  public var timers: [ChannelsCarriedTimer]?
-  public init(transferID: String, timers: [ChannelsCarriedTimer]? = nil) {
+  public var timers: ChannelsCarriedTimers?
+  public init(transferID: String, timers: ChannelsCarriedTimers? = nil) {
     self.transferID = transferID
     self.timers = timers
   }

@@ -217,7 +217,7 @@ let scheduleTools: [WovenTool] = [
       let tools = call.tools
       let id = try call.arguments.string("scheduleID")
       guard let entry = try await tools.library.schedule(id) else { throw ToolFailure("No entry \(id).") }
-      if entry.kind != .task, let forwarded = try await call.forward(to: entry.machineID) { return forwarded }
+      if entry.kind != .task, !entry.draft.isOfChannel, let forwarded = try await call.forward(to: entry.machineID) { return forwarded }
       try await ScheduleBook.delete(id, occurrence: nil, library: tools.library)
       return deletedShape.result(["scheduleID": .string(id)])
     }),

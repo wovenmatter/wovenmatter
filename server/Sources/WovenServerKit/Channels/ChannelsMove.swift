@@ -257,16 +257,10 @@ extension ChannelsHost {
     await removeCopy(id, channelID, target: target)
   }
 
-  /// The commit, with the channel's timers as they are now, no more than one piece of a file holds.
-  /// This machine's scheduler hands over any other, which then arrives by sync.
+  /// The commit, with what the target may not know yet of the channel's timers, in no more rows than
+  /// one piece of a file holds.
   func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
-    var room = Self.pieceSize
-    let timers = try? await library.channelTimersToMove(channelID).filter { timer in
-      guard let size = try? Wire.encoder.encode(timer).count, size <= room else { return false }
-      room -= size
-      return true
-    }
-    return CommitReceivedChannels(transferID: id, timers: timers)
+    CommitReceivedChannels(transferID: id, timers: try? await library.channelTimersToMove(channelID, size: Self.pieceSize))
   }
 
   /// Asks the target to start the channel, and asks how it stands every
@@ -521,7 +515,7 @@ extension ChannelsHost {
 
   /// `CommitReceivedChannels`: this machine takes the channel. Once begun,
   /// nothing gives the move back.
-  func commitReceived(_ id: String, timers: [ChannelsCarriedTimer]) async throws {
+  func commitReceived(_ id: String, timers: ChannelsCarriedTimers?) async throws {
     try answerableAfterConversion()
     if committed(id) { return }
     guard let move = incoming, move.id == id else { throw ProtocolError(.notFound, "No such move.") }
@@ -704,7 +698,7 @@ func registerChannelsMove(_ router: inout Router, channels: ChannelsHost) {
     return Done()
   }
   router.on(CommitReceivedChannels.self) { request, _ in
-    try await channels.commitReceived(request.transferID, timers: request.timers ?? [])
+    try await channels.commitReceived(request.transferID, timers: request.timers)
     return Done()
   }
   router.on(AbortReceivedChannels.self) { request, _ in

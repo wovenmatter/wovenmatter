@@ -33,7 +33,8 @@ public struct Recurrence: Codable, Sendable, Hashable {
 
 /// What a person or an agent sets on an entry.
 public struct ScheduleDraft: Codable, Sendable, Hashable {
-  /// A timer's or wake-up's machine: its session's. A task's preferred device: it
+  /// A timer's or wake-up's machine: its session's, or for a channel's the one that runs the
+  /// channel, as it is read. A task's preferred device: it
   /// runs there while that is online, else on the first of its project's devices
   /// that is.
   public var machineID: String
@@ -90,6 +91,10 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
     self.excluded = excluded
     self.enabled = enabled
   }
+
+  /// A timer or wake-up of a channel's chat. It is the channel's: any machine may write it, and the
+  /// one that runs the channel fires it.
+  public var isOfChannel: Bool { kind != .task && sessionID?.hasPrefix("channel:") == true }
 }
 
 /// What has fired of an entry: a task's runs, from whichever machine ran them, and when

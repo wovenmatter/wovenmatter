@@ -252,7 +252,7 @@ class Connection {
         throw new Error(`invalid request: ${parsed.error.issues[0]?.message ?? "malformed"}`);
       }
       const afterReply: (() => void)[] = [];
-      const result = await this.#handle(parsed.data, afterReply);
+      const result = await this.#server.once(parsed.data, () => this.#handle(parsed.data, afterReply));
       this.send({ type: "result", id: parsed.data.id, data: result });
       for (const start of afterReply) start();
     } catch (error) {
@@ -728,6 +728,22 @@ class Server {
     return work;
   }
 
+  /**
+   * A timer's message is dealt with once at a time: sent again while the one before still waits, it adds
+   * nothing here, however long that takes.
+   */
+  async once<T>(request: Request, handle: () => Promise<T>): Promise<T | { pending: true }> {
+    const id = request.type === "message.send" && request.expiresAt !== undefined ? request.deliveryId : undefined;
+    if (id === undefined) return handle();
+    if (this.#sending.has(id)) return { pending: true };
+    this.#sending.add(id);
+    try {
+      return await handle();
+    } finally {
+      this.#sending.delete(id);
+    }
+  }
+
   readonly manager: ChannelManager;
   readonly host: HostLink;
   readonly settings: SettingsService | undefined;
@@ -735,6 +751,7 @@ class Server {
   received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
+  readonly #sending = new Set<string>();
   readonly user: ChannelServerOptions["user"];
   readonly runs: ChannelServerOptions["runs"];
   readonly shared: ChannelServerOptions["shared"];
