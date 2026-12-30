@@ -181,7 +181,10 @@ extension ChannelDisplayEntry {
             defer { previous = item }
             switch item.content {
             case .userMessage(let text, let attachments, let steering):
-                var shown = entry(item, isUser: true, text: text)
+                // A message with only a picture can be saved with the runtime's notes for the model as its text.
+                let isNote = !attachments.isEmpty && text.wholeMatch(of:
+                    #/\[Woven Matter context: "(?:[^"\\]|\\.)*"\]|\[Note: \S+ is unavailable \([^)\n]*\); you are \S+\. Mention this briefly in your reply\.\]/#) != nil
+                var shown = entry(item, isUser: true, text: isNote ? "" : text)
                 shown.isSteering = steering
                 shown.attachments = attachments
                 entries.append(shown)

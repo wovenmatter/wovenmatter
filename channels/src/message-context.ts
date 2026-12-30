@@ -12,6 +12,7 @@ export function contextNote(context: string): string {
   return `[Woven Matter context: ${JSON.stringify(context)}]`;
 }
 
+/** A message with only a picture can end at its note, with no blank line after it. */
 export function stripContextNote(text: string): string {
-  return text.replace(/^\[Woven Matter context: "(?:[^"\\]|\\.)*"\]\n\n/, "");
+  return text.replace(/^\[Woven Matter context: "(?:[^"\\]|\\.)*"\](?:\n\n|$)/, "");
 }

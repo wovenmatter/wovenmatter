@@ -335,9 +335,10 @@ enum ConversationExport {
     static func saveMessages(of target: ChannelTarget, in channels: ChannelsStore) {
         Task {
             do {
-                let (url, title) = try await channels.exportMessages(target)
+                let (url, title, fromCopy) = try await channels.exportMessages(target)
                 if try await save(url: url, title: title, format: .messages) {
-                    channels.notice = target.conversationID == nil ? "Channel exported." : "Thread exported."
+                    let exported = target.conversationID == nil ? "Channel exported" : "Thread exported"
+                    channels.notice = exported + (fromCopy ? " from this Mac's copy. Newer messages may be missing." : ".")
                 }
             } catch {
                 channels.notice = error.localizedDescription

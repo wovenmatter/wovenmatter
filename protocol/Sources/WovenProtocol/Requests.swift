@@ -262,6 +262,18 @@ public struct SessionItems: Request {
     self.limit = limit
     self.ids = ids
   }
+
+  /// Every item saved of a session, oldest first, a page at a time. A page can stop at its size well
+  /// short of its limit, so only an empty one is the end.
+  public static func all(of sessionID: String, isolation: isolated (any Actor)? = #isolation,
+                         call: (SessionItems) async throws -> [SessionItem]) async throws -> [SessionItem] {
+    var items: [SessionItem] = []
+    while true {
+      let page = try await call(SessionItems(sessionID: sessionID, afterSequence: items.last?.sequence ?? 0, limit: 1000))
+      if page.isEmpty { return items }
+      items += page
+    }
+  }
 }
 
 /// A page of a session as a reader sees it (`SessionPage`), from the

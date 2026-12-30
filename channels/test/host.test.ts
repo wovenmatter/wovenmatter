@@ -8,6 +8,8 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalChannelEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
+import { fallbackNote } from "../src/limits.ts";
+import { contextNote } from "../src/message-context.ts";
 import type {
   AccountsSummary,
   ChannelSummary,
@@ -16,7 +18,7 @@ import type {
   MirrorChannel,
   Replies,
 } from "../src/protocol.ts";
-import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
+import { type DisplayEntry, displayEntry, messageText } from "../src/transcript.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -165,8 +167,8 @@ describe("the host interface", () => {
     });
     try {
       const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
-      // An image alone is a message; the model gets the image itself.
-      await server.request("message.send", { channelId: channel.id, text: "", attachments: [attachment] });
+      // An image alone is a message; the model gets the image itself, and the notes the chat leaves out.
+      await server.request("message.send", { channelId: channel.id, text: "", context: "Open note: \"Taxes\"", attachments: [attachment] });
       await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
       expect(seen[0]?.images).toEqual([png.toString("base64")]);
       const ada = await app.manager.get(channel.id);
@@ -176,6 +178,12 @@ describe("the host interface", () => {
         if (display?.role === "user") shown.push(display);
       }
       expect(shown.map((entry) => entry.attachments)).toEqual([[attachment]]);
+      expect(seen[0]?.text).toContain("Taxes");
+      expect(shown[0]?.text).toBe("");
+      const note = fallbackNote("a/main", "weekly", "b/other");
+      for (const content of [note, `${note}\n\n${contextNote("private")}`]) {
+        expect(messageText({ role: "user", content, timestamp: 0 })).toBe("");
+      }
       await vi.waitFor(() =>
         expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
       { timeout: 5000 });

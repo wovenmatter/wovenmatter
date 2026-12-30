@@ -505,6 +505,17 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   #expect(try await contents(a) == contents(b))
 }
 
+@Test func aSessionReadWholeGoesOnPastPagesThatStopAtTheirSize() async throws {
+  let library = try await makeLibrary("a")
+  let session = try await library.createSession(runtime: .codex, title: "Chat")
+  for text in ["one", "two", "three"] { _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: text)) }
+  // Each page is full with its first item, far short of its limit.
+  let items = try await SessionItems.all(of: session.id) { request in
+    try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence, limit: request.limit, byteBudget: 1)
+  }
+  #expect(items.map(\.content) == ["one", "two", "three"].map { .userMessage(text: $0) })
+}
+
 @Test func editOnAMachineWhoseClockIsFarBehindStillReplacesTheRowEverywhere() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b")
   try await a.setSetting("theme", to: .string("dark"))

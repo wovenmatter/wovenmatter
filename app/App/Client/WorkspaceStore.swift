@@ -740,7 +740,7 @@ final class WorkspaceStore {
         guard let session = try await server.call(ListSessions(includeArchived: true)).first(where: { $0.id == id }) else {
             throw ProtocolError(.notFound, "No chat \(id).")
         }
-        return (session, try await server.savedItems(of: id))
+        return (session, try await SessionItems.all(of: id) { try await server.call($0) })
     }
 
     private static func messagesMarkdown(_ session: Session, _ items: [SessionItem]) -> Data {
@@ -960,18 +960,6 @@ enum WorkspaceConversationMutation: Sendable {
     case restore
     /// Deletes the session and its transcript from every library.
     case delete
-}
-
-extension ServerConnection {
-    /// Every item the library holds of a session, oldest first.
-    func savedItems(of sessionID: String) async throws -> [SessionItem] {
-        var items: [SessionItem] = []
-        while true {
-            let page = try await call(SessionItems(sessionID: sessionID, afterSequence: items.last?.sequence ?? 0, limit: 1000))
-            items += page
-            if page.count < 1000 { return items }
-        }
-    }
 }
 
 enum WorkspaceConversationExportFormat: String, Sendable {

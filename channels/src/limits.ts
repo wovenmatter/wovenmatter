@@ -223,7 +223,7 @@ export function fallbackNote(primary: string, kind: LimitKind, active: string): 
 }
 
 const NOTE_PREFIX =
-  /^\[Note: \S+ is unavailable \([^)\n]*\); you are \S+\. Mention this briefly in your reply\.\]\n\n/;
+  /^\[Note: \S+ is unavailable \([^)\n]*\); you are \S+\. Mention this briefly in your reply\.\](?:\n\n|$)/;
 
 /** Whether a user turn already starts with a fallback note. */
 export function hasFallbackNote(text: string): boolean {

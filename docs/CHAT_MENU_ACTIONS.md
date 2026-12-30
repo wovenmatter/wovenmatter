@@ -16,9 +16,10 @@ Right-click a chat in the sidebar:
 
 Right-click a channel or thread, in the Channels list or the Inbox, and choose
 **Export messages**. It saves the whole main chat or thread in the same form,
-from the synced copy while the channel's machine is offline. A message from
-another channel is under that channel's name, and a session's report is one
-line. There is no full run, because channels don't show thinking or tool calls.
+from the synced copy while the channel's machine is offline, which can miss the
+newest messages. A message from another channel is under that channel's name,
+and a session's report is one line. There is no full run, because channels
+don't show thinking or tool calls.
 
 ## Notes and apps
 

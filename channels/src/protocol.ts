@@ -128,7 +128,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     id: requestId,
     type: z.literal("conversation.history"),
     channelId,
-    conversationId,
+    /** The main chat when omitted. */
+    conversationId: conversationId.optional(),
     beforeEntryId: z.number().int().positive(),
   }),
   z.object({
