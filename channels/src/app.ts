@@ -165,7 +165,7 @@ export async function startRuntime(
       for (const provider of live.getProviders()) if (isLocalServer(provider.id)) credentials.invalidate(provider.id);
     };
     stopLocalServers.push(
-      host.onConnected(() => void loadLocalServers()),
+      host.onConnected(() => loadLocalServers()),
       host.onLocalServersChanged(() => void loadLocalServers()),
     );
     /** Load Pi's live catalog; a provider that can't be refreshed keeps the list it had. */
@@ -244,8 +244,11 @@ export async function startRuntime(
       // The server removes a Mac's earlier VM once this is here.
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
+    // Interrupted work needs the server for its files, credentials, tools and local models.
+    const resuming = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
+      resuming: resuming.promise,
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -412,6 +415,7 @@ export async function startRuntime(
       moves,
       log,
     });
+    void host.ready().then(resuming.resolve);
     memory?.start();
     // What an earlier release kept on this machine alone moves to the library once: its settings,
     // and its sidebar groups and order.

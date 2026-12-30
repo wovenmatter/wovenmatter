@@ -57,7 +57,7 @@ export function gatewayTools(host: HostLink, install: (extension: Extension) => 
       again();
     }
   };
-  const stopConnected = host.onConnected(() => void ask());
+  const stopConnected = host.onConnected(() => ask());
   const stopChanged = host.onToolsChanged(() => void ask());
   void ask();
   return () => {

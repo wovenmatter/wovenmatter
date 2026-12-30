@@ -112,7 +112,7 @@ export function wovenTools(
       retry.unref?.();
     }
   };
-  const stopConnected = host.onConnected(() => void ask());
+  const stopConnected = host.onConnected(() => ask());
   const stopChanged = host.onToolsChanged(() => void ask());
   void ask();
   return () => {

@@ -29,7 +29,8 @@ export type HostCall = <M extends HostMethod>(
 export class HostLink {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
-  readonly #connected = new Set<() => void>();
+  readonly #connected = new Set<() => unknown>();
+  readonly #ready = Promise.withResolvers<void>();
   readonly #toolsChanged = new Set<() => void>();
   readonly #localServersChanged = new Set<() => void>();
   #send: ((request: HostRequest) => void) | undefined;
@@ -52,7 +53,10 @@ export class HostLink {
    */
   attach(send: (request: HostRequest) => void): () => void {
     this.#send = send;
-    for (const listener of this.#connected) listener();
+    const asked = [...this.#connected].map((listener) => listener());
+    void Promise.allSettled(asked).then(() => {
+      if (this.#send === send) this.#ready.resolve();
+    });
     return () => {
       if (this.#send !== send) return;
       this.#send = undefined;
@@ -64,8 +68,22 @@ export class HostLink {
     };
   }
 
-  /** Called on every server connection (the mirror asks for its checkpoints again). */
-  onConnected(listener: () => void): () => void {
+  /**
+   * Resolves once the server has connected and what its listeners return has settled, or after `limitMs`: a
+   * call made before then fails, which must not pass for the server's answer.
+   */
+  async ready(limitMs = this.#timeoutMs): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limitMs);
+      timer.unref?.();
+    });
+    await Promise.race([this.#ready.promise, limit]);
+    clearTimeout(timer);
+  }
+
+  /** Called on every server connection (the mirror asks for its checkpoints again). `ready` waits for a promise it returns. */
+  onConnected(listener: () => unknown): () => void {
     this.#connected.add(listener);
     return () => this.#connected.delete(listener);
   }

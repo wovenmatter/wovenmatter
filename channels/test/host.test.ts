@@ -525,6 +525,73 @@ describe("the host interface", () => {
     }
   });
 
+  it("goes on with interrupted work once the server is there, or after a while without one", async () => {
+    const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+    const file = attached("site.zip", "application/zip", zip);
+    const store = await contentStore(dir.path, [zip]);
+    let hold = false;
+    let toolsListed = false;
+    const asked: { request: string; toolsListed: boolean }[] = [];
+    const start = async (hostTimeoutMs = 5000) => {
+      const faux = fauxProvider({ tokensPerSecond: 2000 });
+      faux.setResponses(Array.from({ length: 10 }, () => async (context, options) => {
+        asked.push({ request: JSON.stringify(context.messages), toolsListed });
+        const { signal } = options ?? {};
+        if (hold) await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+        return fauxAssistantMessage([fauxText("They sent a site.")]);
+      }));
+      const models = createModels();
+      models.setProvider(faux.provider);
+      toolsListed = false;
+      app = await startTestRuntime(dir.path, {
+        models, hostTimeoutMs, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }),
+      });
+      return app;
+    };
+    const connect = (runtime: TestRuntime) => FakeServer.open(runtime.socket, {
+      "content.file": store.handler,
+      "tools.list": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        toolsListed = true;
+        return { allowed: false, tools: [], instructions: "" };
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    const summaries = (count: number) =>
+      vi.waitFor(() => expect(asked.filter(({ request }) => request.includes("<conversation>"))).toHaveLength(count), { timeout: 5000 });
+
+    const first = await start();
+    let server = await connect(first);
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const chat = await (await first.manager.get(channel.id)).main();
+    await server.request("message.send", { channelId: channel.id, text: "Look", attachments: [file] });
+    await chat.waitForIdle(BACKGROUND_CONTEXT);
+    await server.request("message.send", { channelId: channel.id, text: "Thanks" });
+    await chat.waitForIdle(BACKGROUND_CONTEXT);
+    hold = true;
+    void chat.compact(undefined, BACKGROUND_CONTEXT).catch(() => {});
+    await summaries(1);
+    await server.close();
+    await first.close();
+
+    // The server connects a while after the runtime started, and is slow to say which tools there are.
+    const second = await start();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await summaries(1);
+    server = await connect(second);
+    await summaries(2);
+    expect(asked.at(-1)!.request).toContain(`- site.zip: ${store.path(file.digest)}`);
+    expect(asked.at(-1)!.toolsListed).toBe(true);
+    await server.close();
+    await second.close();
+
+    // No server ever connects.
+    await start(200);
+    await summaries(3);
+    expect(asked.at(-1)!.request).toContain("- site.zip: not available on this machine yet");
+  });
+
   it("moves one channel to another machine's runtime and leaves the others", async () => {
     const handlers = {
       "mirror.checkpoints": () => ({ channels: {} }),
