@@ -542,7 +542,7 @@
         A03000000000000000000005 /* Sparkle */ = {
             isa = XCRemoteSwiftPackageReference;
             repositoryURL = "https://github.com/sparkle-project/Sparkle";
-            requirement = { kind = revision; revision = 7653e0fd5fedeac1951de8059ca891396f8b808c; };
+            requirement = { kind = revision; revision = 436ee087635f9632a2337e3f8ad0d91a6daeff65; };
         };
 /* End XCRemoteSwiftPackageReference section */
 
