@@ -144,6 +144,8 @@ struct ChannelTurnTests {
         let transcript = [
             item(1, "1", .userMessage(text: "Go", attachments: [plan])),
             item(2, "2", .toolCall(ToolCall(name: "bash", input: "hidden", output: "hidden"))),
+            item(8, "2.1", .toolCall(ToolCall(name: "thinking", input: "hidden", output: "hidden", kind: .thinking))),
+            item(9, "2.2", .toolCall(ToolCall(name: "todo", input: "hidden", plan: [PlanEntry(text: "hidden", status: .pending)]))),
             item(3, "3", .assistantMessage(text: "Done")),
             item(4, "4", .userMessage(text: "[Message from channel \"Ada\" (id 0b5f8f0e-6c1c-4f43-9a55-0d3a6f0f2c11) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease")),
             item(5, "5", .userMessage(text: started + "Session “Tests” (session s-1, codex) [failed]:\nraw text")),
