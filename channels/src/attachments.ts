@@ -131,35 +131,37 @@ export type FileLocator = (digest: string) => Promise<string | undefined>;
 /** Asks the server for each file until it has it. One not here yet is asked for again by the next request. */
 export function fileLocator(call: HostCall): FileLocator {
   const known = new Map<string, string>();
-  const asking = new Map<string, Promise<string | undefined>>();
   return async (digest) => {
     const here = known.get(digest);
     if (here) return here;
-    let answer = asking.get(digest);
-    if (!answer) {
-      answer = call("content.file", { digest })
-        .then(({ path }) => {
-          known.set(digest, path);
-          return path;
-        })
-        .catch(() => undefined)
-        .finally(() => asking.delete(digest));
-      asking.set(digest, answer);
-    }
-    return answer;
+    const found = await call("content.file", { digest }).catch(() => undefined);
+    if (found) known.set(digest, found.path);
+    return found?.path;
   };
 }
 
-/** `locate` for work that `signal` cancels: it then looks nothing more up and waits for no lookup, which others may share. */
-export function cancellable(locate: FileLocator, signal: AbortSignal | undefined): FileLocator {
-  if (!signal) return locate;
-  return (digest) =>
-    new Promise((resolve, reject) => {
-      const cancel = () => reject(signal.reason);
-      if (signal.aborted) return cancel();
-      signal.addEventListener("abort", cancel, { once: true });
-      void locate(digest).then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
-    });
+/** What `work` comes to, or a throw as soon as `signal` fires: the work then ends by itself, unheard. */
+export function untilAborted<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work();
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    void work().then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+/**
+ * `locate` for one request, which `signal` cancels: it asks for each file once. Requests share no lookup,
+ * as a file may have come since another one asked.
+ */
+export function forRequest(locate: FileLocator, signal: AbortSignal | undefined): FileLocator {
+  const asked = new Map<string, ReturnType<FileLocator>>();
+  return (digest) => {
+    const answer = asked.get(digest) ?? untilAborted(() => locate(digest), signal);
+    asked.set(digest, answer);
+    return answer;
+  };
 }
 
 const MISSING = "not available on this machine yet";

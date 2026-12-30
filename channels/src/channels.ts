@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
-import type { MessageFiles } from "./attachments.ts";
+import { type MessageFiles, untilAborted } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
@@ -86,8 +86,8 @@ export class Channel {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
-  /** How often each conversation was stopped, so a message still reading its files then is not sent. */
-  readonly #stops = new Map<number, number>();
+  /** What the next stop of each conversation ends: the messages still reading their files. */
+  readonly #stops = new Map<number, AbortController>();
   /** Deleted threads whose work is being stopped, so may still write entries. */
   readonly #stopping = new Set<number>();
   /** The deleted threads that write no more, and the newest entry of them all. */
@@ -250,19 +250,20 @@ export class Channel {
   ) {
     // A message's files are read before its turn: that can take a while, and a deletion does not wait for it.
     let files: MessageFiles | undefined;
-    let stopped = () => false;
+    let stopped: AbortSignal | undefined;
     if (options.files) {
       const { id } = await this.conversation(conversationId, options.routing);
-      const stops = this.#stops.get(id);
-      stopped = () => this.#stops.get(id) !== stops;
-      files = await options.files();
+      const stop = this.#stops.get(id) ?? new AbortController();
+      this.#stops.set(id, stop);
+      stopped = stop.signal;
+      files = await untilAborted(options.files, stopped);
     }
     return this.#inTurn(async () => {
       const conversation = await this.conversation(conversationId, options.routing);
       if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
       // A just-chosen model reaches each channel's conversations a moment after the profile saves.
       if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
-      if (stopped()) throw new Error("Stopped before the message was sent.");
+      stopped?.throwIfAborted();
       const note = this.#note();
       // Each note ends in a blank line, also with no text after it: the chat hides it by that.
       const notes = [note, round === 0 && context ? contextNote(context) : undefined].filter(Boolean);
@@ -316,7 +317,8 @@ export class Channel {
    */
   async abort(conversationId?: number): Promise<Conversation> {
     const conversation = await this.conversation(conversationId);
-    this.#stops.set(conversation.id, (this.#stops.get(conversation.id) ?? 0) + 1);
+    this.#stops.get(conversation.id)?.abort(new Error("Stopped before the message was sent."));
+    this.#stops.delete(conversation.id);
     await conversation.abort(ctx);
     return conversation;
   }

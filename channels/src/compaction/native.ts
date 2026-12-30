@@ -6,7 +6,7 @@ import type {
   Models,
   UserMessage,
 } from "@earendil-works/pi-ai";
-import { cancellable, type FileLocator, placesOf, withLocalFiles } from "../attachments.ts";
+import { type FileLocator, forRequest, placesOf, withLocalFiles } from "../attachments.ts";
 import type { Reasoning } from "../config.ts";
 
 /**
@@ -309,7 +309,7 @@ export async function compactNative(request: CompactRequest): Promise<NativeOutc
   const keeps = strategy !== "claude-agent-sdk-compact" && strategy !== "anthropic-compaction";
   const files: Record<string, string> = {};
   const write = keeps ? (place: string, ref: string) => (files[ref] = `${place} (${ref})`) : undefined;
-  const locate = request.locateFile && cancellable(request.locateFile, request.signal);
+  const locate = request.locateFile && forRequest(request.locateFile, request.signal);
   const messages = (locate && (await withLocalFiles(request.messages, locate, write))) ?? request.messages;
   if (strategy === "claude-agent-sdk-compact") return claudeAgentCompact({ ...request, messages });
   const prior = request.prior && (await localWindow(request.prior, locate, write));

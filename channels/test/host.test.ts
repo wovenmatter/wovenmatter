@@ -327,18 +327,18 @@ describe("the host interface", () => {
     }
   });
 
-  it("does not send a message stopped while its file was still being read", async () => {
+  it("ends a send at once when it is stopped while its file is still being read", async () => {
     const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
     const store = await contentStore(dir.path, [zip]);
     const { seen, models } = watching();
     app = await startTestRuntime(dir.path, { models });
+    let lookups = 0;
     const asked = Promise.withResolvers<void>();
-    const found = Promise.withResolvers<void>();
     const server = await FakeServer.open(app.socket, {
       "content.file": async (params) => {
+        if (lookups++) return store.handler(params);
         asked.resolve();
-        await found.promise;
-        return store.handler(params);
+        return new Promise(() => {});
       },
       "mirror.checkpoints": () => ({ channels: {} }),
       "mirror.channel": () => ({}),
@@ -349,7 +349,6 @@ describe("the host interface", () => {
       const sent = expect(server.request("message.send", fields)).rejects.toThrow(/Stopped before/);
       await asked.promise;
       await server.request("conversation.abort", { channelId: channel.id });
-      found.resolve();
       await sent;
       const main = await (await app.manager.get(channel.id)).main();
       await main.waitForIdle(BACKGROUND_CONTEXT);
@@ -358,6 +357,8 @@ describe("the host interface", () => {
       // The next one goes.
       await server.request("message.send", fields);
       await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen).toHaveLength(1);
     } finally {
       await server.close();
     }
@@ -404,11 +405,46 @@ describe("the host interface", () => {
 
       // Nor does closing the channel, for a summary being prepared.
       const compacting = main.compact(undefined, BACKGROUND_CONTEXT).catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.waitFor(() => expect(lookups).toBe(2 * files.length));
       await prompt(app.manager.suspend(channel.id));
       await compacting;
-      expect(lookups).toBe(files.length);
+      expect(lookups).toBe(2 * files.length);
       expect(seen).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("asks again for a file that came while a request since stopped still waited for it", async () => {
+    const pdf = Buffer.from("%PDF");
+    const file = attached("report.pdf", "application/pdf", pdf);
+    const store = await contentStore(dir.path, [pdf]);
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    const answers = ["here", "missing", "never"];
+    const server = await FakeServer.open(app.socket, {
+      "content.file": async (params) => {
+        const answer = answers.shift() ?? "here";
+        if (answer === "never") await new Promise(() => {});
+        if (answer === "missing") throw new Error("That attachment is not on this machine.");
+        return store.handler(params);
+      },
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const main = await (await app.manager.get(channel.id)).main();
+      await server.request("message.send", { channelId: channel.id, text: "Read it", attachments: [file] });
+      await main.waitForIdle(BACKGROUND_CONTEXT);
+      expect(seen.at(-1)).toContain("Attached files:\n- report.pdf: not available on this machine yet");
+      await server.request("message.send", { channelId: channel.id, text: "And now?" });
+      await vi.waitFor(() => expect(answers).toEqual([]));
+      await server.request("conversation.abort", { channelId: channel.id });
+
+      await server.request("message.send", { channelId: channel.id, text: "Here it is", attachments: [file] });
+      await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5000 });
+      expect(seen.at(-1)).toContain(`Attached files:\n- report.pdf: ${store.path(file.digest)}`);
     } finally {
       await server.close();
     }

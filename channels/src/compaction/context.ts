@@ -13,7 +13,7 @@ import {
   ProviderDoc,
   type Registry,
 } from "@earendil-works/pi-durable";
-import { cancellable, type FileLocator, fileRefs, withLocalFiles, withLocalRefs } from "../attachments.ts";
+import { type FileLocator, fileRefs, forRequest, withLocalFiles, withLocalRefs } from "../attachments.ts";
 import { isReasoning, type Reasoning } from "../config.ts";
 import { type ModelCallUsage, providerUsage, replyUsage } from "../usage.ts";
 import {
@@ -153,7 +153,7 @@ export class NativeCompaction {
   }
 
   #locate(signal: AbortSignal | undefined): FileLocator | undefined {
-    return this.#options.locateFile && cancellable(this.#options.locateFile, signal);
+    return this.#options.locateFile && forRequest(this.#options.locateFile, signal);
   }
 
   /** Models whose requests carry the active native window; `transport: "sse"` like Woven. */
