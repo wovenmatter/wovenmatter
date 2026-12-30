@@ -85,6 +85,10 @@ With `message_channel`, sessions reply to the last chat the channel wrote
 from. Channels look for the other channel’s last message in the current
 chat, even across machines. Both fall back to the main chat if there’s no
 match or the thread was deleted. Choose an existing thread with `threadID`
-or the main chat with `mainChat`.
+or the main chat with `mainChat`. In the channel’s chat, a message from a
+session, another channel or an outside agent says who it’s from. Click a
+session’s or channel’s name to open it.
+When a session the channel started finishes or needs input, the chat shows
+one line with **Open**.
 
 Next: [Your machines](machines.md) or [Updates](updates.md).

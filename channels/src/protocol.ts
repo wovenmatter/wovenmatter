@@ -3,7 +3,7 @@ import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
-import type { DisplayEntry } from "./transcript.ts";
+import { type DisplayEntry, type MessageSender, REPORT_OUTCOMES } from "./transcript.ts";
 
 const channelId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
@@ -164,6 +164,13 @@ export const requestSchema = z.discriminatedUnion("type", [
     from: z
       .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
       .optional(),
+    /**
+     * Set by the server: the message is the report of the session `from` names, and what its turn came
+     * to. Beside `from`, not in it, so a runtime of another release still takes the message.
+     */
+    report: z.enum(REPORT_OUTCOMES).optional(),
+    /** Set by the server: an agent outside Woven Matter sent this, by what it is called. */
+    outsideAgent: z.string().trim().min(1).max(200).optional(),
     /** Set by the server: a retry with the same id is accepted without submitting again. */
     deliveryId: z.string().min(1).max(128).optional(),
   }),
@@ -526,8 +533,8 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: joined a turn that was already running. */
   steering?: true;
-  /** user: an agent session that sent it (`message_channel`), not the person. */
-  from?: { name: string; sessionId: string };
+  /** user: who sent it, when not the person. */
+  from?: MessageSender;
   /**
    * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.

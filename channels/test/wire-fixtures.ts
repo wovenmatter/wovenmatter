@@ -100,6 +100,10 @@ const snapshot = {
     id: 14, conversationId: 4, role: "assistant", text: "Checking again.", createdAt: MS + 2_000, commentary: true,
   }, {
     id: 15, conversationId: 4, role: "user", text: "Check iOS too.", createdAt: MS + 3_000, steering: true,
+    from: { name: "Fix the build", sessionId: "s-7", source: "subagent", outcome: "finished" },
+  }, {
+    id: 16, conversationId: 4, role: "user", text: `[Message from channel "Max" (id ${MAX}) in its main chat (conversation 1)]\nDone.`,
+    createdAt: MS + 4_000, from: { name: "Max", channelId: MAX, conversationId: 1 },
   }],
   running: true,
   streaming: "Looking at the log",

@@ -343,6 +343,8 @@ private let channelTools: [WovenTool] = [
       // Saved in the channel's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
+      } else {
+        request["outsideAgent"] = .string("an agent outside Woven Matter")
       }
       let reply = try await call.machine.channels.call(.object(request), caller: tools.localCaller)
       return channelMessageShape.result(["channelID": .string(channelID), "conversationID": reply["conversationId"]])
