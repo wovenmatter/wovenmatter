@@ -336,7 +336,9 @@ enum ChannelsMirrorMapping {
       return ChannelMirror.Item(id: "\(session):\(item.key)", sessionID: session, content: content(item),
                             author: item.from.map {
                               ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
-                                         channelConversation: $0.conversationId.map { ChannelConversation(id: $0) })
+                                         source: $0.source.flatMap(ItemSource.init(rawValue:)),
+                                         channelConversation: $0.conversationId.map { ChannelConversation(id: $0) },
+                                         outcome: $0.outcome.flatMap(SubagentMark.Outcome.init(rawValue:)))
                             },
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }

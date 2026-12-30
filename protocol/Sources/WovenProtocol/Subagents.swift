@@ -83,28 +83,6 @@ extension Notice.Kind {
   public static let answeredByParent = Notice.Kind(rawValue: "answeredByParent")
 }
 
-/// The words a session's manager is told its report in. A channel saves them as
-/// a message from the session, which its chat shows as what the report says.
-public enum SessionReport {
-  public static let lead = "This message is from Woven Matter, not the person: the sessions you started report.\n\n"
-
-  /// What starts the part about one session, before its outcome in brackets or what it waits on.
-  public static func label(_ kind: String, title: String, sessionID: String, runtime: RuntimeKind) -> String {
-    "\(kind) “\(title)” \(mark(sessionID))\(runtime.rawValue))"
-  }
-
-  /// What a message from `sessionID` reports of it, or nil when the message is no report.
-  public static func outcome(in text: String, of sessionID: String) -> SubagentMark.Outcome? {
-    guard text.hasPrefix(lead), let mark = text.range(of: mark(sessionID)),
-          let end = text.range(of: ")", range: mark.upperBound..<text.endIndex) else { return nil }
-    let rest = text[end.upperBound...]
-    guard rest.hasPrefix(" ["), let close = rest.firstIndex(of: "]") else { return .question }
-    return SubagentMark.Outcome(rawValue: String(rest[..<close].dropFirst(2))) ?? .finished
-  }
-
-  private static func mark(_ sessionID: String) -> String { "(session \(sessionID), " }
-}
-
 /// Stops a subagent because its parent was stopped, on the machine that owns
 /// it, and its own working subagents with it. Only servers send it.
 public struct StopWithParent: Request {

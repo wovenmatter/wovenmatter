@@ -219,14 +219,19 @@ public enum ChannelsWire {
 
   // MARK: Conversations
 
-  /// Who sent a message, when not the person: an agent session by its id, or
-  /// another channel by its id and the conversation it wrote from.
+  /// Who sent a message, when not the person: an agent session by its id,
+  /// another channel by its id and the conversation it wrote from, or, with
+  /// neither, an agent outside Woven Matter.
   public struct MessageSender: Codable, Sendable, Hashable {
     /// The session's or channel's name when it sent it.
     public var name: String
     public var sessionId: String?
     public var channelId: String?
     public var conversationId: Int?
+    /// An `ItemSource`: "subagent" for a session's report to the channel that started it.
+    public var source: String?
+    /// A `SubagentMark.Outcome`, with a report: what it says.
+    public var outcome: String?
   }
 
   public struct DisplayEntry: Codable, Sendable, Hashable, Identifiable {
@@ -235,7 +240,7 @@ public enum ChannelsWire {
     public var conversationId: Int
     /// "user" or "assistant".
     public var role: String
-    /// As the channel reads it: a channel's message and a session's report start with words that say so.
+    /// As the channel reads it: a channel's message starts with a line that says so.
     public var text: String
     /// Who sent a user message, when not the person.
     public var from: MessageSender?

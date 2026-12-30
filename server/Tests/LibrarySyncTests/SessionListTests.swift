@@ -187,8 +187,8 @@ import WovenProtocol
 @Test func aSessionsReportIsNoPreviewInAChatOrAChannel() async throws {
   let library = try await Library.open(
     folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
-  let started = ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")
-  let report = SessionReport.lead + SessionReport.label("Session", title: "Tests", sessionID: "s-1", runtime: .codex) + " [finished]:\nIt’s done."
+  let started = ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1", source: .subagent, outcome: .finished)
+  let report = "This message is from Woven Matter, not the person: the sessions you started report."
 
   // A chat saves the report as a notice.
   let session = try await library.createSession(runtime: .codex, title: "Chat")
@@ -210,7 +210,6 @@ import WovenProtocol
   #expect(try await preview(after: report, from: started) == nil)
   #expect(try await preview(after: "Started.", isReply: true) == "Started.")
   #expect(try await preview(after: report, from: started) == "Started.")
-  #expect(try await preview(after: "Is it done?", from: started) == "Is it done?")
-  // The person's own copy of a report is what they said.
-  #expect(try await preview(after: report)?.hasPrefix("This message is from Woven Matter") == true)
+  // What the session itself says shows, whatever its words.
+  #expect(try await preview(after: report, from: ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")) == report)
 }

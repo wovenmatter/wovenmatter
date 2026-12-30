@@ -573,6 +573,13 @@ final class ChannelsStore {
         }
     }
 
+    /// The chat another channel's message came from, while it can be opened: never another
+    /// chat of that channel, and nothing of a deleted one.
+    func openableChat(channelID: String, conversationID: Int?) -> SavedChannelChat? {
+        guard let conversationID, channels.contains(where: { $0.id == channelID }) else { return nil }
+        return savedChat(channelID: channelID, conversationID: conversationID)
+    }
+
     // MARK: Requests
 
     /// One request of `channels/src/protocol.ts`: one about a channel (`channelId`) to its machine's

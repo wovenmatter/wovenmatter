@@ -120,7 +120,9 @@
         "steering": true,
         "from": {
           "name": "Fix the build",
-          "sessionId": "s-7"
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
         }
       },
       {
@@ -775,7 +777,9 @@
         "steering": true,
         "from": {
           "name": "Fix the build",
-          "sessionId": "s-7"
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
         }
       },
       {

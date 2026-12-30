@@ -402,7 +402,7 @@ package actor Subagents {
           "type": .string("message.send"), "channelId": .string(chat.channelID), "conversationId": .integer(Int64(chat.conversationID)),
           "routing": .string("reply"), "text": .string(Self.report([entry], toChannel: true)),
           "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entry.session.id)]),
-          "deliveryId": .string(deliveryID),
+          "report": .string((entry.mark.outcome ?? .finished).rawValue), "deliveryId": .string(deliveryID),
         ]))
         _ = try await library.appendItem(sessionID: chatID, content: .notice(Self.reportNotice([entry])), author: author)
       }
@@ -531,8 +531,7 @@ package actor Subagents {
   package static func report(_ entries: [Entry], toChannel: Bool = false) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
-      let label = SessionReport.label(toChannel || entry.session.independent == true ? "Session" : "Subagent",
-                                      title: entry.session.title, sessionID: entry.session.id, runtime: entry.session.runtime)
+      let label = "\(toChannel || entry.session.independent == true ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
       if let prompt = entry.prompt { return "\(label) \(question(prompt, mayApprove: entry.mayApprove))" }
       let outcome = entry.mark.outcome ?? .finished
       let text = result(entry.turn)
@@ -543,9 +542,8 @@ package actor Subagents {
       budget -= size
       return "\(label) [\(outcome.rawValue)]:\n\(text)"
     }
-    let lead = toChannel || entries.contains { $0.session.independent == true } ? SessionReport.lead
-      : "This message is from Woven Matter, not the person: your subagents report.\n\n"
-    return lead + parts.joined(separator: "\n\n")
+    let lead = toChannel || entries.contains { $0.session.independent == true } ? "the sessions you started report" : "your subagents report"
+    return "This message is from Woven Matter, not the person: \(lead).\n\n" + parts.joined(separator: "\n\n")
   }
 
   /// What a finished turn came to, as a report or `read_session` gives it.

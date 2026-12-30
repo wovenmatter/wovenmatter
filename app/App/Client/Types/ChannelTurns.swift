@@ -90,7 +90,8 @@ enum ChannelReplyIssue: Equatable, Sendable {
 
 // MARK: - Conversations
 
-/// Who sent a channel a message, when not the person: an agent session, or a chat of another channel.
+/// Who sent a channel a message, when not the person: an agent session, a chat of
+/// another channel, or, with neither id, an agent outside Woven Matter.
 struct ChannelMessageSender: Equatable, Sendable {
     /// Its name when it sent the message.
     let name: String
@@ -98,8 +99,12 @@ struct ChannelMessageSender: Equatable, Sendable {
     var channelID: String?
     /// The chat of the other channel it was sent from.
     var conversationID: Int?
+    /// What made the server send it on the sender's behalf.
+    var source: ItemSource?
+    var outcome: SubagentMark.Outcome?
+
     /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
-    var report: SubagentMark.Outcome?
+    var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
 }
 
 struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
@@ -166,15 +171,15 @@ extension ChannelDisplayEntry {
                   attachments: entry.attachments ?? [])
         if let from = entry.from {
             attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
-                                               conversationID: from.conversationId))
+                                               conversationID: from.conversationId,
+                                               source: from.source.flatMap(ItemSource.init(rawValue:)),
+                                               outcome: from.outcome.flatMap(SubagentMark.Outcome.init(rawValue:))))
         }
     }
 
-    /// Says who sent it, without the words that tell the channel so: they are for the model.
+    /// Says who sent it. A report shows as its outcome, and a channel's message without the line that names it to the model.
     private mutating func attribute(to from: ChannelMessageSender) {
-        var from = from
-        if let sessionID = from.sessionID, let outcome = SessionReport.outcome(in: text, of: sessionID) {
-            from.report = outcome
+        if from.report != nil {
             text = ""
         } else if from.channelID != nil, text.hasPrefix("[Message from "), let line = text.range(of: "]\n") {
             text = String(text[line.upperBound...])
@@ -214,9 +219,10 @@ extension ChannelDisplayEntry {
                 var shown = entry(item, isUser: true, text: text)
                 shown.isSteering = steering
                 shown.attachments = attachments
-                if let author = item.author, author.sessionID != nil || author.channelID != nil {
+                if let author = item.author {
                     shown.attribute(to: ChannelMessageSender(name: author.name, sessionID: author.sessionID, channelID: author.channelID,
-                                                             conversationID: author.channelConversation?.id))
+                                                             conversationID: author.channelConversation?.id,
+                                                             source: author.source, outcome: author.outcome))
                 }
                 entries.append(shown)
             case .assistantMessage(let text, let attachments):

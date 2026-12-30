@@ -7,10 +7,23 @@ import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
 import type { VisualReply } from "./protocol.ts";
 
-/** Who sent a user message, when not the person: an agent session, or a chat of another channel. */
-export type MessageSender =
-  | { readonly name: string; readonly sessionId: string }
-  | { readonly name: string; readonly channelId: string; readonly conversationId?: number };
+/** What a session's report says its turn came to, or that it needs input: the server's `SubagentMark.Outcome`. */
+export const REPORT_OUTCOMES = ["finished", "failed", "stopped", "interrupted", "question", "unreachable"] as const;
+export type ReportOutcome = (typeof REPORT_OUTCOMES)[number];
+
+/** Who sent a user message, when not the person. With neither id, an agent outside Woven Matter. */
+export type MessageSender = {
+  readonly name: string;
+  /** An agent session. */
+  readonly sessionId?: string;
+  /** Another channel, and its chat the message came from. */
+  readonly channelId?: string;
+  readonly conversationId?: number;
+  /** What made the server send it on the sender's behalf (`ItemSource`): "subagent" is a session's report. */
+  readonly source?: "subagent";
+  /** With "subagent": what the report says. */
+  readonly outcome?: ReportOutcome;
+};
 
 /** What clients render for one durable entry. */
 export type DisplayEntry = {
@@ -18,7 +31,7 @@ export type DisplayEntry = {
   /** The conversation that owns the entry; differs from the viewed one for inherited entries. */
   readonly conversationId: number;
   readonly role: "user" | "assistant";
-  /** As the channel reads it: a channel's message and a session's report start with words that say so. */
+  /** As the channel reads it: a channel's message starts with a line that says so. */
   readonly text: string;
   /** user: who sent it, when not the person. */
   readonly from?: MessageSender;
@@ -105,12 +118,10 @@ export function messageSender(entry: EntryRecord): MessageSender | undefined {
   const data = entry.data;
   if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
   const { from, fromChannel } = data as {
-    from?: { name?: unknown; sessionId?: unknown };
+    from?: MessageSender;
     fromChannel?: { channelId?: unknown; conversationId?: unknown };
   };
-  if (typeof from?.name === "string" && typeof from.sessionId === "string") {
-    return { name: from.name, sessionId: from.sessionId };
-  }
+  if (typeof from?.name === "string") return from;
   if (typeof fromChannel?.channelId !== "string") return undefined;
   const { channelId, conversationId } = fromChannel;
   // The entry names a channel by id only. Its name is in the line `message_channel` starts with (tools.ts).

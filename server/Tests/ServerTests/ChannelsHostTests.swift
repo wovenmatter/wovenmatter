@@ -388,21 +388,23 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
        {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello", "steering": true,
-        "from": {"name": "Build", "sessionId": "s-1"},
+        "from": {"name": "Build", "sessionId": "s-1", "source": "subagent", "outcome": "question"},
         "attachments": [{"name": "Pasted Image.png", "mimeType": "image/png", "digest": "\(String(repeating: "a", count: 64))", "size": 68}]},
        {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
        {"key": "4.1", "conversationId": 1, "createdAt": 2001, "kind": "thinking", "text": "Look first."},
        {"key": "4.2", "conversationId": 1, "createdAt": 2002, "kind": "tool",
         "tool": {"name": "bash", "input": "ls", "output": "\(long)", "failed": false}},
        {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "user", "text": "The build passed.",
-        "from": {"name": "Bo", "channelId": "b2", "conversationId": 4}}],
-     "upTo": 5}
+        "from": {"name": "Bo", "channelId": "b2", "conversationId": 4}},
+       {"key": "6", "conversationId": 1, "createdAt": 4000, "kind": "user", "text": "Hi.",
+        "from": {"name": "an agent outside Woven Matter"}}],
+     "upTo": 6}
     """)
   _ = try await runtime.host("mirror.channel", push)
   _ = try await runtime.host("mirror.channel", push)
 
   let checkpoints = try await runtime.host("mirror.checkpoints", .object([:]))
-  #expect(checkpoints == json(#"{"channels": {"b1": 5}}"#))
+  #expect(checkpoints == json(#"{"channels": {"b1": 6}}"#))
 
   let saved = try await client.call(ListSavedChannels())
   #expect(saved.channels.map(\.name) == ["Ada"])
@@ -411,7 +413,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(main.session.title == "Ada")
   #expect(main.session.runtime == .channels)
   let items = try await client.call(SessionItems(sessionID: main.session.id))
-  #expect(items.map(\.sequence) == [1, 2, 3, 4, 5])
+  #expect(items.map(\.sequence) == [1, 2, 3, 4, 5, 6])
   #expect(items.map(\.content) == [
     .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
                                                          digest: String(repeating: "a", count: 64), size: 68)], steering: true),
@@ -419,9 +421,11 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
     .userMessage(text: "The build passed."),
+    .userMessage(text: "Hi."),
   ])
-  #expect(items.first?.author == ItemAuthor(channelID: nil, name: "Build", sessionID: "s-1"))
-  #expect(items.last?.author == ItemAuthor(channelID: "b2", name: "Bo", channelConversation: ChannelConversation(id: 4)))
+  #expect(items.first?.author == ItemAuthor(channelID: nil, name: "Build", sessionID: "s-1", source: .subagent, outcome: .question))
+  #expect(items.last?.author == ItemAuthor(channelID: nil, name: "an agent outside Woven Matter"))
+  #expect(items[4].author == ItemAuthor(channelID: "b2", name: "Bo", channelConversation: ChannelConversation(id: 4)))
   guard case .toolCall(let call) = items[3].content else { return }
   #expect(call.output?.contains("characters left out") == true)
 }
@@ -910,7 +914,13 @@ func aSessionMessagesAChannelAsItself() async throws {
   let sent = try #require(runtime.received.last { $0["type"]?.string == "message.send" })
   #expect(sent["text"]?.string == "Done.")
   #expect(sent["from"] == .object(["name": .string("Build"), "sessionId": .string(session.id)]))
-  #expect(sent["context"]?.string?.contains(session.id) == true)
+  #expect(sent["context"]?.string?.contains(session.id) == true && sent["outsideAgent"] == nil && sent["report"] == nil)
+
+  // An agent that is no session here is named too, so its message never shows as the person's.
+  _ = await tools.call("message_channel", arguments: .object(["channelID": .string("b1"), "text": .string("Hi.")]),
+                       caller: ToolCaller(machineID: host.server.machineID))
+  let outside = try #require(runtime.received.last { $0["type"]?.string == "message.send" })
+  #expect(outside["text"]?.string == "Hi." && outside["from"] == nil && outside["outsideAgent"]?.string == "an agent outside Woven Matter")
 }
 
 @Test(.timeLimit(.minutes(1)))

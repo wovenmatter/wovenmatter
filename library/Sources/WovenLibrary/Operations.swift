@@ -214,7 +214,7 @@ extension Library {
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0
         AND kind IN ('userMessage', 'assistantMessage')
         AND NOT (kind = 'userMessage' AND author IS NOT NULL
-          AND substr(json_extract(body, '$.text'), 1, \(SessionReport.lead.unicodeScalars.count)) IS '\(SessionReport.lead)')
+          AND json_extract(author, '$.source') IS '\(ItemSource.subagent.rawValue)')
         ORDER BY sequence DESC LIMIT 1)
     """
 

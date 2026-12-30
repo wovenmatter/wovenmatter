@@ -29,7 +29,7 @@ import {
 import type { SettingsService } from "./settings/service.ts";
 import type { SettingsStore } from "./settings/store.ts";
 import type { ChannelRecord, ThreadRecord } from "./storage/registry.ts";
-import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts";
+import { assistantText, type DisplayEntry, displayEntry, type MessageSender } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
@@ -494,6 +494,9 @@ class Connection {
         if (!request.text.trim() && !attachments.length) {
           throw new Error("invalid request: a message needs text or an image");
         }
+        const from: MessageSender | undefined = request.from
+          ? { ...request.from, ...(request.report ? { source: "subagent", outcome: request.report } : {}) }
+          : request.outsideAgent ? { name: request.outsideAgent } : undefined;
         const submit = async () => {
           const images = attachments.length
             ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
@@ -505,7 +508,7 @@ class Connection {
             request.context,
             {
               routing: request.routing,
-              from: request.from,
+              ...(from ? { from } : {}),
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },

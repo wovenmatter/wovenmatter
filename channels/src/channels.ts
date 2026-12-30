@@ -27,7 +27,7 @@ import {
   type ThreadRecord,
 } from "./storage/registry.ts";
 import type { TitleGenerator } from "./titles.ts";
-import { displayEntry } from "./transcript.ts";
+import { displayEntry, type MessageSender } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -215,8 +215,8 @@ export class Channel {
       readonly routing?: MessageRouting;
       /** The channel and chat a channel-to-channel message came from, for routing replies. */
       readonly fromChannel?: { readonly channelId: string; readonly conversationId?: number };
-      /** An agent session sent it: saved in the library as from that session. */
-      readonly from?: { readonly name: string; readonly sessionId: string };
+      /** An agent sent it: the chat and the library say so. */
+      readonly from?: MessageSender;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */

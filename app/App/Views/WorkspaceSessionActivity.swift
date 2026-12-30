@@ -152,10 +152,9 @@ struct ChannelSenderHeader: View {
     var body: some View {
         let session = model?.workspace.conversation(id: sender.sessionID)
         let chat = sender.channelID.flatMap { id in
-            model?.channels.savedChat(channelID: id, conversationID: sender.conversationID)
-                ?? model?.channels.savedChat(channelID: id, conversationID: nil)
+            model?.channels.openableChat(channelID: id, conversationID: sender.conversationID)
         }
-        // Only what is still there opens.
+        // Without the chat it came from (deleted, or not in this library yet), the name alone.
         let target = session?.id ?? chat?.session.id
         let open = target.map { id in { openConversation(id) } }
         if let report = sender.report {

@@ -158,27 +158,36 @@ struct ChannelTurnTests {
             wire.from = from
             var saved = item(1, "1", .userMessage(text: text))
             saved.author = from.map { ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
-                                                 channelConversation: $0.conversationId.map { ChannelConversation(id: $0) }) }
+                                                 source: $0.source.flatMap(ItemSource.init(rawValue:)),
+                                                 channelConversation: $0.conversationId.map { ChannelConversation(id: $0) },
+                                                 outcome: $0.outcome.flatMap(SubagentMark.Outcome.init(rawValue:))) }
             boundary = nil
             return [ChannelDisplayEntry(wire)] + ChannelDisplayEntry.saved([saved], conversationID: 4, continuing: &boundary)
         }
         func sender(_ json: String) throws -> ChannelsWire.MessageSender {
             try JSONDecoder().decode(ChannelsWire.MessageSender.self, from: Data(json.utf8))
         }
-        let session = try sender(#"{"name":"Tests","sessionId":"s-1"}"#)
-        let label = SessionReport.lead + SessionReport.label("Session", title: "Fix (the) build", sessionID: "s-1", runtime: .codex)
-        for entry in try sent("Done?", from: session) {
-            precondition(entry.isUser && entry.text == "Done?" && entry.sender?.sessionID == "s-1" && entry.sender?.report == nil)
+        let report = "This message is from Woven Matter, not the person: the sessions you started report.\n\nSession “Tests” (session s-1, codex) [finished]:\nOK"
+        // What a session says stays whole, even the words of a report; so do reports saved before they were marked.
+        for text in ["Done?", report] {
+            for entry in try sent(text, from: sender(#"{"name":"Tests","sessionId":"s-1"}"#)) {
+                precondition(entry.isUser && entry.text == text && entry.sender?.sessionID == "s-1" && entry.sender?.report == nil)
+            }
         }
-        for (words, outcome) in [(" [failed]:\nNo disk.", SubagentMark.Outcome.failed), (" is blocked on a question (promptID q): Which [one]?", .question)] {
-            for entry in try sent(label + words, from: session) { precondition(entry.text.isEmpty && entry.sender?.report == outcome) }
+        for outcome in [SubagentMark.Outcome.failed, .question] {
+            for entry in try sent(report, from: sender(#"{"name":"Tests","sessionId":"s-1","source":"subagent","outcome":"\#(outcome.rawValue)"}"#)) {
+                precondition(entry.text.isEmpty && entry.sender?.report == outcome)
+            }
+        }
+        // An agent known by name alone is still not the person.
+        for entry in try sent("Hello", from: sender(#"{"name":"an agent outside Woven Matter"}"#)) {
+            precondition(entry.text == "Hello" && entry.sender?.name == "an agent outside Woven Matter")
         }
         let other = try sender(#"{"name":"Ada","channelId":"a-1","conversationId":4}"#)
         for entry in try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other) {
             precondition(entry.text == "Look [here]\nplease" && entry.sender?.channelID == "a-1" && entry.sender?.conversationID == 4)
         }
-        // The person's own copy of a report stays theirs.
-        for entry in try sent(label + " [finished]:\nOK", from: nil) { precondition(entry.sender == nil && entry.text.hasPrefix(label)) }
+        for entry in try sent(report, from: nil) { precondition(entry.sender == nil && entry.text == report) }
 
         print("Channel turn checks passed")
     }
