@@ -314,7 +314,7 @@ struct ChannelsSidebarSection: View {
         let threads = channels.threads(for: channel.id)
         VStack(alignment: .leading, spacing: 0) {
             if threads.isEmpty {
-                Text(channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
+                Text(channels.knownThreads(of: channel.id) == nil ? "Loading threads…" : "No threads yet")
                     .font(.system(size: 11))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 4)
@@ -472,7 +472,7 @@ extension ChannelsSidebarSection {
 
     private func loadExpandedThreads() async {
         let present = Set(channels.channels.filter { channels.isLive($0.id) }.map(\.id))
-        for channelID in expandedThreads.intersection(present) where channels.threadsByChannel[channelID] == nil {
+        for channelID in expandedThreads.intersection(present) where !channels.hasAskedForThreads(of: channelID) {
             await channels.loadThreads(channelID: channelID)
         }
     }

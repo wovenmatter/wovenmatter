@@ -116,7 +116,8 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{ChannelChatList,Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift app/App/Views/RecentItem.swift \
+        app/App/Client/Types/{ChannelChatList,ChannelLists,Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        app/App/Client/ChannelsWireMapping.swift app/App/Views/RecentItem.swift \
         scripts/test-support/RecentItemTests.swift -o "$products/check-recents"
       "$products/check-recents"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \

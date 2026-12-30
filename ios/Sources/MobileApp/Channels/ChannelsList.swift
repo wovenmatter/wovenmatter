@@ -81,7 +81,7 @@ struct ChannelsList: View {
             if isOpen {
                 let threads = channels.threads(for: channel.id)
                 if threads.isEmpty {
-                    ChannelsListNote(text: channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
+                    ChannelsListNote(text: channels.knownThreads(of: channel.id) == nil ? "Loading threads…" : "No threads yet")
                 }
                 ForEach(threads) { thread in
                     let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
@@ -121,7 +121,7 @@ struct ChannelsList: View {
     }
 
     private func loadOpenThreads() async {
-        for id in expanded where channels.isLive(id) && channels.threadsByChannel[id] == nil {
+        for id in expanded where channels.isLive(id) && !channels.hasAskedForThreads(of: id) {
             await channels.loadThreads(channelID: id)
         }
     }

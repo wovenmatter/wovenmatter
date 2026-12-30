@@ -170,6 +170,7 @@
 		EC38FEBD7EC3E30DB5DE657B /* HomeRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A2B5112373F11D78D670DF4 /* HomeRows.swift */; };
 		EFBFF349FA707F79EA83B65F /* Channels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7DA573DE05840C3648A829A /* Channels.swift */; };
 		F03A677496303265B53E5A38 /* WorkspaceSessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A287FC64F5E3188933970332 /* WorkspaceSessionActivity.swift */; };
+		F09CD782F93F011C0772CAFA /* ChannelLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32E5EC7021033CD4B9EB305B /* ChannelLists.swift */; };
 		F145A84CBA6F81E9013BC858 /* MessageAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 753145AECF74EE86BE59E1A0 /* MessageAttachments.swift */; };
 		F27A71F19FA1C10DDF8DCE18 /* DropPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8CA0B672B3453CB4D3DD3F5 /* DropPlacement.swift */; };
 		F2C1F4FF66CD5204CA157528 /* NoteDocumentCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20BECBF30616C74BE607301 /* NoteDocumentCache.swift */; };
@@ -257,6 +258,7 @@
 		2C8FD39490A18B1AB0D1FABD /* SessionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSettings.swift; sourceTree = "<group>"; };
 		310CECC7376533CD0BD7994B /* DictationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationSession.swift; sourceTree = "<group>"; };
 		323AEC71007E4F93D3FF9A6A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		32E5EC7021033CD4B9EB305B /* ChannelLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelLists.swift; sourceTree = "<group>"; };
 		350B37FE4E80CEFB0907228E /* ChannelChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelChatView.swift; sourceTree = "<group>"; };
 		36037FE5B0F11F6E8AAB5ADF /* GeneralPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralPages.swift; sourceTree = "<group>"; };
 		37C9459F43D4462FD229B6B1 /* WovenMatter.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WovenMatter.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -561,6 +563,7 @@
 				54E4B20E57921A04A56E803E /* AssistantTranscriptProjection.swift */,
 				167BC88BB4F86E6807F47C9B /* AssistantTurnDisplay.swift */,
 				AEE4AF0B4D3EE220A4CE9483 /* ChannelChatList.swift */,
+				32E5EC7021033CD4B9EB305B /* ChannelLists.swift */,
 				D7DA573DE05840C3648A829A /* Channels.swift */,
 				794F078E6FB9806E2E4097D4 /* ChannelTurns.swift */,
 				59D4A13091A1B5E052044C43 /* ChatPanelLayout.swift */,
@@ -976,6 +979,7 @@
 				86DA75BA6719DDF669213B02 /* ChannelChatStore.swift in Sources */,
 				82852401EF3E0E257E3C1402 /* ChannelChatView.swift in Sources */,
 				FD43D1A9E7516D966D2E981E /* ChannelComposer.swift in Sources */,
+				F09CD782F93F011C0772CAFA /* ChannelLists.swift in Sources */,
 				E5A94C27E1A4020EC1D70B48 /* ChannelPage.swift in Sources */,
 				0FF6BBD263BC84AB13E8D769 /* ChannelTranscript.swift in Sources */,
 				C3302404721A3694FFD4B22F /* ChannelTurnView.swift in Sources */,

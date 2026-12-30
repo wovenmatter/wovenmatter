@@ -69,6 +69,39 @@ struct RecentItemTests {
         precondition(summaries().last?.isPinned == false)
         precondition(summaries(threads: ["c": [thread(7, pinned: true)]]).last?.isPinned == true)
 
+        // A machine's lists count until it disconnects; then what is saved does, until it has answered again.
+        func savedChannel(_ id: String, trashed: Bool = false) -> SavedChannel {
+            SavedChannel(id: id, hostMachineID: "m", name: id, trashed: trashed, createdAt: at(0))
+        }
+        var lists = ChannelLists()
+        func names(_ saved: [SavedChannel], ready: Bool = true) -> [String] {
+            lists.channels(on: ["m"], ready: { _ in ready }, saved: saved).map(\.id)
+        }
+        precondition(names([savedChannel("c")]) == ["c"] && !lists.hasRead("m"))
+        lists.set(channels: [channel("c"), channel("trashed")], on: "m")
+        precondition(names([]) == ["c", "trashed"] && lists.hasRead("m"))
+        lists.drop("m")
+        // Away, one channel was restored and another trashed. No row drops out while its list is read again.
+        let changed = [savedChannel("c"), savedChannel("restored"), savedChannel("trashed", trashed: true)]
+        precondition(names(changed, ready: false) == ["c", "restored"] && names(changed) == ["c", "restored"])
+        precondition(lists.hasRead("m"))
+        lists.set(channels: [channel("restored"), channel("c")], on: "m")
+        precondition(names(changed) == ["restored", "c"])
+
+        // A channel that moved has its new machine's threads: those saved, until that machine lists them.
+        func pin(on machine: String) -> Bool? {
+            summaries(threads: lists.threads(of: "c", on: machine).map { ["c": $0] } ?? [:]).last?.isPinned
+        }
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "m")
+        precondition(pin(on: "m") == true && pin(on: "other") == false)
+        lists.set(threads: [thread(7, pinned: true)], of: "c", on: "other")
+        precondition(pin(on: "other") == true)
+        // Its old machine lets it go, and the threads it listed with it.
+        lists.set(channels: [channel("restored")], on: "m")
+        precondition(lists.threads(of: "c", on: "m") == nil && lists.threads(of: "c", on: "other") != nil)
+        lists.drop("other")
+        precondition(pin(on: "other") == false)
+
         // The row of the open chat stays selected beside the main chat, and once its channel moved.
         let row = ChannelTarget(machineID: "m", channelID: "c", conversationID: 7)
         precondition(ChannelTarget(machineID: "m", channelID: "c", conversationID: 7, showsThreadBesideMain: true).isSameChat(as: row))

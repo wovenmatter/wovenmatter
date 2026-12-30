@@ -124,7 +124,7 @@ final class ChannelsStore {
     }
 
     private func hostsChannels(_ machineID: String) -> Bool {
-        savedChannels.contains { $0.hostMachineID == machineID && !$0.trashed } || liveChannels[machineID]?.isEmpty == false
+        savedChannels.contains { $0.hostMachineID == machineID && !$0.trashed } || lists.channels[machineID]?.isEmpty == false
     }
 
     private func isReady(_ machineID: String) -> Bool { state(of: machineID) == .ready }
@@ -132,7 +132,7 @@ final class ChannelsStore {
     /// The machine a channel runs on. While it moves, both machines list it until the old one
     /// lets it go: the library names the one it runs on.
     func machineID(of channelID: String) -> String? {
-        let live = liveChannels.filter { $0.value.contains { $0.id == channelID } }.map(\.key).sorted()
+        let live = lists.channels.filter { $0.value.contains { $0.id == channelID } }.map(\.key).sorted()
         let saved = savedChannels.first { $0.id == channelID }?.hostMachineID
         if live.count == 1 { return live[0] }
         if let saved, live.isEmpty || live.contains(saved) { return saved }
@@ -234,8 +234,8 @@ final class ChannelsStore {
     /// Some machine's runtime is connected: what every channel shares can be read and changed.
     var isConnected: Bool { settingsMachineID != nil }
 
-    /// Each ready machine's channels, as its runtime lists them.
-    private var liveChannels: [String: [ChannelSummary]] = [:]
+    /// Each machine's channels and their threads, as its runtime lists them on the connection open now.
+    private var lists = ChannelLists()
     /// The channels as the library holds them.
     private var savedChannels: [SavedChannel] = []
     private var savedLoaded = false
@@ -247,7 +247,7 @@ final class ChannelsStore {
     private var pendingIcons: [String: String?] = [:]
 
     /// Every channel's list has been read once.
-    var hasLoadedChannels: Bool { savedLoaded && channelMachines.allSatisfy { !isReady($0) || liveChannels[$0] != nil } }
+    var hasLoadedChannels: Bool { savedLoaded && channelMachines.allSatisfy { !isReady($0) || lists.hasRead($0) } }
     /// Some channel exists, live or saved.
     var hasChannels: Bool { !channels.isEmpty || savedChannels.contains { !$0.trashed } }
 
@@ -255,14 +255,7 @@ final class ChannelsStore {
     var channels: [ChannelSummary] { ChannelSidebarLayout.placed(unplacedChannels, by: layoutSetting) }
 
     private var unplacedChannels: [ChannelSummary] {
-        var all: [ChannelSummary] = []
-        for machine in channelMachines {
-            if isReady(machine), let live = liveChannels[machine] {
-                all += live
-            } else {
-                all += savedChannels.filter { $0.hostMachineID == machine && !$0.trashed }.map(ChannelSummary.init(saved:))
-            }
-        }
+        let all = lists.channels(on: channelMachines, ready: isReady, saved: savedChannels)
         // A channel two machines list while it moves shows once, where it runs.
         return all.filter { channel in all.filter { $0.id == channel.id }.count == 1 || channel.machineID == machineID(of: channel.id) }
     }
@@ -270,8 +263,6 @@ final class ChannelsStore {
     /// The groups, in their order.
     var groups: [ChannelGroup] { ChannelSidebarLayout.groups(of: layoutSetting) }
 
-    /// Each channel's threads, once loaded.
-    private(set) var threadsByChannel: [String: [ChannelThread]] = [:]
     private(set) var onboarding: ChannelOnboardingStatus?
     /// What the channels call the user.
     private(set) var userName = ""
@@ -287,7 +278,18 @@ final class ChannelsStore {
 
     var layout: ChannelSidebarLayout { ChannelSidebarLayout(channels: channels, groups: groups) }
 
-    func threads(for channelID: String) -> [ChannelThread] { ChannelThread.sorted(threadsByChannel[channelID] ?? []) }
+    func threads(for channelID: String) -> [ChannelThread] { ChannelThread.sorted(knownThreads(of: channelID) ?? []) }
+
+    /// A channel's threads as its machine lists them, or as saved until it has; nil while neither has any
+    /// and its machine may still list some.
+    func knownThreads(of channelID: String) -> [ChannelThread]? {
+        let machine = machineID(of: channelID), ready = machine.map(isReady) == true
+        if ready, let machine, let listed = lists.threads(of: channelID, on: machine) { return listed }
+        return chatIndex.savedThreads[channelID] ?? (savedLoaded && !ready ? [] : nil)
+    }
+
+    /// Its threads have been asked for, and are read again whenever they may have changed.
+    func hasAskedForThreads(of channelID: String) -> Bool { loadedThreads.contains(channelID) }
 
     /// Channel chats as the library holds them, each saved by its channel's machine.
     private(set) var savedChats: [SavedChannelChat] = []
@@ -330,10 +332,12 @@ final class ChannelsStore {
         let machine = status.machineID
         statuses[machine] = status
         let changed = refreshLiveness()
+        // A new connection: what the machine listed on the last one may have changed since.
+        if reload { lists.drop(machine) }
         if reload || changed.contains(machine) {
             Task { [weak self] in
                 guard let self else { return }
-                if isReady(machine) { await loadLive(machine) } else { liveChannels[machine] = nil }
+                if isReady(machine) { await loadLive(machine) }
                 await loadSavedChats()
                 if settingsMachineID != nil { await loadUserName(); await refreshOnboarding() }
             }
@@ -343,12 +347,13 @@ final class ChannelsStore {
     /// A machine's server is gone.
     private func forget(_ machine: String) {
         statuses[machine] = nil
-        liveChannels[machine] = nil
         refreshLiveness()
+        lists.drop(machine)
     }
 
     /// Notes which machines are live; the open chats of one that changed follow it again, and a
-    /// runtime that is not live runs nothing that shows. Returns the machines that changed.
+    /// runtime that is not live runs nothing that shows, and what it listed counts no more.
+    /// Returns the machines that changed.
     @discardableResult
     private func refreshLiveness() -> Set<String> {
         let live = Set(statuses.keys.filter(isReady))
@@ -357,6 +362,7 @@ final class ChannelsStore {
         liveMachines = live
         for machine in changed where !live.contains(machine) {
             for channelID in runs.keys where machineID(of: channelID) == machine { runs[channelID] = nil }
+            lists.drop(machine)
         }
         for chat in chats.values where changed.contains(machineID(of: chat.key.channelID) ?? chat.key.machineID) { chat.reopen() }
         return changed
@@ -377,7 +383,13 @@ final class ChannelsStore {
         switch message {
         case .channelsChanged:
             settingsRevision += 1
-            Task { await loadChannels(on: machine) }
+            Task {
+                await loadChannels(on: machine)
+                // A channel that moved here: its old machine's threads count no more.
+                for channelID in loadedThreads where machineID(of: channelID) == machine && lists.threads(of: channelID, on: machine) == nil {
+                    await loadThreads(channelID: channelID)
+                }
+            }
         case .threadsChanged(let channelID):
             if loadedThreads.contains(channelID) { Task { await loadThreads(channelID: channelID) } }
         case .memoryChanged: memoryRevision += 1
@@ -403,7 +415,7 @@ final class ChannelsStore {
         await load { [self] in
             let list = try await call(on: machine, "channels.list", as: ChannelsWire.ChannelsList.self)
             guard isReady(machine) else { return }
-            liveChannels[machine] = list.channels.map { ChannelSummary($0, machineID: machine) }
+            lists.set(channels: list.channels.map { ChannelSummary($0, machineID: machine) }, on: machine)
         }
     }
 
@@ -433,8 +445,7 @@ final class ChannelsStore {
     }
 
     /// The channels and their chats as the library holds them, read again when the library's
-    /// channels or channel chats change. A channel's chats are those its machine saved; a channel whose
-    /// machine is away shows its threads from them.
+    /// channels or channel chats change. A channel's chats are those its machine saved.
     func loadSavedChats() async {
         guard let library, let saved = try? await library.call(ListSavedChannels()) else { return }
         let hosts = Dictionary(saved.channels.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
@@ -442,9 +453,6 @@ final class ChannelsStore {
         if saved.channels != savedChannels { savedChannels = saved.channels }
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
-        for channel in saved.channels where !channel.trashed && !isReady(channel.hostMachineID) {
-            threadsByChannel[channel.id] = chats.filter { $0.kind == .thread && $0.channelID == channel.id }.map(ChannelThread.init(saved:))
-        }
     }
 
     // MARK: Activity
@@ -489,7 +497,7 @@ final class ChannelsStore {
         fileprivate var sortDate: Date { at ?? .distantPast }
     }
 
-    /// Which channel chats have an unread reply, and their last messages, worked
+    /// Which channel chats have an unread reply, their last messages and the saved threads, worked
     /// out again only when the channel sessions or the saved chats change: the sidebar asks once
     /// per row.
     private struct ChatIndex {
@@ -500,6 +508,8 @@ final class ChannelsStore {
         var lastMessages: [String: LastMessage] = [:]
         /// The newest last message among each channel's threads.
         var lastThreadMessages: [String: LastMessage] = [:]
+        /// Each channel's threads as the library holds them.
+        var savedThreads: [String: [ChannelThread]] = [:]
     }
 
     @ObservationIgnored private var chatMemo: (chats: [WorkspaceConversationRecord], saved: [SavedChannelChat], index: ChatIndex)?
@@ -515,9 +525,10 @@ final class ChannelsStore {
         let records = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var index = ChatIndex()
         for chat in saved {
-            guard let record = records[chat.session.id] else { continue }
             let channelID = chat.channelID
             let isThread = chat.kind == .thread
+            if isThread { index.savedThreads[channelID, default: []].append(ChannelThread(saved: chat, record: records[chat.session.id])) }
+            guard let record = records[chat.session.id] else { continue }
             if record.unread {
                 switch chat.kind {
                 case .main: index.main.insert(channelID)
@@ -554,9 +565,11 @@ final class ChannelsStore {
         guard let workspace else { return [] }
         let channels = self.channels
         let ready = Set(statuses.keys.filter(isReady))
-        let read = Set(channels.filter { loadedThreads.contains($0.id) && ready.contains($0.machineID) }.map(\.id))
-        return chatList.summaries(chats: savedChats, records: workspace.workspaceOverview?.channelChats ?? [], channels: channels,
-                                  threads: threadsByChannel.filter { read.contains($0.key) })
+        var threads: [String: [ChannelThread]] = [:]
+        for channel in channels where ready.contains(channel.machineID) {
+            threads[channel.id] = lists.threads(of: channel.id, on: channel.machineID)
+        }
+        return chatList.summaries(chats: savedChats, records: workspace.workspaceOverview?.channelChats ?? [], channels: channels, threads: threads)
     }
 
     /// A channel's saved conversation: its main chat when `conversationID` is nil.
@@ -776,11 +789,11 @@ final class ChannelsStore {
     }
 
     func loadThreads(channelID: String) async {
-        guard isLive(channelID) else { return }
+        guard let machine = machineID(of: channelID), isReady(machine) else { return }
         loadedThreads.insert(channelID)
         await load { [self] in
-            let list = try await call("threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
-            if isLive(channelID) { threadsByChannel[channelID] = list.threads.map(ChannelThread.init) }
+            let list = try await call(on: machine, "threads.list", ["channelId": .string(channelID)], as: ChannelsWire.ThreadsList.self)
+            if isReady(machine) { lists.set(threads: list.threads.map(ChannelThread.init), of: channelID, on: machine) }
         }
     }
 
