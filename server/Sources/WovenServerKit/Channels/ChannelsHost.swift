@@ -714,9 +714,9 @@ actor ChannelsHost {
     }
     // A move that is given back drops this copy of the channel, and a deletion, which spreads to every
     // library, cannot be taken back with it. Nothing is awaited between here and the send.
-    if type == "thread.delete", let channelID = request["channelId"]?.string,
+    if ["thread.delete", "channels.purge"].contains(type), let channelID = request["channelId"]?.string,
        receiving.contains(channelID) || incoming?.channelID == channelID {
-      throw ProtocolError(.busy, "The channel is moving to this machine. Delete the thread once it has.")
+      throw ProtocolError(.busy, "The channel is moving to this machine. Try again once it has.")
     }
     return try await runtimeCall(request)
   }

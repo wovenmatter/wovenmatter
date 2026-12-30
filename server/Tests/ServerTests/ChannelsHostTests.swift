@@ -898,7 +898,11 @@ func aMoveGivenBackDuringTheInstallLeavesNothingOnTheTarget() async throws {
   // Asked here, a deletion would stay in every library after the thread came back with the move.
   let deletion = json(#"{"type": "thread.delete", "channelId": "b1", "conversationId": 7}"#)
   await #expect(throws: ProtocolError.self) { try await b.server.channels.call(deletion, relayed: false) }
-  #expect(!machines.runtimeB.received.contains { $0["type"]?.string == "thread.delete" })
+  // Nor can the channel be deleted for good here: the move given back would keep it where it was.
+  let purge = json(#"{"type": "channels.purge", "channelId": "b1"}"#)
+  let refused = await #expect(throws: ProtocolError.self) { try await b.server.channels.call(purge, relayed: false) }
+  #expect(refused?.code == .busy)
+  #expect(!machines.runtimeB.received.contains { ["thread.delete", "channels.purge"].contains($0["type"]?.string) })
   // Given back while the channel is being read in: it returns only once the
   // install has ended and everything it put in place is gone.
   let abort = Task { try await b.server.channels.abortReceived(id) }

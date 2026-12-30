@@ -1134,8 +1134,9 @@ export class ChannelManager {
       throw new ChannelRuleError("only deleted channels can be deleted permanently; delete it first");
     }
     const folder = await this.registry.folder(id);
+    const told = await this.registry.deletions(id);
     await this.#options.onChannelPurging?.(id);
-    const tables = await this.registry.purge(id);
+    const tables = await this.registry.purge(id, told);
     if (!tables) throw new NotFoundError(`no deleted channel ${id}`);
     this.#channels.delete(id);
     this.#assigned.delete(id);

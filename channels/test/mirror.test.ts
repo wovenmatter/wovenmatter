@@ -21,16 +21,28 @@ class Library {
   checkpoints: { channels: Record<string, number> } = { channels: {} };
   failPurge = false;
   failPush = false;
+  /** A push of a deleted channel failed. */
+  refusedDeleted = false;
+  /** Runs once, while the next push is being saved. */
+  whileSaving: (() => Promise<unknown>) | undefined;
 
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
       "mirror.channel": (push) => {
-        if (this.failPush) throw new Error("library busy");
-        this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
-        this.checkpoints.channels[push.channel.id] = push.upTo;
-        return {};
+        if (this.failPush) {
+          if (push.channel.deleted) this.refusedDeleted = true;
+          throw new Error("library busy");
+        }
+        const save = () => {
+          this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
+          this.checkpoints.channels[push.channel.id] = push.upTo;
+          return {};
+        };
+        const meanwhile = this.whileSaving;
+        this.whileSaving = undefined;
+        return meanwhile ? meanwhile().then(save) : save();
       },
       "mirror.purge": ({ channelId }) => {
         if (this.failPurge) throw new Error("library busy");
@@ -159,6 +171,32 @@ describe("the library copy", () => {
 
     library.failPush = false;
     library.channels.clear();
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
+  });
+
+  it("refuses a purge when the channel was restored and lost a thread while the library was told", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    // The library has yet to hear of the deletion, so the purge has something to save.
+    library.failPush = true;
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.refusedDeleted);
+    library.failPush = false;
+    library.whileSaving = async () => {
+      await server.request("channels.restore", { channelId: channel.id });
+      await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+      await server.request("channels.delete", { channelId: channel.id });
+    };
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.whileSaving).toBeUndefined();
+    expect(library.purged).toEqual([]);
+
     await server.request("channels.purge", { channelId: channel.id });
     expect(library.purged).toEqual([channel.id]);
     expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([

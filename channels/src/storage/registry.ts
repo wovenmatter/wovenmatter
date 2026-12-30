@@ -604,18 +604,31 @@ export class ChannelRegistry {
   }
 
   /**
+   * What a purge must find as it was when the library was told: when the channel was deleted, and how
+   * many of its threads were (their records only ever grow in number).
+   */
+  async deletions(id: string, db: SqliteExecutor = this.#db): Promise<string> {
+    return JSON.stringify(await db.get(
+      `SELECT deleted_at, (SELECT count(*) FROM ${DELETED_THREADS_TABLE} WHERE channel_id = b.id) AS threads FROM ${CHANNELS_TABLE} b WHERE b.id = ?`,
+      id,
+    ) ?? null);
+  }
+
+  /**
    * Permanently remove a soft-deleted channel (the user's purge), in one transaction: every schema
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
    * documents, schema version), its thread rows and its registry row (profile assignment). Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown or live channel.
+   * tables, or undefined (nothing touched) for an unknown or live channel. Throws, touching nothing,
+   * when its `deletions` are not those told.
    */
-  async purge(id: string): Promise<string[] | undefined> {
+  async purge(id: string, told: string): Promise<string[] | undefined> {
     return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ schema_prefix: string }>(
         `SELECT schema_prefix FROM ${CHANNELS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
         id,
       );
       if (!row) return undefined;
+      if ((await this.deletions(id, tx)) !== told) throw new Error("The channel changed before it was purged. Try again.");
       // Only ever the channel's own `channel_<32 hex>_` prefix, never another channel's or a shared table.
       if (row.schema_prefix !== channelPrefix(id)) {
         throw new Error(`channel ${id} has an unexpected table prefix; not purged`);
