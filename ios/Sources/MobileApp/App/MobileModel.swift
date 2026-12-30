@@ -196,6 +196,13 @@ final class MobileModel {
         for tab in paths.keys { paths[tab]?.removeAll { $0 == .channel(target) } }
     }
 
+    /// Closes a deleted channel's pages: its main chat's and its threads'.
+    func removeChannel(_ id: String) {
+        for tab in paths.keys {
+            paths[tab]?.removeAll { if case .channel(let target) = $0 { target.channelID == id } else { false } }
+        }
+    }
+
     func removeChat(_ id: String) {
         for (tab, chat) in chats where chat.sessionID == id {
             paths[tab]?.removeAll { $0 == .chat }

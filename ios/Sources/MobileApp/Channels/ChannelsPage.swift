@@ -56,11 +56,6 @@ struct ChannelsPage: View {
             Button("Create") { create() }
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Channels", isPresented: Binding(get: { channels.notice != nil }, set: { if !$0 { channels.notice = nil } })) {
-            Button("OK", role: .cancel) { channels.notice = nil }
-        } message: {
-            Text(channels.notice ?? "")
-        }
         .homeItemPrompts(actions, model: model)
     }
 

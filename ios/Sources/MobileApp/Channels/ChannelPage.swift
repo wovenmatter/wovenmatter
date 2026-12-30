@@ -7,19 +7,21 @@ struct ChannelPage: View {
     let target: ChannelTarget
     /// Beside the list on iPad, with its own header; otherwise a pushed page.
     let embedded: Bool
+    @State private var actions = HomeItemActions()
 
     private var channels: ChannelsStore { model.app.channels }
+    private var channel: ChannelSummary? { channels.channels.first { $0.id == target.channelID } }
 
     var body: some View {
         Group {
-            if let channel = channels.channels.first(where: { $0.id == target.channelID }) {
+            if let channel {
                 if channels.isLive(channel.id), channels.onboarding?.needed == true {
-                    ChannelPageFrame(title: channel.name, embedded: embedded) {
+                    ChannelPageFrame(title: channel.name, embedded: embedded, actions: { menu }) {
                         ChannelsNotice(glyph: .bot, title: "Finish setting up your channels",
                                    detail: "Choose their model in Settings → Channels in Woven Matter on a Mac.")
                     }
                 } else {
-                    ChannelChatView(model: model, channel: channel, conversationID: target.conversationID, embedded: embedded)
+                    ChannelChatView(model: model, channel: channel, conversationID: target.conversationID, embedded: embedded, menu: menu)
                         // Another machine's channel has another chat to follow, as on the Mac.
                         .id(ChannelConversationKey(machineID: channel.machineID, channelID: channel.id, conversationID: target.conversationID))
                 }
@@ -37,10 +39,49 @@ struct ChannelPage: View {
         }
         // A thread deleted here or on another machine: back to where it was opened from.
         .onChange(of: channels.isDeleted(target), initial: true) { _, deleted in
-            if deleted, !embedded { model.removeChannelChat(target) }
+            guard deleted else { return }
+            // Before the page goes: a question left open would stay on screen without it.
+            actions.dropChannelQuestions()
+            if !embedded { Task { model.removeChannelChat(target) } }
         }
+        // A channel deleted from this page closes it. Deleted elsewhere, the page says so.
+        .onChange(of: channel == nil) { _, gone in
+            guard gone else { return }
+            actions.dropChannelQuestions()
+            if actions.deletedChannelID == target.channelID { model.removeChannel(target.channelID) }
+        }
+        .homeItemPrompts(actions, model: model)
         // A provider connected on the Mac ends first-run setup here.
         .task(id: target.channelID) { await channels.refreshOnboarding() }
+    }
+
+    private var menu: ChannelPageMenu { ChannelPageMenu(model: model, actions: actions, target: target) }
+}
+
+/// The page's "…" menu, a chat's for channels: the main chat's has the channel's actions, a thread's
+/// has those its row has. A view of its own, so a reply being written doesn't redraw it.
+struct ChannelPageMenu: View {
+    let model: MobileModel
+    let actions: HomeItemActions
+    let target: ChannelTarget
+
+    private var channels: ChannelsStore { model.app.channels }
+
+    var body: some View {
+        Menu {
+            let menus = HomeMenus(model: model, actions: actions)
+            if let id = target.conversationID {
+                let thread = channels.threads(for: target.channelID).first { $0.conversationId == id }
+                menus.threadPin(target, isPinned: thread?.isPinned == true)
+                menus.thread(target, title: thread?.label ?? "Untitled thread")
+            } else if let channel = channels.channels.first(where: { $0.id == target.channelID }) {
+                menus.channel(channel)
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(target.conversationID == nil ? "Channel actions" : "Thread actions")
+        .accessibilityIdentifier("channel-actions")
     }
 }
 
