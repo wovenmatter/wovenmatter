@@ -7,10 +7,17 @@ struct ChannelPage: View {
     let target: ChannelTarget
     /// Beside the list on iPad, with its own header; otherwise a pushed page.
     let embedded: Bool
+    /// The channel was deleted, here or elsewhere: another can stand beside the list.
+    var onDeleted: () -> Void = {}
     @State private var actions = HomeItemActions()
+    /// The channel as last listed, which shows until it is certain that it was deleted: as it moves, neither
+    /// machine may list it for a moment.
+    @State private var last: ChannelSummary?
+    @State private var isGone = false
 
     private var channels: ChannelsStore { model.app.channels }
-    private var channel: ChannelSummary? { channels.channels.first { $0.id == target.channelID } }
+    private var listed: ChannelSummary? { channels.channels.first { $0.id == target.channelID } }
+    private var channel: ChannelSummary? { listed ?? (isGone ? nil : last) }
 
     var body: some View {
         // Not a Group, which would give its prompts to the chat: that is another view once the channel has
@@ -29,7 +36,7 @@ struct ChannelPage: View {
                 }
             } else {
                 ChannelPageFrame(title: "Channels", embedded: embedded) {
-                    if channels.hasLoadedChannels {
+                    if isGone {
                         ChannelsNotice(glyph: .bot, title: "This channel was deleted",
                                    detail: "Restore it from Settings → Channels on a Mac, or choose another channel.")
                     } else {
@@ -46,18 +53,29 @@ struct ChannelPage: View {
             actions.dropChannelQuestions()
             if !embedded { Task { model.removeChannelChat(target) } }
         }
+        .onChange(of: listed, initial: true) { _, listed in
+            guard let listed else { return }
+            last = listed
+            isGone = false
+        }
         // A channel deleted from this page closes it. Deleted elsewhere, the page says so.
-        .onChange(of: channel == nil) { _, gone in
-            guard gone else { return }
+        .task(id: [listed == nil && channels.hasLoadedChannels, actions.deletedChannelID != nil]) {
+            guard listed == nil, channels.hasLoadedChannels else { return }
+            while actions.deletedChannelID != target.channelID, !(await model.app.isGone(channelID: target.channelID)) {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
             actions.dropChannelQuestions()
+            isGone = true
             if actions.deletedChannelID == target.channelID { model.removeChannel(target.channelID) }
+            onDeleted()
         }
         .homeItemPrompts(actions, model: model)
         // A provider connected on the Mac ends first-run setup here.
         .task(id: target.channelID) { await channels.refreshOnboarding() }
     }
 
-    private var menu: ChannelPageMenu { ChannelPageMenu(model: model, actions: actions, target: target) }
+    private var menu: ChannelPageMenu { ChannelPageMenu(model: model, actions: actions, target: target, channel: channel) }
 }
 
 /// The page's "…" menu, a chat's for channels: the main chat's has the channel's actions, a thread's
@@ -66,6 +84,7 @@ struct ChannelPageMenu: View {
     let model: MobileModel
     let actions: HomeItemActions
     let target: ChannelTarget
+    let channel: ChannelSummary?
 
     private var channels: ChannelsStore { model.app.channels }
 
@@ -77,7 +96,7 @@ struct ChannelPageMenu: View {
                 let title = thread?.label ?? "Untitled thread"
                 menus.threadPin(target, title: title, isPinned: thread?.isPinned == true)
                 menus.thread(target, title: title)
-            } else if let channel = channels.channels.first(where: { $0.id == target.channelID }) {
+            } else if let channel {
                 menus.channel(channel)
             }
         } label: {

@@ -343,16 +343,6 @@ final class ChannelsStore {
     private(set) var savedChats: [SavedChannelChat] = []
     /// Each channel's chats with a turn running, while its runtime is live.
     private var runs: [String: ChannelRun] = [:]
-    /// The connection each machine last listed its runs on, for as long as its runtime stays live.
-    private var runsRead: [String: RunsRead] = [:]
-    private struct RunsRead: Equatable {
-        let connection: ObjectIdentifier
-        let generation: Int
-        @MainActor init(_ connection: ServerConnection) {
-            self.connection = ObjectIdentifier(connection)
-            generation = connection.generation
-        }
-    }
     /// Per `runs.list` being read: the channels whose pushes arrived meanwhile, which are newer than that list.
     @ObservationIgnored private var runsPushedWhileListing: [UUID: Set<String>] = [:]
 
@@ -393,7 +383,6 @@ final class ChannelsStore {
         // A new connection: what the machine listed on the last one may have changed since.
         if reload {
             lists.drop(machine)
-            runsRead[machine] = nil
             readMissingThreads()
         }
         if reload || changed.contains(machine) {
@@ -426,7 +415,6 @@ final class ChannelsStore {
         liveMachines = live
         for machine in changed where !live.contains(machine) {
             for channelID in runs.keys where machineID(of: channelID) == machine { runs[channelID] = nil }
-            runsRead[machine] = nil
             lists.drop(machine)
         }
         readMissingThreads()
@@ -470,9 +458,6 @@ final class ChannelsStore {
     private func loadLive(_ machine: String) async {
         await listChannels(on: machine)
         await loadRuns(on: machine)
-        #if os(iOS)
-        retryRuns(on: machine)
-        #endif
         for channelID in loadedThreads where machineID(of: channelID) == machine { await loadThreads(channelID: channelID) }
         readMissingThreads()
     }
@@ -514,7 +499,6 @@ final class ChannelsStore {
         let listing = UUID(), asked = lists.reads.ask()
         runsPushedWhileListing[listing] = []
         defer { runsPushedWhileListing[listing] = nil }
-        let read = connections?.connection(for: machine).map(RunsRead.init)
         await load { [self] in
             let list = try await call(on: machine, "runs.list", as: ChannelsWire.RunsList.self)
             guard isReady(machine), lists.reads.take(asked, for: .runs(on: machine)) else { return }
@@ -523,22 +507,8 @@ final class ChannelsStore {
             for run in list.runs where !pushed.contains(run.channelId) {
                 runs[run.channelId] = ChannelRun(main: run.main, threads: Set(run.threads))
             }
-            runsRead[machine] = read
         }
     }
-
-    #if os(iOS)
-    /// Nothing else reads the runs again on the same connection when that failed.
-    private func retryRuns(on machine: String) {
-        guard isReady(machine), !hasReadRuns(on: machine) else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, isReady(machine), !hasReadRuns(on: machine) else { return }
-            await loadRuns(on: machine)
-            retryRuns(on: machine)
-        }
-    }
-    #endif
 
     /// The channels and their chats as the library holds them, read again when the library's
     /// channels or channel chats change. A channel's chats are those its machine saved.
@@ -556,15 +526,6 @@ final class ChannelsStore {
     }
 
     // MARK: Activity
-
-    private func hasReadRuns(on machine: String) -> Bool {
-        guard let read = runsRead[machine], let connection = connections?.connection(for: machine) else { return false }
-        return connection.isConnected && read == RunsRead(connection)
-    }
-
-    /// What `isRunning` says of the channel is known: until its machine has listed its runs on the
-    /// connection open now, one that runs may read as idle.
-    func knowsRunning(_ channelID: String) -> Bool { isLive(channelID) && machineID(of: channelID).map(hasReadRuns) == true }
 
     /// A channel's main chat or own thread is running a turn.
     func isRunning(_ target: ChannelTarget) -> Bool {

@@ -31,7 +31,7 @@ final class HomeItemActions {
     var removingProject: ProjectRecord?
     var deletingThread: (target: ChannelTarget, title: String)?
     var deletingChannel: ChannelSummary?
-    /// The channel the person deleted from this page, which closes as it goes.
+    /// The channel the person deleted from this page, which closes.
     private(set) var deletedChannelID: String?
     /// The project whose devices are showing.
     var showingDevices: ProjectRecord?
@@ -58,23 +58,21 @@ final class HomeItemActions {
         case .channel(let channel):
             // As long a name as the Mac's prompt takes.
             let name = String(name.prefix(80))
-            rename(channel, target, to: name, app) {
-                _ = try await $0.call("channels.rename", ["channelId": .string(channel.channelID), "name": .string(name)])
-            }
+            rename(channel, target, to: name, app, ChannelsCall("channels.rename", channel, ["name": .string(name)]))
         case .thread(let thread):
-            rename(thread, target, to: name, app) { try await $0.renameThread(thread, title: name) }
+            // The most the runtime takes.
+            let title = String(name.prefix(200))
+            rename(thread, target, to: title, app, ChannelsCall("thread.setTitle", thread, ["title": .string(title)]))
         }
     }
 
     /// Renames a channel or thread. When that fails the prompt shows again with the name typed, or once
     /// the page or the channel is gone the failure says the name.
-    private func rename(_ chat: ChannelTarget, _ target: Target, to name: String, _ app: ApplicationModel,
-                        _ work: @escaping (ChannelsStore) async throws -> Void) {
+    private func rename(_ chat: ChannelTarget, _ target: Target, to name: String, _ app: ApplicationModel, _ request: ChannelsCall) {
         let oldName = oldName, typed = self.name
         Task {
-            let channels = app.channels
-            guard let failure = await app.change(.edit, to: chat, named: oldName, done: "renamed to “\(name)”", work) else { return }
-            guard isShown, renaming == nil, !app.isGone(chat) else { return channels.notice = failure.text }
+            guard let failure = await app.change(.edit, to: chat, named: oldName, done: "renamed to “\(name)”", request) else { return }
+            guard isShown, renaming == nil, failure.refusal != .deleted else { return app.channels.notice = failure.text }
             prompt = 1 - prompt
             rename(target, from: oldName)
             self.name = typed
@@ -83,25 +81,22 @@ final class HomeItemActions {
     }
 
     /// Makes a change to a channel or thread if it is still allowed, and says so when it was not made.
-    func change(_ change: ChannelChange, _ target: ChannelTarget, named name: String, done: String, _ app: ApplicationModel,
-                _ work: @escaping (ChannelsStore) async throws -> Void) {
+    func change<R: Request>(_ change: ChannelChange, _ target: ChannelTarget, named name: String, done: String, _ app: ApplicationModel,
+                            _ request: R) {
         Task {
-            if let failure = await app.change(change, to: target, named: name, done: done, work) { app.channels.notice = failure.text }
+            if let failure = await app.change(change, to: target, named: name, done: done, request) { app.channels.notice = failure.text }
         }
     }
 
     /// Deletes a channel, which Settings on a Mac can restore.
     func delete(_ channel: ChannelSummary, _ app: ApplicationModel) {
         let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
-        // Before it is sent: the page can see the channel go before the answer comes.
-        deletedChannelID = channel.id
         Task {
-            let failure = await app.change(.delete, to: target, named: channel.name, done: "deleted") {
-                _ = try await $0.call("channels.delete", ["channelId": .string(channel.id)])
+            if let failure = await app.change(.delete, to: target, named: channel.name, done: "deleted", ChannelsCall("channels.delete", target)) {
+                app.channels.notice = failure.text
+            } else {
+                deletedChannelID = channel.id
             }
-            guard let failure else { return }
-            deletedChannelID = nil
-            app.channels.notice = failure.text
         }
     }
 
@@ -256,27 +251,17 @@ struct HomeMenus {
     }
 
     private func move(_ channel: ChannelSummary, _ item: ChannelTarget, to machine: Machine) {
-        actions.change(.move(to: machine.id), item, named: channel.name, done: "moved to \(machine.name)", app) { channels in
-            guard let server = channels.server(for: channel.id), server.isConnected else { throw ChannelsCallError.notConnected }
-            do {
-                _ = try await server.call(MoveChannel(channelID: channel.id, targetMachineID: machine.id))
-            } catch let error as ProtocolError {
-                throw ChannelsCallError(message: error.message)
-            }
-            await channels.loadSavedChats()
-        }
+        actions.change(.move(to: machine.id), item, named: channel.name, done: "moved to \(machine.name)", app,
+                       MoveChannel(channelID: channel.id, targetMachineID: machine.id))
     }
 
     @ViewBuilder
     func threadPin(_ target: ChannelTarget, title: String, isPinned: Bool) -> some View {
-        if let thread = target.conversationID {
-            Button(isPinned ? "Unpin thread" : "Pin thread") {
-                actions.change(.edit, target, named: title, done: isPinned ? "unpinned" : "pinned", app) {
-                    try await $0.pinThread(channelID: target.channelID, conversationID: thread, pinned: !isPinned)
-                }
-            }
-            .disabled(app.refusal(of: .edit, for: target) != nil)
+        Button(isPinned ? "Unpin thread" : "Pin thread") {
+            actions.change(.edit, target, named: title, done: isPinned ? "unpinned" : "pinned", app,
+                           ChannelsCall("thread.setPinned", target, ["pinned": .bool(!isPinned)]))
         }
+        .disabled(app.refusal(of: .edit, for: target) != nil)
     }
 
     /// A thread has no Trash, so Delete asks first. Neither works while the channel's machine is away or it moves.
@@ -457,9 +442,8 @@ private struct HomeItemPrompts: ViewModifier {
                                                      set: { if !$0 { actions.deletingThread = nil } }),
                                 titleVisibility: .visible, presenting: actions.deletingThread) { thread in
                 Button("Delete Thread", role: .destructive) {
-                    actions.change(.delete, thread.target, named: thread.title, done: "deleted", model.app) {
-                        try await $0.deleteThread(thread.target)
-                    }
+                    actions.change(.delete, thread.target, named: thread.title, done: "deleted", model.app,
+                                   ChannelsCall("thread.delete", thread.target))
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
