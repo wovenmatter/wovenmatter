@@ -185,7 +185,7 @@ final class MobileShellUITests: XCTestCase {
             XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
         }
         let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat",
-                     "library": "library-databases", "inbox": "inbox-new-chat"]
+                     "library": "library-scheduled-tasks", "inbox": "inbox-new-chat"]
         for tab in tabs {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
@@ -222,11 +222,11 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["settings-general"].isHittable)
 
-        // The Library holds Databases, which opens on its stack.
+        // The Library holds Scheduled Tasks, which opens on its stack.
         app.buttons["tab-library"].tap()
-        any["library-databases"].tap()
-        XCTAssertTrue(app.navigationBars["Databases"].waitForExistence(timeout: 5), "Databases opens from the Library")
-        XCTAssertTrue(app.buttons["tab-library"].exists, "Databases keeps the bar")
+        any["library-scheduled-tasks"].tap()
+        XCTAssertTrue(app.navigationBars["Scheduled Tasks"].waitForExistence(timeout: 5), "Scheduled Tasks opens from the Library")
+        XCTAssertTrue(app.buttons["tab-library"].exists, "Scheduled Tasks keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(any["library-scheduled-tasks"].waitForExistence(timeout: 5), "Back returns to the Library")
         app.buttons["tab-home"].tap()

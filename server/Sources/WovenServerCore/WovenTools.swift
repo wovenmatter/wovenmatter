@@ -77,8 +77,8 @@ package struct Arguments: Sendable {
   package subscript(_ key: String) -> JSONValue? { value[key] }
 }
 
-/// What a machine adds to the Woven tools: the other machines' servers, and
-/// its databases. A device has none; what needs them fails there plainly.
+/// What a machine adds to the Woven tools: the other machines' servers.
+/// A device has none; what needs them fails there plainly.
 package protocol ToolsHost: Sendable {
   func callChannel(_ request: JSONValue) async throws -> JSONValue
   /// Carries `call` out on `owner`'s server, named `name`, and returns its
@@ -87,8 +87,6 @@ package protocol ToolsHost: Sendable {
   func forward(_ call: ToolRequest, to owner: String, named name: String, timeout: Duration?) async throws -> ToolResult
   /// What the sessions of each other machine in `machineIDs` that answers are doing now.
   func runStates(of machineIDs: Set<String>) async -> [String: [String: SessionRunState]]
-  /// The databases a note or app may link to.
-  func databases() async throws -> [Database]
   /// The other machines reached now.
   func onlineMachineIDs() async -> Set<String>
 }
@@ -100,6 +98,8 @@ package final class WovenTools: Sendable {
   package let sessions: SessionManager
   package let host: (any ToolsHost)?
   package let peers: (any Peers)?
+  /// What the apps' own data is read and saved through.
+  package let appData: AppData
   /// Chat sessions' subagents: their reports, waits, questions and Stop.
   package let subagents: Subagents
   package let starts = SessionStarts()
@@ -113,11 +113,12 @@ package final class WovenTools: Sendable {
   /// `peers` are where the subagents of this host's sessions reach the
   /// other machines.
   package init(library: Library, sessions: SessionManager, catalog: [WovenTool], host: (any ToolsHost)?,
-               peers: (any Peers)?) {
+               peers: (any Peers)?, appData: AppData) {
     self.library = library
     self.sessions = sessions
     self.host = host
     self.peers = peers
+    self.appData = appData
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
       guard let host else { throw ProtocolError(.failed, "No channels here.") }
       return try await host.callChannel(request)

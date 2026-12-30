@@ -1005,12 +1005,9 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("read_artifact", .object(["artifactID": .string("missing")]), false),
     ("create_artifact", .object(["kind": .string("note"), "title": .string("Plan"), "text": .string("# Plan")]), true),
     ("edit_artifact", .object(["artifactID": .string("missing"), "basedOn": .string("x"), "title": .string("Plan")]), false),
+    ("ask_app_data", .object(["artifactID": .string("missing"), "request": .object([:])]), false),
     ("search_vault", .object([:]), true),
     ("read_vault_file", .object(["id": .string("missing")]), false),
-    ("describe_database", .object([:]), true),
-    ("query_database", .object(["databaseID": .string("missing"), "sql": .string("SELECT 1")]), false),
-    ("execute_database", .object(["databaseID": .string("missing"), "sql": .string("CREATE TABLE t (a)")]), false),
-    ("create_database", .object(["name": .string("Scores")]), true),
     ("list_places", .object([:]), true),
     ("search_library", .object([:]), true),
     ("list_channels", .object([:]), true),
@@ -1081,6 +1078,14 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let saved = SaveToVault(attachment: Attachment(name: "Readme.txt", mimeType: "text/plain", digest: stored.digest, size: stored.size))
   _ = try await ui.call(saved)
 
+  // An app whose data script answers with the request it was given.
+  let echo = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).sh")
+  try Data("#!/bin/sh\ncat\n".utf8).write(to: echo)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: echo.path)
+  defer { try? FileManager.default.removeItem(at: echo) }
+  let linked = NoteDocument(kind: .html, html: "<p>Echo</p>", dataLink: AppDataLink(machineID: server.machineID, script: echo.path))
+  let app = try await ui.call(CreateArtifact(kind: .html, title: "Echo", body: linked.encoded()))
+
   // This Mac's UI, answering as the app does: JSON text, and an image for a preview.
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
   let asked = try await ui.subscribe(SubscribeUITools())
@@ -1131,11 +1136,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("read_artifact", { .object(["artifactID": value("create_artifact", "artifactID")]) }),
     ("edit_artifact", { .object(["artifactID": value("read_artifact", "id"), "basedOn": value("read_artifact", "basedOn"),
                                  "title": .string("Week")]) }),
-    ("create_database", { .object(["name": .string("Scores")]) }),
-    ("execute_database", { .object(["databaseID": value("create_database", "databaseID"),
-                                    "sql": .string("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1)")]) }),
-    ("describe_database", { .object(["databaseID": value("create_database", "databaseID")]) }),
-    ("query_database", { .object(["databaseID": value("create_database", "databaseID"), "sql": .string("SELECT a FROM t")]) }),
+    ("ask_app_data", { .object(["artifactID": .string(app.artifact.id), "request": .object(["n": .integer(1)])]) }),
     ("list_places", { .object([:]) }),
     ("search_vault", { .object([:]) }),
     ("read_vault_file", { .object(["id": .string(saved.id.uuidString.lowercased())]) }),
@@ -1190,9 +1191,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   #expect(value("start_session", "sessionID").string?.isEmpty == false)
   #expect(value("read_artifact", "text").string?.contains("Plan") == true)
   #expect(value("edit_artifact", "basedOn").string != value("read_artifact", "basedOn").string)
-  #expect(value("execute_database", "changes").int == 1)
-  #expect(value("query_database", "rows") == .array([.object(["a": .string("1")])]))
-  #expect(value("describe_database", "tables").array?.first?["rowCount"]?.int == 1)
+  #expect(value("ask_app_data", "answer")["n"]?.int == 1)
   #expect(value("browser", "tabs").array?.first?["tabId"]?.string == "t1")
   #expect(value("computer", "engine").string == "cua")
   #expect(value("preview_html", "contentHeight").int == 120 && value("preview_html", "missingImages") == .array([]))

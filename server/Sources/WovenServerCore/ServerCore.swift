@@ -91,6 +91,7 @@ public final class ServerCore: Sendable {
   private let router: Router
   private let devices = DeviceLinks()
   package let titles: Titles
+  package let appData: AppData
   /// Counts the usage of the runtimes' own stores, when the core started alone.
   private let usage: UsageScanner?
   /// The subagents of this host's sessions, when the core started alone.
@@ -113,7 +114,8 @@ public final class ServerCore: Sendable {
     let scratch = dataFolder.appendingPathComponent("scratch", isDirectory: true)
     let sessions = SessionManager(library: library, runtimes: runtimes, scratch: scratch)
     // No bridge here: each session's runtime takes the core's tools in this process.
-    let tools = WovenTools(library: library, sessions: sessions, catalog: coreTools + goalTools, host: nil, peers: peers)
+    let tools = WovenTools(library: library, sessions: sessions, catalog: coreTools + goalTools, host: nil, peers: peers,
+                           appData: AppData(library: library, peers: peers, scripts: nil))
     sessions.inProcessTools.attach(tools)
     await sessions.start()
     await tools.subagents.start()
@@ -126,14 +128,16 @@ public final class ServerCore: Sendable {
                       hello: Hello(role: .server, machine: machine, appVersion: appVersion, libraryShape: Schema.shape),
                       sessions: sessions, peers: peers, scratch: scratch,
                       foldersRoot: dataFolder.appendingPathComponent("folders", isDirectory: true),
-                      titleRuntime: titleRuntime, routes: routes, usage: usage, subagents: tools.subagents)
+                      titleRuntime: titleRuntime, routes: routes, appData: tools.appData, usage: usage,
+                      subagents: tools.subagents)
   }
 
   /// The core with `routes`, a machine's own, served beside the core's. A
   /// handler in `routes` for a method the core also serves replaces the core's.
   package init(library: Library, hello: Hello, sessions: SessionManager, peers: any Peers, scratch: URL, foldersRoot: URL,
-               titleRuntime: RuntimeKind?, routes: Router, usage: UsageScanner? = nil, subagents: Subagents? = nil) async {
+               titleRuntime: RuntimeKind?, routes: Router, appData: AppData, usage: UsageScanner? = nil, subagents: Subagents? = nil) async {
     self.library = library
+    self.appData = appData
     self.usage = usage
     self.subagents = subagents
     self.hello = hello
@@ -144,6 +148,8 @@ public final class ServerCore: Sendable {
                  libraryShape: hello.libraryShape, listening: listening, devices: devices)
     registerProjects(&all, library: library, peers: peers, devices: devices, root: foldersRoot)
     registerArtifacts(&all, library: library)
+    registerAppData(&all, appData: appData)
+    Task { await appData.prune() }
     registerLibraryItems(&all, library: library)
     registerVault(&all, library: library)
     registerSchedules(&all, library: library, sessions: sessions)

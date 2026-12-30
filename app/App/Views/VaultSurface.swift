@@ -160,7 +160,7 @@ struct VaultSurface: View {
                 loadError = nil
                 if response.items.isEmpty, page > 0 { page -= 1 } else { result = response }
             } catch {
-                if !Task.isCancelled { loadError = DatabasesStore.message(error) }
+                if !Task.isCancelled { loadError = serverMessage(error) }
             }
         }
         .onChange(of: query) { page = 0 }
@@ -171,7 +171,7 @@ struct VaultSurface: View {
             Button("Remove from Vault", role: .destructive) {
                 Task {
                     do { _ = try await vault.call(DeleteVaultItem(id: item.id)) }
-                    catch { self.error = DatabasesStore.message(error) }
+                    catch { self.error = serverMessage(error) }
                 }
             }
         } message: { item in Text(item.attachment?.name ?? item.url) }
@@ -228,7 +228,7 @@ struct VaultSurface: View {
             var failures: [String] = []
             for index in 0..<count {
                 do { try await vault.save(load(index)) }
-                catch { failures.append(DatabasesStore.message(error)) }
+                catch { failures.append(serverMessage(error)) }
             }
             if failures.count < count {
                 if input == address { address = ""; enteringLink = false }
@@ -264,7 +264,7 @@ struct VaultSurface: View {
             Task {
                 defer { preparing = nil }
                 do { preview = try await vault.file(file) }
-                catch { self.error = DatabasesStore.message(error) }
+                catch { self.error = serverMessage(error) }
             }
         } else if let url = VaultItem.webURL(item.url) {
             UIApplication.shared.open(url)
@@ -281,7 +281,7 @@ struct VaultSurface: View {
                     do {
                         let draft = try await vault.draft(file)
                         ask("Please explain this file from my Vault.", draft)
-                    } catch { self.error = DatabasesStore.message(error) }
+                    } catch { self.error = serverMessage(error) }
                 }
             } else if VaultItem.webURL(item.url) != nil {
                 ask("Please explain this link from my Vault. If you can’t access it, tell me.\n\n\(item.url)", nil)
@@ -399,7 +399,7 @@ private struct VaultEditor: View {
                         do {
                             _ = try await vault.call(EditVaultItem(id: item.id, title: title, note: note))
                             dismiss()
-                        } catch { self.error = DatabasesStore.message(error) }
+                        } catch { self.error = serverMessage(error) }
                     }
                 }
                 .buttonStyle(WovenPrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(saving)

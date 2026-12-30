@@ -28,7 +28,6 @@ struct LucideGlyph: Hashable, Sendable {
     static let textPen = Self("text-pen")
     static let calendarClock = Self("calendar-clock")
     static let libraryBig = Self("library-big")
-    static let database = Self("database")
     static let barChart = Self("bar-chart-3")
     static let chartLine = Self("chart-line")
     static let settings = Self("settings")

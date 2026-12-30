@@ -785,8 +785,6 @@ struct WorkspaceView: View {
                         draftsByConversationID[key] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
                         openNewChat(folderID: nil)
                     }
-                case .databases:
-                    DatabasesView(model: model)
                 case .usage:
                     UsageView(
                         model: model,
@@ -1693,7 +1691,6 @@ enum WindowDestination: String, Equatable {
     case workspace
     case scheduledTasks
     case library
-    case databases
     case usage
     case settings
 }
