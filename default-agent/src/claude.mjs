@@ -52,6 +52,14 @@ function claudeEnvironment(extra = {}) {
   return { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', ...extra };
 }
 
+// The environment for reading the plan limits. Claude Code counts asking for them as nonessential
+// traffic: told to avoid that, it only repeats what another Claude Code here saved within about the
+// last hour, and otherwise gives none. The rest of what that setting turns off stays off.
+function limitsEnvironment() {
+  const { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _, ...env } = claudeEnvironment({ DISABLE_AUTOUPDATER: '1' });
+  return env;
+}
+
 async function sdkQuery(options) {
   const pathToClaudeCodeExecutable = claudeExecutable();
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
@@ -75,7 +83,8 @@ export async function claudeStatus() {
   try {
     const value = JSON.parse(stdout);
     const signedIn = value.loggedIn === true && value.authMethod === 'claude.ai';
-    return { signedIn, account: typeof value.email === 'string' ? value.email : undefined, ...(value.loggedIn === true && !signedIn ? { apiKey: true } : {}) };
+    return { signedIn, account: typeof value.email === 'string' ? value.email : undefined,
+      ...(typeof value.orgName === 'string' ? { organization: value.orgName } : {}), ...(value.loggedIn === true && !signedIn ? { apiKey: true } : {}) };
   } catch { return {}; }
 }
 
@@ -194,25 +203,26 @@ async function discoverModels(workspace) {
 
 // Claude Code's plan limits on this machine, as its own /usage reads them, with the account
 // it is signed in as. It starts the runtime with an empty input, so no model request is
-// made. Null when Claude Code is signed in some other way than a Claude subscription.
+// made. Null when Claude Code is signed in some other way than a Claude subscription. When it
+// is, but Claude Code could not get the limits, the account comes with an `error` instead.
 export async function claudeLimits(workspace) {
   await mkdir(workspace, { recursive: true, mode: 0o700 });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   async function* input() { await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true })); }
   const session = await sdkQuery({ prompt: input(), options: {
-    cwd: workspace, env: claudeEnvironment(), tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
+    cwd: workspace, env: limitsEnvironment(), tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
     persistSession: false, abortController: controller, stderr: () => {} } });
   try {
     const account = (await session.initializationResult())?.account ?? {};
     if (account.apiProvider && account.apiProvider !== 'firstParty') return null;
     const usage = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-    if (!usage?.rate_limits_available || !usage.rate_limits) return null;
+    if (!usage?.rate_limits_available) return null;
     return {
       email: typeof account.email === 'string' ? account.email : null,
       organization: typeof account.organization === 'string' ? account.organization : null,
       plan: typeof account.subscriptionType === 'string' ? account.subscriptionType : usage.subscription_type ?? null,
-      rateLimits: usage.rate_limits,
+      ...(usage.rate_limits ? { rateLimits: usage.rate_limits } : { error: 'Claude Code could not get its limits. Try again later.' }),
     };
   } finally { clearTimeout(timer); controller.abort(); session.close?.(); }
 }
