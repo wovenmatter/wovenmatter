@@ -168,6 +168,7 @@ extension ChannelsHost {
     guard target != thisMachine, let machine = try await library.machine(target), !machine.platform.isDevice else {
       throw ProtocolError(.badRequest, "Choose another of your machines.")
     }
+    endLeftIncoming()
     guard !moveBusy else { throw ProtocolError(.busy, "A channel is moving on this machine. Try again shortly.") }
     if let unconverted { throw ProtocolError(.failed, unconverted) }
     guard let client = await peers.client(for: target) else {
@@ -395,7 +396,10 @@ extension ChannelsHost {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That move has begun.") }
       guard await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is taking another channel.") }
     }
-    guard incoming == nil, ending == nil, outgoing == nil, readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
+    // Its marker is needed for as long as that copy is here.
+    endLeftIncoming()
+    await ending?.value
+    guard !moveBusy else {
       throw ProtocolError(.busy, "A channel is moving on \(await name(of: thisMachine)). Try again shortly.")
     }
     guard !machineGone else {
@@ -604,17 +608,33 @@ extension ChannelsHost {
 
   private func giveBack(_ move: IncomingMove) async {
     _ = try? await move.work?.value
-    if move.work != nil { await removeReceived(move.channelID) }
+    let removed = move.work == nil ? true : await removeReceived(move.channelID, imported: move.imported)
     remove(incomingFolder)
-    remove(incomingMarker)
+    if removed { remove(incomingMarker) }
   }
 
-  /// The received channel and any chat it saved here meanwhile.
-  private func removeReceived(_ channelID: String) async {
-    receiving.remove(channelID)
-    try? await library.removeChannelChats(channelID)
+  /// The received channel and any chat it saved here meanwhile. False when something of it may still be here: the
+  /// marker stays then, so the runtime does not open it when it starts and none of its timers fires here, until
+  /// `endLeftIncoming` has removed it.
+  private func removeReceived(_ channelID: String, imported: Bool) async -> Bool {
+    receiving.giveBack(channelID)
+    let chats: Void? = try? await library.removeChannelChats(channelID)
     tenure.end(channelID)
-    if isRunning { _ = try? await runtimeCall(.object(["type": .string("channels.remove"), "channelId": .string(channelID)])) }
+    guard isRunning else { return chats != nil && !imported }
+    let copy = try? await runtimeCall(.object(["type": .string("channels.remove"), "channelId": .string(channelID)]))
+    return chats != nil && copy != nil
+  }
+
+  /// Ends what the last run of this server, or a giving back that could not remove its copy, left of a move to this
+  /// machine. Tried when the server and the runtime start, and before another move.
+  func endLeftIncoming() {
+    guard incoming == nil, ending == nil, unconverted == nil,
+          let marker = readMarker(incomingMarker, as: IncomingStep.self) else { return }
+    let library = library, me = thisMachine
+    _ = beginEnding {
+      let host = try? await library.channelHost(marker.channelID)
+      await self.recoverIncoming(marker, committed: host == me)
+    }
   }
 
   /// Gives the move back once the machine it comes from has asked nothing of it for `targetSilence`.
@@ -638,13 +658,7 @@ extension ChannelsHost {
   /// the two states, the channel on the machine it was on or on the new one.
   func recoverMove() {
     guard unconverted == nil else { return }
-    if let marker = readMarker(incomingMarker, as: IncomingStep.self) {
-      let library = library, me = thisMachine
-      _ = beginEnding {
-        let host = try? await library.channelHost(marker.channelID)
-        await self.recoverIncoming(marker, committed: host == me)
-      }
-    }
+    endLeftIncoming()
     guard let marker = readMarker(outgoingMarker, as: OutgoingStep.self) else { return }
     let (id, channelID, target) = (marker.id, marker.channelID, marker.machineID)
     switch marker.step {
@@ -668,7 +682,7 @@ extension ChannelsHost {
       try? marker.id.write(to: committedFile, atomically: true, encoding: .utf8)
     } else if marker.step == .installed {
       try? await ensureRunning()
-      await removeReceived(marker.channelID)
+      guard await removeReceived(marker.channelID, imported: true) else { return remove(incomingFolder) }
     }
     remove(incomingFolder)
     remove(incomingMarker)

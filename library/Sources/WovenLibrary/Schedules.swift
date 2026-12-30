@@ -162,8 +162,8 @@ extension Library {
   }
 
   /// The timers and wake-ups of the channels whose chats this machine has saved, by entry: those its
-  /// runtime may run. One whose channel or thread is deleted is deleted. One of a channel in `held`,
-  /// or not saved here in full yet, is left out, and left alone.
+  /// runtime may run. One whose channel or thread is recorded as deleted is deleted. One of a channel in
+  /// `held`, or of a chat not saved here, is left out, and left alone.
   public func channelTimers(held: Set<String>) async throws -> [String: ChannelTimer] {
     let firing = (machineID, held)
     let (timers, gone) = try await read { db in try Self.channelTimers(db, firing) }
@@ -190,8 +190,8 @@ extension Library {
       } else if let session = places.session(chat) {
         timers[id] = ChannelTimer(channelID: chat.channelID, conversationID: chat.conversationID,
                                   trashed: session.archived, stamp: row.text("stamp") ?? "")
-      } else {
-        // Its main chat is saved here, as it always is: a chat that is not has been deleted.
+      } else if let session = places.sessionID(chat),
+                try !db.query("SELECT 1 FROM sessions WHERE id = ? AND deleted = 1", [.text(session)]).isEmpty {
         gone.append(id)
       }
     }
@@ -441,8 +441,8 @@ struct ChannelPlaces {
   }
 
   private(set) var channels: [String: Channel] = [:]
-  /// The channels whose main chat their machine has saved.
-  private(set) var saved: Set<String> = []
+  /// The session of each channel's main chat, where its machine has saved it.
+  private var mains: [String: String] = [:]
   private var sessions: [Chat: (id: String, archived: Bool)] = [:]
 
   /// Reads nothing while none of `rows`, entries, is a channel's. The library says where each channel
@@ -465,12 +465,18 @@ struct ChannelPlaces {
             let channel = channels[channelID], !channel.deleted, let machineID = channel.machineID, machineID == row.text("machine_id")
       else { continue }
       sessions[Chat(channelID: channelID, conversationID: Int(conversation))] = (id, row.bool("archived"))
-      if row.text("kind") == SavedChannelChat.Kind.main.rawValue { saved.insert(channelID) }
+      if row.text("kind") == SavedChannelChat.Kind.main.rawValue { mains[channelID] = id }
     }
-    if firing != nil { for id in channels.keys where !saved.contains(id) { channels[id]?.machineID = nil } }
+    if firing != nil { for id in channels.keys where mains[id] == nil { channels[id]?.machineID = nil } }
   }
 
   func session(_ chat: Chat) -> (id: String, archived: Bool)? { sessions[chat] }
+
+  /// The session `chat` has beside its channel's main chat, saved or not. A move deletes them all, and gives
+  /// others when the channel comes back: one deleted beside a main chat that is not was deleted by the person.
+  func sessionID(_ chat: Chat) -> String? {
+    mains[chat.channelID].flatMap { main in main.lastIndex(of: ":").map { main[...$0] + String(chat.conversationID) } }
+  }
 
   /// The chat a channel chat's session is for: `channel:<machine>:<stint>:<channel>:<conversation>`.
   static func chat(_ sessionID: String?) -> Chat? {

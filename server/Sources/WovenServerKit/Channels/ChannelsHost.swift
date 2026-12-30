@@ -478,6 +478,7 @@ actor ChannelsHost {
     // A change made while it started.
     Task { await self.pushSettings() }
     Task { await self.channelsChanged?() }
+    endLeftIncoming()
     await withTaskGroup(of: Void.self) { group in
       group.addTask { await process.exited() }
       group.addTask {

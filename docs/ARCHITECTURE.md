@@ -1554,17 +1554,20 @@ machine: it is listed with the machine and chat the library names, and any
 machine may write or delete it. Which machine fires it is for the runtimes to say,
 as the library's record can be behind. A server sends a due timer to its own
 runtime when it has saved the channel's chats itself, which a move deletes on the
-machine it leaves, and no move holds the channel there. The runtime takes it only
+machine it leaves, and no move holds the channel there. A move given back holds it
+on the new machine until the copy there is removed: the runtime does not open that
+copy when it starts, and nothing it says is saved. The runtime takes a timer only
 if it runs the channel, and refuses one for a channel in the Trash, stopped for a
-move or not on that machine, in the same commit that would add it. The timer then
+move or not on that machine, in the same commit that would add it. If the channel
+is stopped just after that, the answer is still that it was taken. A refused timer
 stays due, and is sent again when the runtime announces a change or a minute later.
 So a move changes no timer. Its switch sends the new machine what sync may not have
 brought it yet, as synced rows with their own stamps: the latest deletions, and
 as many of the channel's timers as one piece of a move holds, the latest first.
 It also says when each last fired, which is the machine's own to know. Nothing
 of this can stop the move, and the new machine then needs the old one only for a
-timer that neither sync nor the switch brought it. A timer goes with a deleted
-thread or purged channel. A task a channel creates runs in a session of its own,
+timer that neither sync nor the switch brought it. A timer goes with a thread or
+channel recorded as deleted; one whose chat is only not known here stays due. A task a channel creates runs in a session of its own,
 as any task does.
 
 The Scheduled tasks page lists every task and lets the person create, edit and

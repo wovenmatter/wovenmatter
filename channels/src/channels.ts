@@ -234,7 +234,7 @@ export class Channel {
       readonly requestId?: string;
       /** Throws `MessageExpired` instead of sending it after this time, in epoch milliseconds. */
       readonly expiresAt?: number;
-      /** Throws instead of sending it: read last. */
+      /** Throws instead of sending it: read in the commit that sends it. */
       readonly check?: () => Promise<void>;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
@@ -280,8 +280,9 @@ export class Channel {
     const { id, repeated } = await conversation.commit(async (tx) => {
       const sent = options.requestId ? await tx.submissionByRequest(conversation.id, options.requestId) : undefined;
       if (sent) return { id: sent.id, repeated: true };
-      if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
       await options.check?.();
+      // Last: what comes before can take a while.
+      if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
       const id = await conversation.admit(tx, draft);
       // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
       if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
@@ -1128,6 +1129,21 @@ export class ChannelManager {
     if (this.#suspended.has(id)) return "moving";
     if (await this.registry.get(id)) return undefined;
     return (await this.registry.listDeleted()).some((record) => record.id === id) ? "deleted" : "unknown";
+  }
+
+  /**
+   * Whether a channel here holds the message sent to `conversation` as `requestId`, and since when: read from its
+   * tables, so also while it is stopped or in the Trash.
+   */
+  async accepted(id: string, conversation: number, requestId: string): Promise<{ acceptedAt?: number } | undefined> {
+    const record =
+      (await this.registry.get(id)) ?? (await this.registry.listDeleted()).find((deleted) => deleted.id === id);
+    if (!record) return undefined;
+    const storage = await SqliteStorage.open(sharedDatabaseView(this.#options.db), { prefix: channelPrefix(id) });
+    const sent = await storage.submissionByRequest(toConversationId(conversation), requestId, ctx);
+    if (!sent) return undefined;
+    const entry = sent.entry === undefined ? undefined : await storage.entry(sent.entry, ctx);
+    return { acceptedAt: entry?.entry.model?.[0]?.timestamp };
   }
 
   /** Whether the channel is stopped while it moves to another machine. */

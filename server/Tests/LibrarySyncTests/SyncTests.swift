@@ -749,6 +749,35 @@ private func saveChannelChat(_ library: Library) async throws -> String {
   return chat
 }
 
+@Test func aChannelsTimerIsDeletedOnlyOnceItsThreadIsRecordedAsDeleted() async throws {
+  let (mac, _) = try await channelOnMac()
+  func timer(_ conversation: Int) async throws -> String {
+    try await mac.saveSchedule(id: nil, ScheduleDraft(
+      machineID: mac.machineID, kind: .timer, title: "Look", prompt: "Look", sessionID: "channel:\(mac.machineID):1:b1:\(conversation)",
+      startsAt: Date().addingTimeInterval(3600), timeZone: "UTC", enabled: true)).id
+  }
+  func thread(_ stint: Int, _ conversation: Int) async throws -> String {
+    let chat = "channel:\(mac.machineID):\(stint):b1:\(conversation)"
+    try await mac.put("sessions", id: chat, ["machine_id": .text(mac.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+    try await mac.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                  "conversation_id": .integer(Int64(conversation)), "kind": .text("thread")])
+    return chat
+  }
+  let main = try await timer(1), unknown = try await timer(7), left = try await timer(8), deleted = try await timer(9)
+  // Thread 8's chat went with an earlier move away; the channel is back, and has not saved it again yet.
+  try await mac.deleteSession(try await thread(0, 8))
+  let last = try await thread(1, 9)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main, deleted].sorted())
+  try await mac.deleteSession(last)
+  #expect(try await mac.channelTimers(held: ["b1"]).isEmpty)
+  #expect(try await mac.schedule(deleted) != nil)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main])
+  #expect(try await mac.schedule(deleted) == nil)
+  for id in [unknown, left] { #expect(try await mac.schedule(id) != nil) }
+  _ = try await thread(1, 7)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main, unknown].sorted())
+}
+
 @Test func aChannelsTimerChangedAsItMovesKeepsTheChangeWhateverTheClocksSay() async throws {
   let (mac, laptop) = try await channelOnMac()
   let early = try await channelTimer(mac, "Old"), gone = try await channelTimer(mac, "Old")

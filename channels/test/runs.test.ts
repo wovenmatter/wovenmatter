@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
@@ -25,8 +27,7 @@ describe("running chats", () => {
   const hold = () => {
     held = new Promise((resolve) => (letGo = resolve));
   };
-  beforeEach(async () => {
-    dir = await tempDir();
+  const modelsOf = () => {
     const faux = fauxProvider({ tokensPerSecond: 2000 });
     faux.setResponses(
       Array.from({ length: 20 }, () => async () => {
@@ -36,7 +37,11 @@ describe("running chats", () => {
     );
     const models = createModels();
     models.setProvider(faux.provider);
-    app = await startTestRuntime(dir.path, { models });
+    return models;
+  };
+  beforeEach(async () => {
+    dir = await tempDir();
+    app = await startTestRuntime(dir.path, { models: modelsOf() });
     server = await FakeServer.open(app.socket, {
       credentials: () => ({ credential: null }),
     });
@@ -197,6 +202,101 @@ describe("running chats", () => {
     expect(await server.request("message.send", timer(1))).toMatchObject({ conversationId: main.id });
     expect(await server.request("message.send", timer(1))).toMatchObject({ duplicate: true });
     await expect.poll(async () => (await listed()).length).toBe(0);
+  });
+
+  it("says a timer's message was accepted when what stops the channel comes just after it", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const main = await (await app.manager.get(channel.id)).main();
+    const timer = (time: number, expiresAt = Date.now() + 60_000) => ({
+      channelId: channel.id, conversationId: main.id, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject", deliveryId: `timer:t-1@${time}`, expiresAt,
+    });
+    const notRunning = app.manager.notRunning.bind(app.manager);
+    /** Runs `then` once the commit that sends the next message has read that the channel runs, and before it adds it. */
+    const afterCheck = (then: () => Promise<unknown>) => {
+      let reads = 0;
+      vi.spyOn(app.manager, "notRunning").mockImplementation(async (id) => {
+        const answer = await notRunning(id);
+        if (++reads === 2) await then();
+        return answer;
+      });
+    };
+
+    // Its time ends during that.
+    const expiresAt = Date.now() + 500;
+    afterCheck(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(await server.request("message.send", timer(1, expiresAt))).toEqual({ expired: true });
+
+    // The channel goes to the Trash during that.
+    let deleted: Promise<unknown> = Promise.resolve();
+    afterCheck(async () => {
+      deleted = server.request("channels.delete", { channelId: channel.id });
+      await expect.poll(async () => (await app.manager.list()).length).toBe(0);
+    });
+    hold();
+    expect(await server.request("message.send", timer(2))).toMatchObject({ duplicate: true });
+    vi.restoreAllMocks();
+    expect(await deleted).toEqual({ deleted: true });
+    // Also when its answer was lost and it is sent again; another is still refused.
+    expect(await server.request("message.send", timer(2))).toMatchObject({ duplicate: true });
+    expect(await server.request("message.send", timer(3))).toEqual({ notRunning: "deleted" });
+    letGo();
+
+    await server.request("channels.restore", { channelId: channel.id });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const again = await server.request<{ acceptedAt: number }>("message.send", timer(2));
+    expect(again).toEqual({ duplicate: true, acceptedAt: expect.any(Number) });
+    await server.request("channels.suspend", { channelId: channel.id });
+    expect(await server.request("message.send", timer(2))).toEqual(again);
+    expect(await server.request("message.send", timer(3))).toEqual({ notRunning: "moving" });
+    await server.request("channels.resume", { channelId: channel.id });
+    const entries: EntryRecord[] = [];
+    for await (const entry of (await app.manager.get(channel.id)).ownEntries(main.id)) entries.push(entry);
+    expect(mirrorItems(entries).items.filter(({ item }) => item.kind === "user")).toHaveLength(1);
+
+    // Once it has moved away nothing of it is read, or made again.
+    await server.request("channels.remove", { channelId: channel.id });
+    expect(await server.request("message.send", timer(2))).toEqual({ notRunning: "unknown" });
+    // The server can hold one stopped that is not here.
+    vi.spyOn(app.manager, "notRunning").mockResolvedValue("moving");
+    expect(await server.request("message.send", timer(2))).toEqual({ notRunning: "moving" });
+    vi.restoreAllMocks();
+    const db = new DatabaseSync(join(dir.path, "channels", "channels.sqlite"), { readOnly: true });
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'channel\\_%\\_submissions' ESCAPE '\\'").all();
+    db.close();
+    expect(tables).toEqual([]);
+  });
+
+  it("takes a timer's message once when the runtime stops before or after it is saved", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const main = await (await app.manager.get(channel.id)).main();
+    const timer = (time: number) => ({
+      channelId: channel.id, conversationId: main.id, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject", deliveryId: `timer:t-1@${time}`, expiresAt: Date.now() + 60_000,
+    });
+    const restart = async () => {
+      await server.close();
+      await app.close();
+      app = await startTestRuntime(dir.path, { models: modelsOf() });
+      server = await FakeServer.open(app.socket, { credentials: () => ({ credential: null }) });
+    };
+    const saved = await server.request<{ acceptedAt: number }>("message.send", timer(1));
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    await restart();
+    expect(await server.request("message.send", timer(1))).toEqual({ duplicate: true, acceptedAt: saved.acceptedAt });
+
+    // The next waits behind another write, and the runtime stops before its turn comes.
+    const held = await (await app.manager.get(channel.id)).main();
+    const stuck = held.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 500)), BACKGROUND_CONTEXT);
+    void server.request("message.send", timer(2)).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Promise.all([restart(), stuck.catch(() => {})]);
+    await server.request("message.send", timer(2));
+    expect(await server.request("message.send", timer(2))).toMatchObject({ duplicate: true });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const entries: EntryRecord[] = [];
+    for await (const entry of (await app.manager.get(channel.id)).ownEntries(main.id)) entries.push(entry);
+    expect(mirrorItems(entries).items.filter(({ item }) => item.kind === "user")).toHaveLength(2);
   });
 
   it("takes a timer's message again once the time of one that hangs is over, and still only once", async () => {

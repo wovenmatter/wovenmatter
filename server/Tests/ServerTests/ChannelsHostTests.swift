@@ -29,6 +29,11 @@ private final class StandInChannelsRuntime: Sendable {
     var silent = false
     /// It never answers a timer's message that comes now, or takes it and answers only once this ends.
     var ignores = false, delaysReplies = false
+    /// What it answers every timer's message, taking none: a reply, or an `error`.
+    var answer: JSONValue?
+    /// A channel that did not stay cannot be removed.
+    var failsRemovals = false
+    var process: StandInProcess?
     /// The messages it took: one with a delivery id, once; a repeat is told when that was, by `clock`.
     var taken: [JSONValue] = []
     var clock = TestClock()
@@ -72,6 +77,12 @@ private final class StandInChannelsRuntime: Sendable {
       ($0.busy, $0.losesReplies, $0.silent, $0.ignores, $0.delaysReplies) = (busy, losesReplies, silent, ignores, delaysReplies)
     }
   }
+  func set(answer: JSONValue?) { state.withLock { $0.answer = answer } }
+  func set(failsRemovals: Bool) { state.withLock { $0.failsRemovals = failsRemovals } }
+  /// It ends at once: what it was still doing is lost, what it saved stays. The server starts it again.
+  func crash() async { await state.withLock { $0.process }?.stop() }
+  /// Its connection to the server breaks.
+  func disconnect() { state.withLock { $0.transport }?.close() }
   func set(clock: TestClock) { state.withLock { $0.clock = clock } }
   func set(ahead: TimeInterval) { state.withLock { $0.ahead = ahead } }
   func set(deletes: [Delete]) { state.withLock { $0.deletes = deletes } }
@@ -103,6 +114,7 @@ private final class StandInChannelsRuntime: Sendable {
     let suspended = Set((values["suspended"]?.array ?? []).compactMap(\.string))
     state.withLock { $0.suspended = suspended }
     let process = StandInProcess()
+    state.withLock { $0.process = process }
     Task {
       guard let listener = try? await Listener.start(.unix(path: socket), accept: { transport, _ in
         await self.serve(transport, folder: folder, suspended: suspended)
@@ -132,7 +144,10 @@ private final class StandInChannelsRuntime: Sendable {
   }
 
   private func serve(_ transport: WebSocketTransport, folder: URL, suspended: Set<String>) async {
-    state.withLock { $0.transport = transport }
+    let launch = state.withLock { state in
+      state.transport = transport
+      return state.launches
+    }
     let pushes = Self.pushes(folder).filter { !suspended.contains(Self.channelID($0) ?? "") }
     Task { await replay(pushes) }
     do {
@@ -152,7 +167,7 @@ private final class StandInChannelsRuntime: Sendable {
           // Each request on its own: reading a channel in asks the server things meanwhile.
           Task {
             do {
-              let data = try await self.answer(message, folder: folder)
+              let data = try await self.answer(message, folder: folder, launch: launch)
               self.push(.object(["type": .string("result"), "id": message["id"] ?? .null, "data": data]))
             } catch {
               self.push(.object(["type": .string("error"), "id": message["id"] ?? .null,
@@ -164,7 +179,7 @@ private final class StandInChannelsRuntime: Sendable {
     } catch {}
   }
 
-  private func answer(_ message: JSONValue, folder: URL) async throws -> JSONValue {
+  private func answer(_ message: JSONValue, folder: URL, launch: Int) async throws -> JSONValue {
     let manager = FileManager.default
     let channelID = message["channelId"]?.string ?? ""
     let files = URL(fileURLWithPath: config["folders"]?.string ?? "", isDirectory: true)
@@ -187,10 +202,15 @@ private final class StandInChannelsRuntime: Sendable {
           return why.map { .object(["notRunning": .string($0)]) }
         }
       }
+      if message["from"]?["source"] != nil, let answer = state.withLock({ $0.answer }) {
+        if let error = answer["error"]?.string { throw RuntimeError.failed(error) }
+        return answer
+      }
       if let refused = notRunning() { return refused }
       while message["from"]?["source"] != nil, state.withLock({ $0.silent }) { try await Task.sleep(for: .milliseconds(10)) }
       if message["from"]?["source"] != nil, state.withLock({ $0.ignores }) { try await Task.sleep(for: .seconds(600)) }
       let reply = try state.withLock { state -> JSONValue in
+        guard state.launches == launch, state.process?.ended == false else { throw RuntimeError.failed("It has crashed.") }
         if state.busy, message["whenBusy"]?.string == "reject" { return .object(["busy": .bool(true)]) }
         let now = Int64(state.clock.now.timeIntervalSince1970 * 1000), accepted = now + Int64(state.ahead * 1000)
         let earlier = message["deliveryId"].flatMap { id in state.taken.first { $0["deliveryId"] == id } }
@@ -256,6 +276,7 @@ private final class StandInChannelsRuntime: Sendable {
       Task { await replay(incoming) }
       return .object(["channelId": .string(id)])
     case "channels.remove":
+      if state.withLock({ $0.failsRemovals }) { throw RuntimeError.failed("The channel could not be removed.") }
       try Self.save(Self.pushes(folder).filter { Self.channelID($0) != channelID }, folder)
       try? manager.removeItem(at: files.appendingPathComponent(channelID))
       change { $0.suspended.remove(channelID) }
@@ -340,6 +361,8 @@ private func channelFiles(_ server: TestServer) -> [String: Data] {
 private final class StandInProcess: ChannelsRuntimeProcess {
   private let done = Mutex<(stopped: Bool, waiters: [UUID: CheckedContinuation<Void, Never>])>((false, [:]))
 
+  var ended: Bool { done.withLock { $0.stopped } }
+
   func exited() async {
     let id = UUID()
     await withTaskCancellationHandler {
@@ -370,9 +393,16 @@ private final class StandInProcess: ChannelsRuntimeProcess {
 
 /// The scheduler's clock, which a test moves ahead.
 private final class TestClock: Sendable {
-  private let ahead = Mutex<TimeInterval>(0)
-  var now: Date { Date().addingTimeInterval(ahead.withLock { $0 }) }
-  func advance(_ seconds: TimeInterval) { ahead.withLock { $0 += seconds } }
+  private let state = Mutex<(ahead: TimeInterval, reads: Int)>((0, 0))
+  var now: Date {
+    Date().addingTimeInterval(state.withLock {
+      $0.reads += 1
+      return $0.ahead
+    })
+  }
+  func advance(_ seconds: TimeInterval) { state.withLock { $0.ahead += seconds } }
+  /// How often it was read: each of the scheduler's passes does.
+  var reads: Int { state.withLock { $0.reads } }
 }
 
 /// A server with a data folder of its own.
@@ -1419,6 +1449,78 @@ func aChannelsRuntimeAloneSaysWhetherItsTimersMayFireWhateverBecomesOfOtherReque
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aCopyThatAMoveGivenBackCouldNotRemoveStaysStoppedAndFiresNothingUntilItIsRemoved() async throws {
+  let clock = TestClock(), importing = Gate(), runtimeB = StandInChannelsRuntime(importing: importing)
+  let machines = try await TwoMachines.start(channels: [adaWithThread(), boPush], runtimeB: runtimeB, clock: clock)
+  defer { machines.finishLater() }
+  defer { importing.open() }
+  let (a, b, runtimeA) = (machines.a, machines.b, machines.runtimeA)
+  try await chatsSettle([machines.onA, machines.onB], "b1", count: 2, on: a.server.machineID)
+  let id = try await setTimer(runtimeA, afterSeconds: 60, repeatMinutes: 60)
+  while try await b.server.library.schedule(id) == nil { try await Task.sleep(for: .milliseconds(10)) }
+  // The new machine's library does not know the channel yet.
+  try await b.server.library.write { try $0.db.run("DELETE FROM channels WHERE id = 'b1'", []) }
+  let marker = b.folder.appendingPathComponent("channels-runtime/move-in.json").path
+  let copy = b.folder.appendingPathComponent("channels")
+
+  runtimeB.set(failsRemovals: true)
+  let moving = Task { try await move(machines.onA, "b1", to: b) }
+  try await importing.reached()
+  let move1 = try #require(await b.server.channels.incoming?.id)
+  let abort = Task { try await b.server.channels.abortReceived(move1) }
+  while await b.server.channels.incoming != nil { try await Task.sleep(for: .milliseconds(10)) }
+  importing.open()
+  try await abort.value
+  await #expect(throws: ProtocolError.self) { try await moving.value }
+  #expect(StandInChannelsRuntime.pushes(copy).count == 1)
+
+  // What the copy still says is not saved, and it fires nothing, now or when its runtime has started again.
+  func bHasNoChats() async throws -> Bool {
+    try await b.server.library.sessions(includeArchived: true).allSatisfy { $0.runtime != .channels || $0.machineID != b.server.machineID }
+  }
+  _ = try await runtimeB.host("mirror.channel", adaWithThread()["params"]!)
+  #expect(try await bHasNoChats())
+  clock.advance(61)
+  try await schedulerLooks(b)
+  try await scheduler(a) { runtimeA.timerMessages.count == 1 }
+  await runtimeB.crash()
+  while runtimeB.launches < 2 || !runtimeB.connected { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(runtimeB.config["suspended"] == .array([.string("b1")]))
+  _ = try await runtimeB.host("mirror.channel", adaWithThread()["params"]!)
+  clock.advance(3601)
+  try await schedulerLooks(b)
+  try await scheduler(a) { runtimeA.timerMessages.count == 2 }
+  #expect(try await bHasNoChats())
+  #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
+  #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil })
+
+  // No other channel moves there meanwhile, which would forget it.
+  func linked() async throws {
+    while await a.server.channels.peers.client(for: b.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
+  }
+  try await linked()
+  let refused = await #expect(throws: ProtocolError.self) { try await move(machines.onA, "b2", to: b) }
+  #expect(refused?.code == .busy)
+  #expect(try await channelHost(machines.onA, "b2") == a.server.machineID)
+  #expect(FileManager.default.fileExists(atPath: marker))
+
+  // It is removed as soon as it can be, and the channel can move there.
+  runtimeB.set(failsRemovals: false)
+  await runtimeB.crash()
+  while FileManager.default.fileExists(atPath: marker) { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(StandInChannelsRuntime.pushes(copy).isEmpty)
+  // The channel reaches the new machine's library by now.
+  try await a.server.library.write { _ = try $0.put("channels", id: "b1", ["machine_id": .text(a.server.machineID)]) }
+  while try await channelHost(machines.onB, "b1") != a.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
+  try await linked()
+  try await move(machines.onA, "b1", to: b)
+  clock.advance(3601)
+  try await scheduler(b) { runtimeB.timerMessages.count == 1 }
+  try await schedulerLooks(a)
+  #expect(runtimeA.timerMessages.count == 2)
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aMachineAsksItsRuntimeNothingForAChannelItHasNoChatsOf() async throws {
   let clock = TestClock()
   let machines = try await TwoMachines.start(channels: [adaWithThread()], clock: clock)
@@ -1578,6 +1680,80 @@ func aTimerTheRuntimeNeverAnswersIsSentAgainEverLessOften() async throws {
   }
   #expect(try await library.schedule(id) == nil)
   #expect(runtime.timerMessages.count == 1 && attempts() >= 3)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [
+  #"{"busy": true}"#, #"{"expired": true}"#, #"{"pending": true}"#, #"{"notRunning": "moving"}"#, #"{"notRunning": "deleted"}"#,
+  #"{"notRunning": "unknown"}"#, #"{"error": "This channel has no model."}"#,
+])
+func aTimerRefusedTimeAfterTimeIsTriedNowAndThenAndNothingSpins(answer: String) async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
+  defer { host.finishLater() }
+  let library = host.server.library
+  while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  func attempts() -> Int { runtime.received.filter { $0["from"]?["source"]?.string == "timer" }.count }
+  runtime.set(answer: json(answer))
+  let id = try await setTimer(runtime, afterSeconds: 60, repeatMinutes: 60)
+  clock.advance(61)
+  for attempt in 1...4 {
+    try await scheduler(host) { attempts() == attempt }
+    try await schedulerLooks(host)
+    clock.advance(5)
+    try await schedulerLooks(host)
+    #expect(attempts() == attempt)
+    // Left alone, the scheduler sleeps.
+    let reads = clock.reads
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(clock.reads - reads < 5)
+    clock.advance(301)
+  }
+  #expect(try await library.schedule(id) != nil && runtime.timerMessages.isEmpty)
+  runtime.set(answer: nil)
+  clock.advance(301)
+  try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 1)
+}
+
+/// Where a delivery is when the runtime, or the server, goes away.
+private enum Interrupted: CaseIterable { case notSent, waiting, pending, stored, disconnectedWaiting, disconnectedStored, serverStopped }
+
+@Test(.timeLimit(.minutes(1)), arguments: Interrupted.allCases)
+private func aTimerFiresOnceWhereverItsDeliveryIsCutOff(step: Interrupted) async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  var host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
+  defer { host.finishLater() }
+  while try await host.server.library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  func attempts() -> Int { runtime.received.filter { $0["from"]?["source"]?.string == "timer" }.count }
+  let stored = [.stored, .disconnectedStored, .serverStopped].contains(step)
+  runtime.set(silent: step == .waiting || step == .disconnectedWaiting, delaysReplies: stored)
+  if step == .pending { runtime.set(answer: json(#"{"pending": true}"#)) }
+  let id = try await setTimer(runtime, afterSeconds: 60, repeatMinutes: 60)
+  if step == .notSent { await runtime.crash() }
+  clock.advance(61)
+  if step != .notSent { try await scheduler(host) { attempts() == 1 && (!stored || runtime.timerMessages.count == 1) } }
+  switch step {
+  case .notSent: break
+  case .waiting, .pending, .stored: await runtime.crash()
+  case .disconnectedWaiting, .disconnectedStored: runtime.disconnect()
+  case .serverStopped: await host.server.stop()
+  }
+  #expect(runtime.timerMessages.count == (stored ? 1 : 0))
+  if step == .serverStopped { host = try await TestServer.start(name: "Studio", runtime: runtime, folder: host.folder, clock: clock) }
+  while runtime.launches < 2 || !runtime.connected { try await Task.sleep(for: .milliseconds(10)) }
+  runtime.set()
+  runtime.set(answer: nil)
+  let library = host.server.library
+  clock.advance(11)
+  try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 1)
+  // And it goes on.
+  clock.advance(3601)
+  try await scheduler(host) { runtime.timerMessages.count == 2 }
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 2)
 }
 
 @Test(.timeLimit(.minutes(1)))

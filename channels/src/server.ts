@@ -490,8 +490,14 @@ class Connection {
       case "message.send": {
         // A timer is refused, with the reason, by a runtime that does not run its channel: the server does not know.
         const notRunning = async () => (request.expiresAt === undefined ? undefined : manager.notRunning(request.channelId));
+        // What stops a channel can come just after it took the message: then that is the answer.
+        const accepted = async () => {
+          if (request.expiresAt === undefined || !request.deliveryId || request.conversationId === undefined) return undefined;
+          const sent = await manager.accepted(request.channelId, request.conversationId, request.deliveryId);
+          return sent && { duplicate: true as const, ...sent };
+        };
         const refused = await notRunning();
-        if (refused) return { notRunning: refused };
+        if (refused) return (await accepted()) ?? { notRunning: refused };
         const target = await manager.get(request.channelId);
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
@@ -534,6 +540,8 @@ class Connection {
           if (error instanceof MessageExpired) return { expired: true };
           if (request.whenBusy && error instanceof ConversationBusy) return { busy: true };
           // Stopped meanwhile, whichever step that failed.
+          const sent = await accepted();
+          if (sent) return sent;
           const stopped = await notRunning();
           if (stopped) return { notRunning: stopped };
           throw error;
