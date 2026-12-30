@@ -912,9 +912,9 @@ struct WorkspaceView: View {
             return .handled
         }
 
-        // A chat's link opens on the chat's machine, so its localhost is that
-        // machine's own, which only the in-app browser reaches.
-        let machine = panel.flatMap { panel in panel.channelTarget == nil ? chatMachine(panel.conversationID) : nil }
+        // A chat's or channel's link opens on the machine it runs on, so its
+        // localhost is that machine's own, which only the in-app browser reaches.
+        let machine = panel.flatMap { $0.machineID(ofChannel: model.channels.machineID(of:), ofChat: chatMachine) }
         let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
             && url.host.map(isLoopbackHost) == true
         guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
@@ -937,7 +937,7 @@ struct WorkspaceView: View {
     }
 
     /// The machine a chat runs on.
-    private func chatMachine(_ id: String?) -> String? {
+    private func chatMachine(_ id: String) -> String? {
         overview?.conversations.first { $0.id == id }?.machineID
     }
 

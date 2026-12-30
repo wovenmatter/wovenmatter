@@ -271,10 +271,10 @@ Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
 names under `.localhost`, addresses starting `127.`, `::1`) is that machine's own, on
 every port, for pages and WebSockets alike. A tab opened by hand belongs to
 this Mac. A tab a session's `browser` call opens, or a link the person follows
-in a chat, belongs to the chat's machine. A tab a page opens, and every
-navigation, keeps its tab's machine. The address stays as written, so a page
-on another machine's `localhost` keeps its origin, its secure context, its
-cookies and its sign-in redirects.
+in a chat or channel, belongs to the machine that chat or channel runs on. A
+tab a page opens, and every navigation, keeps its tab's machine. The address
+stays as written, so a page on another machine's `localhost` keeps its origin,
+its secure context, its cookies and its sign-in redirects.
 
 - **The tab's side.** Tabs of this Mac use the browser's own profile and
   reach this Mac's loopback directly. The tabs of each other machine share an
