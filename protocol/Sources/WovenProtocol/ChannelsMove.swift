@@ -128,15 +128,11 @@ public struct ChannelsTransferExpected: Codable, Sendable, Hashable {
   public var chats: [Chat]
   /// How far the old machine's library held the channel's entries (`channel:<id>`).
   public var checkpoints: [String: Int64]
-  /// The old machine's timers and wake-ups for the channel's chats, which the new machine takes over,
-  /// by id: when each last fired, in milliseconds, which only the old machine knows; 0 for never.
-  public var timers: [String: Int64]?
 
-  public init(channels: [String], chats: [Chat], checkpoints: [String: Int64], timers: [String: Int64]? = nil) {
+  public init(channels: [String], chats: [Chat], checkpoints: [String: Int64]) {
     self.channels = channels
     self.chats = chats
     self.checkpoints = checkpoints
-    self.timers = timers
   }
 }
 
@@ -187,12 +183,30 @@ public struct StartReceivedChannels: Request {
   public init(transferID: String) { self.transferID = transferID }
 }
 
+/// A timer or wake-up of a channel's chat, as the machine it leaves has it at the switch.
+public struct ChannelsCarriedTimer: Codable, Sendable, Hashable {
+  public var row: SyncRow
+  /// When it last fired, in milliseconds, which only that machine knows; 0 for never.
+  public var firedAt: Int64
+
+  public init(row: SyncRow, firedAt: Int64) {
+    self.row = row
+    self.firedAt = firedAt
+  }
+}
+
 /// The switch: the target makes itself the channel's machine.
 public struct CommitReceivedChannels: Request {
   public static let method = "channels.move.commit"
   public typealias Reply = Done
   public var transferID: String
-  public init(transferID: String) { self.transferID = transferID }
+  /// The channel's timers and wake-ups, which the target takes over as they are here, whatever
+  /// its library has received of them.
+  public var timers: [ChannelsCarriedTimer]?
+  public init(transferID: String, timers: [ChannelsCarriedTimer]? = nil) {
+    self.transferID = transferID
+    self.timers = timers
+  }
 }
 
 /// The old machine gives up: the target removes what it received.

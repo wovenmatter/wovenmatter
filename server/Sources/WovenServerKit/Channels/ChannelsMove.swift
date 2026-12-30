@@ -241,7 +241,7 @@ extension ChannelsHost {
     let committed: Bool
     do {
       asking()
-      _ = try await client.call(CommitReceivedChannels(transferID: id), timeout: Self.callLimit)
+      _ = try await client.call(await commit(id, channelID), timeout: Self.callLimit)
       committed = true
     } catch let refused as ProtocolError {
       // It answered: it does not hold the channel, and gives the move back.
@@ -255,6 +255,11 @@ extension ChannelsHost {
       throw ProtocolError(.failed, "The connection to \(await name(of: target)) was lost. The channel runs here again.")
     }
     await removeCopy(id, channelID, target: target)
+  }
+
+  /// The commit, with the channel's timers as they are now.
+  private func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
+    CommitReceivedChannels(transferID: id, timers: try? await library.channelTimersToMove(channelID))
   }
 
   /// Asks the target to start the channel, and asks how it stands every
@@ -303,7 +308,7 @@ extension ChannelsHost {
         case ReceivedChannelsOutcome.none?: return false
         case .pending?:
           asking()
-          if (try? await client.call(CommitReceivedChannels(transferID: id), timeout: Self.callLimit)) != nil { return true }
+          if (try? await client.call(await commit(id, channelID), timeout: Self.callLimit)) != nil { return true }
         case nil: break
         }
       }
@@ -353,6 +358,8 @@ extension ChannelsHost {
     try? step(id, channelID, target, .removing)
     // The value the target wrote, written here too so it holds at once.
     try? await library.setChannelHost(channelID, target)
+    // This library's copies of its timers are the target's from now on too.
+    _ = try? await library.channelTimers()
     progress(channelID, target, .removing)
     try? await library.removeChannelChats(channelID)
     let removed: Bool
@@ -509,7 +516,7 @@ extension ChannelsHost {
 
   /// `CommitReceivedChannels`: this machine takes the channel. Once begun,
   /// nothing gives the move back.
-  func commitReceived(_ id: String) async throws {
+  func commitReceived(_ id: String, timers: [ChannelsCarriedTimer]) async throws {
     try answerableAfterConversion()
     if committed(id) { return }
     guard let move = incoming, move.id == id else { throw ProtocolError(.notFound, "No such move.") }
@@ -524,7 +531,7 @@ extension ChannelsHost {
     incoming?.phase = .committing
     await hosting.committing()
     do {
-      try await library.setChannelHost(move.channelID, thisMachine, timers: move.expected.timers ?? [:])
+      try await library.setChannelHost(move.channelID, thisMachine, timers: timers)
     } catch {
       incoming?.phase = .confirmed
       throw error
@@ -692,7 +699,7 @@ func registerChannelsMove(_ router: inout Router, channels: ChannelsHost) {
     return Done()
   }
   router.on(CommitReceivedChannels.self) { request, _ in
-    try await channels.commitReceived(request.transferID)
+    try await channels.commitReceived(request.transferID, timers: request.timers ?? [])
     return Done()
   }
   router.on(AbortReceivedChannels.self) { request, _ in

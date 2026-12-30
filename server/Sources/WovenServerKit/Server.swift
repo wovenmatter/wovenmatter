@@ -45,8 +45,6 @@ public final class WovenServer: Sendable {
     var schedulerClock: @Sendable () -> Date = { Date() }
     /// Time for a peer to reconnect on each attempt before a scheduled takeover.
     var schedulerCheckInterval: Duration = .seconds(15)
-    /// How long the channels runtime has to take a channel's timer before it is sent again.
-    var channelTimerLimit: Duration = .seconds(60)
     /// How pull requests and runs are read; tests give a stand-in for `gh`.
     var gitHubReader: any GitHubReading = GitHubCLI()
     /// The runtime that names new chats.
@@ -232,8 +230,7 @@ public final class WovenServer: Sendable {
     let loopback = Loopback(peers: peers)
     registerLoopback(&routes, loopback: loopback, library: library)
     await channels.offerTools(tools)
-    let channelTimerLimit = options.channelTimerLimit
-    await scheduler.setChannelDelivery { try await channels.call($0, relayed: true, limit: channelTimerLimit) }
+    await scheduler.setChannelDelivery { try await channels.call($0, relayed: true) }
     await channels.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()

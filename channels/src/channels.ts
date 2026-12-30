@@ -8,6 +8,7 @@ import {
   configure,
   type EntryRecord,
   Harness,
+  type InputSubmissionDraft,
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
@@ -48,6 +49,9 @@ export class NotFoundError extends Error {
 }
 
 /** A request that breaks a channel rule. */
+/** A message that reached its conversation after the time it was good until (`expiresAt`): not sent. */
+export class MessageExpired extends Error {}
+
 export class ChannelRuleError extends Error {
   override name = "ChannelRuleError";
 }
@@ -203,7 +207,8 @@ export class Channel {
    * channel-to-channel message. While the channel works, it steers that turn, joining it after the current
    * tool round. The first message of an untitled thread also starts its title generation,
    * as Woven titles a conversation from its first prompt. While the channel runs a fallback main model,
-   * the stored input starts with the fallback note (the chat hides it).
+   * the stored input starts with the fallback note (the chat hides it). `repeated`: it was already there
+   * (`requestId`), since `acceptedAt`.
    */
   async send(
     text: string,
@@ -221,9 +226,11 @@ export class Channel {
       readonly whenBusy?: "reject";
       /**
        * Names this message: sent again to the same conversation with the same id, it is the one
-       * already there. Pi Durable keeps it with the message, in the channel's own tables.
+       * already there, and changes nothing. Pi Durable keeps it with the message, in the channel's own tables.
        */
       readonly requestId?: string;
+      /** Throws `MessageExpired` instead of sending it after this time, in epoch milliseconds. */
+      readonly expiresAt?: number;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */
@@ -242,42 +249,47 @@ export class Channel {
       .filter(Boolean)
       .join("\n\n");
     const images = options.images?.content ?? [];
-    const sendingMachine = this.#sendingMachines.get(conversation.id);
-    // Before the turn can call a tool.
-    if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
-    else this.#sendingMachines.delete(conversation.id);
-    const submission = await conversation.submit(
-      {
-        type: "input",
-        content: images.length
-          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
-          : words,
-        whenBusy: options.whenBusy ?? "steer",
-        ...(options.requestId ? { requestId: options.requestId } : {}),
-        // Hidden inputs reach the model but never the chat (transcript.ts).
-        entry: {
-          kind: "channel.input",
-          data: {
-            round,
-            ...(options.hidden ? { hidden: true } : {}),
-            ...(options.from ? { from: { ...options.from } } : {}),
-            ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
-            // The chat and the library copy show these; the model has the images themselves.
-            ...(options.images?.attachments.length
-              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
-              : {}),
-          },
+    const draft: InputSubmissionDraft = {
+      type: "input",
+      content: images.length
+        ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+        : words,
+      whenBusy: options.whenBusy ?? "steer",
+      ...(options.requestId ? { requestId: options.requestId } : {}),
+      // Hidden inputs reach the model but never the chat (transcript.ts).
+      entry: {
+        kind: "channel.input",
+        data: {
+          round,
+          ...(options.hidden ? { hidden: true } : {}),
+          ...(options.from ? { from: { ...options.from } } : {}),
+          ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
+          // The chat and the library copy show these; the model has the images themselves.
+          ...(options.images?.attachments.length
+            ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
+            : {}),
         },
       },
-      ctx,
-    ).catch((error: unknown) => {
-      // Not sent: the running turn still answers the message before.
-      if (sendingMachine && !this.#sendingMachines.has(conversation.id)) this.#sendingMachines.set(conversation.id, sendingMachine);
-      throw error;
-    });
+    };
+    // What decides whether it is sent is read in the commit that sends it, however long that waited.
+    const { id, repeated } = await conversation.commit(async (tx) => {
+      const sent = options.requestId ? await tx.submissionByRequest(conversation.id, options.requestId) : undefined;
+      if (sent) {
+        const entry = sent.entry === undefined ? undefined : await tx.entry(sent.entry);
+        return { id: sent.id, repeated: { acceptedAt: entry?.model?.[0]?.timestamp } };
+      }
+      if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
+      const id = await conversation.admit(tx, draft);
+      // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
+      if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
+      else this.#sendingMachines.delete(conversation.id);
+      return { id, repeated: undefined };
+    }, ctx);
+    const submission = await this.harness.submission(id, ctx);
+    if (!submission) throw new Error(`no submission ${id} on channel ${this.id}`);
     const main = await this.main();
-    if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
-    return { conversation, submission };
+    if (!repeated && conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
+    return { conversation, submission, repeated };
   }
 
   /**

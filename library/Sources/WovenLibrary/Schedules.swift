@@ -188,7 +188,7 @@ extension Library {
     var id: String, sessionID: String, stamp: String, channelID: String, conversationID: Int
     /// When it last fired, in milliseconds; 0 for never.
     var fired: Int64
-    var row: Row
+    var written: Int64
   }
 
   /// Machine `here`'s timers and wake-ups set in channel chats.
@@ -203,17 +203,39 @@ extension Library {
       guard let id = row.text("id"), parts.count >= 4, let conversationID = Int(parts[parts.count - 1]) else { return nil }
       return ChannelTimerRow(id: id, sessionID: session, stamp: row.text("stamp") ?? "",
                              channelID: String(parts[parts.count - 2]), conversationID: conversationID,
-                             fired: max(row.integer("st_last") ?? 0, row.integer("st_fired") ?? 0), row: row)
+                             fired: max(row.integer("st_last") ?? 0, row.integer("st_fired") ?? 0),
+                             written: row.integer("edited_at") ?? row.integer("created_at") ?? 0)
     }
   }
 
-  /// What gives the timer or wake-up in `row`, last fired at `fired`, to `machineID`. When it fired is
-  /// known only to the machine it leaves, and a machine counts an entry from a minute before it was
-  /// written: written as of its last firing, it does not repeat there.
-  static func handOver(_ row: Row, to machineID: String, fired: Int64) -> [String: SQLValue] {
+  /// What gives a timer or wake-up written at `written` and last fired at `fired` to `machineID`. When it
+  /// fired is known only to the machine it leaves, and a machine counts an entry from a minute before it
+  /// was written: written as of its last firing, it does not repeat there.
+  private static func handOver(written: Int64, fired: Int64, to machineID: String) -> [String: SQLValue] {
     guard fired > 0 else { return ["machine_id": .text(machineID)] }
-    let written = row.integer("edited_at") ?? row.integer("created_at") ?? 0
     return ["machine_id": .text(machineID), "edited_at": .integer(max(written, fired + 60_000))]
+  }
+
+  /// Channel `channelID`'s timers and wake-ups on this machine, for the machine it moves to.
+  public func channelTimersToMove(_ channelID: String) async throws -> [ChannelsCarriedTimer] {
+    let machineID = machineID
+    return try await read { db in
+      try Self.channelTimerRows(db, here: machineID).filter { $0.channelID == channelID }.compactMap { timer in
+        try db.query("SELECT * FROM schedules WHERE id = ?", [.text(timer.id)]).first
+          .map { ChannelsCarriedTimer(row: SyncRow($0, table: "schedules"), firedAt: timer.fired) }
+      }
+    }
+  }
+
+  /// Makes `timer` this machine's, as the machine it leaves had it: a copy here may be older.
+  static func takeOver(_ timer: ChannelsCarriedTimer, on machineID: String, _ writer: Writer) throws {
+    let row = timer.row
+    try writer.apply(row)
+    guard try writer.row("schedules", row.id)?.bool("deleted") == false else { return }
+    var written: Int64 = 0
+    for name in ["created_at", "edited_at"] { if case .integer(let at)? = row.values[name] { written = at } }
+    let taken = handOver(written: written, fired: timer.firedAt, to: machineID)
+    try writer.put("schedules", id: row.id, row.values.merging(taken) { _, new in new })
   }
 
   private static func channelTimers(_ db: Connection, here: String) throws -> [FoundChannelTimer] {
@@ -222,8 +244,8 @@ extension Library {
       guard let channel = try db.query("SELECT machine_id, trashed, deleted FROM channels WHERE id = ?", [.text(timer.channelID)]).first,
             let host = channel.text("machine_id") else { return nil }
       if channel.bool("deleted") { return FoundChannelTimer(id: id, change: .delete) }
-      // The machine it moved to takes them with it (`setChannelHost`); this is one it did not know of.
-      if host != here { return FoundChannelTimer(id: id, change: .put(handOver(timer.row, to: host, fired: timer.fired))) }
+      // The machine it moved to took them over with it (`setChannelHost`); this copy, or one it was not sent, follows.
+      if host != here { return FoundChannelTimer(id: id, change: .put(handOver(written: timer.written, fired: timer.fired, to: host))) }
       let chats = try db.query("""
         SELECT c.session_id, c.conversation_id, c.kind, s.archived FROM channel_chats c JOIN sessions s ON s.id = c.session_id
         WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.channel_id = ?

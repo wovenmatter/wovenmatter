@@ -7,7 +7,7 @@ import {
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { hostImages } from "./attachments.ts";
 import type { ChannelManager, ModelStatus } from "./channels.ts";
-import { NotFoundError } from "./channels.ts";
+import { MessageExpired, NotFoundError } from "./channels.ts";
 import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
@@ -500,7 +500,7 @@ class Connection {
           const images = attachments.length
             ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
             : undefined;
-          const { conversation, submission } = await target.send(
+          const { conversation, submission, repeated } = await target.send(
             request.text,
             request.conversationId,
             0,
@@ -510,15 +510,21 @@ class Connection {
               from: request.from,
               ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
               ...(request.deliveryId ? { requestId: request.deliveryId } : {}),
+              ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },
           );
+          if (repeated) return { duplicate: true as const, ...repeated };
           return { conversationId: conversation.id, submissionId: submission.id };
         };
         try {
-          return await (request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit());
+          // A timer always goes to the same conversation, which knows its id, and since when.
+          return await (request.deliveryId && request.expiresAt === undefined
+            ? this.#server.delivery(request.deliveryId, submit)
+            : submit());
         } catch (error) {
+          if (error instanceof MessageExpired) return { expired: true };
           if (request.whenBusy && error instanceof ConversationBusy) return { busy: true };
           throw error;
         }

@@ -25,8 +25,9 @@ private final class StandInChannelsRuntime: Sendable {
     var busy = false, losesReplies = false
     /// It takes a timer's message only once this ends, and says nothing meanwhile.
     var silent = false
-    /// The messages it took: one with a delivery id, once.
+    /// The messages it took: one with a delivery id, once; a repeat is told when that was, by `clock`.
     var taken: [JSONValue] = []
+    var clock = TestClock()
     var hostReplies: [String: CheckedContinuation<JSONValue, any Error>] = [:]
     var listener: Listener?
     var launches = 0
@@ -59,6 +60,7 @@ private final class StandInChannelsRuntime: Sendable {
   func set(busy: Bool = false, losesReplies: Bool = false, silent: Bool = false) {
     state.withLock { ($0.busy, $0.losesReplies, $0.silent) = (busy, losesReplies, silent) }
   }
+  func set(clock: TestClock) { state.withLock { $0.clock = clock } }
   var connected: Bool { state.withLock { $0.transport != nil } }
   /// The config it was last started with.
   var config: JSONValue { state.withLock { $0.config } }
@@ -155,10 +157,16 @@ private final class StandInChannelsRuntime: Sendable {
       while message["from"]?["source"] != nil, state.withLock({ $0.silent }) { try await Task.sleep(for: .milliseconds(10)) }
       return try state.withLock { state in
         if state.busy, message["whenBusy"]?.string == "reject" { return .object(["busy": .bool(true)]) }
-        let repeated = message["deliveryId"].map { id in state.taken.contains { $0["deliveryId"] == id } } ?? false
-        if !repeated { state.taken.append(message) }
+        let now = Int64(state.clock.now.timeIntervalSince1970 * 1000)
+        let earlier = message["deliveryId"].flatMap { id in state.taken.first { $0["deliveryId"] == id } }
+        if earlier == nil {
+          if let expires = message["expiresAt"]?.int, now > expires { return .object(["expired": .bool(true)]) }
+          guard case .object(var taken) = message else { return .null }
+          taken["acceptedAt"] = .integer(now)
+          state.taken.append(.object(taken))
+        }
         if state.losesReplies { throw RuntimeError.failed("The reply was lost.") }
-        if repeated { return .object(["duplicate": .bool(true)]) }
+        if let earlier { return .object(["duplicate": .bool(true), "acceptedAt": earlier["acceptedAt"] ?? .null]) }
         let destination = message["conversationId"]?.int ?? 1
         let deletedReply = message["routing"]?.string == "reply" && state.deletedThreads.contains(destination)
         return .object(["conversationId": .integer(Int64(deletedReply ? 1 : destination)), "submissionId": .integer(1)])
@@ -319,8 +327,7 @@ private struct TestServer {
   static func start(name: String, runtime: StandInChannelsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, channels: [JSONValue] = [], files: [String: Data] = [:],
                     committing: Gate? = nil, converted: @escaping @Sendable () async -> Void = {},
-                    folder: URL? = nil, clock: TestClock = TestClock(), opening: StandInRuntime.Gate? = nil,
-                    timerLimit: Duration = .seconds(60)) async throws -> TestServer {
+                    folder: URL? = nil, clock: TestClock = TestClock(), opening: StandInRuntime.Gate? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
@@ -344,7 +351,7 @@ private struct TestServer {
     options.foldersRoot = folder.appendingPathComponent("folders", isDirectory: true)
     options.channelsHosting = runtime.hosting(committing: committing, converted: converted)
     options.schedulerClock = { clock.now }
-    options.channelTimerLimit = timerLimit
+    runtime.set(clock: clock)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -507,7 +514,7 @@ func earlierChannelsStayOffUntilTheyConvert() async throws {
   let answers: [@Sendable () async throws -> Void] = [
     { _ = try await channels.receivedState("m1") },
     { try await channels.abortReceived("m1") },
-    { try await channels.commitReceived("m1") },
+    { try await channels.commitReceived("m1", timers: []) },
   ]
   for answer in answers {
     let refused = await #expect(throws: ProtocolError.self) { try await answer() }
@@ -1201,6 +1208,39 @@ func aChannelsTimersMoveWithItAndDoNotRepeatWhatFired() async throws {
   #expect(machines.runtimeB.timerMessages.last?["conversationId"]?.int == 7)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aChannelsTimersMoveAsTheyAreThereWhenNoneOfTheirRowsArriveBySync() async throws {
+  let clock = TestClock()
+  let machines = try await TwoMachines.start(channels: [adaWithThread()], clock: clock)
+  defer { machines.finishLater() }
+  let (a, b) = (machines.a, machines.b)
+  try await chatsSettle([machines.onA, machines.onB], "b1", count: 2, on: a.server.machineID)
+  // The new machine knows two of them, as they were before one was deleted and one turned off.
+  let deleted = try await setTimer(machines.runtimeA, afterSeconds: 3600)
+  let off = try await setTimer(machines.runtimeA, afterSeconds: 3600)
+  for id in [deleted, off] {
+    while try await b.server.library.schedule(id) == nil { try await Task.sleep(for: .milliseconds(10)) }
+  }
+  // From here it takes nothing more from the old machine's library: it believes it has it all.
+  try await b.server.library.apply(SyncPage(rows: [], next: 1 << 40, more: false), from: a.server.machineID)
+  try await a.server.library.deleteSchedule(deleted)
+  var draft = try #require(try await a.server.library.schedule(off)?.draft)
+  draft.enabled = false
+  try await a.server.library.saveSchedule(id: off, draft)
+  let new = try await setTimer(machines.runtimeA, afterSeconds: 3600, inThread: false)
+
+  try await move(machines.onA, "b1", to: b)
+  #expect(try await b.server.library.schedule(new)?.machineID == b.server.machineID)
+  #expect(try await b.server.library.schedule(off)?.draft.enabled == false)
+  // It never heard of the deletion, and still does not run it.
+  #expect(try await b.server.library.schedule(deleted)?.machineID == a.server.machineID)
+  clock.advance(3601)
+  try await scheduler(b) { try await b.server.library.schedule(new) == nil }
+  try await schedulerLooks(b)
+  #expect(machines.runtimeB.timerMessages.map { $0["conversationId"]?.int } == [1])
+  #expect(machines.runtimeA.timerMessages.isEmpty)
+}
+
 /// A chat with a timer due in `seconds`, by the real clock.
 private func chatTimer(_ host: TestServer, _ client: Client, seconds: TimeInterval) async throws -> String {
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Tea"))
@@ -1226,37 +1266,82 @@ func aChannelsRuntimeThatDoesNotAnswerHoldsUpNothingElseAndItsTimerFiresOnce() a
   clock.advance(130)
   try await scheduler(host) { try await library.items(sessionID: chat).contains { $0.author?.source == .timer } }
   #expect(attempts() == 1)
-  // It answers long after: the times that passed meanwhile are not made up for.
+  // It answers long after, that this came too late. Sent again, it fires once for all that passed meanwhile.
   runtime.set()
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.isEmpty)
+  clock.advance(11)
   try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
   try await schedulerLooks(host)
-  #expect(runtime.timerMessages.count == 1 && attempts() == 1)
+  #expect(runtime.timerMessages.count == 1 && attempts() == 2)
 
   // Nor does it keep the server from stopping.
   runtime.set(silent: true)
   clock.advance(61)
-  try await scheduler(host) { attempts() == 2 }
+  try await scheduler(host) { attempts() == 3 }
   let start = ContinuousClock.now
   await host.finish()
   #expect(ContinuousClock.now - start < .seconds(10))
   runtime.set()
 }
 
-@Test(.timeLimit(.minutes(1)))
-func aTimerTheRuntimeDidNotAnswerInTimeIsSentAgain() async throws {
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func aTimerAStuckRuntimeGetsToLateIsRefusedAndFollowsWhatChangedMeanwhile(deleted: Bool) async throws {
   let runtime = StandInChannelsRuntime(), clock = TestClock()
-  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock,
-                                        timerLimit: .milliseconds(200))
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
   defer { host.finishLater() }
   let library = host.server.library
   while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  func attempts() -> Int { runtime.received.filter { $0["from"]?["source"]?.string == "timer" }.count }
   runtime.set(silent: true)
-  let id = try await setTimer(runtime, afterSeconds: 0)
-  try await scheduler(host) { try await library.schedule(id)?.state?.lastError == "The channels runtime did not answer." }
+  let id = try await setTimer(runtime, afterSeconds: 60)
+  clock.advance(61)
+  try await scheduler(host) { attempts() == 1 }
+  // However long it is stuck, it is asked once.
+  for _ in 0..<3 {
+    clock.advance(60)
+    try await schedulerLooks(host)
+  }
+  #expect(attempts() == 1)
+  if deleted {
+    try await library.deleteSchedule(id)
+  } else {
+    _ = try await library.setSetting(channelsWovenToolsSetting, to: json(#"{"groups": []}"#))
+  }
   runtime.set()
   clock.advance(11)
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.isEmpty && attempts() == 1)
+  guard !deleted else { return }
+  _ = try await library.setSetting(channelsWovenToolsSetting, to: .null)
+  clock.advance(11)
   try await scheduler(host) { try await library.schedule(id) == nil }
+  #expect(runtime.timerMessages.count == 1 && attempts() == 2)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRepeatingTimerWhoseReplyWasLostStillCatchesUpOnceOnWhatItMissedSince() async throws {
+  let runtime = StandInChannelsRuntime(), clock = TestClock()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaWithThread()], clock: clock)
+  defer { host.finishLater() }
+  let library = host.server.library
+  while try await library.savedChannels().chats.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+  runtime.set(losesReplies: true)
+  let id = try await setTimer(runtime, afterSeconds: 60, repeatMinutes: 60)
+  clock.advance(61)
+  try await scheduler(host) { try await library.schedule(id)?.state?.lastError?.isEmpty == false }
   #expect(runtime.timerMessages.count == 1)
+  // Five times pass while Timers are off.
+  _ = try await library.setSetting(channelsWovenToolsSetting, to: json(#"{"groups": []}"#))
+  runtime.set()
+  clock.advance(5 * 3600 + 60)
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 1)
+  _ = try await library.setSetting(channelsWovenToolsSetting, to: .null)
+  try await scheduler(host) { runtime.timerMessages.count == 2 }
+  try await scheduler(host) { try await library.schedule(id)?.state?.nextFireAt.map { $0 > clock.now } == true }
+  try await schedulerLooks(host)
+  #expect(runtime.timerMessages.count == 2)
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [true, false])

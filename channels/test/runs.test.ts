@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import type { EntryRecord } from "@earendil-works/pi-durable";
@@ -92,6 +93,7 @@ describe("running chats", () => {
     const timer = {
       channelId: channel.id, conversationId: main.id, text: "Check the build.", context: "A timer you set has fired.",
       from: { name: "Build check", source: "timer" }, whenBusy: "reject", deliveryId: "timer:t-1@1",
+      expiresAt: Date.now() + 60_000,
     };
     hold();
     await server.request("message.send", { channelId: channel.id, text: "hello", fromMachine: "studio" });
@@ -103,11 +105,16 @@ describe("running chats", () => {
 
     // Refused while busy, the same delivery goes through now, and only once.
     expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
-    expect(await server.request("message.send", timer)).toEqual({ duplicate: true });
-    // The record of the delivery was never written, or has expired: the channel still has the message.
-    await app.manager.registry.releaseDelivery(timer.deliveryId);
     await expect.poll(async () => (await listed()).length).toBe(0);
-    expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
+    // Sent again, however late, it says when it was accepted, and changes nothing: not where the person's newer
+    // message came from either.
+    hold();
+    await server.request("message.send", { channelId: channel.id, text: "and this?", fromMachine: "laptop" });
+    const again = await server.request<{ acceptedAt: number }>("message.send", { ...timer, expiresAt: Date.now() - 1 });
+    expect(again).toEqual({ duplicate: true, acceptedAt: expect.any(Number) });
+    expect(Math.abs(Date.now() - again.acceptedAt)).toBeLessThan(60_000);
+    expect(ada.sendingMachine(main.id)).toBe("laptop");
+    letGo();
     await expect.poll(async () => (await listed()).length).toBe(0);
     const entries: EntryRecord[] = [];
     for await (const entry of ada.ownEntries(main.id)) entries.push(entry);
@@ -116,7 +123,30 @@ describe("running chats", () => {
     expect(sent.map((item) => [item.text, item.from])).toEqual([
       ["hello", undefined],
       ["Check the build.", { name: "Build check", source: "timer" }],
+      ["and this?", undefined],
     ]);
     expect(JSON.stringify(entries)).toContain("A timer you set has fired.");
+  });
+
+  it("refuses a timer's message that waited past its time, and a report's repeat after its record is lost", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const main = await (await app.manager.get(channel.id)).main();
+    const timer = {
+      channelId: channel.id, conversationId: main.id, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject", deliveryId: "timer:t-1@1",
+    };
+    // The channel's store is held up when it comes, and until after its time.
+    const stuck = main.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 300)), BACKGROUND_CONTEXT);
+    expect(await server.request("message.send", { ...timer, expiresAt: Date.now() + 100 })).toEqual({ expired: true });
+    await stuck;
+    const report = { channelId: channel.id, conversationId: main.id, text: "Done.", deliveryId: "report:1" };
+    expect(await server.request("message.send", report)).toMatchObject({ conversationId: main.id });
+    expect(await server.request("message.send", report)).toEqual({ duplicate: true });
+    await app.manager.registry.releaseDelivery(report.deliveryId);
+    expect(await server.request("message.send", report)).toMatchObject({ duplicate: true });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const entries: EntryRecord[] = [];
+    for await (const entry of (await app.manager.get(channel.id)).ownEntries(main.id)) entries.push(entry);
+    expect(mirrorItems(entries).items.map(({ item }) => item).filter((item) => item.kind === "user").map((item) => item.text)).toEqual(["Done."]);
   });
 });

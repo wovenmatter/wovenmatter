@@ -172,6 +172,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     whenBusy: z.literal("reject").optional(),
     /** Set by the server: a retry with the same id is accepted without submitting again. */
     deliveryId: z.string().min(1).max(128).optional(),
+    /** Set by the server for a timer: after this time, in epoch milliseconds, the message is not sent (`expired`). */
+    expiresAt: z.number().int().optional(),
   }),
   // A channel on another machine messaged this one (`message_channel`), passed on by the servers.
   z.strictObject({
@@ -456,8 +458,15 @@ export type Replies = {
   "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
-  /** `duplicate`: a retry of a delivery id already accepted. `busy`: not sent, as `whenBusy` asked. */
-  "message.send": { conversationId: number; submissionId: number } | { duplicate: true } | { busy: true };
+  /**
+   * `duplicate`: a retry of a delivery id already accepted, for a timer at `acceptedAt`. `busy` and `expired`: not
+   * sent, as `whenBusy` and `expiresAt` asked.
+   */
+  "message.send":
+    | { conversationId: number; submissionId: number }
+    | { duplicate: true; acceptedAt?: number }
+    | { busy: true }
+    | { expired: true };
   "message.fromChannel": { conversationId: number; name: string };
   "thread.fork": { thread: ThreadSummary };
   "thread.setTitle": { thread: ThreadSummary };
