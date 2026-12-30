@@ -89,10 +89,11 @@ this same browser through the browser tool, so you can watch what they do.
 Agents on your other machines and your channels use it too: they get the window on
 the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
-A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
-machine that chat runs on, so a dev server on another machine opens as if it
-ran here. The browser runs on this Mac. Open **Localhost on** in the browser
-menu to see or change which machine this tab reaches for localhost.
+A tab an agent opens, or a link you click in a chat or channel, reaches
+`localhost` on the machine that chat or channel runs on, so a dev server on
+another machine opens as if it ran here. The browser runs on this Mac. Open
+**Localhost on** in the browser menu to see or change which machine this tab
+reaches for localhost.
 
 Right-click a link to open it in a background tab, copy its address or save it.
 Right-click an image to copy the image itself or its address. If the image

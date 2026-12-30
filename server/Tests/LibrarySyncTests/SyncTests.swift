@@ -699,6 +699,280 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   #expect(try await owner.session(chat.sessionID)?.title == "")
 }
 
+/// Deleting a channel's thread deletes that chat alone: the sessions started from it stay in every
+/// library, also one an older release attached to it on a machine that was away.
+@Test func aDeletedThreadLeavesEverySessionStartedFromIt() async throws {
+  let host = try await makeLibrary("a"), away = try await makeLibrary("b")
+  let thread = ChannelMirror.Chat(sessionID: "channel:a:b1:7", channelID: "b1", conversationID: 7, kind: .thread,
+                                  parentConversationID: 1, title: "Site", pinned: false, createdAt: Date())
+  try await host.saveChannelMirror(ChannelMirror(channel: nil, chats: [thread], items: [], checkpoint: "channel:b1", upTo: 1))
+  try await sync(away, from: host)
+  let attached = try await host.createSession(runtime: .codex, title: "Attached", parentID: thread.sessionID, wakesParent: true)
+  let managed = try await host.createSession(runtime: .codex, title: "Managed", parentID: thread.sessionID, independent: true)
+  // Neither machine knows yet what the other did.
+  let late = try await away.createSession(runtime: .codex, title: "Late", parentID: thread.sessionID, wakesParent: true)
+  // And one from a thread deleted before it was ever saved, which its first message names.
+  let unsaved = "channel:a:b1:9"
+  let begun = try await host.createSession(runtime: .codex, title: "Begun", parentID: unsaved, independent: true, wakesParent: true)
+  _ = try await host.appendItem(sessionID: begun.id, content: .userMessage(text: "Go.", attachments: []),
+                                author: ItemAuthor(channelID: "b1", name: "Ada", channelConversation: ChannelConversation(id: 9)))
+  let ada = ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date())
+  let deletion = ChannelMirror(channel: ada, chats: [], deletedThreads: [
+    .init(channelID: "b1", conversationID: 7, deletedAt: Date()),
+    .init(channelID: "b1", conversationID: 9, deletedAt: Date()),
+  ], items: [], checkpoint: "channel:b1", upTo: 1)
+  try await host.saveChannelMirror(deletion)
+  try await sync(host, from: away)
+  try await sync(away, from: host)
+  for library in [host, away] {
+    #expect(try await library.savedChannels().chats.isEmpty)
+    for session in [attached, managed, late, begun] {
+      let left = try #require(try await library.session(session.id), "\(session.title) went with the thread")
+      #expect(left.title == session.title && !left.archived)
+    }
+  }
+  let left = try await host.channelsLeftBehind()
+  #expect(left.map(\.sessionID) == [begun.id] && left.first?.conversationID == 9)
+  // Said again on the next connection, it writes nothing.
+  let before = host.changed
+  try await host.saveChannelMirror(deletion)
+  #expect(host.changed == before)
+}
+
+/// A channel `b1` moving between libraries: each saves its main chat and `threads` under its own sessions.
+private struct MovingChannel {
+  var threads: Set<Int>
+  var deleted: [Int: Date] = [:]
+
+  func session(_ host: String, _ conversationID: Int) -> String { "channel:\(host):b1:\(conversationID)" }
+
+  func save(on library: Library, as host: String, only: Set<Int>? = nil) async throws {
+    let chats = ([1] + threads.sorted()).filter { only?.contains($0) ?? true }.map { id in
+      ChannelMirror.Chat(sessionID: session(host, id), channelID: "b1", conversationID: id, kind: id == 1 ? .main : .thread,
+                         parentConversationID: id == 1 ? nil : 1, title: "Chat \(id)", pinned: false, createdAt: Date())
+    }
+    try await library.saveChannelMirror(ChannelMirror(
+      channel: .init(id: "b1", name: "Ada", trashed: false, createdAt: Date(timeIntervalSince1970: 1)), chats: chats,
+      deletedThreads: deleted.sorted { $0.key < $1.key }.map {
+        .init(channelID: "b1", conversationID: $0.key, deletedAt: $0.value)
+      }, items: [], checkpoint: "channel:b1", upTo: 1))
+  }
+
+  /// A session the channel starts from `conversationID` while `host` holds it.
+  func start(on library: Library, from conversationID: Int, at host: String) async throws -> String {
+    let session = try await library.createSession(runtime: .codex, title: "Work", parentID: session(host, conversationID),
+                                                  independent: true, wakesParent: true)
+    _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: "Go.", attachments: []),
+                                     author: ItemAuthor(channelID: "b1", name: "Ada", channelConversation: ChannelConversation(id: conversationID)))
+    return session.id
+  }
+}
+
+/// The main chat takes over a thread's sessions once that thread's own deletion is known, never
+/// because its new machine's copy of the thread has not arrived.
+@Test func onlyARecordedDeletionPassesAThreadsSessionsToTheMainChat() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), worker = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [7, 9])
+  try await channel.save(on: a, as: "a")
+  try await sync(worker, from: a)
+  let kept = try await channel.start(on: worker, from: 7, at: "a"), left = try await channel.start(on: worker, from: 9, at: "a")
+  /// The channel's chats that may look after `session`, by conversation.
+  func managers(of session: String) async throws -> [Int] {
+    var found: [Int] = []
+    for id in [1, 7, 9] where try await worker.transferredManager(channel.session("b", id), channelID: "b1", of: session) { found.append(id) }
+    return found
+  }
+  // The channel moves: the old machine's chats go, and only the main chat's new session is here yet.
+  try await sync(b, from: a)
+  try await b.setChannelHost("b1", b.machineID)
+  try await channel.save(on: b, as: "b", only: [1])
+  try await a.removeChannelChats("b1")
+  try await sync(worker, from: a)
+  try await sync(worker, from: b)
+  #expect(try await worker.session(channel.session("a", 7)) == nil)
+  #expect(try await managers(of: kept) == [])
+  #expect(try await managers(of: left) == [])
+  try await channel.save(on: b, as: "b")
+  try await sync(worker, from: b)
+  #expect(try await managers(of: kept) == [7])
+  // One thread's deletion passes on its own sessions alone.
+  channel.threads = [7]
+  channel.deleted = [9: Date()]
+  try await channel.save(on: b, as: "b")
+  try await sync(worker, from: b)
+  #expect(try await managers(of: left) == [1])
+  #expect(try await managers(of: kept) == [7])
+}
+
+/// A turn that ends after its thread was deleted, on a machine that is away, is still owed to the
+/// channel when the channel has moved, even twice, before it is heard of; also when the machine it
+/// was deleted on had not saved that before the move (`savedFirst`).
+@Test(arguments: [true, false]) func aThreadsDeletionKeepsItsTimeAsItsChannelMoves(savedFirst: Bool) async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), worker = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [7, 9])
+  try await channel.save(on: a, as: "a")
+  try await sync(worker, from: a)
+  let before = try await channel.start(on: worker, from: 7, at: "a"), after = try await channel.start(on: worker, from: 7, at: "a")
+  func end(_ session: String) async throws {
+    _ = try await worker.appendItem(sessionID: session, content: .notice(Notice(kind: .turnEnded, text: "completed")))
+  }
+  try await end(before)
+  try await Task.sleep(for: .milliseconds(20))
+  let deletedAt = Date()
+  channel.threads = [9]
+  channel.deleted = [7: deletedAt]
+  if savedFirst { try await channel.save(on: a, as: "a") }
+  try await Task.sleep(for: .milliseconds(20))
+  try await end(after)
+  try await Task.sleep(for: .milliseconds(20))
+
+  // There and back again under a new session, as a channel that returns has.
+  var from = (library: a, host: "a")
+  for next in [(library: b, host: "b"), (library: a, host: "a2")] {
+    try await sync(next.library, from: from.library)
+    try await next.library.setChannelHost("b1", next.library.machineID)
+    try await channel.save(on: next.library, as: next.host)
+    try await from.library.removeChannelChats("b1")
+    try await sync(next.library, from: from.library)
+    try await sync(from.library, from: next.library)
+    from = next
+    // Everything else of the channel is there, and the deletion was not recorded again.
+    #expect(Set(try await next.library.savedChannels().chats.map(\.session.id)) == [channel.session(next.host, 1), channel.session(next.host, 9)])
+    #expect(try await next.library.read { try Library.deletedThreadTimes($0) } == ["b1:7": Library.millis(deletedAt)])
+    let written = next.library.changed
+    try await channel.save(on: next.library, as: next.host)
+    #expect(next.library.changed == written)
+  }
+
+  try await sync(a, from: worker)
+  let left = try await a.channelsLeftBehind()
+  #expect(Set(left.map(\.sessionID)) == [before, after])
+  let owed = try await a.subagents(left.map { ($0.sessionID, $0.goneAt) }, ofChannel: "b1", reportsIn: channel.session("a2", 1)).filter(\.due)
+  #expect(owed.map(\.session.id) == [after])
+}
+
+/// A thread's copy saved or synced after its deletion is recorded never shows in any library,
+/// and nothing of the push it came in is held up.
+@Test func aCopyThatComesAfterItsThreadsDeletionIsNeverSaved() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), away = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [7])
+  try await channel.save(on: a, as: "a")
+  // Recorded where the channel moved to, before the copies of 7 and 9 come.
+  var moved = MovingChannel(threads: [])
+  moved.deleted = [7: Date(), 9: Date()]
+  try await moved.save(on: b, as: "b")
+  let expected = try await a.channelsTransferExpected("b1")
+  try await b.carryChannelChats(expected, sessions: "b")
+  #expect(try await b.session(channel.session("b", 7)) == nil)
+  #expect(try await b.channelsTransferMissing(expected, sessions: "b") == nil)
+  let late = ChannelMirror.Chat(sessionID: channel.session("b", 9), channelID: "b1", conversationID: 9, kind: .thread,
+                                parentConversationID: 1, title: "Late", pinned: false, createdAt: Date())
+  let items = [9, 1].map { id in
+    ChannelMirror.Item(id: "item-\(id)", sessionID: channel.session("b", id), content: .userMessage(text: "Hi", attachments: []), createdAt: Date())
+  }
+  try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [late], items: items, checkpoint: "channel:b1", upTo: 2))
+  #expect(try await b.session(late.sessionID) == nil)
+  #expect(try await b.items(sessionID: channel.session("b", 1)).count == 1)
+
+  // Written again, the old machine's session comes after its chat's row.
+  _ = try await a.updateSession(channel.session("a", 7), inboxPinned: true)
+  // One library hears of the deletion first, the others have the old machine's copy already.
+  try await sync(away, from: b)
+  try await sync(away, from: a)
+  try await sync(b, from: a)
+  try await sync(a, from: b)
+  for library in [a, b, away] {
+    #expect(try await library.savedChannels().chats.allSatisfy { $0.conversationID == 1 })
+    #expect(try await library.session(channel.session("a", 7)) == nil)
+  }
+}
+
+/// Whatever order a deleted thread's session, chat, title and messages arrive in, before or after its
+/// deletion, all of it goes; also when no chat row comes, as for a session a move carried over.
+@Test(arguments: [true, false]) func aDeletedThreadGoesInWhateverOrderItsRowsArrive(withChat: Bool) async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  let channel = MovingChannel(threads: [7])
+  try await channel.save(on: a, as: "a")
+  let thread = channel.session("a", 7), main = channel.session("a", 1)
+  for session in [thread, main] {
+    _ = try await a.appendItem(sessionID: session, content: .userMessage(text: "See https://swift.org/blog", attachments: []))
+  }
+  var deleted = MovingChannel(threads: [])
+  deleted.deleted = [7: Date()]
+  try await deleted.save(on: b, as: "b", only: [])
+  let theirs = try await a.pull(after: 0, limit: 500).rows, mine = try await b.pull(after: 0, limit: 500).rows
+  let rest = theirs.filter { $0.id != thread && $0.values["session_id"] != .text(thread) }
+  let rows = theirs.filter { ($0.id == thread || $0.values["session_id"] == .text(thread)) && (withChat || $0.table != "channel_chats") }
+    + mine.filter { $0.table == "deleted_channel_threads" }
+  #expect(Set(rows.map(\.table)).isSuperset(of: ["sessions", "session_items", "deleted_channel_threads"]))
+  #expect(rows.contains { $0.table == "channel_chats" } == withChat)
+
+  func orders(_ rows: [SyncRow]) -> [[SyncRow]] {
+    rows.isEmpty ? [[]] : rows.indices.flatMap { index in
+      var others = rows
+      let row = others.remove(at: index)
+      return orders(others).map { [row] + $0 }
+    }
+  }
+  for order in orders(rows) {
+    let library = try await makeLibrary("w")
+    let left = try await library.write { writer in
+      for row in rest + order { try writer.apply(row) }
+      return try ["sessions WHERE deleted = 0 AND id", "session_items WHERE deleted = 0 AND session_id", "library_items WHERE session_id"].map {
+        (try writer.db.query("SELECT 1 FROM \($0) = ?", [.text(thread)]).count, try writer.db.query("SELECT 1 FROM \($0) = ?", [.text(main)]).count)
+      }
+    }
+    #expect(left.map(\.0) == [0, 0, 0] && left.map(\.1) == [1, 1, 1], "\(order.map(\.table)) \(left)")
+    #expect(try await library.savedChannels().chats.map(\.conversationID) == [1])
+  }
+}
+
+/// Deleting the channel for good does not bring back a thread deleted before, from a machine that was away.
+@Test func aDeletedThreadStaysDeletedAfterItsChannelIsPurged() async throws {
+  let a = try await makeLibrary("a"), away = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [7])
+  // The copy of an earlier stint that only the machine away still holds.
+  try await channel.save(on: away, as: "old")
+  channel.threads = []
+  channel.deleted = [7: Date()]
+  try await channel.save(on: a, as: "a")
+  try await a.purgeChannel("b1")
+  try await sync(a, from: away)
+  try await sync(away, from: a)
+  for library in [a, away] {
+    #expect(try await library.session(channel.session("old", 7)) == nil)
+    #expect(try await !library.savedChannels().chats.contains { $0.conversationID == 7 })
+  }
+}
+
+/// A thread's session whose thread was never saved where it began still passes to the main chat of the
+/// machine the channel moved to, once the thread is deleted there.
+@Test func aThreadMovedBeforeItWasSavedStillPassesItsSessionsOn() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), worker = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [])
+  try await channel.save(on: a, as: "a")
+  let session = try await channel.start(on: worker, from: 9, at: "a")
+  try await sync(b, from: a)
+  try await b.setChannelHost("b1", b.machineID)
+  channel.threads = [9]
+  try await channel.save(on: b, as: "b")
+  try await a.removeChannelChats("b1")
+  channel.threads = []
+  channel.deleted = [9: Date()]
+  try await channel.save(on: b, as: "b")
+  try await Task.sleep(for: .milliseconds(20))
+  _ = try await worker.appendItem(sessionID: session, content: .notice(Notice(kind: .turnEnded, text: "completed")))
+  for from in [a, b] { try await sync(worker, from: from) }
+  for from in [a, worker] { try await sync(b, from: from) }
+
+  let main = channel.session("b", 1)
+  #expect(try await worker.transferredManager(main, channelID: "b1", of: session))
+  let left = try await b.channelsLeftBehind()
+  #expect(left.map(\.sessionID) == [session])
+  let owed = try await b.subagents(left.map { ($0.sessionID, $0.goneAt) }, ofChannel: "b1", reportsIn: main).filter(\.due)
+  #expect(owed.map(\.session.id) == [session])
+}
+
 /// A channel moving here is not ready until this library holds it, its chats
 /// and its entries up to where the old machine had saved them.
 @Test func aMovedChannelWaitsForItsEntries() async throws {
@@ -717,6 +991,20 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   here.sessionID = "channel:b:b1:1"
   try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [here], items: [], checkpoint: "channel:b1", upTo: 5))
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
+  // A thread deleted just before the move, whose saved copy the old machine still held.
+  var thread = chat
+  thread.sessionID = "channel:a:b1:7"
+  thread.conversationID = 7
+  thread.kind = .thread
+  try await a.saveChannelMirror(ChannelMirror(channel: nil, chats: [thread], items: [], checkpoint: "channel:b1", upTo: 5))
+  move = try await a.channelsTransferExpected("b1")
+  try await b.carryChannelChats(move, sessions: "b")
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == "chat channel:b:b1:7")
+  try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [here], deletedThreads: [
+    .init(channelID: "b1", conversationID: 7, deletedAt: Date())], items: [],
+                                              checkpoint: "channel:b1", upTo: 5))
+  #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
+  #expect(try await b.session("channel:b:b1:7") == nil)
   // The old machine had saved further than this library holds.
   move.checkpoints["channel:b1"] = 9
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == "the entries of channel:b1")

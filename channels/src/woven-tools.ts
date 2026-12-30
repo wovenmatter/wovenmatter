@@ -30,8 +30,8 @@ export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 
 /** What a channel's Woven tools need to know of its conversations. */
 export type WovenChats = {
-  /** The originating chat of a call. */
-  chat(conversationId: number): Promise<ChannelConversation | undefined>;
+  /** The originating chat of a call; throws for a deleted thread. */
+  chat(conversationId: number): Promise<ChannelConversation>;
   /** The machine whose app the person sent the message the conversation's turn answers from. */
   sendingMachine(conversationId: number): Promise<string | undefined>;
 };
@@ -151,12 +151,13 @@ function extension(
           try {
             const conversationId = Number(api.conversationId);
             const sends = tool.name === "send_file";
-            const conversation = await chats.chat(conversationId);
             // The file is read from the channel's environment and goes with the call.
             const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
             // The same through the turn's tool rounds, and known once it calls a tool.
             const turn = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run?.first;
+            // Last, as reading a file takes a while: the thread may be deleted meanwhile.
+            const conversation = await chats.chat(conversationId);
             // A turn stopped meanwhile asks the server for nothing more.
             ctx.abortSignal?.throwIfAborted();
             const result = await host.call("tools.call", {

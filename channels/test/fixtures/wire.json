@@ -117,7 +117,25 @@
         "role": "user",
         "text": "Check iOS too.",
         "createdAt": 1795080603000,
-        "steering": true
+        "steering": true,
+        "from": {
+          "name": "Fix the build",
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
+        }
+      },
+      {
+        "id": 16,
+        "conversationId": 4,
+        "role": "user",
+        "text": "[Message from channel \"Max\" (id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d) in its main chat (conversation 1)]\nDone.",
+        "createdAt": 1795080604000,
+        "from": {
+          "name": "Max",
+          "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "conversationId": 1
+        }
       }
     ],
     "running": true,
@@ -756,7 +774,25 @@
         "role": "user",
         "text": "Check iOS too.",
         "createdAt": 1795080603000,
-        "steering": true
+        "steering": true,
+        "from": {
+          "name": "Fix the build",
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
+        }
+      },
+      {
+        "id": 16,
+        "conversationId": 4,
+        "role": "user",
+        "text": "[Message from channel \"Max\" (id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d) in its main chat (conversation 1)]\nDone.",
+        "createdAt": 1795080604000,
+        "from": {
+          "name": "Max",
+          "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "conversationId": 1
+        }
       }
     ],
     "running": true,
@@ -1096,6 +1132,12 @@
           "title": "Build failures",
           "pinned": true,
           "createdAt": "2026-11-19T09:30:00.000Z"
+        }
+      ],
+      "deletedThreads": [
+        {
+          "conversationId": 3,
+          "deletedAt": 1795080600000
         }
       ],
       "items": [

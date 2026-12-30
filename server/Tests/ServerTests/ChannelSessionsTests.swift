@@ -67,7 +67,7 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(try await eventually { try await b.server.library.savedChannels().channels.contains { $0.id == "b1" } })
 
   let tools = try #require(await a.server.channels.toolsForTests)
-  let channel = ToolCaller(machineID: a.server.machineID, channelID: "b1")
+  let channel = ToolCaller(machineID: a.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   let places = await tools.call("list_places", arguments: .object([:]), caller: channel)
   let laptop = try #require(places.structuredContent?["machines"]?.array?.first { $0["id"]?.string == b.server.machineID },
                             "\(text(places))")
@@ -107,7 +107,7 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
           && reading.structuredContent?["state"]?.string == "running", "\(text(reading))")
 
   // A caller that never touched the session may not stop it; the channel that started it may.
-  let stranger = ToolCaller(machineID: a.server.machineID, channelID: "b2")
+  let stranger = ToolCaller(machineID: a.server.machineID, channelID: "b2", channelConversation: ChannelConversation(id: 1))
   let refused = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: stranger)
   #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
   let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: channel)
@@ -140,11 +140,11 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   }
   #expect(messages.map(\.content) == [.userMessage(text: "Map the repo."), .userMessage(text: "Count the files too."),
                                        .userMessage(text: "Keep going.")])
-  #expect(messages.allSatisfy { $0.author == ItemAuthor(channelID: "b1", name: "Scout") })
+  #expect(messages.allSatisfy { $0.author == ItemAuthor(channelID: "b1", name: "Scout", channelConversation: ChannelConversation(id: 1)) })
 }
 
-@Test(.timeLimit(.minutes(1)))
-func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async throws {
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
   let a = try await LinkedServer.start(name: "Studio", tailnet: tailnetA, runtime: StandInRuntime())
   let b = try await LinkedServer.start(name: "Laptop", tailnet: tailnetB, runtime: StandInRuntime())
@@ -201,7 +201,8 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   let first = try #require(sent.withLock { $0.first })
   #expect(first["channelId"]?.string == "b1" && first["conversationId"] == .integer(7) && first["routing"]?.string == "reply"
           && first["from"]?["sessionId"]?.string == sessionID && first["deliveryId"]?.string?.hasPrefix("report:") == true)
-  #expect(first["text"]?.string?.contains("the sessions you started report") == true, "\(first)")
+  // Marked as a report with its outcome, which the chat shows in place of its words.
+  #expect(first["report"]?.string == "finished" && first["text"]?.string?.contains("the sessions you started report") == true, "\(first)")
   // The session was told its last reply is its report, not to message the channel.
   let told = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: channel)
   #expect(told.structuredContent?["text"]?.string?.contains("your last reply reaches it as your report") == true, "\(text(told))")
@@ -214,15 +215,52 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   let deliveries = sent.withLock { $0 }
   #expect(deliveries.count == 2 && deliveries[0]["deliveryId"] != deliveries[1]["deliveryId"])
 
+  /// Asks the session something once its machine knows whether the channel's thread `chat` is there.
+  func ask(_ words: String, as caller: ToolCaller, with chat: String, there: Bool) async throws {
+    #expect(try await eventually { try await (b.server.library.session(chat) != nil) == there })
+    let sent = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string(words)]), caller: caller)
+    #expect(!sent.isError, "\(text(sent))")
+  }
+  // Its channel's chats come under new sessions as it moves, and a turn reports in the new one.
+  var heldBy = prefix, asked = 2
+  var chats = [main, ChannelMirror.Chat(sessionID: chatID, channelID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
+                                        title: "Mapping", pinned: false, createdAt: Date())]
+  if moved {
+    heldBy = "channel:\(UUID().uuidString):b1"
+    try await a.server.library.removeChannelChats("b1")
+    for index in chats.indices { chats[index].sessionID = "\(heldBy):\(chats[index].conversationID)" }
+    try await a.server.library.saveChannelMirror(ChannelMirror(channel: channel1, chats: chats, items: [], checkpoint: "channel:b1", upTo: 0))
+    try await ask("Once more.", as: channel, with: "\(heldBy):7", there: true)
+    #expect(try await eventually { try await reports(in: "\(heldBy):7").count == 1 })
+    asked = 3
+  }
+  let mainNow = "\(heldBy):1"
+
   // With its thread deleted, what was reported there is not sent again, and
-  // the next turn reports to the channel's main chat.
-  // Simulate a legacy mirror tombstone, without a user deletion of the tree.
-  try await a.server.library.delete("sessions", id: chatID)
+  // the next turn reports to the channel's main chat, which looks after it now.
+  try await a.server.library.saveChannelMirror(ChannelMirror(channel: channel1, chats: [chats[0]], deletedThreads: [.init(
+    channelID: "b1", conversationID: 7, deletedAt: Date())],
+                                                             items: [], checkpoint: "channel:b1", upTo: 0))
   try await Task.sleep(for: .milliseconds(600))
-  #expect(sent.withLock { $0.count } == 2)
-  _ = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string("And the tests.")]),
-                       caller: channel)
-  #expect(try await eventually { try await reports(in: mainID).count == 1 })
+  #expect(sent.withLock { $0.count } == asked)
+  #expect(try await reports(in: mainNow).isEmpty)
+  let mainChat = ToolCaller(machineID: a.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
+  try await ask("And the tests.", as: mainChat, with: "\(heldBy):7", there: false)
+  #expect(try await eventually { try await reports(in: mainNow).count == 1 })
   try await Task.sleep(for: .milliseconds(600))
-  #expect(sent.withLock { $0.count } == 3 && sent.withLock { $0[2]["conversationId"] } == .integer(1))
+  #expect(sent.withLock { $0.count } == asked + 1 && sent.withLock { $0[asked]["conversationId"] } == .integer(1))
+  // A call of the deleted thread that its machine had already let through acts here as that thread, never as the main chat.
+  let own = await tools.call("start_session", arguments: .object([
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Main's"), "message": .string("Map the docs."),
+    "machineID": .string(b.server.machineID)]), caller: mainChat)
+  let mains = try #require(own.structuredContent?["sessionID"]?.string, "\(text(own))")
+  let late = ToolCaller(machineID: a.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 7, threadTitle: "Mapping"),
+                        channelChatID: "\(heldBy):7")
+  let there = try #require(await b.server.channels.toolsForTests)
+  for tool in ["stop_session", "configure_session"] {
+    let refused = await there.call(tool, arguments: .object(["sessionID": .string(mains), "model": .string("other")]), caller: late, forwarded: true)
+    #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
+  }
+  let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: mainChat)
+  #expect(!stopped.isError, "\(text(stopped))")
 }

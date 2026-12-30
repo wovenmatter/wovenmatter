@@ -59,10 +59,12 @@ or that input was handled in between. A framework that fails to load can be
 tried again; a failed `CefInitialize` is final until Woven Matter restarts, and
 a quit that arrives during it waits for it to return. A new tab Chromium
 cannot start closes with the reason, on every Mac; a tab that was there
-before stays, for another Mac, and opens here again only once chosen again. A channel's link then opens in the default browser,
-unless the person stopped it or entered another address. An agent's `open`
-returns the tab at once; its actions wait for the page, and report the reason
-if it could not start.
+before stays, for another Mac, and opens here again only once chosen again. A
+link followed in a chat or channel then opens in the default browser, unless the
+person stopped it or entered another address. A `localhost` link to another
+machine does not: the default browser would reach this Mac's `localhost`. An
+agent's `open` returns the tab at once; its actions wait for the page, and
+report the reason if it could not start.
 
 A page loading on its own never takes the keyboard from the address field or
 a chat's composer. An unsubmitted address comes back when the field is focused
