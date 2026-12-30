@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { z } from "zod";
@@ -161,63 +162,105 @@ async function localText(source: FileSource, text: string, locate: FileLocator):
   return fileText(source, paths, source.inline ? text.slice(text.indexOf("\n") + 1, -"\n</file>".length) : "");
 }
 
-/**
- * Messages for a request, their file blocks naming each file where it is on this machine, and those
- * blocks. Undefined when no message has any.
- */
-export async function withLocalFiles(
+/** `messages` with each file block as `write` gives it, from the block as it reads on this machine. */
+async function withBlocks(
   messages: readonly Message[],
   locate: FileLocator,
-): Promise<{ readonly messages: readonly Message[]; readonly blocks: readonly FileBlock[] } | undefined> {
-  const blocks: FileBlock[] = [];
-  const local = await Promise.all(
+  write: (local: FileBlock, saved: FileBlock) => TextContent,
+): Promise<readonly Message[]> {
+  return Promise.all(
     messages.map(async (message) => {
       if (message.role !== "user" || typeof message.content === "string" || !message.content.some(isFileBlock)) return message;
       const content = await Promise.all(
-        message.content.map(async (block) => {
-          if (!isFileBlock(block)) return block;
-          const text = await localText(block.source, block.text, locate);
-          blocks.push({ type: "text", text, source: block.source });
-          return { type: "text" as const, text };
-        }),
+        message.content.map(async (block) =>
+          isFileBlock(block) ? write({ ...block, text: await localText(block.source, block.text, locate) }, block) : block,
+        ),
       );
       return { ...message, content };
     }),
   );
-  return blocks.length ? { messages: local, blocks } : undefined;
 }
 
-/** Where a provider's compaction window kept file blocks (`NativeWindow`): the item, its part, and the files. */
-export type WindowFile = { readonly item: number; readonly part: number; readonly source: FileSource };
-type WindowItems = readonly Record<string, unknown>[];
-type WindowPart = { readonly text?: unknown };
-const partsOf = (item: Record<string, unknown> | undefined): readonly WindowPart[] =>
+/**
+ * Messages for a request, their file blocks naming each file where it is on this machine. `moved`: one
+ * was saved with another path. Undefined when no message has a file block.
+ */
+export async function withLocalFiles(
+  messages: readonly Message[],
+  locate: FileLocator,
+): Promise<{ readonly messages: readonly Message[]; readonly moved: boolean } | undefined> {
+  let found = false;
+  let moved = false;
+  const local = await withBlocks(messages, locate, ({ text }, saved) => {
+    found = true;
+    moved ||= text !== saved.text;
+    return { type: "text", text };
+  });
+  return found ? { messages: local, moved } : undefined;
+}
+
+/** Where a provider's request or compaction window has a file block: the item, its part, and the files. */
+export type PlacedFile = { readonly item: number; readonly part: number; readonly source: FileSource };
+type Items = readonly Record<string, unknown>[];
+const partsOf = (item: Record<string, unknown> | undefined): readonly { readonly text?: unknown }[] =>
   item?.role === "user" && Array.isArray(item.content) ? item.content : [];
 
-/** Finds the file blocks of the messages a window was made from among the messages it kept as they were. */
-export function windowFiles(output: WindowItems, blocks: readonly FileBlock[]): WindowFile[] {
-  return output.flatMap((entry, item) =>
-    partsOf(entry).flatMap((value, part) => {
-      const block = blocks.find(({ text }) => text === value.text);
-      return block ? [{ item, part, source: block.source }] : [];
-    }),
-  );
+/**
+ * As `withLocalFiles`, with a key of its own in front of each file block, so `place` finds that block in the
+ * provider's form of the messages, whatever else reads the same. `place` takes the keys out.
+ */
+export async function withPlacedFiles(messages: readonly Message[], locate: FileLocator) {
+  const blocks = new Map<string, FileBlock>();
+  const keyLength = randomUUID().length;
+  const keyed = await withBlocks(messages, locate, (block) => {
+    const key = randomUUID();
+    blocks.set(key, block);
+    return { type: "text", text: key + block.text };
+  });
+  const place = (items: Items): { readonly items: Items; readonly files: readonly PlacedFile[] } => {
+    const files: PlacedFile[] = [];
+    const placed = items.map((entry, item) => {
+      const parts = partsOf(entry);
+      const content = parts.map((value, part) => {
+        const block = typeof value.text === "string" ? blocks.get(value.text.slice(0, keyLength)) : undefined;
+        if (!block) return value;
+        files.push({ item, part, source: block.source });
+        return { ...value, text: block.text };
+      });
+      return parts.length ? { ...entry, content } : entry;
+    });
+    return { items: placed, files };
+  };
+  return { messages: keyed, place };
 }
 
-/** A window's items with their file blocks as `withLocalFiles` gives them, and those blocks. */
-export async function withLocalWindowFiles(
-  output: WindowItems,
-  files: readonly WindowFile[],
-  locate: FileLocator,
-): Promise<{ readonly output: WindowItems; readonly blocks: readonly FileBlock[] }> {
-  const blocks: FileBlock[] = [];
-  const local = [...output];
+/**
+ * Where a window's items have the `files` of the request it was made from. The provider keeps user messages
+ * as they were, in order and the latest ones first, so they are matched from the end.
+ */
+export function keptFiles(request: Items, files: readonly PlacedFile[], window: Items): PlacedFile[] {
+  if (!files.length) return [];
+  const words = (item: Record<string, unknown>) =>
+    partsOf(item).length ? JSON.stringify(partsOf(item).map(({ text }) => text ?? null)) : undefined;
+  const sent = request.map(words);
+  const kept: PlacedFile[] = [];
+  for (let item = window.length - 1, from = sent.length - 1; item >= 0; item--) {
+    const said = words(window[item] ?? {});
+    const at = said === undefined || from < 0 ? -1 : sent.lastIndexOf(said, from);
+    if (at < 0) continue;
+    from = at - 1;
+    kept.push(...files.filter((file) => file.item === at).map((file) => ({ ...file, item })));
+  }
+  return kept;
+}
+
+/** A window's items with their file blocks as they read on this machine. */
+export async function withLocalWindowFiles(items: Items, files: readonly PlacedFile[], locate: FileLocator): Promise<Items> {
+  const local = [...items];
   for (const { item, part, source } of files) {
     const parts = [...partsOf(local[item])];
-    const text = await localText(source, String(parts[part]?.text), locate);
-    parts[part] = { ...parts[part], text };
+    parts[part] = { ...parts[part], text: await localText(source, String(parts[part]?.text), locate) };
     local[item] = { ...local[item], content: parts };
-    blocks.push({ type: "text", text, source });
   }
-  return { output: local, blocks };
+  return local;
 }

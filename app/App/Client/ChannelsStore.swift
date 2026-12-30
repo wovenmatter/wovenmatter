@@ -148,11 +148,22 @@ final class ChannelsStore {
     }
 
     /// A message's files as the channel's machine takes them, put in its content store
-    /// first when it is another machine, as a chat's are.
+    /// first when it is another machine, as a chat's are. They go as they were attached,
+    /// from this device's content store: the originals may have changed or gone since.
     func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
-        guard !drafts.isEmpty else { return [] }
         guard let workspace, let server = server(for: channelID), server.isConnected else { throw ChannelsCallError.notConnected }
-        return try await workspace.attachments(drafts, on: server)
+        var attachments: [Attachment] = []
+        for var draft in drafts {
+            try Task.checkCancellation()
+            if case .file(let file) = draft, server !== library {
+                let staged = try await ContentFiles.file(digest: file.contentHash, name: file.fileName, server: library)
+                draft = .file(AgentFileAttachmentDraft(id: file.id, kind: file.kind, fileName: file.fileName, mimeType: file.mimeType,
+                                                       sizeBytes: file.sizeBytes, contentHash: file.contentHash, localURL: staged))
+                try Task.checkCancellation()
+            }
+            attachments += try await workspace.attachments([draft], on: server)
+        }
+        return attachments
     }
 
     /// The channel's machine's runtime is connected.

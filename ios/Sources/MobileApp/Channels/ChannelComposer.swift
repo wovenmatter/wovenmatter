@@ -76,7 +76,7 @@ struct ChannelComposer: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls): attach { try urls.map(MobileFiles.copy) }
+            case .success(let urls): attach { urls }
             case .failure(let error): onAttachFailed(error.localizedDescription)
             }
         }
@@ -120,7 +120,11 @@ struct ChannelComposer: View {
             defer { staging = false }
             do {
                 let urls = try await files()
-                defer { if temporary { MobilePhotos.remove(urls) } }
+                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+                defer {
+                    for url in scoped { url.stopAccessingSecurityScopedResource() }
+                    if temporary { MobilePhotos.remove(urls) }
+                }
                 for attachment in try await MessageAttachmentStaging.stage(urls, server: server) {
                     try draft.attachments.attach(attachment)
                 }

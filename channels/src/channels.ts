@@ -232,9 +232,9 @@ export class Channel {
     const files = await options.files?.();
     if (this.#stops.get(conversation.id) !== stops) throw new Error("Stopped before the message was sent.");
     const note = this.#note();
-    const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
-      .filter(Boolean)
-      .join("\n\n");
+    // Each note ends in a blank line, also with no text after it: the chat hides it by that.
+    const notes = [note, round === 0 && context ? contextNote(context) : undefined].filter(Boolean);
+    const words = notes.map((line) => `${line}\n\n`).join("") + text;
     // Before the turn can call a tool.
     if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
     else this.#sendingMachines.delete(conversation.id);

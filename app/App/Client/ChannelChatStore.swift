@@ -27,6 +27,8 @@ final class ChannelChatStore {
     private(set) var stopping = false
     /// How often the person pressed Stop, so a message whose files are still on their way then is not sent.
     @ObservationIgnored private var stops = 0
+    /// Ends the wait for a message's files. The one on its way goes on, and no other starts.
+    @ObservationIgnored private var stopUpload: (() -> Void)?
     var error: String?
 
     /// The runtime and the library number their history differently.
@@ -283,8 +285,8 @@ final class ChannelChatStore {
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         let stops = stops
         do {
-            let files = try await channels.attachments(attachments, for: key.channelID)
-            if stops == self.stops {
+            let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
+            if let files, stops == self.stops {
                 if !files.isEmpty { fields["attachments"] = try JSONValue(encoding: files) }
                 _ = try await channels.call("message.send", fields)
                 return true
@@ -296,10 +298,30 @@ final class ChannelChatStore {
         return false
     }
 
+    /// The message's files on the channel's machine, or nil when Stop came first.
+    private func upload(_ attachments: [AgentMessageAttachmentDraft], with channels: ChannelsStore) async throws -> [Attachment]? {
+        let (uploaded, finish) = AsyncThrowingStream<[Attachment], any Error>.makeStream()
+        let channelID = key.channelID
+        let work = Task {
+            do {
+                finish.yield(try await channels.attachments(attachments, for: channelID))
+                finish.finish()
+            } catch { finish.finish(throwing: error) }
+        }
+        stopUpload = {
+            work.cancel()
+            finish.finish()
+        }
+        defer { stopUpload = nil }
+        for try await files in uploaded { return files }
+        return nil
+    }
+
     func stop() async {
         guard !stopping, let viewedID, let channels else { return }
         stopping = true
         stops += 1
+        stopUpload?()
         defer { stopping = false }
         error = nil
         do {
@@ -326,13 +348,14 @@ final class ChannelChatStore {
     }
 }
 
-/// Text, attachments and citations not sent yet, keyed by channel and conversation.
+/// Text, attachments and citations not sent yet, by channel and conversation: they stay
+/// with the channel when it moves to another machine.
 @MainActor
 @Observable
 final class ChannelDraftStore {
     struct Draft: Equatable {
         var text = ""
-        /// Files, already in the content store of the channel's machine.
+        /// Files, already in this device's content store.
         var attachments: [AgentMessageAttachmentDraft] = []
         #if os(macOS)
         /// Text cited from the channel's replies, sent as quotes before the message.
@@ -342,7 +365,11 @@ final class ChannelDraftStore {
     private var drafts: [ChannelConversationKey: Draft] = [:]
 
     subscript(key: ChannelConversationKey) -> Draft {
-        get { drafts[key] ?? Draft() }
-        set { drafts[key] = newValue == Draft() ? nil : newValue }
+        get { drafts[place(key)] ?? Draft() }
+        set { drafts[place(key)] = newValue == Draft() ? nil : newValue }
+    }
+
+    private func place(_ key: ChannelConversationKey) -> ChannelConversationKey {
+        ChannelConversationKey(machineID: "", channelID: key.channelID, conversationID: key.conversationID)
     }
 }

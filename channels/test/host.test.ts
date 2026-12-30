@@ -258,7 +258,7 @@ describe("the host interface", () => {
       // A file alone is a message, and the notes the person has open stay the model's.
       await send({ text: "", context: "a note", attachments: [report] });
       await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5000 });
-      expect(seen[1]).toEqual(['[Woven Matter context: "a note"]', notes[1]]);
+      expect(seen[1]).toEqual(['[Woven Matter context: "a note"]\n\n', notes[1]]);
 
       const ada = await app.manager.get(channel.id);
       const shown: DisplayEntry[] = [];

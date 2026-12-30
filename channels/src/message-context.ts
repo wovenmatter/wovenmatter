@@ -12,7 +12,6 @@ export function contextNote(context: string): string {
   return `[Woven Matter context: ${JSON.stringify(context)}]`;
 }
 
-/** A message's text without its context note, which is all there is when the message has only files. */
 export function stripContextNote(text: string): string {
-  return text.replace(/^\[Woven Matter context: "(?:[^"\\]|\\.)*"\](?:\n\n|$)/, "");
+  return text.replace(/^\[Woven Matter context: "(?:[^"\\]|\\.)*"\]\n\n/, "");
 }
