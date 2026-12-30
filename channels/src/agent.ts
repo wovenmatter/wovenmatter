@@ -26,6 +26,7 @@ import {
   type RawSettings,
   type Reasoning,
 } from "./config.ts";
+import { type FileLocator, withLocalFiles } from "./attachments.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
   classifyLimit,
@@ -137,6 +138,8 @@ export type ChannelAgentOptions = {
    * (`Channel.send`); this covers the turn that was switched mid-way.
    */
   readonly fallbackNote?: (conversationId: number) => Promise<string | undefined>;
+  /** Where a file attached to a message is on this machine: the channel may have moved since. */
+  readonly locateFile?: FileLocator;
 };
 
 const LIMIT_TEXT: Record<Limit["kind"], string> = {
@@ -274,14 +277,17 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     ],
   });
   const fallbackNote = options.fallbackNote;
-  const beforeRequest: typeof native.beforeRequest = fallbackNote
+  const locateFile = options.locateFile;
+  const beforeRequest: typeof native.beforeRequest = fallbackNote || locateFile
     ? async (request, api: HookApi, ctx) => {
+        const local = locateFile ? await withLocalFiles(request.messages, locateFile) : undefined;
         const noted = withFallbackNote(
-          request.messages,
-          await fallbackNote(Number(api.conversationId)),
+          local ?? request.messages,
+          await fallbackNote?.(Number(api.conversationId)),
         );
-        const next = noted ? { messages: noted } : request;
-        return (await native.beforeRequest(next, api, ctx)) ?? (noted ? next : undefined);
+        const messages = noted ?? local;
+        const next = messages ? { messages } : request;
+        return (await native.beforeRequest(next, api, ctx)) ?? (messages ? next : undefined);
       }
     : native.beforeRequest;
   const extension = defineExtension({

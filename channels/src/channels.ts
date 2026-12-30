@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { ImageContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   AgentDoc,
@@ -11,7 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
-import type { MessageAttachment } from "./attachments.ts";
+import type { MessageFiles } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
@@ -219,11 +218,8 @@ export class Channel {
       readonly from?: { readonly name: string; readonly sessionId: string };
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
-      /** Images the person attached: what the model sees, and the references the entry keeps. */
-      readonly images?: {
-        readonly attachments: readonly MessageAttachment[];
-        readonly content: readonly ImageContent[];
-      };
+      /** Files the person attached: what the model gets, and the references the entry keeps. */
+      readonly files?: MessageFiles;
     } = {},
   ) {
     const conversation = await this.conversation(conversationId, options.routing);
@@ -234,15 +230,15 @@ export class Channel {
     const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
       .filter(Boolean)
       .join("\n\n");
-    const images = options.images?.content ?? [];
+    const files = options.files;
     // Before the turn can call a tool.
     if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
     else this.#sendingMachines.delete(conversation.id);
     const submission = await conversation.submit(
       {
         type: "input",
-        content: images.length
-          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+        content: files
+          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...files.images, ...files.notes]
           : words,
         whenBusy: "steer",
         // Hidden inputs reach the model but never the chat (transcript.ts).
@@ -253,10 +249,9 @@ export class Channel {
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
             ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
-            // The chat and the library copy show these; the model has the images themselves.
-            ...(options.images?.attachments.length
-              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
-              : {}),
+            // The chat and the library copy show these, in place of the model's notes.
+            ...(files ? { attachments: files.attachments.map((attachment) => ({ ...attachment })) } : {}),
+            ...(files?.notes.length ? { fileNotes: files.notes.length } : {}),
           },
         },
       },

@@ -32,6 +32,14 @@ struct SessionMessageAttachment: Identifiable, Hashable, Sendable {
     }
 }
 
+extension SessionMessageAttachment {
+    /// A file on a message as the transcript shows it, fetched by digest when opened.
+    init(_ file: Attachment) {
+        self.init(id: file.digest, kind: file.mimeType.hasPrefix("image/") ? .image : .file,
+                  fileName: file.name, mimeType: file.mimeType, sizeBytes: file.size, contentHash: file.digest)
+    }
+}
+
 /// A note or chat attached to a message.
 struct SessionMessageReference: Identifiable, Hashable, Sendable {
     let id: String

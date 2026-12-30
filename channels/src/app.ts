@@ -5,6 +5,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { createChannelHarnessOptions } from "./agent.ts";
+import { fileLocator } from "./attachments.ts";
 import { ChannelManager } from "./channels.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
 import {
@@ -222,6 +223,7 @@ export async function startRuntime(
       async (text) => (await host.call("titles.generate", { text }, { timeoutMs: 120_000 })).title,
     );
     const images = await createNodePiImages();
+    const locateFile = fileLocator(host.call);
     if (env && config.earlierEngine) {
       const channels = [...(await registry.list()), ...(await registry.listDeleted())];
       const emptied = await carryEngineFiles({
@@ -286,6 +288,7 @@ export async function startRuntime(
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(channel.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
+          locateFile,
           memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry

@@ -6,7 +6,7 @@ import type { HostLink } from "./host/link.ts";
 import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import {
-  endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageText, publishedVisualReply, replyTime,
+  endsWithoutText, fileNotes, handedFile, hiddenInput, inputAttachments, isSteering, messageText, publishedVisualReply, replyTime,
 } from "./transcript.ts";
 
 /** Items in one push. */
@@ -44,7 +44,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
     const built: MirrorItem[] = [];
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
-        const text = messageText(message);
+        const text = messageText(message, fileNotes(entry));
         const from = sender(entry);
         const attachments = inputAttachments(entry);
         if (text || attachments.length) {

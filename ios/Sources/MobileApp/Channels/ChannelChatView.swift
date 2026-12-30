@@ -174,8 +174,8 @@ struct ChannelChatView: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the channel refuses it.
         channels.drafts[key] = ChannelDraftStore.Draft()
@@ -183,11 +183,10 @@ struct ChannelChatView: View {
         let key = key
         let controller = controller
         Task {
-            if !(await controller.send(text: text, images: draft.images.map(\.attachment), context: nil)) {
+            if !(await controller.send(text: text, attachments: draft.attachments.files.map(\.attachment), context: nil)) {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
-                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }

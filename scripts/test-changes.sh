@@ -116,6 +116,10 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift \
+        scripts/test-support/MessageAttachmentTests.swift -o "$products/check-message-attachments"
+      "$products/check-message-attachments"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
       "$products/check-vault"

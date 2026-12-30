@@ -72,7 +72,7 @@ struct ChannelsHostInterface: Sendable {
       guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
       return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
     case "content.file":
-      // An image attached to a message, for the model that is to see it. The runtime
+      // A file attached to a message, for the model that is to have it. The runtime
       // never names a path: only a digest, which the content store checks.
       guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
       if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
@@ -143,7 +143,7 @@ struct ChannelsHostInterface: Sendable {
     }
   }
 
-  /// After a move the visual replies and attached images of the chats are
+  /// After a move the visual replies and attached files of the chats are
   /// still on the old machine: fetched now, so this one holds them before the old one removes its copy.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
@@ -206,7 +206,7 @@ struct MirrorChannel: Decodable, Sendable {
     /// A message an agent session sent (`message_channel`).
     var from: From?
     var steering: Bool?
-    /// The images the person attached to their message, or the file the channel handed back (`send_file`).
+    /// The files the person attached to their message, or the file the channel handed back (`send_file`).
     var attachments: [Attachment]?
 
     struct From: Decodable, Sendable {

@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 import WovenProtocol
 
 // What the channels views show, as each machine's server reports it.
@@ -248,58 +247,6 @@ enum ChannelsLayoutEdit: Equatable, Sendable {
         case .placeChannel(let id, let target, let placement):
             if let order = ChannelSidebarLayout(layout, channels: channels).order(moving: id, to: target, placement) { layout.order = order }
         }
-    }
-}
-
-/// A text file on its way into a message. Channels take text files as message text,
-/// and images as images (`ChannelDraftStore.Draft.images`).
-struct ChannelAttachmentDraft: Equatable, Identifiable, Sendable {
-    static let maxFileBytes = 80_000
-    static let maxMessageCharacters = 100_000
-    static let textExtensions: Set<String> = [
-        "txt", "md", "csv", "json", "log", "xml", "yaml", "yml", "ts", "tsx", "js", "jsx", "py", "html", "css", "sh",
-    ]
-
-    enum Problem: LocalizedError, Equatable {
-        case tooLarge, notText, binary
-        var errorDescription: String? {
-            switch self {
-            case .tooLarge: "Attach text files smaller than 80 KB."
-            case .notText: "Attach images, or text, code and CSV files. Other documents are not supported yet."
-            case .binary: "This file contains binary data. Choose a text file."
-            }
-        }
-    }
-
-    let id: String
-    let name: String
-    let text: String
-    let url: URL
-
-    init(id: String = UUID().uuidString, name: String, text: String, url: URL) {
-        self.id = id; self.name = name; self.text = text; self.url = url
-    }
-
-    static func read(_ url: URL) throws -> ChannelAttachmentDraft {
-        let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
-        if size > maxFileBytes { throw Problem.tooLarge }
-        let fileExtension = url.pathExtension.lowercased()
-        let isText = textExtensions.contains(fileExtension) || UTType(filenameExtension: fileExtension)?.conforms(to: .text) == true
-        guard isText else { throw Problem.notText }
-        let data = try Data(contentsOf: url)
-        if data.contains(0) { throw Problem.binary }
-        guard let text = String(data: data, encoding: .utf8) else { throw Problem.binary }
-        return ChannelAttachmentDraft(name: url.lastPathComponent, text: text, url: url)
-    }
-
-    /// What the file chooser offers: images and the text files channels read.
-    static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-
-    /// The message text for a draft and its attachments.
-    static func message(draft: String, attachments: [ChannelAttachmentDraft]) -> String {
-        ([draft.trimmingCharacters(in: .whitespacesAndNewlines)] + attachments.map { "Attached text file: \($0.name)\n\n\($0.text)" })
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
     }
 }
 

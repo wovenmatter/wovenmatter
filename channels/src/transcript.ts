@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { attachmentsOf, type FileAttachment, filesOf, type MessageAttachment } from "./attachments.ts";
+import { type FileAttachment, filesOf } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -27,7 +27,7 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
-  /** Images the person attached to their message, or the files the channel handed back with `send_file`. */
+  /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
 };
 
@@ -49,13 +49,17 @@ export function handedFile(
   return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
-/** The chat text of a user or assistant message (notes for the model removed). */
-export function messageText(message: Message): string {
+/**
+ * The chat text of a user or assistant message (notes for the model removed). `fileNotes`: how many
+ * blocks at a user message's end give the model its files (`fileNotes`).
+ */
+export function messageText(message: Message, fileNotes = 0): string {
   if (message.role === "user") {
+    const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
     return stripContextNote(
       stripFallbackNote(
-        typeof message.content === "string" ? message.content : contentText(message.content),
+        typeof content === "string" ? content : contentText(content.slice(0, content.length - fileNotes)),
       ),
     );
   }
@@ -85,11 +89,18 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
-/** The images the person attached to a chat message, as its entry records them (`Channel.send`). */
-export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
+/** The files the person attached to a chat message, as its entry records them (`Channel.send`). */
+export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   const data = entry.data;
   if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
-  return attachmentsOf(data.attachments);
+  return filesOf(data.attachments);
+}
+
+/** How many blocks at the end of a chat message are its files for the model, as its entry records them. */
+export function fileNotes(entry: EntryRecord): number {
+  const data = entry.data;
+  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return 0;
+  return typeof data.fileNotes === "number" ? data.fileNotes : 0;
 }
 
 // Pi appends an idle input at submission, but a queued steer is appended by the
@@ -122,7 +133,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   const shown = visualReplies.length ? { visualReplies } : {};
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
-    const text = messageText(message);
+    const text = messageText(message, fileNotes(entry));
     const stopReason = message.role === "assistant" ? message.stopReason : undefined;
     const error =
       stopReason === "error"

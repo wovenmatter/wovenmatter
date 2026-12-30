@@ -13,6 +13,13 @@ enum MessageAttachmentStaging {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
+    /// Stores files in `server`'s content store and returns their composer chips.
+    static func stage(_ urls: [URL], server: ServerConnection?) async throws -> [AgentMessageAttachmentDraft] {
+        var drafts: [AgentMessageAttachmentDraft] = []
+        for url in urls { drafts.append(.file(try await stage(url, server: server))) }
+        return drafts
+    }
+
     /// Stores one file and returns its composer chip. An image is first made
     /// one every model takes (`MessageImage`), and that copy is kept on this
     /// Mac with the content fetched for chats, so its chip shows it and a send
@@ -41,25 +48,5 @@ enum MessageAttachmentStaging {
         let local = try ContentFiles.keep(prepared.data, digest: stored.digest, name: prepared.fileName)
         return AgentFileAttachmentDraft(kind: .image, fileName: prepared.fileName, mimeType: prepared.mimeType,
                                         sizeBytes: stored.size, contentHash: stored.digest, localURL: local)
-    }
-}
-
-extension ChannelAttachmentDraft {
-    /// Files dropped, pasted or chosen in a channel's composer:
-    /// images go into the content store of the channel's machine, to reach the model as images;
-    /// text files become message text.
-    @MainActor
-    static func stage(_ urls: [URL], server: ServerConnection?) async throws
-        -> (text: [ChannelAttachmentDraft], images: [AgentFileAttachmentDraft]) {
-        var text: [ChannelAttachmentDraft] = []
-        var images: [AgentFileAttachmentDraft] = []
-        for url in urls {
-            if MessageAttachmentStaging.isImage(url) {
-                images.append(try await MessageAttachmentStaging.stage(url, server: server))
-            } else {
-                text.append(try read(url))
-            }
-        }
-        return (text, images)
     }
 }

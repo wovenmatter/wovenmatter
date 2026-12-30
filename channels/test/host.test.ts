@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -180,9 +180,144 @@ describe("the host interface", () => {
         expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
       { timeout: 5000 });
 
-      await expect(server.request("message.send", { channelId: channel.id, text: " " })).rejects.toThrow(/text or an image/);
+      await expect(server.request("message.send", { channelId: channel.id, text: " " })).rejects.toThrow(/text or a file/);
     } finally {
       await server.close();
+    }
+  });
+
+  /** Where a machine's server keeps `files`, by digest, as its content store does. */
+  const contentStore = async (folder: string, files: readonly Buffer[]) => {
+    const paths = new Map<string, string>();
+    for (const bytes of files) {
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const path = join(folder, "files", digest.slice(0, 2), digest);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, bytes);
+      paths.set(digest, path);
+    }
+    const handler = ({ digest }: { digest: string }) => {
+      const path = paths.get(digest);
+      if (!path) throw new Error("That attachment is not on this machine.");
+      return { path };
+    };
+    return { handler, path: (digest: string) => paths.get(digest) ?? "" };
+  };
+  const attached = (name: string, mimeType: string, bytes: Buffer) => ({
+    name, mimeType, digest: createHash("sha256").update(bytes).digest("hex"), size: bytes.length,
+  });
+  /** Models that keep the text blocks of each request's user messages: the latest one's, and all of them. */
+  const watching = () => {
+    const seen: string[][] = [];
+    const all: string[][] = [];
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 20 }, () => (context) => {
+      const said = context.messages.flatMap((message) => {
+        if (message.role !== "user") return [];
+        const { content } = message;
+        return [typeof content === "string" ? [content] : content.flatMap((block) => (block.type === "text" ? [block.text] : []))];
+      });
+      seen.push(said.at(-1) ?? []);
+      all.push(said.flat());
+      return fauxAssistantMessage([fauxText("Read.")]);
+    }));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    return { seen, all, models };
+  };
+
+  it("gives a channel a text file as its text and any other file by its path, and shows only the person's words", async () => {
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0xff, 0x00]);
+    const csv = Buffer.from("a,b\n1,2");
+    const store = await contentStore(dir.path, [pdf, csv]);
+    const files = [attached("Q3 report.pdf", "application/pdf", pdf), attached("rows.csv", "text/csv", csv)];
+    const [report, rows] = files as [(typeof files)[0], (typeof files)[0]];
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    const pushes: MirrorChannel[] = [];
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "content.file": store.handler,
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": (push) => (pushes.push(push), {}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const send = (fields: object) => server.request("message.send", { channelId: channel.id, ...fields });
+      await send({ text: "Compare these", context: "a note", attachments: files, deliveryId: "one" });
+      // A retry is the same message, not another.
+      await send({ text: "Compare these", context: "a note", attachments: files, deliveryId: "one" });
+      await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      const notes = [
+        `<file name="rows.csv" path="${store.path(rows.digest)}">\na,b\n1,2\n</file>`,
+        `Attached files:\n- Q3 report.pdf: ${store.path(report.digest)}`,
+      ];
+      expect(seen[0]?.[0]).toContain("Compare these");
+      expect(seen[0]?.slice(1)).toEqual(notes);
+
+      // A file alone is a message.
+      await send({ text: "", attachments: [report] });
+      await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5000 });
+      expect(seen[1]).toEqual([notes[1]]);
+
+      const ada = await app.manager.get(channel.id);
+      const shown: DisplayEntry[] = [];
+      for await (const entry of ada.ownEntries((await ada.main()).id)) {
+        const display = displayEntry(entry);
+        if (display?.role === "user") shown.push(display);
+      }
+      const expected = [["Compare these", files], ["", [report]]];
+      expect(shown.map((entry) => [entry.text, entry.attachments])).toEqual(expected);
+      await vi.waitFor(() =>
+        expect(pushes.flatMap((push) => push.items).filter((item) => item.kind === "user").map((item) => [item.text, item.attachments]))
+          .toEqual(expected),
+      { timeout: 5000 });
+
+      // Past the limits nothing is sent.
+      const large = { ...report, size: 25 * 1024 * 1024 };
+      await expect(send({ text: "", attachments: [large, large, large] })).rejects.toThrow(/too large together/);
+      await expect(send({ text: "", attachments: Array.from({ length: 9 }, () => report) })).rejects.toThrow(/invalid request/);
+      expect(seen).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("names an attached file where it is on the machine a channel moved to", async () => {
+    const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+    const file = attached("site: draft.zip", "application/zip", zip);
+    const stores = { here: await contentStore(join(dir.path, "Application Support"), [zip]), away: await contentStore(join(dir.path, "b"), [zip]) };
+    const handlers = (store: typeof stores.here): HostHandlers => ({
+      "content.file": store.handler,
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+      "mirror.purge": () => ({}),
+    });
+    const [first, second] = [watching(), watching()];
+    app = await startTestRuntime(join(dir.path, "a"), { models: first.models });
+    const there = await startTestRuntime(join(dir.path, "b"), { models: second.models });
+    const here = await FakeServer.open(app.socket, handlers(stores.here));
+    const away = await FakeServer.open(there.socket, handlers(stores.away));
+    try {
+      const { channel } = await here.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      await here.request("message.send", { channelId: channel.id, text: "", attachments: [file] });
+      await vi.waitFor(() => expect(first.seen).toEqual([[`Attached files:\n- site: draft.zip: ${stores.here.path(file.digest)}`]]), { timeout: 5000 });
+      await (await (await app.manager.get(channel.id)).main()).waitForIdle(BACKGROUND_CONTEXT);
+
+      const out = join(dir.path, "move");
+      await mkdir(out);
+      await here.request("channels.suspend", { channelId: channel.id });
+      await here.request("channels.export", { channelId: channel.id, dir: out });
+      await away.request("channels.import", { dir: out });
+
+      // The model is told where the earlier message's file is now.
+      await away.request("message.send", { channelId: channel.id, text: "Open it again" });
+      await vi.waitFor(() => expect(second.all).toHaveLength(1), { timeout: 5000 });
+      expect(second.all[0]).toEqual([`Attached files:\n- site: draft.zip: ${stores.away.path(file.digest)}`, "Open it again"]);
+    } finally {
+      await here.close();
+      await away.close();
+      await there.close();
     }
   });
 

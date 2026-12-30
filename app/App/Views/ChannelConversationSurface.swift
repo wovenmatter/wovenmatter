@@ -715,13 +715,6 @@ private struct ChannelConversationPane: View {
         return Binding(get: { drafts[key].text }, set: { drafts[key].text = $0 })
     }
 
-    private var composerAttachments: [AgentMessageAttachmentDraft] {
-        channels.drafts[key].images.map(AgentMessageAttachmentDraft.file) + channels.drafts[key].attachments.map { file in
-            .file(AgentFileAttachmentDraft(id: file.id, kind: .file, fileName: file.name, mimeType: "text/plain",
-                sizeBytes: Int64(file.text.utf8.count), contentHash: "", localURL: file.url))
-        }
-    }
-
     private var stopAction: (() -> Void)? {
         guard state.running, controller.isReady, !controller.stopping else { return nil }
         return { stop() }
@@ -743,7 +736,7 @@ private struct ChannelConversationPane: View {
             placeholder: placeholder,
             draft: draftBinding,
             attachedNoteTitle: nil,
-            attachments: composerAttachments,
+            attachments: channels.drafts[key].attachments,
             citations: channels.drafts[key].citations,
             onChangeCitation: changeCitation,
             agentTools: nil,
@@ -764,16 +757,13 @@ private struct ChannelConversationPane: View {
             onSelectThinking: nil,
             onSelectPermission: nil,
             onAttachmentAction: { _ in chooseFiles() },
-            onRemoveAttachment: { id in
-                channels.drafts[key].attachments.removeAll { $0.id == id }
-                channels.drafts[key].images.removeAll { $0.id == id }
-            },
+            onRemoveAttachment: { id in channels.drafts[key].attachments.removeAll { $0.id == id } },
             onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
             onDropFiles: attach,
             onCommandNavigation: { _ in false },
             onSend: send,
             onStop: stopAction,
-            directAttachmentLabel: "Attach images, text or code files",
+            directAttachmentLabel: "Add files or photos",
             onEscapeKey: escapeAction
         )
     }
@@ -800,8 +790,6 @@ private struct ChannelConversationPane: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = ChannelAttachmentDraft.choosableTypes
-        panel.message = "Choose images, or text or code files each smaller than 80 KB."
         panel.begin { response in
             guard response == .OK else { return }
             _ = attach(panel.urls)
@@ -815,8 +803,9 @@ private struct ChannelConversationPane: View {
         let server = channels.server(for: channel.id)
         Task {
             do {
-                let added = try await ChannelAttachmentDraft.stage(urls, server: server)
-                try drafts[key].add(text: added.text, images: added.images)
+                for attachment in try await MessageAttachmentStaging.stage(urls, server: server) {
+                    try drafts[key].attachments.attach(attachment)
+                }
                 controller.error = nil
             } catch {
                 controller.error = error.localizedDescription
@@ -828,21 +817,19 @@ private struct ChannelConversationPane: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ChannelAttachmentDraft.message(draft: ConversationCitation.message(draft.text, citing: draft.citations),
-                                                  attachments: draft.attachments)
-        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
+        let text = ConversationCitation.message(draft.text, citing: draft.citations).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
         channels.drafts[key] = ChannelDraftStore.Draft()
         let drafts = channels.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
+            let sent = await controller.send(text: text, attachments: draft.attachments.files.map(\.attachment), context: context)
             if !sent {
                 var restored = drafts[key]
                 restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
                 restored.attachments = draft.attachments + restored.attachments
-                restored.images = draft.images + restored.images
                 restored.citations = draft.citations + restored.citations
                 drafts[key] = restored
             }
@@ -932,6 +919,21 @@ private struct ChannelMessageRow: View {
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
     @Environment(\.conversationCopyScope) private var copyScope
+    @Environment(\.workspaceApplicationModel) private var model
+    @Environment(\.openDocumentPreview) private var openPreview
+    @State private var openError: String?
+
+    /// Opens a file the person sent, fetched by its content the first time, as the channel's own files open.
+    private func open(_ attachment: SessionMessageAttachment) {
+        guard let digest = attachment.contentHash else { return }
+        openError = nil
+        Task {
+            do {
+                let url = try await ContentFiles.file(digest: digest, name: attachment.fileName, server: model?.server)
+                if let openPreview { openPreview(url, "content:" + digest) } else { NSWorkspace.shared.open(url) }
+            } catch { openError = error.localizedDescription }
+        }
+    }
 
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
@@ -939,9 +941,10 @@ private struct ChannelMessageRow: View {
         ConversationMessageRowLayout(trailing: entry.isUser) {
             VStack(alignment: entry.isUser ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
                 if entry.isUser, !entry.attachments.isEmpty {
-                    ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
-                        ConversationAttachmentImages(images: entry.attachments)
-                    }
+                    ConversationUserMessage(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            attachments: entry.attachments.map(SessionMessageAttachment.init), references: [],
+                                            onOpenAttachment: open)
+                    if let openError { InlineError(text: openError) }
                 } else if !entry.text.isEmpty {
                     if entry.isUser {
                         ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }

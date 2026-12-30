@@ -104,7 +104,7 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var isSteering = false
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
-    /// Images the person attached to their message, or the files the channel handed back with `send_file`.
+    /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }

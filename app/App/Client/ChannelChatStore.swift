@@ -254,11 +254,19 @@ final class ChannelChatStore {
         return await task.value
     }
 
+    /// The most the channels runtime takes as one message's text.
+    private static let maximumCharacters = 100_000
+
     /// Reports whether the server took the message, so the composer keeps it otherwise.
-    func send(text: String, images: [Attachment] = [], context: String?) async -> Bool {
+    func send(text: String, attachments: [Attachment] = [], context: String?) async -> Bool {
         guard isReady, let viewedID, let channels else { return false }
-        if text.count > ChannelAttachmentDraft.maxMessageCharacters {
-            error = "Message and attachments must total fewer than 100,000 characters."
+        if text.count > Self.maximumCharacters {
+            error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
+            return false
+        }
+        // One put back after a failed send can have more than one message takes.
+        do { try AgentMessageAttachmentLimits.check(sizes: attachments.map(\.size)) } catch {
+            self.error = error.localizedDescription
             return false
         }
         sending = true
@@ -269,7 +277,7 @@ final class ChannelChatStore {
         state.pending.append(.init(id: pendingID, text: text))
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text)]
-        if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
+        if !attachments.isEmpty { fields["attachments"] = try? JSONValue(encoding: attachments) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
@@ -317,23 +325,12 @@ final class ChannelChatStore {
 final class ChannelDraftStore {
     struct Draft: Equatable {
         var text = ""
-        var attachments: [ChannelAttachmentDraft] = []
-        /// Images, already in the channel's machine's content store.
-        var images: [AgentFileAttachmentDraft] = []
+        /// Files, already in the content store of the channel's machine.
+        var attachments: [AgentMessageAttachmentDraft] = []
         #if os(macOS)
         /// Text cited from the channel's replies, sent as quotes before the message.
         var citations: [ConversationCitation] = []
         #endif
-
-        /// Adds what was staged, each image once; refuses images past what one message takes.
-        mutating func add(text: [ChannelAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {
-            let new = added.filter { image in !images.contains { $0.contentHash == image.contentHash } }
-            guard images.count + new.count <= AgentMessageAttachmentLimits.maximumCount else {
-                throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
-            }
-            attachments += text
-            images += new
-        }
     }
     private var drafts: [ChannelConversationKey: Draft] = [:]
 

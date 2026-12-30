@@ -153,9 +153,9 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId: conversationId.optional(),
     /** An explicit thread must exist; a reply falls back to the main chat. */
     routing: messageRouting.optional(),
-    /** May be empty when the message is images alone. */
+    /** May be empty when the message is files alone. */
     text: z.string().max(100_000),
-    /** Images the person attached, in the content store of the channel's machine. */
+    /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
@@ -529,7 +529,7 @@ export type MirrorItem = {
   /** user: an agent session that sent it (`message_channel`), not the person. */
   from?: { name: string; sessionId: string };
   /**
-   * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
+   * user: files the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.
    */
   attachments?: FileAttachment[];
@@ -641,7 +641,7 @@ export type HostMethods = {
     };
   };
   /**
-   * The file the server keeps content in, by its digest (an image attached to a message),
+   * The file the server keeps content in, by its digest (a file attached to a message),
    * fetched from another machine first when this one lacks it.
    */
   "content.file": { params: { digest: string }; data: { path: string } };

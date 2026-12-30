@@ -238,7 +238,7 @@ public enum ChannelsWire {
     public var stopped: Bool?
     /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
-    /// Images the person attached to their message, or the files the channel handed back
+    /// Files the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?
   }

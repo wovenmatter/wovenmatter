@@ -1616,11 +1616,16 @@ keeps it for all its channels.
   saved there as a `visualReply` item in place of its call. Its HTML is stored
   once, in the content store, and a channel's new machine fetches by digest
   what it does not hold as the items arrive.
-- A chat message can carry images the person attached, made as a session's
-  are and stored in the content store of the channel's machine. The runtime
-  keeps only their references and reads an image by digest through the server
-  (`content.file`) whenever a model is to see it. The library saves them as
-  the message's attachments.
+- A chat message can carry files the person attached, within a session's
+  limits, prepared as a session's are and stored in the content store of the
+  channel's machine, where they stay. The runtime reads each by digest through
+  the server (`content.file`) and gives the model what a Pi Durable chat gets:
+  an image as an image, a text file under 1 MiB as its text, any other file by
+  its path in the store, which the channel's tools read. The message's entry
+  keeps the references, which the chat shows and the library saves as the
+  message's attachments, never the text or path given to the model. A path
+  names the store of the machine the message was sent to; after a move, each
+  model request names the file in the new machine's store instead.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the
