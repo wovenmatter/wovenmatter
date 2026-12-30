@@ -535,7 +535,7 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   try await sync(b, from: a)
 
   #expect(Set(try await b.schedules().map(\.id)) == [taskEntry.id, timerEntry.id])
-  #expect(try await b.runnableSchedules().map(\.entry.id) == [taskEntry.id])
+  #expect(try await b.runnableSchedules(held: []).map(\.entry.id) == [taskEntry.id])
   var changed = task
   changed.title = "Edited report"
   _ = try await b.saveSchedule(id: taskEntry.id, changed)
@@ -549,7 +549,7 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
   let draft = ScheduleDraft(machineID: library.machineID, kind: .task, title: "Report", prompt: "Write it.",
                             runtime: .codex, startsAt: Date(), recurrence: Recurrence(unit: .day))
   let task = try await library.saveSchedule(id: nil, draft)
-  let stamp = try #require(try await library.runnableSchedules().first?.stamp)
+  let stamp = try #require(try await library.runnableSchedules(held: []).first?.stamp)
   let first = task.draft.startsAt
   let second = try #require(task.draft.occurrence(1))
   try await library.setNextFire(task.id, at: first, stamp: stamp)
@@ -587,7 +587,7 @@ func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async th
 
   let a = try await makeLibrary("a", folder: folder), b = try await makeLibrary("b", folder: root.appendingPathComponent("b"))
   #expect(try await a.schedules().map(\.id) == [task.id])
-  #expect(try await a.runnableSchedules().map(\.entry.id) == [task.id])
+  #expect(try await a.runnableSchedules(held: []).map(\.entry.id) == [task.id])
   try await sync(b, from: a)
   #expect(try await b.schedules().map(\.id) == [task.id])
   try await sync(a, from: b)
@@ -1008,4 +1008,133 @@ private struct MovingChannel {
   // The old machine had saved further than this library holds.
   move.checkpoints["channel:b1"] = 9
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == "the entries of channel:b1")
+}
+
+/// Two libraries that hold channel b1 on `mac`, with its main chat.
+private func channelOnMac() async throws -> (mac: Library, laptop: Library) {
+  let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
+  let chat = "channel:\(mac.machineID):1:b1:1"
+  try await mac.put("channels", id: "b1", ["name": .text("Ada"), "machine_id": .text(mac.machineID)])
+  try await mac.put("sessions", id: chat, ["machine_id": .text(mac.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+  try await mac.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                "conversation_id": .integer(1), "kind": .text("main")])
+  try await sync(laptop, from: mac)
+  return (mac, laptop)
+}
+
+private func channelTimer(_ library: Library, _ prompt: String, id: String? = nil, enabled: Bool = true) async throws -> String {
+  try await library.saveSchedule(id: id, ScheduleDraft(
+    machineID: library.machineID, kind: .timer, title: prompt, prompt: prompt, sessionID: "channel:\(library.machineID):1:b1:1",
+    startsAt: Date().addingTimeInterval(3600), timeZone: "UTC", enabled: enabled)).id
+}
+
+/// The chat of channel b1 that `library` saves once the channel is there.
+private func saveChannelChat(_ library: Library) async throws -> String {
+  let chat = "channel:\(library.machineID):2:b1:1"
+  try await library.put("sessions", id: chat, ["machine_id": .text(library.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+  try await library.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                    "conversation_id": .integer(1), "kind": .text("main")])
+  return chat
+}
+
+@Test func aChannelsTimerIsDeletedOnlyOnceItsThreadIsRecordedAsDeleted() async throws {
+  let (mac, _) = try await channelOnMac()
+  func timer(_ conversation: Int) async throws -> String {
+    try await mac.saveSchedule(id: nil, ScheduleDraft(
+      machineID: mac.machineID, kind: .timer, title: "Look", prompt: "Look", sessionID: "channel:\(mac.machineID):1:b1:\(conversation)",
+      startsAt: Date().addingTimeInterval(3600), timeZone: "UTC", enabled: true)).id
+  }
+  func thread(_ stint: Int, _ conversation: Int) async throws -> String {
+    let chat = "channel:\(mac.machineID):\(stint):b1:\(conversation)"
+    try await mac.put("sessions", id: chat, ["machine_id": .text(mac.machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+    try await mac.put("channel_chats", id: chat, ["session_id": .text(chat), "channel_id": .text("b1"),
+                                                  "conversation_id": .integer(Int64(conversation)), "kind": .text("thread")])
+    return chat
+  }
+  let main = try await timer(1), unknown = try await timer(7), left = try await timer(8), deleted = try await timer(9), unsaved = try await timer(10)
+  // Thread 8's chat went with an earlier move away; the channel is back, and has not saved it again yet.
+  try await mac.deleteSession(try await thread(0, 8))
+  _ = try await thread(1, 9)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main, deleted].sorted())
+  // Thread 10 was deleted before its chat was ever saved here.
+  for thread in [9, 10] { try await mac.put("deleted_channel_threads", id: "b1:\(thread)", ["deleted_at": .integer(1)]) }
+  #expect(try await mac.channelTimers(held: ["b1"]).isEmpty)
+  #expect(try await mac.schedule(deleted) != nil)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main])
+  for id in [deleted, unsaved] { #expect(try await mac.schedule(id) == nil) }
+  for id in [unknown, left] { #expect(try await mac.schedule(id) != nil) }
+  _ = try await thread(1, 7)
+  #expect(try await mac.channelTimers(held: []).keys.sorted() == [main, unknown].sorted())
+}
+
+@Test func aChannelsTimerChangedAsItMovesKeepsTheChangeWhateverTheClocksSay() async throws {
+  let (mac, laptop) = try await channelOnMac()
+  let early = try await channelTimer(mac, "Old"), gone = try await channelTimer(mac, "Old")
+  let late = try await channelTimer(mac, "Old"), lateGone = try await channelTimer(mac, "Old")
+  // Written by a machine whose clock is a minute ahead.
+  for id in [early, gone, late, lateGone] {
+    var row = try #require(try await mac.row("schedules", id: id))
+    var stamp = try #require(Stamp(text: row.stamp))
+    stamp.time += 60_000
+    row.stamp = stamp.text
+    for library in [mac, laptop] { try await library.apply(SyncPage(rows: [row], next: 0, more: false), from: "ahead") }
+  }
+  let sent = try await mac.channelTimersToMove("b1", size: 1 << 20)
+  #expect(sent.rows.count == 4)
+  // Changed once the timers were read, and known on the new machine before the switch.
+  _ = try await channelTimer(mac, "New", id: early, enabled: false)
+  try await mac.deleteSchedule(gone)
+  try await sync(laptop, from: mac)
+  // Changed as well, and known there only after it.
+  _ = try await channelTimer(mac, "New", id: late, enabled: false)
+  try await mac.deleteSchedule(lateGone)
+  let chat = try await saveChannelChat(laptop)
+  try await laptop.setChannelHost("b1", laptop.machineID, timers: sent)
+  _ = try await laptop.channelTimers(held: [])
+  #expect(try await laptop.schedule(early)?.draft.enabled == false)
+  #expect(try await laptop.schedule(gone) == nil)
+
+  try await sync(mac, from: laptop)
+  _ = try await mac.channelTimers(held: [])
+  try await sync(laptop, from: mac)
+  try await sync(mac, from: laptop)
+  for library in [mac, laptop] {
+    #expect(try await library.schedules().count == 2)
+    for id in [early, late] {
+      let entry = try await library.schedule(id)
+      #expect(entry?.draft.prompt == "New" && entry?.draft.enabled == false)
+      #expect(entry?.machineID == laptop.machineID && entry?.draft.sessionID == chat)
+    }
+  }
+  #expect(try await contents(mac) == contents(laptop))
+}
+
+@Test func aChannelsTimersFireWhereItRunsAndOnlyThereWithNothingFromTheMachineItLeft() async throws {
+  let (mac, laptop) = try await channelOnMac()
+  let id = try await channelTimer(mac, "Old")
+  #expect(try await mac.runnableSchedules(held: []).map(\.entry.id) == [id])
+  try await sync(laptop, from: mac)
+  #expect(try await laptop.runnableSchedules(held: []).isEmpty)
+  // Deleted there, which the new machine learns from the move alone; the timer it holds already does not fit.
+  let gone = try await channelTimer(mac, "Old")
+  try await sync(laptop, from: mac)
+  try await mac.deleteSchedule(gone)
+  let sent = try await mac.channelTimersToMove("b1", size: 600)
+  #expect(sent.rows.map(\.id) == [gone] && sent.rows[0].deleted)
+
+  let chat = try await saveChannelChat(laptop)
+  try await laptop.setChannelHost("b1", laptop.machineID, timers: sent)
+  #expect(try await laptop.runnableSchedules(held: ["b1"]).isEmpty)
+  #expect(try await laptop.channelTimers(held: ["b1"]).isEmpty)
+  let here = try await laptop.runnableSchedules(held: []).map(\.entry)
+  #expect(here.map(\.id) == [id] && here.first?.machineID == laptop.machineID && here.first?.draft.sessionID == chat)
+  #expect(try await laptop.channelTimers(held: []).keys.sorted() == [id])
+  // The machine it left knows only that it left.
+  try await mac.setChannelHost("b1", laptop.machineID)
+  try await mac.removeChannelChats("b1")
+  #expect(try await mac.runnableSchedules(held: []).isEmpty)
+  #expect(try await mac.channelTimers(held: []).isEmpty)
+  // Nor does the timer go when that machine does.
+  try await laptop.delete("machines", id: mac.machineID)
+  #expect(try await laptop.runnableSchedules(held: []).map(\.entry.id) == [id])
 }

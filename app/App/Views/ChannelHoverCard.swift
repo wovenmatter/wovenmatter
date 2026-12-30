@@ -9,6 +9,9 @@ struct ChannelHoverDetails {
     let title: String
     /// The row stands for the channel's hidden threads too, so the last message can be theirs.
     var includesThreads = false
+    /// The row stands for the timers of the channel's threads too, besides these, which have rows
+    /// of their own; nil when it shows only its own chat's.
+    var timersBesides: [ChannelThread]? = nil
 
     var id: String { "channel:\(target.channelID):\(target.conversationID.map(String.init) ?? "main")" }
 }
@@ -42,6 +45,10 @@ struct ChannelHoverCard: View {
                 HoverCardRow(icon: (machine?.isThisMachine == false ? ConversationLocationKind.otherMachine : .thisMachine).glyph,
                              text: machine?.name ?? "Unknown")
             }
+
+            ActiveTimersLabel(count: model?.activeTimers(
+                channelID: target.channelID, conversationID: target.conversationID,
+                includingThreads: details.timersBesides != nil, besides: details.timersBesides ?? []) ?? 0)
 
             if !preview.isEmpty {
                 Divider().opacity(0.35)

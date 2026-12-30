@@ -116,6 +116,20 @@ run_swift_tests() (
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift \
+        scripts/test-support/MessageAttachmentTests.swift -o "$products/check-message-attachments"
+      "$products/check-message-attachments"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelCardsTests.swift \
+        -o "$products/check-channel-cards"
+      "$products/check-channel-cards"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/ChannelsWireMapping.swift \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        scripts/test-support/ChannelProfileSpeedTests.swift \
+        -o "$products/check-channel-profile-speeds"
+      "$products/check-channel-profile-speeds"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
         -o "$products/check-shared-on-send"
       "$products/check-shared-on-send"

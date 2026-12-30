@@ -209,11 +209,20 @@ final class LibraryItemsStore {
 /// (which fetches what it lacks from another machine) into a temporary folder.
 @MainActor
 enum ContentFiles {
-    static func file(digest: String, name: String, server: ServerConnection?) async throws -> URL {
+    /// The copies being uploaded, and nothing else. The app runs once at a time, so what is
+    /// there when this is first read, as the app starts, was left by one that ended meanwhile.
+    static let uploads: URL = {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "Woven Uploads", directoryHint: .isDirectory)
+            .appending(path: Bundle.main.bundleIdentifier ?? "wovenmatter.desktop", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: folder)
+        return folder
+    }()
+
+    static func file(digest: String, name: String, server: ServerConnection?, in parent: URL? = nil) async throws -> URL {
         guard let server, server.isConnected else { throw ClientError.notConnected }
         let fileManager = FileManager.default
-        let folder = fileManager.temporaryDirectory
-            .appending(path: "Woven Content", directoryHint: .isDirectory)
+        let folder = (parent ?? fileManager.temporaryDirectory.appending(path: "Woven Content", directoryHint: .isDirectory))
             .appending(path: safe(digest), directoryHint: .isDirectory)
         let base = safe(name)
         let url = folder.appending(path: base.isEmpty ? "file" : base)

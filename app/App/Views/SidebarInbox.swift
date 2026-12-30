@@ -185,7 +185,7 @@ struct SidebarInboxPage: View {
     private func activity(_ item: InboxItem) -> SessionActivity {
         let own: SessionActivity = switch item {
         case .chat(let chat): chat.activity
-        case .channel(let chat): channels.isRunning(chat.target) ? .working : .idle
+        case .channel(let chat): channels.isWaiting(chat.target) ? .blocked : channels.isRunning(chat.target) ? .working : .idle
         }
         return model.workspace.inboxActivity(of: item.sessionID, own: own)
     }
@@ -339,6 +339,7 @@ struct SidebarInboxPage: View {
                 device: machines.first { $0.id == chat.target.machineID }?.name ?? "Unknown",
                 selected: isSelected(item),
                 isRunning: activity(item) != .idle,
+                isWaiting: channels.isWaiting(chat.target),
                 inboxAction: inboxAction(item, order: order),
                 inboxPin: pin(item, neighbors: pinnedNeighbors),
                 showsCard: Binding(
