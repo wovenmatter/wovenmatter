@@ -1830,23 +1830,12 @@ struct WorkspaceSurface: View {
         )
     }
 
-    private var workspaceContextLabel: String? {
-        _ = assets.pageRevision
-        var labels: [String] = []
-        let count = assets.tabs.noteIDs.count
-        if count > 0 { labels.append("\(count) open \(count == 1 ? "note or app" : "notes and apps")") }
-        let pageCount = assets.tabs.browserIDs.compactMap { assets.pages[$0] }
-            .filter { $0.url.hasPrefix("https://") || $0.url.hasPrefix("http://") }.count
-        if pageCount > 0 { labels.append("\(pageCount) browser URL\(pageCount == 1 ? "" : "s")") }
-        return labels.isEmpty ? nil : labels.joined(separator: " · ")
-    }
-
-    /// Open artifacts and browser tabs at send time, from the same snapshot regular chats use.
-    private func channelContext(for panelID: ChatPanelID) -> String? {
+    /// The open artifacts and browser tabs a message sent from the panel now
+    /// shares: a chat's composer says so, and a channel's also sends them.
+    private func sharedWorkspace(for panelID: ChatPanelID) -> WorkspaceVisibleContext? {
         guard panelID == .primary else { return nil }
         _ = assets.pageRevision
-        let notes = model.workspace.workspaceOverview?.notes ?? []
-        return assets.snapshot(notes: notes) { $0.title }?.promptContext
+        return assets.snapshot(notes: model.workspace.workspaceOverview?.notes ?? [], title: \.title)
     }
 
     private func chatPanel(
@@ -1886,7 +1875,7 @@ struct WorkspaceSurface: View {
             panelID: panelID,
             target: target,
             isActive: chatPanels.activePanelID == panelID,
-            context: channelContext(for: panelID),
+            context: sharedWorkspace(for: panelID),
             headerInsets: channelHeaderInsets(for: panelID, showNoteButton: showNoteButton),
             focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
             startsComposerCollapsed: panelID != .primary,
@@ -2042,6 +2031,10 @@ struct WorkspaceSurface: View {
     private func panelInputs(_ panelID: ChatPanelID, conversation: WorkspaceConversationRecord?,
                              starting: StartingChat?, focusRequestGeneration: Int?) -> ConversationPanelInputs {
         let draftKey = conversation?.id ?? NewChatDraft.draftKey(panelID)
+        // `/goal` only sets the chat's goal: no message goes, and nothing is shared.
+        let setsGoal = AgentMessageInput(
+            text: ConversationCitation.message(draftsByConversationID[draftKey, default: ""], citing: citationsByConversation[draftKey] ?? []),
+            attachments: attachmentDraftsByConversation[draftKey] ?? []).goal != nil
         return ConversationPanelInputs(
             panelID: panelID,
             agent: agent(for: conversation) ?? starting?.agent,
@@ -2049,7 +2042,7 @@ struct WorkspaceSurface: View {
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
             newChat: conversation == nil && starting == nil ? newChat(panelID) : nil,
-            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
+            attachedNoteTitle: setsGoal ? nil : sharedWorkspace(for: panelID)?.sharedLabel,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
             citations: citationsByConversation[draftKey] ?? [],
