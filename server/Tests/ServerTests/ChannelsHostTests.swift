@@ -1066,6 +1066,16 @@ func aChannelIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
   // A call that names no chat is no one's: never taken for the main chat.
   let nameless = try await channelCall(runtime, "b1", "list_places", conversation: nil)
   #expect(nameless.isError && nameless.textContent.contains("must name the chat"))
+  // Nor may a deleted thread's, whatever the tool.
+  let thread = ChannelConversation(id: 7, threadTitle: "Old")
+  #expect(try await !channelCall(runtime, "b1", "list_places", conversation: thread).isError)
+  _ = try await runtime.host("mirror.channel", json("""
+    {"channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"}, "conversations": [],
+     "deletedThreads": [{"conversationId": 7, "deletedAt": 2000}], "items": [], "upTo": 1}
+    """))
+  for tool in ["list_places", "send_file", "start_session"] {
+    #expect(try await channelCall(runtime, "b1", tool, conversation: thread).textContent.contains("This thread was deleted"))
+  }
 }
 
 @Test(.timeLimit(.minutes(1)))

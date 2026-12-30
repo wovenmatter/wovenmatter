@@ -830,7 +830,8 @@ for permissions and waits.
   (`deleted_channel_threads`), whether or not the thread was ever saved, not
   while its copy is just missing. Every tool call names the channel chat it is
   made from: one that names none is refused, never taken for the main chat, as
-  are those of a deleted thread's unfinished work. A
+  are those of a deleted thread's unfinished work, by the runtime and again by
+  the server. A
   turn that ended before its chat went counts as reported, as that chat's
   record went with it. For a deleted thread that is the time of its deletion,
   on whichever machine the channel was. A channel's start in a thread its machine has not saved
@@ -1708,7 +1709,9 @@ keeps it for all its channels.
   whenever they change. The server deletes the copy it has of any, so none comes
   back or is left behind, and records the deletion once in
   `deleted_channel_threads`, by channel and conversation, as the thread's session
-  is another on each machine. The deleted threads, their times and
+  is another on each machine. A library that knows of a deletion holds no copy of
+  the thread: those it has go, and one that comes later, from the runtime, a move
+  or another machine, is not saved. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that
   receives a channel refuses to delete its threads until the move is committed:
   a move given back could not take that back.

@@ -370,7 +370,7 @@ public enum Schema {
       // "main" or "thread".
       .text("kind", ""),
       .integer("parent_conversation_id"),
-    ], parents: [Parent(column: "session_id", table: "sessions")]),
+    ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["channel_id", "conversation_id"]]),
 
     // A pull request linked to a chat, or a GitHub Actions run it watches;
     // `id` is a digest of the chat and the pull request or run, so every

@@ -151,10 +151,11 @@ function extension(
           try {
             const conversationId = Number(api.conversationId);
             const sends = tool.name === "send_file";
-            const conversation = await chats.chat(conversationId);
             // The file is read from the channel's environment and goes with the call.
             const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
+            // Last, as reading a file takes a while: the thread may be deleted meanwhile.
+            const conversation = await chats.chat(conversationId);
             const result = await host.call("tools.call", {
               channelId,
               name: tool.name,

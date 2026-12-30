@@ -276,7 +276,7 @@ describe("a channel's turns in the library", () => {
     }
   });
 
-  it.each(["before the call", "as the call goes out"])("refuses a tool call of a thread deleted %s", async (when) => {
+  it.each(["before the call", "as the call is prepared", "as the call goes out"])("refuses a tool call of a thread deleted %s", async (when) => {
     const { id: channelId } = await start();
     const channel = await app.manager.get(channelId);
     // Until the channel has the tools the server listed.
@@ -286,13 +286,20 @@ describe("a channel's turns in the library", () => {
     }).toEqual([{ id: 1 }]);
     const { conversationId } = await channel.fork({ entryId: await channel.latestEntryId() });
     // The call asks which chat it is from before it starts, and again as it goes to the server.
-    let asks = when === "before the call" ? 1 : 2;
+    let asks = when === "before the call" ? 1 : when === "as the call goes out" ? 2 : 0;
     const chat = channel.chat.bind(channel);
     vi.spyOn(channel, "chat").mockImplementation(async (id) => {
       // Its work goes on: stopping it takes a while, or failed.
       if (--asks === 0) await app.manager.registry.deleteThread(channelId, conversationId);
       return chat(id);
     });
+    if (when === "as the call is prepared") {
+      const sendingMachine = channel.sendingMachine.bind(channel);
+      vi.spyOn(channel, "sendingMachine").mockImplementation((id) => {
+        void app.manager.registry.deleteThread(channelId, conversationId);
+        return sendingMachine(id);
+      });
+    }
     await (await channel.send("look it up", conversationId)).submission.wait(BACKGROUND_CONTEXT);
     expect(asks).toBeLessThanOrEqual(0);
     expect(server.calls("tools.call")).toHaveLength(1);

@@ -171,7 +171,6 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
           if (args.channelID === channelId) throw new Error("a channel cannot message itself");
           const manager = platform.manager();
           const sender = await manager.get(channelId);
-          const chat = await sender.chat(api.conversationId);
           const here = await isHere(platform, args.channelID);
           const target = here ? await manager.get(args.channelID) : undefined;
           // A request is the chain of channel-to-channel messages after one user message.
@@ -190,6 +189,8 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
           const destination = args.mainChat
             ? undefined
             : args.threadID ?? (await sender.replyTo(api.conversationId, args.channelID));
+          // Last before it goes: its thread may be deleted meanwhile.
+          const chat = await sender.chat(api.conversationId);
           const origin = chat.threadTitle
             ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
             : ` in its main chat (conversation ${chat.id})`;

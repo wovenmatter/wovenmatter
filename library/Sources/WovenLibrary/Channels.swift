@@ -110,9 +110,14 @@ extension Library {
     let machineID = machineID
     try await write { writer in
       if let channel = mirror.channel { try Self.saveChannel(channel, machineID: machineID, writer) }
-      for chat in mirror.chats { try Self.saveChat(chat, machineID: machineID, writer) }
       try Self.deleteThreads(mirror.deletedThreads, machineID: machineID, writer)
-      for item in mirror.items {
+      var gone: Set<String> = []
+      for chat in mirror.chats {
+        // One read before its thread was deleted.
+        if try writer.isDeletedThread(chat.channelID, chat.conversationID) { gone.insert(chat.sessionID) }
+        else { try Self.saveChat(chat, machineID: machineID, writer) }
+      }
+      for item in mirror.items where !gone.contains(item.sessionID) {
         guard let session = try writer.row("sessions", item.sessionID) else {
           throw LibraryError(.invalid, "Channel items for \(item.sessionID) came before its conversation.")
         }
@@ -142,6 +147,14 @@ extension Library {
         try writer.put("deleted_channel_threads", id: id, ["channel_id": .text(channelID), "deleted_at": .integer(millis(thread.deletedAt))])
       }
       if saved.contains(thread.sessionID) { try writer.delete("sessions", id: thread.sessionID) }
+    }
+  }
+
+  /// Channel `channelID`'s thread `conversationID` was deleted.
+  public func isDeletedChannelThread(_ channelID: String, _ conversationID: Int) async throws -> Bool {
+    try await read { db in
+      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ? AND deleted = 0",
+                    [.text(Self.deletedThreadID(channelID, conversationID))]).isEmpty
     }
   }
 
@@ -289,7 +302,7 @@ extension Library {
     try await write { writer in
       for chat in expected.chats {
         let id = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
-        guard try writer.row("sessions", id) == nil else { continue }
+        guard try writer.row("sessions", id) == nil, try !writer.isDeletedThread(chat.channelID, chat.conversationID) else { continue }
         let carried = chat.session
         try writer.put("sessions", id: id, [
           "machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue), "title": .text(carried.title),

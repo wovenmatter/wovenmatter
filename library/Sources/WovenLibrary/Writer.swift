@@ -105,6 +105,7 @@ final class Writer {
       columns["id"] = .text(id)
       try insert(table.name, columns, replacing: false)
       try derive(table.name, id: id, values: columns)
+      if table.name == Self.deletedThreadsTable { try deleteChats(ofThread: id) }
     } else {
       let names = Array(columns.keys)
       try db.run("UPDATE \(table.name) SET \(names.map { "\($0) = ?" }.joined(separator: ", ")) WHERE id = ?",
@@ -137,9 +138,20 @@ final class Writer {
     guard !removed else { return false }
     clock.observe(incoming.stamp)
     if !incoming.deleted, try hasDeletedParent(table, incoming.values) { return false }
+    if !incoming.deleted, table.name == "channel_chats", try isDeletedThread(incoming.values) {
+      // The copy a machine saved before it heard of the deletion: its session goes too.
+      guard try row("sessions", incoming.id)?.bool("deleted") == false else { return false }
+      try delete("sessions", id: incoming.id)
+      return true
+    }
     guard let local = try row(table.name, incoming.id) else {
       try store(table, incoming)
       if incoming.deleted { try cascade(from: table, id: incoming.id) }
+      // Its session can come after its chat, which was not saved.
+      if !incoming.deleted, table.name == "sessions", incoming.id.hasPrefix("channel:"),
+         try row(Self.deletedThreadsTable, incoming.id.split(separator: ":").suffix(2).joined(separator: ":"))?.bool("deleted") == false {
+        try delete("sessions", id: incoming.id)
+      }
       return true
     }
     let localStamp = local.text("stamp") ?? ""
@@ -257,6 +269,7 @@ final class Writer {
     if let seen { columns[Seen.column] = seen.value }
     try insert(table.name, columns, replacing: true)
     try derive(table.name, id: incoming.id, values: incoming.deleted ? nil : columns)
+    if table.name == Self.deletedThreadsTable, !incoming.deleted { try deleteChats(ofThread: incoming.id) }
     if table.name == "sessions" {
       // A remote start and a permanent deletion can sync in either order.
       if incoming.deleted, columns["tree_deleted"] == .integer(1) {
@@ -322,6 +335,29 @@ final class Writer {
           try cascade(from: child, id: childID)
         }
       }
+    }
+  }
+
+  private static let deletedThreadsTable = "deleted_channel_threads"
+
+  /// A channel chat is a thread whose deletion this library knows: it is never saved again, under
+  /// any machine's session.
+  func isDeletedThread(_ chat: [String: SQLValue]) throws -> Bool {
+    guard case .text(let channel) = chat["channel_id"] ?? .null, case .integer(let conversation) = chat["conversation_id"] ?? .null
+    else { return false }
+    return try isDeletedThread(channel, Int(conversation))
+  }
+
+  func isDeletedThread(_ channelID: String, _ conversationID: Int) throws -> Bool {
+    try row(Self.deletedThreadsTable, Library.deletedThreadID(channelID, conversationID))?.bool("deleted") == false
+  }
+
+  /// Every saved copy of a deleted thread goes, whichever arrived first.
+  private func deleteChats(ofThread id: String) throws {
+    guard let colon = id.lastIndex(of: ":"), let conversation = Int64(id[id.index(after: colon)...]) else { return }
+    for chat in try db.query("SELECT session_id FROM channel_chats WHERE channel_id = ? AND conversation_id = ? AND deleted = 0",
+                             [.text(String(id[..<colon])), .integer(conversation)]) {
+      if let session = chat.text("session_id") { try delete("sessions", id: session) }
     }
   }
 
