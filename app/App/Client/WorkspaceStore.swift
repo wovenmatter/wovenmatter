@@ -22,6 +22,10 @@ final class WorkspaceStore {
                 .filter { $0.parentID != nil && !$0.isArchived }) { $0.parentID ?? "" }
             if subagents != subagentsByParent { subagentsByParent = subagents }
             #if os(macOS)
+            let started = ChannelChatKey.sessions(workspaceOverview?.conversations ?? [])
+            if started != channelSessions { channelSessions = started }
+            let startedIDs = started.mapValues { Set($0.map(\.id)) }
+            if startedIDs != channelSessionIDs { channelSessionIDs = startedIDs }
             let independent = Set((workspaceOverview?.conversations ?? []).lazy
                 .filter { $0.managerID != nil && $0.parentID == nil }.map(\.id))
             if independent != independentSessionIDs { independentSessionIDs = independent }
@@ -32,6 +36,10 @@ final class WorkspaceStore {
     /// chats, observed apart from the overview like `projectList`.
     private(set) var subagentsByParent: [String: [WorkspaceConversationRecord]] = [:]
     #if os(macOS)
+    /// The sessions each channel chat started that are not archived, in the same order.
+    private(set) var channelSessions: [ChannelChatKey: [WorkspaceConversationRecord]] = [:]
+    /// Their ids, observed apart as a channel's transcript reads them.
+    private(set) var channelSessionIDs: [ChannelChatKey: Set<String>] = [:]
     /// Sessions whose reports have no card. A preview or activity change alone
     /// must not rebuild the transcript of every chat with reports.
     private(set) var independentSessionIDs: Set<String> = []

@@ -261,6 +261,8 @@ public enum ChannelsWire {
     public var stopped: Bool?
     /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
+    /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
+    public var sessions: [Notice]?
     /// Files the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?

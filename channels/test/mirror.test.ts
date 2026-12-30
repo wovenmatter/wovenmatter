@@ -514,6 +514,28 @@ describe("library items", () => {
     expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
   });
 
+  it("shows a session start_session started after the call, in the copy and in the chat, without the call in the chat", () => {
+    const session = { kind: "subagentStarted", text: "Started “Tests”.", subagents: [{ sessionID: "s-1", started: { runtime: "codex" } }] };
+    const call = entry(2, [
+      assistant([
+        { type: "text", text: "I'll have it tested." },
+        { type: "toolCall", id: "s1", name: "woven_start_session", arguments: { runtime: "codex", title: "Tests", message: "Run them." } },
+      ]),
+    ]);
+    const result = entry(3, [
+      { role: "toolResult", toolCallId: "s1", toolName: "woven_start_session", content: [{ type: "text", text: "{}" }], details: { wovenSession: session }, isError: false, timestamp: 2500 },
+    ]);
+    const items = mirrorItems([call, result]).items.map((built) => built.item);
+    expect(items.map((item) => [item.key, item.kind, item.session])).toEqual([
+      ["2", "assistant", undefined], ["2.1", "tool", undefined], ["2.2", "session", session],
+    ]);
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, sessions: [session] });
+    // A call that started nothing shows nothing.
+    const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
+    expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["assistant", "tool"]);
+    expect(displayEntry(failed)).toBeUndefined();
+  });
+
   it("saves a file send_file handed back as the channel's message with it, after the call, in the copy and in the chat", () => {
     const attachment = { name: "sales.pdf", mimeType: "application/pdf", digest: "c".repeat(64), size: 2048 };
     const call = entry(2, [

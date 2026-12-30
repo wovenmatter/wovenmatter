@@ -7,7 +7,7 @@ import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.t
 import type { ChannelRecord } from "./storage/registry.ts";
 import {
   endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageSender, messageText, publishedVisualReply,
-  replyTime,
+  replyTime, startedSession,
 } from "./transcript.ts";
 
 /** Items in one push. */
@@ -89,6 +89,9 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             failed: result ? result.isError : true,
           },
         });
+        // A session it started follows the call, as a session saves the notice of one.
+        const session = startedSession(result);
+        if (session) built.push({ key: "", conversationId: entry.conversationId, createdAt, kind: "session", session });
         // A file `send_file` handed back is the channel's message with it, after the call, as a session saves it.
         const handed = handedFile(result);
         if (handed) {

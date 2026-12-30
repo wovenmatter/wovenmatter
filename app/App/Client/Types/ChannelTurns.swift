@@ -38,7 +38,8 @@ struct ChannelTurn: Identifiable {
         return turns.suffix(newest)
     }
 
-    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?) -> [Self] {
+    /// The entries in `quiet` (`ChannelDisplayEntry.quietReports`) time their turns as the others do, without a row.
+    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?, quiet: Set<Int> = []) -> [Self] {
         var rows: [Self] = []
         var input: ChannelDisplayEntry?
         var notes: [ChannelDisplayEntry] = []
@@ -57,12 +58,13 @@ struct ChannelTurn: Identifiable {
                 // steer may carry the clock, notes or publications into this input.
                 if !entry.isSteering { finish() }
                 if input == nil { input = entry }
+                if quiet.contains(entry.id) { continue }
                 rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
             } else if entry.isCommentary {
                 notes.append(entry)
             } else {
                 output.append(entry)
-                // A file (including its caption) or visual is published mid-turn, not a final answer.
+                // A file (including its caption), visual or started session comes mid-turn, not as a final answer.
                 if entry.isPublication && !entry.isStopped && entry.error == nil { continue }
                 finish()
             }
@@ -139,10 +141,14 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
+    var sessions: [Notice] = []
     /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
-    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
+    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty || !sessions.isEmpty }
+    /// Nothing but the sessions it started: no words to copy or to start a thread from.
+    var isSessionsOnly: Bool { !sessions.isEmpty && text.isEmpty && attachments.isEmpty && visualReplies.isEmpty && error == nil }
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
 }
@@ -186,7 +192,7 @@ extension ChannelDisplayEntry {
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
                   },
-                  attachments: entry.attachments ?? [])
+                  sessions: entry.sessions ?? [], attachments: entry.attachments ?? [])
         if let from = entry.from {
             attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
                                                conversationID: from.conversationId,
@@ -254,6 +260,10 @@ extension ChannelDisplayEntry {
                 shown.visualReplies = [ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
                                                                        digest: reply.digest)]
                 entries.append(shown)
+            case .notice(let notice) where notice.kind == .subagentStarted:
+                var shown = entry(item, isUser: false, text: "")
+                shown.sessions = [notice]
+                entries.append(shown)
             // A report of a session the channel started is a message the channel was sent, not a failure.
             case .notice(let notice) where notice.kind == .subagentReport: break
             case .notice(let notice) where notice.kind == .turnEnded:
@@ -272,6 +282,21 @@ extension ChannelDisplayEntry {
             }
         }
         return entries
+    }
+}
+
+extension ChannelDisplayEntry {
+    /// The reports whose news a started session's card or the overview shows already: what its turn came to, not
+    /// a question. One keeps its row when this chat has no card for its session. While `hasEarlier` messages, the
+    /// card may be among them, as it is for a session this chat `started`. So does one with a thread (`threadStarts`).
+    static func quietReports(_ entries: [Self], started: Set<String>, hasEarlier: Bool, threadStarts: Set<Int>) -> Set<Int> {
+        var carded = hasEarlier ? started : []
+        for entry in entries { carded.formUnion(entry.sessions.flatMap { $0.subagents ?? [] }.map(\.sessionID)) }
+        guard !carded.isEmpty else { return [] }
+        return Set(entries.lazy.filter { entry in
+            guard let sender = entry.sender, let report = sender.report, report != .question, let id = sender.sessionID else { return false }
+            return carded.contains(id) && !threadStarts.contains(entry.id)
+        }.map(\.id))
     }
 }
 

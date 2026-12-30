@@ -112,6 +112,36 @@ struct ChannelTurnTests {
         chat.apply(.run(started: false))
         precondition(rows()[1].messages.map(\.id) == [3, 5, 6] && rows()[1].messages.last?.isStopped == true)
 
+        // A started session's card stays where it was started, outside the fold and without its call, live, reopened
+        // and in the library's copy. What its turn came to takes no row beside the card, but starts the turn it
+        // wakes; a question keeps its row.
+        let started = #"{"id":3,"conversationId":4,"role":"assistant","text":"","createdAt":2500,"sessions":[{"kind":"subagentStarted","text":"Started “Tests”.","subagents":[{"sessionID":"s-1"}]}]}"#
+        func report(_ id: Int, _ outcome: String, session: String = "s-1") -> String {
+            #"{"id":\#(id),"conversationId":4,"role":"user","text":"Report","createdAt":\#(id)000,"from":{"name":"Tests","sessionId":"\#(session)","source":"subagent","outcome":"\#(outcome)"}}"#
+        }
+        let woken = #"{"id":21,"conversationId":4,"role":"assistant","text":"It passed","createdAt":21000}"#
+        func quiet(started: Set<String> = [], hasEarlier: Bool = false, threadStarts: Set<Int> = []) -> Set<Int> {
+            ChannelDisplayEntry.quietReports(chat.entries, started: started, hasEarlier: hasEarlier, threadStarts: threadStarts)
+        }
+        func ids(_ quiet: Set<Int>) -> [ChannelTurn.ID] {
+            ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet).map(\.id)
+        }
+        chat = try state([input, first], running: true)
+        try receive(started)
+        precondition(rows().count == 2 && rows()[1].isRunning && rows()[1].messages.map(\.id) == [3] && rows()[1].messages[0].isSessionsOnly)
+        try receive(answer)
+        chat.apply(.run(started: false))
+        let live2 = rows()
+        chat = try state([input, first, started, answer, report(20, "finished"), woken, report(22, "question")], running: false)
+        precondition(rows()[1].messages == live2[1].messages && live2[1].messages.map(\.id) == [3, 6])
+        precondition(quiet() == [20] && ids(quiet()) == [.user(1), .reply(6), .reply(21), .user(22)])
+        let turn = ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet())[2]
+        precondition(turn.startedAt == Date(timeIntervalSince1970: 20))
+        precondition(quiet(threadStarts: [20]).isEmpty)
+        // Without its card, a report keeps its row unless the card is among messages not loaded yet.
+        chat = try state([report(20, "failed"), woken, report(23, "stopped", session: "s-2")], running: false)
+        precondition(quiet(started: ["s-1"]).isEmpty && quiet(started: ["s-1"], hasEarlier: true) == [20])
+
         // The checklist follows the running turn, a reopened chat has it at once, and it
         // goes when the turn ends or another begins, whatever is left open.
         let plan = [PlanEntry(text: "Read", status: .completed), PlanEntry(text: "Fix", status: .inProgress)]
@@ -149,6 +179,16 @@ struct ChannelTurnTests {
         ], conversationID: 4, continuing: &boundary)
         chat.entries = older + newer
         checkAnswer()
+        // The library's copy has a started session after its call, whose words are still a note.
+        boundary = nil
+        let notice = Notice(kind: .subagentStarted, text: "Started “Tests”.", subagents: [SubagentMark(sessionID: "s-1")])
+        chat.entries = ChannelDisplayEntry.saved([
+            item(1, "1", .userMessage(text: "Check")), item(2, "2", .assistantMessage(text: "One")),
+            item(3, "2.1", .toolCall(ToolCall(name: "woven_start_session", input: "hidden"))), item(4, "2.2", .notice(notice)),
+            item(5, "4", .assistantMessage(text: "Done")),
+        ], conversationID: 4, continuing: &boundary)
+        precondition(rows().count == 2 && rows()[1].commentary.map(\.text) == ["One"])
+        precondition(rows()[1].messages.map(\.sessions) == [[notice], []] && rows()[1].messages.allSatisfy { $0.error == nil })
         // A clean finish with no text is not a stop. Its clock ends after the last tool.
         chat.entries = older + ChannelDisplayEntry.saved([
             item(8, "6", .notice(Notice(kind: .turnEnded, text: ""))),

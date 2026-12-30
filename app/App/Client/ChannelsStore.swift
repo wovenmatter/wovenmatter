@@ -672,6 +672,13 @@ final class ChannelsStore {
         workspace?.markConversationRead(id: id)
     }
 
+    #if os(macOS)
+    /// The sessions a channel started from one of its chats.
+    func startedSessionIDs(_ channelID: String, _ conversationID: Int) -> Set<String> {
+        workspace?.channelSessionIDs[ChannelChatKey(channelID: channelID, conversationID: conversationID)] ?? []
+    }
+    #endif
+
     /// The session that holds a channel's main chat or own thread.
     func sessionID(for target: ChannelTarget) -> String? {
         savedChat(channelID: target.channelID, conversationID: target.conversationID)?.session.id

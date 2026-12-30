@@ -3,15 +3,28 @@ import WovenProtocol
 
 /// Where a chat's subagents stand, over its composer: "2 working · 1 done ·
 /// 3 subagents", which opens their whole tree, each row what its card shows,
-/// opening its chat. Absent while the chat has none.
+/// opening its chat. A channel chat's says "sessions". Absent while the chat has none.
 struct ConversationSubagentOverview: View {
-    let parentID: String
+    enum Parent {
+        case chat(String)
+        case channelChat(ChannelChatKey)
+    }
+
+    let parent: Parent
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openWorkspaceConversation) private var open
+    @Environment(\.startedSessionNoun) private var noun
     @State private var shown = false
 
+    private var children: [WorkspaceConversationRecord] {
+        switch parent {
+        case .chat(let id): model?.workspace.subagents(of: id) ?? []
+        case .channelChat(let chat): model?.workspace.channelSessions[chat] ?? []
+        }
+    }
+
     var body: some View {
-        let children = model?.workspace.subagents(of: parentID) ?? []
+        let children = children
         if !children.isEmpty {
             Button { shown.toggle() } label: {
                 HStack(spacing: ConversationMetrics.labelGap) {
@@ -27,17 +40,17 @@ struct ConversationSubagentOverview: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(WovenIconButtonStyle())
-            .help("Show this chat's subagents")
+            .help("Show this chat's \(noun)s")
             .frame(maxWidth: .infinity, alignment: .leading)
             .popover(isPresented: $shown, arrowEdge: .top) { tree }
         }
     }
 
     private var tree: some View {
-        let children = model?.workspace.subagents(of: parentID) ?? []
+        let children = children
         return VStack(alignment: .leading, spacing: 0) {
             if children.isEmpty {
-                Text("No subagents yet")
+                Text("No \(noun)s yet")
                     .font(.system(size: 12))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .padding(ConversationMetrics.entryGap)
@@ -117,7 +130,7 @@ struct ConversationSubagentOverview: View {
         if waiting > 0 { parts.append("\(waiting) waiting") }
         if failed > 0 { parts.append("\(failed) failed") }
         if done > 0 { parts.append("\(done) done") }
-        parts.append(chats.count == 1 ? "1 subagent" : "\(chats.count) subagents")
+        parts.append(chats.count == 1 ? "1 \(noun)" : "\(chats.count) \(noun)s")
         return parts.joined(separator: " · ")
     }
 }

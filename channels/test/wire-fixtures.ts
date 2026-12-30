@@ -88,6 +88,10 @@ const failedEntry = {
   issue: "limit",
   stopped: true,
   visualReplies: [{ title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 }],
+  sessions: [{
+    kind: "subagentStarted", text: "Started “Fix the build”.",
+    subagents: [{ sessionID: "s-7", started: { runtime: "codex", model: "gpt-6-sol", modelName: "GPT-6 Sol" }, permission: "full" }],
+  }],
 } satisfies DisplayEntry;
 
 const snapshot = {

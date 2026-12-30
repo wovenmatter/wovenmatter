@@ -373,6 +373,7 @@ private struct ChannelConversationPane: View {
                 controls.frame(width: margin, alignment: .trailing)
             }
         }
+        .environment(\.startedSessionNoun, "session")
         .background(theme.palette.workspace)
         .onAppear {
             guard attached == nil else { return }
@@ -567,21 +568,21 @@ private struct ChannelConversationPane: View {
 
     private func prependEarlier() async -> ConversationHistoryLoader.Step {
         let shown = shownTurns
-        let first = shown.first?.id
         if shown.startIndex == 0 {
             let loaded = await controller.loadEarlier()
             guard !Task.isCancelled, !controller.loading else { return .stopped }
             guard loaded else { return controller.hasEarlier ? .failed : .stopped }
         }
         let turns = controller.turns
-        guard let first, let index = turns.firstIndex(where: { $0.id == first }) else {
+        // A report's row goes as its session's card loads: hold the next row instead.
+        guard let index = shown.lazy.compactMap({ row in turns.firstIndex { $0.id == row.id } }).first else {
             firstShownID = turns.suffix(Self.messagePage).first?.id
             return .advanced
         }
         if !following || isUserScrolling {
             following = false
             // Its top starts immediately below the fixed-height loader.
-            heldID = first
+            heldID = turns[index].id
             anchor.top = ConversationHistoryLoader.height
         }
         firstShownID = turns[max(0, index - Self.messagePage)].id
@@ -688,6 +689,10 @@ private struct ChannelConversationPane: View {
             // A failed reply already shows its error on the message itself.
             if let error = controller.error, error != entries.last?.error {
                 ChannelDismissibleError(text: error) { controller.error = nil }
+                    .frame(maxWidth: ConversationMetrics.column)
+            }
+            if let conversationID = controller.viewedID {
+                ConversationSubagentOverview(parent: .channelChat(ChannelChatKey(channelID: channel.id, conversationID: conversationID)))
                     .frame(maxWidth: ConversationMetrics.column)
             }
             ChannelSecretCard(channels: channels, controller: controller)
@@ -968,6 +973,7 @@ private struct ChannelMessageRow: View {
                 ForEach(entry.visualReplies, id: \.id) { reply in
                     ConversationHTMLRenderView(reference: reply)
                 }
+                ForEach(entry.sessions, id: \.self) { ConversationSubagentNotice(notice: $0) }
                 if let error = entry.error {
                     InlineError(text: error)
                     if entry.needsSignIn { ChannelIssueButtons(issue: .signIn) }
@@ -976,12 +982,14 @@ private struct ChannelMessageRow: View {
                 if !replies.isEmpty {
                     ChannelThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
-                ConversationMessageActions(
-                    text: visualReplyOnly ? nil : entry.copyText,
-                    createdAt: entry.createdAt,
-                    startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
-                )
-                .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
+                if !entry.isSessionsOnly {
+                    ConversationMessageActions(
+                        text: visualReplyOnly ? nil : entry.copyText,
+                        createdAt: entry.createdAt,
+                        startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
+                    )
+                    .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
+                }
             }
             .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }

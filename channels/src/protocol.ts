@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { z } from "zod";
 import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING, SPEEDS } from "./config.ts";
@@ -557,18 +558,23 @@ export type MirrorConversation = {
 /** A visual reply a channel published with `render_html` (not a note or app); its HTML is in the server's content store. */
 export type VisualReply = { title: string; height: number; width?: number; digest: string; size: number };
 
+/** A session a channel started with `start_session`: the notice the server saves in a chat for one (its `Notice`), kept as it is. */
+export type StartedSession = { kind: string; text: string; subagents: { sessionID: string; [detail: string]: JsonValue }[] };
+
 export type MirrorItem = {
   /** Stable forever, unique within the channel: `<entryId>` or `<entryId>.<n>`. */
   key: string;
   conversationId: number;
   /** Epoch ms. */
   createdAt: number;
-  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "error" | "stopped" | "ended";
+  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "session" | "error" | "stopped" | "ended";
   /** user, assistant, thinking (the model's reasoning, as sessions save it), error. */
   text?: string;
   tool?: { name: string; input: string; output?: string; failed: boolean };
   /** visualReply: shown in place of the `render_html` call that published it. */
   visualReply?: VisualReply;
+  /** session: shown after the `start_session` call that started it. */
+  session?: StartedSession;
   /** user: joined a turn that was already running. */
   steering?: true;
   /** user: who sent it, when not the person. */
@@ -667,10 +673,10 @@ export type HostMethods = {
       /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
       structuredContent?: Record<string, unknown>;
       /**
-       * What the channel is not shown: the visual reply `render_html` published, and the file `send_file`
-       * handed back with its caption.
+       * What the channel is not shown: the visual reply `render_html` published, the session `start_session`
+       * started, and the file `send_file` handed back with its caption.
        */
-      _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
+      _meta?: { wovenVisualReply?: VisualReply; wovenSession?: StartedSession; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
   /**

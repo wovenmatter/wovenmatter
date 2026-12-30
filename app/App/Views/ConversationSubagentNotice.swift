@@ -4,15 +4,16 @@ import WovenProtocol
 /// A subagent's card, or a compact row for a question, a stop notice or
 /// a report from an independently managed chat.
 struct ConversationSubagentNotice: View {
-    let message: WorkspaceMessageRecord
+    let notice: Notice
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openWorkspaceConversation) private var open
+    @Environment(\.startedSessionNoun) private var noun
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
-            ForEach(message.notice?.subagents ?? [], id: \.sessionID) { mark in
-                if message.notice?.kind == .subagentStarted {
-                    ConversationSubagentCard(summary: SubagentSummary(mark.sessionID, started: mark, in: model))
+            ForEach(notice.subagents ?? [], id: \.sessionID) { mark in
+                if notice.kind == .subagentStarted {
+                    ConversationSubagentCard(summary: SubagentSummary(mark.sessionID, started: mark, in: model, noun: noun))
                 } else {
                     row(mark)
                 }

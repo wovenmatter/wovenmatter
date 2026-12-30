@@ -79,7 +79,19 @@ final class ChannelChatStore {
     }
 
     var turns: [ChannelTurn] {
-        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt, quiet: quietReports)
+    }
+
+    /// A Mac shows a started session's card, so its reports take no row, as in a chat.
+    private var quietReports: Set<Int> {
+        #if os(macOS)
+        guard let viewedID, let channels else { return [] }
+        return ChannelDisplayEntry.quietReports(visibleEntries, started: channels.startedSessionIDs(key.channelID, viewedID),
+                                                hasEarlier: hasEarlier,
+                                                threadStarts: Set(channels.threads(for: key.channelID).compactMap(\.forkedAt)))
+        #else
+        return []
+        #endif
     }
 
     func attach() {

@@ -117,6 +117,7 @@ struct ChannelEntryRow: View {
             ForEach(entry.visualReplies, id: \.id) { reply in
                 ConversationHTMLRenderView(reference: reply).padding(.horizontal, 4)
             }
+            ForEach(entry.sessions, id: \.self) { ChannelStartedSessionLine(notice: $0) }
             if let error = entry.error { ChannelInlineError(text: error) }
             if !replies.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
@@ -130,9 +131,9 @@ struct ChannelEntryRow: View {
                                   threadGlyph: .gitBranch, onThread: onStartThread)
             }
         }
-        .accessibilityAction(named: "Copy message") { UIPasteboard.general.string = entry.copyText }
         .accessibilityActions {
-            if canStartThread, !visualReplyOnly { Button("Start thread", action: onStartThread) }
+            if !entry.isSessionsOnly { Button("Copy message") { UIPasteboard.general.string = entry.copyText } }
+            if canStartThread, !visualReplyOnly, !entry.isSessionsOnly { Button("Start thread", action: onStartThread) }
         }
     }
 
@@ -141,6 +142,22 @@ struct ChannelEntryRow: View {
         if canStartThread {
             Button { onStartThread() } label: { Label("Start thread", glyph: .gitBranch) }
         }
+    }
+}
+
+/// A session the channel started, in the line a chat shows for one here.
+struct ChannelStartedSessionLine: View {
+    let notice: Notice
+
+    var body: some View {
+        HStack(spacing: ConversationMetrics.labelGap) {
+            Image(systemName: "info.circle")
+            Text(notice.text).lineLimit(1)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(WovenPalette.mutedForeground)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -57,6 +57,11 @@ enum SubagentStatus: Equatable {
     }
 }
 
+extension EnvironmentValues {
+    /// What a chat calls the sessions it started: a channel's are managed independently, not subagents.
+    @Entry var startedSessionNoun = "subagent"
+}
+
 /// A subagent as its card and the overview show it: its own synced row and
 /// its owner's run state, its choices named as the composer names them, else
 /// as its card's notice named them when it started.
@@ -74,11 +79,11 @@ struct SubagentSummary {
     let since: Date?
     let preview: String?
 
-    init(_ id: String, started: SubagentMark? = nil, in model: ApplicationModel?) {
+    init(_ id: String, started: SubagentMark? = nil, in model: ApplicationModel?, noun: String = "subagent") {
         let chat = model?.workspace.conversation(id: id)
         let reachable = chat.flatMap { try? model?.workspace.server(for: $0.machineID) } != nil
         self.id = id
-        title = chat?.title ?? "Subagent"
+        title = chat?.title ?? noun.capitalized
         runtime = chat?.runtime ?? started?.started?.runtime
         status = chat.flatMap { SubagentStatus($0, reachable: reachable) }
         worked = chat?.subagent?.worked ?? 0
@@ -116,15 +121,16 @@ struct SubagentSummary {
     }
 }
 
-/// A Woven session the chat started as its subagent: its harness's logo in a
+/// A Woven session the chat or channel chat started: its harness's logo in a
 /// ring of its status's color, its title, the model, thinking level and
 /// permission it runs with, where it stands, how long it has worked, and the
-/// start of its newest message. Clicking it opens the subagent; while it
+/// start of its newest message. Clicking it opens the session; while it
 /// runs, hovering offers Stop.
 struct ConversationSubagentCard: View {
     let summary: SubagentSummary
     @Environment(\.openWorkspaceConversation) private var open
     @Environment(\.workspaceApplicationModel) private var model
+    @Environment(\.startedSessionNoun) private var noun
     @State private var hovered = false
 
     var body: some View {
@@ -142,7 +148,7 @@ struct ConversationSubagentCard: View {
                         ConversationTextButton("Stop") {
                             Task { await model?.workspace.stopTurn(of: summary.id) }
                         }
-                        .help("Stop this subagent")
+                        .help("Stop this \(noun)")
                     }
                     SubagentStatusLabel(status: summary.status)
                     SubagentElapsed(worked: summary.worked, since: summary.since)
@@ -168,7 +174,7 @@ struct ConversationSubagentCard: View {
         .contentShape(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous))
         .onTapGesture { open(summary.id) }
         .onHover { hovered = $0 }
-        .help("Open this subagent")
+        .help("Open this \(noun)")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open(summary.id) }

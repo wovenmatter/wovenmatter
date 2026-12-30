@@ -26,6 +26,19 @@ struct InboxActivityTests {
         // Nothing runs.
         precondition(inbox(.idle) == .idle && inbox(.failed("x")) == .idle)
         precondition(inbox(.idle, [subagent(.idle), subagent(.failed("x"))]) == .idle)
+        // A channel chat has the sessions it started itself, whichever machine the channel was on, and not those in Trash.
+        func session(_ id: String, by manager: String?, archived: Bool = false) -> WorkspaceConversationRecord {
+            WorkspaceConversationRecord(id: id, machineID: "m", runtime: .codex, runtimeName: "Codex", title: id,
+                                        listedUnread: false, pinOrder: 0, isArchived: archived, activity: .idle, managerID: manager)
+        }
+        let started = ChannelChatKey.sessions([
+            session("main", by: "channel:studio:b1:1"), session("thread", by: "channel:studio:b1:7"),
+            session("before the move", by: "channel:laptop.2:b1:7"), session("other", by: "channel:studio:b2:7"),
+            session("trashed", by: "channel:studio:b1:1", archived: true), session("chat's", by: "s-1"), session("own", by: nil),
+        ]).mapValues { $0.map(\.id) }
+        precondition(started == [ChannelChatKey(channelID: "b1", conversationID: 1): ["main"],
+                                 ChannelChatKey(channelID: "b1", conversationID: 7): ["thread", "before the move"],
+                                 ChannelChatKey(channelID: "b2", conversationID: 7): ["other"]])
         print("Inbox activity tests passed.")
     }
 }

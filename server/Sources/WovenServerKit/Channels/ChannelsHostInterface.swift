@@ -211,6 +211,8 @@ struct MirrorChannel: Decodable, Sendable {
     var tool: Tool?
     /// A visual reply the channel published with `render_html`.
     var visualReply: VisualReply?
+    /// A session the channel started, as a chat's own notice of it.
+    var session: Notice?
     /// Who sent a user message, when not the person.
     var from: ChannelsWire.MessageSender?
     var steering: Bool?
@@ -373,6 +375,7 @@ enum ChannelsMirrorMapping {
 
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
+    if item.kind == "session", let notice = item.session { return .notice(notice) }
     switch item.kind {
     case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [], steering: item.steering == true)
     case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
