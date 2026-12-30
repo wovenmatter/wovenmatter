@@ -216,6 +216,15 @@ import WovenProtocol
   #expect(try await preview(after: line + "Look [here]\n" + String(repeating: "x", count: 300), from: ada)
     == "Look [here] " + String(repeating: "x", count: 188))
   #expect(try await preview(after: "Plain words", from: ada) == "Plain words")
+  let lineInName = "[Message from channel \"Ops]\nTeam\" (id a-1) in its main chat (conversation 1)]\n"
+  #expect(try await preview(after: lineInName + "Hello", from: ada) == "Hello")
+  // A chat that is no channel's shows what a channel sent it, word for word.
+  let words = "[Message from support]\nPlease include the log."
+  for text in [words, lineInName + "Hello"] {
+    _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: text), author: ada)
+    #expect(try await library.session(session.id)?.preview == text.replacing("\n", with: " "))
+  }
+  #expect(try await preview(after: words, from: ada) == words.replacing("\n", with: " "))
   // The person's own words stay, and so do a channel's in its reply.
   #expect(try await preview(after: "[Message from me]\nHello") == "[Message from me] Hello")
   #expect(try await preview(after: "[Message from me]\nHello", from: ada, isReply: true) == "[Message from me] Hello")
