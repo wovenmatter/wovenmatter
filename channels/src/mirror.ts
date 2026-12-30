@@ -217,6 +217,21 @@ export class LibraryMirror {
     for (const id of ids) await this.flush(id);
   }
 
+  /**
+   * Saves what the library lacks of a deleted channel about to be purged. The purge takes the record of
+   * its deleted threads, without which a copy on a machine that was away would bring one back.
+   */
+  async saveBeforePurge(channelId: string): Promise<void> {
+    while (this.#running.has(channelId)) await this.#running.get(channelId);
+    try {
+      if (!this.#host.connected || this.#manager.isSuspended(channelId)) throw new Error("the server is away, or the channel is moving");
+      await this.#run(channelId);
+    } catch (error) {
+      this.#log(`channel ${channelId}: not saved before its purge: ${(error as Error).message}`);
+      throw new Error("The channel could not be saved in the library before it is purged. Try again.");
+    }
+  }
+
   /** The user purged a channel: the server drops its copy. A failure is retried on the next connection. */
   async purged(channelId: string): Promise<void> {
     try {
@@ -246,16 +261,23 @@ export class LibraryMirror {
       this.#again.add(key);
       return running;
     }
+    return this.#run(key).catch((error: unknown) => {
+      this.#log(`channel ${key}: library copy: ${(error as Error).message}`);
+    });
+  }
+
+  /** One flush, with none of the channel running. */
+  #run(key: string): Promise<void> {
     const work = this.#flushChannel(key)
       .catch((error: unknown) => {
         this.#forget();
-        this.#log(`channel ${key}: library copy: ${(error as Error).message}`);
+        throw error;
       })
       .finally(() => {
         this.#running.delete(key);
         if (this.#again.delete(key)) this.schedule(key);
       });
-    this.#running.set(key, work);
+    this.#running.set(key, work.catch(() => {}));
     return work;
   }
 

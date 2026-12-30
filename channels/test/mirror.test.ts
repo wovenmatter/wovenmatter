@@ -20,12 +20,14 @@ class Library {
   readonly purged: string[] = [];
   checkpoints: { channels: Record<string, number> } = { channels: {} };
   failPurge = false;
+  failPush = false;
 
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
       "mirror.channel": (push) => {
+        if (this.failPush) throw new Error("library busy");
         this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
         this.checkpoints.channels[push.channel.id] = push.upTo;
         return {};
@@ -142,6 +144,26 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
     expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("purges a channel only once the library has the threads deleted just before", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    library.failPush = true;
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.request("channels.delete", { channelId: channel.id });
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.purged).toEqual([]);
+
+    library.failPush = false;
+    library.channels.clear();
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
   });
 });
 

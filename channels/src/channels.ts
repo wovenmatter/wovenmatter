@@ -611,6 +611,8 @@ export type ChannelManagerOptions = {
   readonly onChannelOpened?: (channel: Channel) => void;
   /** After a soft delete: release runtime resources. Never delete channel data. */
   readonly onChannelDeleted?: (channel: ChannelRecord) => Promise<void>;
+  /** Before a purge: save what only the channel's tables still hold. A throw refuses the purge. */
+  readonly onChannelPurging?: (channelId: string) => Promise<void>;
   /**
    * After a purge: forget the channel elsewhere and remove its folder. Returns undefined when it has
    * no folder; a throw is reported as not removed.
@@ -1122,7 +1124,7 @@ export class ChannelManager {
   /**
    * Permanently remove a soft-deleted channel: the user's explicit "Delete permanently" in Settings →
    * Channels → Deleted channels (`channels.purge`); no agent tool may call this. Live channels are
-   * refused. The database part (registry row, threads, every table of its Pi
+   * refused, as is one the library could not be told of first. The database part (registry row, threads, every table of its Pi
    * Durable session) is one transaction; then `onChannelPurged` removes its folder. A
    * failure there does not undo the data purge; it is reported in the result.
    */
@@ -1132,6 +1134,7 @@ export class ChannelManager {
       throw new ChannelRuleError("only deleted channels can be deleted permanently; delete it first");
     }
     const folder = await this.registry.folder(id);
+    await this.#options.onChannelPurging?.(id);
     const tables = await this.registry.purge(id);
     if (!tables) throw new NotFoundError(`no deleted channel ${id}`);
     this.#channels.delete(id);

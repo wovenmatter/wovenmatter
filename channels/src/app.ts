@@ -306,6 +306,9 @@ export async function startRuntime(
         runs.forget(channel.id);
         mirror?.schedule(channel.id);
       },
+      onChannelPurging: async (channelId) => {
+        await mirror?.saveBeforePurge(channelId);
+      },
       onChannelPurged: async (channelId, folder) => {
         runs.forget(channelId);
         forgetChannelMessages(platform, channelId);

@@ -1713,7 +1713,8 @@ keeps it for all its channels.
   the thread: those it has go, and one that comes later, from the runtime, a move
   or another machine, is not saved. A channel chat's session id ends with its
   channel and conversation, so this needs no other row and the order does not
-  matter. Purging the channel keeps the record. The deleted threads, their times and
+  matter. Purging the channel keeps the record; the runtime first saves what the
+  library lacks, and refuses the purge when it cannot. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that
   receives a channel refuses to delete its threads until the move is committed:
   a move given back could not take that back.
