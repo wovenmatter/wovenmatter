@@ -15,8 +15,12 @@ export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 /** The most one message's files may hold together, as in the app. */
 export const MAX_MESSAGE_BYTES = 50 * 1024 * 1024;
-/** A text file smaller than this reaches the model as its text, as in every other chat (`ACP.swift`). */
-const MAX_INLINE_TEXT_BYTES = 1024 * 1024;
+/**
+ * The most of one message's text files that reach the model as their text; any more go by path. Far less
+ * than in other chats (`ACP.swift`): a channel is one long conversation, and a message too large for its
+ * model would fail every one after it.
+ */
+const MAX_INLINE_TEXT_BYTES = 100_000;
 
 /**
  * A file on a message or post: one the person attached, or one a channel handed back with
@@ -52,22 +56,20 @@ export function filesOf(value: unknown): FileAttachment[] {
   });
 }
 
-/** Which files a block of a message gives the model, for `localText` to write it again. */
-export type FileSource = {
-  readonly files: readonly { readonly name: string; readonly digest: string }[];
-  /** The block holds the one file's text, not a list of paths. */
-  readonly inline?: true;
-};
-
 /**
- * A block the runtime wrote to give the model files. `source` marks it: a person's own words are never
- * one, whatever they say. It is saved with the message, and taken off before a request.
+ * A block the runtime wrote to give the model files. `refs` marks it: a person's own words are never one,
+ * whatever they say. It is saved with the message, and its text has a reference where each file's path goes,
+ * which every request fills in (`withLocalFiles`): the channel may run on another machine by then.
  */
-export type FileBlock = TextContent & { readonly source: FileSource };
+export type FileBlock = TextContent & { readonly refs: readonly string[] };
 
 export function isFileBlock(block: { readonly type: string }): block is FileBlock {
-  return block.type === "text" && typeof (block as Partial<FileBlock>).source === "object";
+  return block.type === "text" && Array.isArray((block as Partial<FileBlock>).refs);
 }
+
+/** Stands for one file on one message. Its random part keeps it from ever being in what a person writes. */
+const fileRef = (digest: string) => `woven-file:${randomUUID()}:${digest}`;
+const FILE_REF = /woven-file:[0-9a-f-]{36}:[0-9a-f]{64}/g;
 
 /** A message's files: the references its entry keeps, and what the model gets after the person's words. */
 export type MessageFiles = {
@@ -79,16 +81,6 @@ export type MessageFiles = {
 
 const oneLine = (name: string) => name.replace(/[\r\n"]+/g, " ");
 
-/** What the model reads for `source`, with each file's path on this machine; one without a path is not here yet. */
-function fileText(source: FileSource, paths: readonly (string | undefined)[], text = ""): string {
-  if (source.inline) {
-    const path = paths[0] ? ` path="${paths[0]}"` : "";
-    return `<file name="${oneLine(source.files[0]?.name ?? "")}"${path}>\n${text}\n</file>`;
-  }
-  const lines = source.files.map(({ name }, index) => `- ${oneLine(name)}: ${paths[index] ?? "not available on this machine yet"}`);
-  return `Attached files:\n${lines.join("\n")}`;
-}
-
 function textOf(bytes: Buffer): string | undefined {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -99,34 +91,35 @@ function textOf(bytes: Buffer): string | undefined {
 
 /**
  * Reads what the model gets for the files on a message, as Pi Durable chats give it (`ACP.swift`): an
- * image as an image, a text file as its text, any other file by its path in this machine's content store,
+ * image as an image, a small text file as its text, any other file by its path in this machine's content store,
  * where the channel's tools read it. Every file must be the size the message says, which is what
  * `messageAttachments` held to the limits.
  */
 export async function messageFiles(call: HostCall, attachments: readonly FileAttachment[]): Promise<MessageFiles> {
   const images: ImageContent[] = [];
   const blocks: FileBlock[] = [];
-  const listed: { name: string; digest: string; path: string }[] = [];
+  const listed: { line: string; ref: string }[] = [];
+  let room = MAX_INLINE_TEXT_BYTES;
   for (const file of attachments) {
-    const { name, digest } = file;
-    const { path } = await call("content.file", { digest });
-    if ((await stat(path)).size !== file.size) throw new Error(`${name} is not the file that was attached`);
+    const { path } = await call("content.file", { digest: file.digest });
+    if ((await stat(path)).size !== file.size) throw new Error(`${file.name} is not the file that was attached`);
     if (isImage(file)) {
       images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: file.mimeType });
       continue;
     }
-    const inline = file.mimeType.startsWith("text/") && file.size < MAX_INLINE_TEXT_BYTES;
+    const inline = file.mimeType.startsWith("text/") && file.size <= room;
     const text = inline ? textOf(await readFile(path)) : undefined;
-    if (text === undefined) {
-      listed.push({ name, digest, path });
-      continue;
+    const name = oneLine(file.name);
+    const ref = fileRef(file.digest);
+    if (text === undefined) listed.push({ line: `- ${name}: ${ref}`, ref });
+    else {
+      room -= file.size;
+      blocks.push({ type: "text", text: `<file name="${name}" path="${ref}">\n${text}\n</file>`, refs: [ref] });
     }
-    const source: FileSource = { files: [{ name, digest }], inline: true };
-    blocks.push({ type: "text", text: fileText(source, [path], text), source });
   }
   if (listed.length) {
-    const source: FileSource = { files: listed.map(({ name, digest }) => ({ name, digest })) };
-    blocks.push({ type: "text", text: fileText(source, listed.map(({ path }) => path)), source });
+    const lines = listed.map(({ line }) => line).join("\n");
+    blocks.push({ type: "text", text: `Attached files:\n${lines}`, refs: listed.map(({ ref }) => ref) });
   }
   return { attachments, images, blocks };
 }
@@ -156,111 +149,62 @@ export function fileLocator(call: HostCall): FileLocator {
   };
 }
 
-/** A file block's text as it reads on this machine: one that moved here was written where its channel ran before. */
-async function localText(source: FileSource, text: string, locate: FileLocator): Promise<string> {
-  const paths = await Promise.all(source.files.map(({ digest }) => locate(digest)));
-  return fileText(source, paths, source.inline ? text.slice(text.indexOf("\n") + 1, -"\n</file>".length) : "");
-}
+const MISSING = "not available on this machine yet";
 
-/** `messages` with each file block as `write` gives it, from the block as it reads on this machine. */
-async function withBlocks(
-  messages: readonly Message[],
-  locate: FileLocator,
-  write: (local: FileBlock, saved: FileBlock) => TextContent,
-): Promise<readonly Message[]> {
-  return Promise.all(
-    messages.map(async (message) => {
-      if (message.role !== "user" || typeof message.content === "string" || !message.content.some(isFileBlock)) return message;
-      const content = await Promise.all(
-        message.content.map(async (block) =>
-          isFileBlock(block) ? write({ ...block, text: await localText(block.source, block.text, locate) }, block) : block,
-        ),
-      );
-      return { ...message, content };
-    }),
-  );
+/** What `ref`'s file is read by on this machine. */
+export async function placeOf(ref: string, locate: FileLocator): Promise<string> {
+  return (await locate(ref.slice(-64))) ?? MISSING;
 }
 
 /**
- * Messages for a request, their file blocks naming each file where it is on this machine. `moved`: one
- * was saved with another path. Undefined when no message has a file block.
+ * Messages for a request, each file named by its path on this machine, or as not here yet. `write` can add
+ * to what is written for a reference. Undefined when no message has a file.
  */
 export async function withLocalFiles(
   messages: readonly Message[],
   locate: FileLocator,
-): Promise<{ readonly messages: readonly Message[]; readonly moved: boolean } | undefined> {
+  write: (place: string, ref: string) => string = (place) => place,
+): Promise<readonly Message[] | undefined> {
   let found = false;
-  let moved = false;
-  const local = await withBlocks(messages, locate, ({ text }, saved) => {
-    found = true;
-    moved ||= text !== saved.text;
-    return { type: "text", text };
-  });
-  return found ? { messages: local, moved } : undefined;
+  const local = await Promise.all(
+    messages.map(async (message) => {
+      if (message.role !== "user" || typeof message.content === "string" || !message.content.some(isFileBlock)) return message;
+      found = true;
+      const content = await Promise.all(
+        message.content.map(async (block) => {
+          if (!isFileBlock(block)) return block;
+          let { text } = block;
+          for (const ref of block.refs) {
+            const written = write(await placeOf(ref, locate), ref);
+            text = text.replace(ref, () => written);
+          }
+          return { type: "text" as const, text };
+        }),
+      );
+      return { ...message, content };
+    }),
+  );
+  return found ? local : undefined;
 }
 
-/** Where a provider's request or compaction window has a file block: the item, its part, and the files. */
-export type PlacedFile = { readonly item: number; readonly part: number; readonly source: FileSource };
-type Items = readonly Record<string, unknown>[];
-const partsOf = (item: Record<string, unknown> | undefined): readonly { readonly text?: unknown }[] =>
-  item?.role === "user" && Array.isArray(item.content) ? item.content : [];
-
-/**
- * As `withLocalFiles`, with a key of its own in front of each file block, so `place` finds that block in the
- * provider's form of the messages, whatever else reads the same. `place` takes the keys out.
- */
-export async function withPlacedFiles(messages: readonly Message[], locate: FileLocator) {
-  const blocks = new Map<string, FileBlock>();
-  const keyLength = randomUUID().length;
-  const keyed = await withBlocks(messages, locate, (block) => {
-    const key = randomUUID();
-    blocks.set(key, block);
-    return { type: "text", text: key + block.text };
-  });
-  const place = (items: Items): { readonly items: Items; readonly files: readonly PlacedFile[] } => {
-    const files: PlacedFile[] = [];
-    const placed = items.map((entry, item) => {
-      const parts = partsOf(entry);
-      const content = parts.map((value, part) => {
-        const block = typeof value.text === "string" ? blocks.get(value.text.slice(0, keyLength)) : undefined;
-        if (!block) return value;
-        files.push({ item, part, source: block.source });
-        return { ...value, text: block.text };
-      });
-      return parts.length ? { ...entry, content } : entry;
-    });
-    return { items: placed, files };
+/** A summarizer's request, which has the saved messages as one text, with every file reference in it filled in. */
+export async function withLocalRefs<Input extends { readonly messages: readonly Message[] }>(
+  input: Input,
+  locate: FileLocator,
+): Promise<Input> {
+  const local = async (text: string) => {
+    const places = new Map<string, string>();
+    for (const [ref] of text.matchAll(FILE_REF)) places.set(ref, await placeOf(ref, locate));
+    return text.replace(FILE_REF, (ref) => places.get(ref) ?? MISSING);
   };
-  return { messages: keyed, place };
-}
-
-/**
- * Where a window's items have the `files` of the request it was made from. The provider keeps user messages
- * as they were, in order and the latest ones first, so they are matched from the end.
- */
-export function keptFiles(request: Items, files: readonly PlacedFile[], window: Items): PlacedFile[] {
-  if (!files.length) return [];
-  const words = (item: Record<string, unknown>) =>
-    partsOf(item).length ? JSON.stringify(partsOf(item).map(({ text }) => text ?? null)) : undefined;
-  const sent = request.map(words);
-  const kept: PlacedFile[] = [];
-  for (let item = window.length - 1, from = sent.length - 1; item >= 0; item--) {
-    const said = words(window[item] ?? {});
-    const at = said === undefined || from < 0 ? -1 : sent.lastIndexOf(said, from);
-    if (at < 0) continue;
-    from = at - 1;
-    kept.push(...files.filter((file) => file.item === at).map((file) => ({ ...file, item })));
-  }
-  return kept;
-}
-
-/** A window's items with their file blocks as they read on this machine. */
-export async function withLocalWindowFiles(items: Items, files: readonly PlacedFile[], locate: FileLocator): Promise<Items> {
-  const local = [...items];
-  for (const { item, part, source } of files) {
-    const parts = [...partsOf(local[item])];
-    parts[part] = { ...parts[part], text: await localText(source, String(parts[part]?.text), locate) };
-    local[item] = { ...local[item], content: parts };
-  }
-  return local;
+  const messages = await Promise.all(
+    input.messages.map(async (message) => {
+      if (message.role !== "user") return message;
+      const { content } = message;
+      if (typeof content === "string") return { ...message, content: await local(content) };
+      const blocks = content.map(async (block) => (block.type === "text" ? { type: "text" as const, text: await local(block.text) } : block));
+      return { ...message, content: await Promise.all(blocks) };
+    }),
+  );
+  return { ...input, messages };
 }

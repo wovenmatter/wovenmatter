@@ -12,7 +12,7 @@ import {
   type JsonObject,
   type Registry,
 } from "@earendil-works/pi-durable";
-import { type FileLocator, withLocalFiles } from "../attachments.ts";
+import { type FileLocator, withLocalRefs } from "../attachments.ts";
 import { isReasoning, type Reasoning } from "../config.ts";
 import { type ModelCallUsage, providerUsage, replyUsage } from "../usage.ts";
 import {
@@ -75,7 +75,7 @@ export type CompactionOptions = {
   readonly onUsage?: (conversationId: number, usage: ModelCallUsage) => void;
   /** Fetch for native compaction and generation requests; tests inject a fake. */
   readonly fetch?: FetchFunction;
-  /** Where a file attached to a covered message is on this machine. */
+  /** Where a file attached to a message is on this machine. */
   readonly locateFile?: FileLocator;
   readonly onReport?: (error: unknown, info: unknown) => void;
 };
@@ -146,6 +146,7 @@ export class NativeCompaction {
   models(): Models {
     const windows = this.#windows;
     const fetch = this.#options.fetch;
+    const locate = this.#options.locateFile;
     const base = this.#models;
     return new Proxy({} as Models, {
       get(_target, key) {
@@ -183,8 +184,9 @@ export class NativeCompaction {
           };
         }
         if (key === "completeSimple" || key === "complete") {
-          return (model: Model<Api>, input: unknown, options?: Record<string, unknown>) =>
-            (models[key] as (...args: unknown[]) => unknown).call(models, model, input, {
+          // Summarizers read the messages as they are saved, with references in place of paths.
+          return async (model: Model<Api>, input: { messages: readonly Message[] }, options?: Record<string, unknown>) =>
+            (models[key] as (...args: unknown[]) => unknown).call(models, model, locate ? await withLocalRefs(input, locate) : input, {
               ...options,
               ...(fetch && !options?.fetch ? { fetch } : {}),
             });
@@ -259,14 +261,12 @@ export class NativeCompaction {
     instructions?: string,
   ): Promise<string> {
     const reasoning = await conversationReasoning(conversation, ctx);
-    const locate = this.#options.locateFile;
-    const local = locate && (await withLocalFiles(messages, locate));
     const now = Date.now();
     const reply = await this.models().completeSimple(
       model,
       {
         messages: [
-          ...(local?.messages ?? messages),
+          ...messages,
           {
             role: "user",
             content: [
@@ -369,30 +369,22 @@ export class NativeCompaction {
         this.#options.onReport?.(error, { kind: "native-compaction-failed" });
       }
     }
-    // Fallback. With no native window in context, Pi Durable's own summarizer covers everything, unless
-    // the channel moved since: that summarizer reads the messages as saved, with the old machine's paths.
-    const locate = this.#options.locateFile;
-    const moved = locate ? (await withLocalFiles(delta, locate))?.moved === true : false;
-    if (!nativeHead && !moved) return undefined;
+    // Fallback. With no native window in context, Pi Durable's own summarizer covers everything.
+    if (!nativeHead) return undefined;
     // An opaque window cannot be read by a summarizer: summarize the original history instead.
-    const original = nativeHead
-      ? await this.#original(conversation, await conversation.context(ctx), compaction.firstKept, ctx)
-      : delta;
-    let summary: string;
-    try {
-      summary = await this.#portable(
-        conversation,
-        model,
-        [...(system ? [system] : []), ...original],
-        ctx,
-        compaction.instructions,
-      );
-    } catch (error) {
-      // A hook that fails leaves the messages to Pi Durable's summarizer. The next compaction tries again.
-      if (ctx.abortSignal?.aborted || !moved) throw error;
-      this.#options.onReport?.(error, { kind: "moved-compaction-failed" });
-      return { kind: "decline" };
-    }
+    const original = await this.#original(
+      conversation,
+      await conversation.context(ctx),
+      compaction.firstKept,
+      ctx,
+    );
+    const summary = await this.#portable(
+      conversation,
+      model,
+      [...(system ? [system] : []), ...original],
+      ctx,
+      compaction.instructions,
+    );
     await conversation.commit(async (tx) => {
       const current = await tx.doc(NativeContextDoc, conversation.id);
       delete current.active;

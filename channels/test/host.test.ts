@@ -18,7 +18,7 @@ import type {
 } from "../src/protocol.ts";
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { echoModels, tempDir } from "./helpers.ts";
-import { startTestRuntime, type TestRuntime } from "./runtime.ts";
+import { startTestRuntime, testSettings, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
 
 describe("the host interface", () => {
@@ -287,6 +287,28 @@ describe("the host interface", () => {
     }
   });
 
+  it("gives a channel a message's text files whole only as far as they leave room to go on", async () => {
+    const [small, large] = [Buffer.from("a,b\n".repeat(15_000)), Buffer.from("c,d\n".repeat(15_000))];
+    const store = await contentStore(dir.path, [small, large]);
+    const files = [attached("one.csv", "text/csv", small), attached("two.csv", "text/csv", large)];
+    const { seen, models } = watching();
+    app = await startTestRuntime(dir.path, { models });
+    const server = await FakeServer.open(app.socket, {
+      "content.file": store.handler,
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      await server.request("message.send", { channelId: channel.id, text: "", attachments: files });
+      await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      const [one, two] = files.map((file) => store.path(file.digest));
+      expect(seen[0]).toEqual([`<file name="one.csv" path="${one}">\n${small}\n</file>`, `Attached files:\n- two.csv: ${two}`]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("does not send a message stopped while its file was still being read", async () => {
     const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
     const store = await contentStore(dir.path, [zip]);
@@ -369,6 +391,57 @@ describe("the host interface", () => {
       await away.request("message.send", { channelId: channel.id, text: "And now?" });
       await vi.waitFor(() => expect(second.all).toHaveLength(2), { timeout: 5000 });
       expect(second.all[1]?.slice(0, 2)).toEqual([`Attached files:\n- site: draft.zip: ${stores.away.path(file.digest)}`, typed]);
+    } finally {
+      await here.close();
+      await away.close();
+      await there.close();
+    }
+  });
+
+  it("summarizes a moved channel's files where they are now, without its pictures", async () => {
+    const [zip, png] = [Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("a picture")];
+    const files = [attached("site.zip", "application/zip", zip), attached("blue.png", "image/png", png)];
+    const stores = [await contentStore(join(dir.path, "a"), [zip, png]), await contentStore(join(dir.path, "b"), [zip, png])];
+    const handlers = (store: (typeof stores)[number]): HostHandlers => ({
+      "content.file": store.handler,
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+      "mirror.purge": () => ({}),
+    });
+    const asked: string[] = [];
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 20 }, () => (context) => {
+      asked.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage([fauxText("They sent a site.")]);
+    }));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(join(dir.path, "a"), { models: watching().models });
+    const there = await startTestRuntime(join(dir.path, "b"), {
+      models, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }),
+    });
+    const here = await FakeServer.open(app.socket, handlers(stores[0]!));
+    const away = await FakeServer.open(there.socket, handlers(stores[1]!));
+    try {
+      const { channel } = await here.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const chat = await (await app.manager.get(channel.id)).main();
+      await here.request("message.send", { channelId: channel.id, text: "Look", attachments: files });
+      await chat.waitForIdle(BACKGROUND_CONTEXT);
+      await here.request("message.send", { channelId: channel.id, text: "Thanks" });
+      await chat.waitForIdle(BACKGROUND_CONTEXT);
+      const out = join(dir.path, "move");
+      await mkdir(out);
+      await here.request("channels.suspend", { channelId: channel.id });
+      await here.request("channels.export", { channelId: channel.id, dir: out });
+      await away.request("channels.import", { dir: out });
+
+      const moved = await (await there.manager.get(channel.id)).main();
+      await moved.compact(undefined, BACKGROUND_CONTEXT);
+      await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
+      expect(asked[0]).toContain(`- site.zip: ${stores[1]!.path(files[0]!.digest)}`);
+      expect(asked[0]).not.toContain(stores[0]!.path(files[0]!.digest));
+      expect(asked[0]).not.toContain("woven-file:");
+      expect(asked[0]).not.toContain(png.toString("base64"));
     } finally {
       await here.close();
       await away.close();

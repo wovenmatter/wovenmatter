@@ -155,8 +155,12 @@ final class ChannelsStore {
         var attachments: [Attachment] = []
         for var draft in drafts {
             try Task.checkCancellation()
+            // A copy only this upload has: one made to be opened can be edited in another app.
+            var copy: URL?
+            defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
             if case .file(let file) = draft, server !== library {
-                let staged = try await ContentFiles.file(digest: file.contentHash, name: file.fileName, server: library)
+                let staged = try await ContentFiles.file(digest: file.contentHash, name: UUID().uuidString, server: library)
+                copy = staged
                 draft = .file(AgentFileAttachmentDraft(id: file.id, kind: file.kind, fileName: file.fileName, mimeType: file.mimeType,
                                                        sizeBytes: file.sizeBytes, contentHash: file.contentHash, localURL: staged))
                 try Task.checkCancellation()

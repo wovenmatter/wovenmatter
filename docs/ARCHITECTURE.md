@@ -1620,13 +1620,14 @@ keeps it for all its channels.
   limits, prepared as a session's are and put in the content store of the
   channel's machine as it is sent, where they stay. The runtime reads each by digest through
   the server (`content.file`) and gives the model what a Pi Durable chat gets:
-  an image as an image, a text file under 1 MiB as its text, any other file by
-  its path in the store, which the channel's tools read. The message's entry
+  an image as an image, a text file as its text, any other file by its path in
+  the store, which the channel's tools read. Text files past 100,000 bytes in
+  one message go by path too, so one cannot fill a channel's context for good. The message's entry
   keeps the references, which the chat shows and the library saves as the
-  message's attachments, never the text or path given to the model. A path
-  names the store of the machine the message was sent to; after a move, each
-  model request names the file in the new machine's store instead, or says it
-  is not there yet. A stop also drops a message whose files are still being read.
+  message's attachments, never the text or path given to the model. The saved
+  message has a reference in place of each path; every model request, the
+  summarizer's too, puts in the file's path on the machine the channel is on, or
+  says it is not there yet. A stop also drops a message whose files are still being read.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the

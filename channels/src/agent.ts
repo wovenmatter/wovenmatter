@@ -283,10 +283,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     ? async (request, api: HookApi, ctx) => {
         const local = locateFile ? await withLocalFiles(request.messages, locateFile) : undefined;
         const noted = withFallbackNote(
-          local?.messages ?? request.messages,
+          local ?? request.messages,
           await fallbackNote?.(Number(api.conversationId)),
         );
-        const messages = noted ?? local?.messages;
+        const messages = noted ?? local;
         const next = messages ? { messages } : request;
         return (await native.beforeRequest(next, api, ctx)) ?? (messages ? next : undefined);
       }

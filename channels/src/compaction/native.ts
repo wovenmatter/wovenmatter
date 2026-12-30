@@ -6,7 +6,7 @@ import type {
   Models,
   UserMessage,
 } from "@earendil-works/pi-ai";
-import { type FileLocator, keptFiles, type PlacedFile, withLocalFiles, withLocalWindowFiles, withPlacedFiles } from "../attachments.ts";
+import { type FileLocator, placeOf, withLocalFiles } from "../attachments.ts";
 import type { Reasoning } from "../config.ts";
 
 /**
@@ -29,8 +29,8 @@ export type NativeStrategy =
 
 /** The opaque provider window that replaces the covered messages in later requests. */
 export type NativeWindow =
-  /** `files`: the messages' file blocks among what the provider kept as it was, to name each file where it is. */
-  | { readonly kind: "responses"; readonly output: readonly Json[]; readonly files?: readonly PlacedFile[] }
+  /** `files`: what was written for each file reference in the messages it kept, with the reference in it. */
+  | { readonly kind: "responses"; readonly output: readonly Json[]; readonly files?: Readonly<Record<string, string>> }
   | { readonly kind: "anthropic"; readonly block: Json }
   /** Claude Code's `/compact` summary (the SDK's PostCompact `compact_summary`). */
   | { readonly kind: "summary"; readonly text: string };
@@ -281,37 +281,43 @@ export type CompactRequest = {
   readonly onUsage?: (usage: unknown) => void;
 };
 
-/** `window` with the files of the messages it kept where they are on this machine. */
-export async function localWindow(window: NativeWindow, locate: FileLocator | undefined): Promise<NativeWindow> {
-  if (!locate || window.kind !== "responses" || !window.files?.length) return window;
-  return { ...window, output: await withLocalWindowFiles(window.output, window.files, locate) };
+/** `text` as it is inside a JSON string. */
+const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+
+/**
+ * `window` with each file it names where it is on this machine. The reference written beside a path says
+ * which file it is, wherever the provider put that text; `write` as in `withLocalFiles`.
+ */
+export async function localWindow(
+  window: NativeWindow,
+  locate: FileLocator | undefined,
+  write?: (place: string, ref: string) => string,
+): Promise<NativeWindow> {
+  if (!locate || window.kind !== "responses" || !window.files) return window;
+  let output = JSON.stringify(window.output);
+  for (const [ref, written] of Object.entries(window.files)) {
+    const place = await placeOf(ref, locate);
+    output = output.replaceAll(inJson(written), () => inJson(write ? write(place, ref) : place));
+  }
+  return { ...window, output: JSON.parse(output) as Json[] };
 }
 
 /** Run the model's native compaction. `unsupported` when the route has none. */
 export async function compactNative(request: CompactRequest): Promise<NativeOutcome> {
   const strategy = nativeStrategy(request.model);
   if (!strategy) return { unsupported: `no native compaction for ${request.model.api}` };
+  // These routes keep messages as they were beside what they summarize, so each path in them goes with its reference.
+  const keeps = strategy !== "claude-agent-sdk-compact" && strategy !== "anthropic-compaction";
+  const files: Record<string, string> = {};
+  const write = keeps ? (place: string, ref: string) => (files[ref] = `${place} (${ref})`) : undefined;
   const locate = request.locateFile;
-  if (strategy === "claude-agent-sdk-compact") {
-    const local = locate && (await withLocalFiles(request.messages, locate));
-    return claudeAgentCompact(local ? { ...request, messages: local.messages } : request);
-  }
-  const prior = request.prior && (await localWindow(request.prior, locate));
-  const placed = locate && (await withPlacedFiles(request.messages, locate));
-  // Where the request has the messages' files: the window it goes on from comes first.
-  let files: readonly PlacedFile[] = [];
-  const transform = (payload: Json): Json => {
-    const key = Array.isArray(payload.input) ? "input" : "messages";
-    const own = placed?.place((payload[key] as Json[] | undefined) ?? []);
-    const before = prior?.kind === "responses" ? prior : undefined;
-    const offset = before?.output.length ?? 0;
-    files = [...(before?.files ?? []), ...(own?.files ?? []).map((file) => ({ ...file, item: file.item + offset }))];
-    return applyWindow(own ? { ...payload, [key]: own.items } : payload, prior);
-  };
-  const captured = await captureRequest(request.models, request.model, placed?.messages ?? request.messages, {
+  const messages = (locate && (await withLocalFiles(request.messages, locate, write))) ?? request.messages;
+  if (strategy === "claude-agent-sdk-compact") return claudeAgentCompact({ ...request, messages });
+  const prior = request.prior && (await localWindow(request.prior, locate, write));
+  const captured = await captureRequest(request.models, request.model, messages, {
     ...(request.fetch ? { fetch: request.fetch } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
-    transform,
+    ...(prior ? { transform: (payload) => applyWindow(payload, prior) } : {}),
     ...(request.reasoning ? { reasoning: request.reasoning } : {}),
   });
   const endpoint = endpointOf(captured.url);
@@ -325,8 +331,9 @@ export async function compactNative(request: CompactRequest): Promise<NativeOutc
   const fetch = request.fetch ?? globalThis.fetch;
   const withFiles = (outcome: NativeOutcome): NativeOutcome => {
     if ("unsupported" in outcome || outcome.window.kind !== "responses") return outcome;
-    const kept = keptFiles((captured.payload.input as Json[] | undefined) ?? [], files, outcome.window.output);
-    return kept.length ? { ...outcome, window: { ...outcome.window, files: kept } } : outcome;
+    const output = JSON.stringify(outcome.window.output);
+    const kept = Object.entries(files).filter(([ref]) => output.includes(ref));
+    return kept.length ? { ...outcome, window: { ...outcome.window, files: Object.fromEntries(kept) } } : outcome;
   };
   switch (strategy) {
     case "openai-responses-compact":
