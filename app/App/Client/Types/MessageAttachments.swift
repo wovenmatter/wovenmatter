@@ -138,4 +138,33 @@ public enum AgentMessageAttachmentLimits {
   public static let maximumFileBytes: Int64 = 25 * 1_024 * 1_024
   public static let maximumTotalBytes: Int64 = 50 * 1_024 * 1_024
   public static let maximumReferenceCharacters = 200_000
+
+  /// Throws what is wrong when files of these sizes are more than one message takes.
+  static func check(sizes: [Int64]) throws {
+    guard sizes.count <= maximumCount else { throw AgentMessageAttachmentError.tooManyFiles(maximum: maximumCount) }
+    guard sizes.reduce(0, +) <= maximumTotalBytes else {
+      throw AgentMessageAttachmentError.totalTooLarge(maximumBytes: maximumTotalBytes)
+    }
+  }
+}
+
+extension [AgentMessageAttachmentDraft] {
+  /// The files among them, without notes and chats.
+  var files: [AgentFileAttachmentDraft] {
+    compactMap { if case .file(let file) = $0 { file } else { nil } }
+  }
+
+  /// Queues an attachment in a composer, each file, note or chat once, within what one message takes.
+  mutating func attach(_ attachment: AgentMessageAttachmentDraft) throws {
+    let duplicate = contains { existing in
+      switch (existing, attachment) {
+      case (.file(let lhs), .file(let rhs)): lhs.contentHash == rhs.contentHash
+      case (.reference(let lhs), .reference(let rhs)): lhs.kind == rhs.kind && lhs.resourceID == rhs.resourceID
+      default: false
+      }
+    }
+    guard !duplicate else { return }
+    try AgentMessageAttachmentLimits.check(sizes: (self + [attachment]).files.map(\.sizeBytes))
+    append(attachment)
+  }
 }

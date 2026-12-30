@@ -408,6 +408,7 @@ struct ChannelsSidebarSection: View {
         let found = search?.threads[channel.id]
         // While its threads are hidden, or some are in a search, the channel's row also shows theirs.
         let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? []))
+        let waiting = channels.isWaiting(main) || (!expanded && channels.isAnyThreadWaiting(channelID: channel.id, besides: found ?? []))
         let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? []))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
@@ -420,6 +421,7 @@ struct ChannelsSidebarSection: View {
                 isRunning: running,
                 isUnread: unread,
                 hasTimer: appModel?.hasActiveTimer(channelID: channel.id, includingThreads: !expanded, besides: found ?? []) == true,
+                isWaiting: waiting,
                 threadsExpanded: search == nil ? expanded : nil,
                 onToggleThreads: { toggleThreads(channel.id) }
             ) {
@@ -488,7 +490,8 @@ struct ChannelsSidebarSection: View {
                     showsTimer: appModel?.hasActiveTimer(channelID: channel.id, conversationID: thread.conversationId) == true,
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
-                    isUnread: channels.isUnread(target)
+                    isUnread: channels.isUnread(target),
+                    isWaiting: channels.isWaiting(target)
                 ) {
                     onSelect(target)
                 }
@@ -619,6 +622,7 @@ private struct ChannelListRow: View {
     let isRunning: Bool
     let isUnread: Bool
     let hasTimer: Bool
+    let isWaiting: Bool
     /// Nil while a search shows only the threads it found: there is no chevron.
     let threadsExpanded: Bool?
     let onToggleThreads: () -> Void
@@ -632,7 +636,7 @@ private struct ChannelListRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(name)
-            .accessibilityValue([isUnread ? "Unread" : nil, hasTimer ? "Active timer" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+            .accessibilityValue([isWaiting ? "Needs approval" : nil, isUnread ? "Unread" : nil, hasTimer ? "Active timer" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) {
                 if let threadsExpanded { chevron(threadsExpanded) }
@@ -665,10 +669,16 @@ private struct ChannelListRow: View {
                         .fixedSize()
                 }
             }
-            if let lastMessage {
-                Text(lastMessage.text)
-                    .font(.system(size: 11.5))
-                    .lineLimit(1)
+            if lastMessage != nil || isWaiting {
+                HStack(spacing: 6) {
+                    if let lastMessage {
+                        Text(lastMessage.text)
+                            .font(.system(size: 11.5))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if isWaiting { WaitingLabel().fixedSize() }
+                }
             }
         }
         .foregroundStyle(WovenPalette.foreground)

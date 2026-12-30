@@ -110,6 +110,11 @@ const snapshot = {
   }],
   running: true,
   streaming: "Looking at the log",
+  plan: [
+    { text: "Read the log", status: "completed" },
+    { text: "Fix the test", status: "inProgress" },
+    { text: "Run the build", status: "pending" },
+  ],
 } satisfies ConversationSnapshot;
 
 const profile = {
@@ -117,6 +122,7 @@ const profile = {
   name: "Default",
   main: "openai-codex/gpt-6-sol",
   reasoning: "high",
+  speed: "fast",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
   memoryReasoning: "medium",
@@ -151,6 +157,7 @@ const catalog = {
           maxTokens: 128_000,
           input: ["text", "image"],
           unsupportedReasoning: ["minimal"],
+          speeds: ["standard", "fast", "ultrafast"],
           pricing: {
             status: "listed",
             rates: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },
@@ -194,6 +201,7 @@ const pushes = {
   "message.event.assistant_start": event({ kind: "assistant_start", text: "Looking" }),
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
+  "message.event.plan": event({ kind: "plan", plan: snapshot.plan }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.channels.changed": { type: "channels.changed" },
   "message.threads.changed": { type: "threads.changed", channelId: ADA },

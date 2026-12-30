@@ -2,12 +2,14 @@ import { chmod, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  type Conversation, ConversationBusy, type ConversationView, type ConversationWatch, type LiveState,
+  type Conversation, ConversationBusy, type ConversationView, type ConversationWatch, type EntryRecord,
+  type LiveState,
 } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
-import { hostImages } from "./attachments.ts";
+import { messageFiles } from "./attachments.ts";
 import type { ChannelManager, ModelStatus } from "./channels.ts";
-import { MessageExpired, NotFoundError } from "./channels.ts";
+import { MessageExpired, NotFoundError, ThreadNotFoundError } from "./channels.ts";
+import { entryPlan } from "./checklist.ts";
 import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
@@ -19,6 +21,7 @@ import {
   type ConversationSnapshot,
   type HostReply,
   type OnboardingStatus,
+  type PlanItem,
   type ProfilesList,
   type Replies,
   type Request,
@@ -143,6 +146,32 @@ const thread = (record: ThreadRecord): ThreadSummary => ({
   ...(record.pinned ? { pinned: true as const } : {}),
 });
 
+/** Whether the running reply made the entry. */
+const inRun = (live: LiveState | undefined, entry: EntryRecord) =>
+  live?.run?.first !== undefined && entry.id >= live.run.first;
+
+/**
+ * The running reply's plan, read back from the transcript, which keeps every entry through a
+ * compaction, a restart and a move: whoever opens the conversation part-way sees it too.
+ */
+async function runningPlan(
+  conversation: Conversation,
+  live: LiveState | undefined,
+): Promise<PlanItem[] | undefined> {
+  const first = live?.run?.first;
+  if (first === undefined) return undefined;
+  let cursor: Parameters<Conversation["entries"]>[2];
+  do {
+    const page = await conversation.entries({ minEntryId: first, order: "descending" }, HISTORY_LIMIT, cursor, ctx);
+    for (const entry of page.items) {
+      const plan = entryPlan(entry);
+      if (plan) return plan;
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return undefined;
+}
+
 /** Translate conversation revisions into the existing client protocol. */
 export function streamEvents(
   previous: Pick<ConversationView, "entries" | "docs">,
@@ -152,14 +181,18 @@ export function streamEvents(
   const live = current.docs["pi.live"] as LiveState | undefined;
   const out: StreamEvent[] = [];
   const oldEntries = new Map(previous.entries.map((entry) => [entry.id, entry]));
+  // A run can follow another without a pause between them; the plan of the one before does not carry over.
+  let plan: PlanItem[] | undefined = before?.run && before.run.first !== live?.run?.first ? [] : undefined;
   for (const entry of current.entries) {
     if (JSON.stringify(oldEntries.get(entry.id)) === JSON.stringify(entry)) continue;
     const display = displayEntry(entry);
     if (display) out.push({ kind: "entry", entry: display });
+    if (inRun(live, entry)) plan = entryPlan(entry) ?? plan;
   }
   // Deliver the input before starting the clock. Otherwise a new run can briefly
   // reopen an earlier turn that stopped without a final assistant entry.
   if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
+  if (live?.run && plan) out.push({ kind: "plan", plan });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
@@ -253,12 +286,19 @@ class Connection {
       }
       const afterReply: (() => void)[] = [];
       const result = await this.#server.once(parsed.data, () => this.#handle(parsed.data, afterReply));
+      if (parsed.data.type === "conversation.open") {
+        // Another open of it that failed meanwhile ended its watch: refused, so it is opened again.
+        const { channelId, conversationId } = result as ConversationSnapshot;
+        if (!this.#subscriptions.get(`${channelId}:${conversationId}`)?.ids.has(parsed.data.id))
+          throw new Error("Conversation updates temporarily unavailable");
+      }
       this.send({ type: "result", id: parsed.data.id, data: result });
       for (const start of afterReply) start();
     } catch (error) {
       const message =
         error instanceof NotFoundError || error instanceof Error ? error.message : String(error);
-      this.send({ type: "error", ...(id === undefined ? {} : { id }), message });
+      const code = error instanceof ThreadNotFoundError ? { code: "notFound" as const } : {};
+      this.send({ type: "error", ...(id === undefined ? {} : { id }), message, ...code });
     }
   }
 
@@ -392,6 +432,7 @@ class Connection {
             name: profile.name,
             main: profile.main,
             ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
+            ...(profile.speed ? { speed: profile.speed } : {}),
             ...(profile.fallbacks ? { fallbacks: profile.fallbacks } : {}),
             ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
             ...(profile.memoryReasoning ? { memoryReasoning: profile.memoryReasoning } : {}),
@@ -509,15 +550,12 @@ class Connection {
           }
           const attachments = request.attachments ?? [];
           if (!request.text.trim() && !attachments.length) {
-            throw new Error("invalid request: a message needs text or an image");
+            throw new Error("invalid request: a message needs text or a file");
           }
           const from: MessageSender | undefined = request.from
             ? { ...request.from, ...(request.report ? { source: "subagent", outcome: request.report } : {}) }
             : request.outsideAgent ? { name: request.outsideAgent } : undefined;
           const submit = async () => {
-            const images = attachments.length
-              ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
-              : undefined;
             const { conversation, submission, repeated, acceptedAt } = await target.send(
               request.text,
               request.conversationId,
@@ -533,7 +571,7 @@ class Connection {
                   if (await notRunning()) throw new Error("the channel does not run here now");
                 },
                 ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
-                ...(images ? { images } : {}),
+                ...(attachments.length ? { files: () => messageFiles(this.#server.host.call, attachments) } : {}),
               },
             );
             if (repeated) return { duplicate: true as const, acceptedAt };
@@ -627,13 +665,15 @@ class Connection {
     const open = { stream, ids };
     this.#subscriptions.set(key, open);
     await prior?.stream.stop();
-    const { page, origin } = await Promise.all([
+    const live = stream.value.docs["pi.live"] as LiveState | undefined;
+    const { page, origin, plan } = await Promise.all([
       conversation.entries({}, HISTORY_LIMIT, undefined, ctx),
       conversation.id === main.id
         ? undefined
         : this.#server.manager.registry.getThread(channelId, conversation.id),
+      runningPlan(conversation, live),
     ])
-      .then(async ([page, record]) => {
+      .then(async ([page, record, plan]) => {
         let origin = record ? page.items.find((entry) => entry.id === record.forkedAt) : undefined;
         if (record && !origin) {
           origin = (
@@ -645,13 +685,15 @@ class Connection {
             )
           ).items[0];
         }
-        return { page, origin: origin ? displayEntry(origin) : undefined };
+        return { page, origin: origin ? displayEntry(origin) : undefined, plan };
       })
       .catch(async (error) => {
         await stream.stop();
+        ids.delete(subscriptionId);
         if (this.#subscriptions.get(key) === open) {
-          ids.delete(subscriptionId);
           this.#subscriptions.delete(key);
+          // It had taken over the watch of those who have it open already.
+          if (ids.size) this.send({ type: "conversation.closed", channelId, conversationId: conversation.id });
         }
         throw error;
       });
@@ -706,9 +748,7 @@ class Connection {
         this.#socket.close(1012, "Conversation subscription ended");
     });
 
-    const streaming = assistantText(
-      (stream.value.docs["pi.live"] as LiveState | undefined)?.generation?.message,
-    );
+    const streaming = assistantText(live?.generation?.message);
     return {
       channelId,
       conversationId,
@@ -716,8 +756,9 @@ class Connection {
       mainConversationId: main.id,
       ...(origin ? { threadOrigin: origin } : {}),
       ...historyPage(conversation, page),
-      running: (stream.value.docs["pi.live"] as LiveState | undefined)?.run !== undefined,
+      running: live?.run !== undefined,
       ...(streaming ? { streaming } : {}),
+      ...(plan?.length ? { plan } : {}),
     };
   }
 }

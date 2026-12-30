@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { attachmentsOf, type FileAttachment, filesOf, type MessageAttachment } from "./attachments.ts";
+import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -51,7 +51,7 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
-  /** Images the person attached to their message, or the files the channel handed back with `send_file`. */
+  /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
 };
 
@@ -73,13 +73,14 @@ export function handedFile(
   return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
-/** The chat text of a user or assistant message (notes for the model removed). */
+/** The chat text of a user or assistant message (notes and files for the model removed). */
 export function messageText(message: Message): string {
   if (message.role === "user") {
+    const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
     return stripContextNote(
       stripFallbackNote(
-        typeof message.content === "string" ? message.content : contentText(message.content),
+        typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
       ),
     );
   }
@@ -109,11 +110,11 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
-/** The images the person attached to a chat message, as its entry records them (`Channel.send`). */
-export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
+/** The files the person attached to a chat message, as its entry records them (`Channel.send`). */
+export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   const data = entry.data;
   if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
-  return attachmentsOf(data.attachments);
+  return filesOf(data.attachments);
 }
 
 /** Who sent a chat message, as its entry records them (`Channel.send`). */

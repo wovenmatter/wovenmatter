@@ -26,7 +26,8 @@ struct ChannelsHostInterface: Sendable {
   /// This machine.
   private var host: String { library.machineID }
 
-  func handle(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  /// `turn`: for a `request_secret` call, the channel turn it came in (`ChannelSecretCards.turn`).
+  func handle(_ method: String, _ params: JSONValue, turn: UUID? = nil) async throws -> JSONValue {
     switch method {
     case "credentials":
       guard let provider = params["provider"]?.string else { throw RuntimeError.failed("credentials needs a provider.") }
@@ -61,7 +62,10 @@ struct ChannelsHostInterface: Sendable {
         file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { ChannelFile(path: path, data: $0) } }
       }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
-                                                      channelGroups: access.groups(for: channelID), channelFile: file))
+                                                      channelGroups: access.groups(for: channelID), channelFile: file, channelTurn: turn))
+    case "turn.ended":
+      // `ChannelsHost` ended it as it came, in the order of the runtime's messages.
+      return .object([:])
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()
@@ -72,7 +76,7 @@ struct ChannelsHostInterface: Sendable {
       guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
       return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
     case "content.file":
-      // An image attached to a message, for the model that is to see it. The runtime
+      // A file attached to a message, for the model that is to have it. The runtime
       // never names a path: only a digest, which the content store checks.
       guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
       if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
@@ -147,7 +151,7 @@ struct ChannelsHostInterface: Sendable {
     }
   }
 
-  /// After a move the visual replies and attached images of the chats are
+  /// After a move the visual replies and attached files of the chats are
   /// still on the old machine: fetched now, so this one holds them before the old one removes its copy.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
@@ -210,7 +214,7 @@ struct MirrorChannel: Decodable, Sendable {
     /// Who sent a user message, when not the person.
     var from: ChannelsWire.MessageSender?
     var steering: Bool?
-    /// The images the person attached to their message, or the file the channel handed back (`send_file`).
+    /// The files the person attached to their message, or the file the channel handed back (`send_file`).
     var attachments: [Attachment]?
   }
 

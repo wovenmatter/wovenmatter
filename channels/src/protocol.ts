@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type FileAttachment, messageAttachments } from "./attachments.ts";
-import { REASONING } from "./config.ts";
+import { REASONING, SPEEDS } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import { type DisplayEntry, type MessageSender, REPORT_OUTCOMES } from "./transcript.ts";
@@ -77,6 +77,11 @@ export const requestSchema = z.discriminatedUnion("type", [
       main: modelRefText,
       /** The main model's and fallbacks' reasoning level; omitted: unchanged (new: high). */
       reasoning: z.enum(REASONING).optional(),
+      /**
+       * The main model's and fallbacks' speed; omitted: unchanged, or standard when the main model
+       * changes to one that doesn't offer it (new: standard).
+       */
+      speed: z.enum(SPEEDS).optional(),
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
@@ -158,9 +163,9 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId: conversationId.optional(),
     /** An explicit thread must exist; a reply falls back to the main chat. */
     routing: messageRouting.optional(),
-    /** May be empty when the message is images alone. */
+    /** May be empty when the message is files alone. */
     text: z.string().max(100_000),
-    /** Images the person attached, in the content store of the channel's machine. */
+    /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
@@ -289,6 +294,8 @@ export type ProfileSummary = {
   main: string;
   /** The main model's and fallbacks' reasoning level. */
   reasoning: string;
+  /** The main model's and fallbacks' speed, on a machine whose sign-in offers it (absent: standard). */
+  speed?: string;
   /** Ordered main-model fallbacks for usage limits (absent: none). */
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
@@ -330,6 +337,9 @@ export type ThreadSummary = {
  */
 export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
+/** One item of the running reply's checklist: only its words and how far it is, never the tool call behind it. */
+export type PlanItem = { text: string; status: "pending" | "inProgress" | "completed" };
+
 export type ConversationHistory = {
   /** Oldest first, without inherited messages. */
   entries: DisplayEntry[];
@@ -347,6 +357,8 @@ export type ConversationSnapshot = ConversationHistory & {
   running: boolean;
   /** Text of an assistant message still being generated when the conversation was opened. */
   streaming?: string;
+  /** The running reply's checklist, when it has made one. */
+  plan?: PlanItem[];
 };
 
 export type StreamEvent =
@@ -354,14 +366,19 @@ export type StreamEvent =
   | { kind: "assistant_start"; text: string }
   | { kind: "delta"; text: string }
   | { kind: "entry"; entry: DisplayEntry }
+  /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
+  | { kind: "plan"; plan: PlanItem[] }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
 export type ServerMessage =
   | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
-  | { type: "error"; id?: string | number; message: string }
+  /** `notFound`: the thread asked for is gone, so asking again is no use. */
+  | { type: "error"; id?: string | number; message: string; code?: "notFound" }
   | { type: "event"; channelId: string; conversationId: number; event: StreamEvent }
+  /** An open conversation is no longer followed: the server ends it for its viewers, who open it again. */
+  | { type: "conversation.closed"; channelId: string; conversationId: number }
   /** The channel list changed (a channel created one): clients refetch `channels.list`. */
   | { type: "channels.changed" }
   /** A channel's thread list changed (a title was generated): clients refetch `threads.list`. */
@@ -420,6 +437,8 @@ export type ModelOption = {
   maxTokens?: number;
   input?: string[];
   unsupportedReasoning?: string[];
+  /** The speeds it offers this machine's sign-in, standard first, when there is a choice. */
+  speeds?: string[];
   pricing: ModelPricing;
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };
@@ -554,7 +573,7 @@ export type MirrorItem = {
   /** user: who sent it, when not the person. */
   from?: MessageSender;
   /**
-   * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
+   * user: files the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.
    */
   attachments?: FileAttachment[];
@@ -633,6 +652,8 @@ export type HostMethods = {
       arguments: Record<string, unknown>;
       /** The chat the call is made from. */
       conversation: ChannelConversation;
+      /** The turn of the chat it came in, as `turn.ended` names it: its first entry, so a later turn's is higher. */
+      turn?: number;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
@@ -650,6 +671,14 @@ export type HostMethods = {
        */
       _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
+  };
+  /**
+   * A chat's turn is over: said once for each turn, however it ended, before the chat's next turn can
+   * call a tool. Without `turn`, the channel's harness closed, and every turn it ran with it.
+   */
+  "turn.ended": {
+    params: { channelId: string; turn?: { conversationId: number; id: number } };
+    data: Empty;
   };
   /**
    * The MCP gateway's servers every channel gets, each with its tools as the server lists them (MCP's
@@ -672,7 +701,7 @@ export type HostMethods = {
     };
   };
   /**
-   * The file the server keeps content in, by its digest (an image attached to a message),
+   * The file the server keeps content in, by its digest (a file attached to a message),
    * fetched from another machine first when this one lacks it.
    */
   "content.file": { params: { digest: string }; data: { path: string } };

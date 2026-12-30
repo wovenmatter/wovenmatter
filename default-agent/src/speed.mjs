@@ -10,7 +10,8 @@ export const standard = 'standard';
 export const speedNames = { [standard]: 'Standard', fast: 'Fast', ultrafast: 'Ultrafast' };
 const order = Object.keys(speedNames);
 
-const codexProvider = 'openai-codex';
+// The only provider whose models have speeds.
+export const codexProvider = 'openai-codex';
 // The service tier a ChatGPT request names for each speed.
 const codexTiers = { fast: 'priority', ultrafast: 'ultrafast' };
 // The catalog names a tier by its request value.

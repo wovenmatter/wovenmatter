@@ -112,6 +112,7 @@ its reply has not handed you the file; ask it to send the file instead.
 Use the plus button to **Upload photos or files**, or drop files onto the
 composer or paste a screenshot. Attachments stay drafts until you send.
 Files you send to a chat on another machine are copied to that machine.
+Channels and their threads take the same files.
 Typing a Mac path in a message does not copy that file anywhere.
 
 ## Work across sessions

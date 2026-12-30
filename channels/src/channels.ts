@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { ImageContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   AgentDoc,
@@ -12,7 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
-import type { MessageAttachment } from "./attachments.ts";
+import type { MessageFiles } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
@@ -49,13 +48,16 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
-/** A request that breaks a channel rule. */
+/** A thread that is not there, or not any more. */
+export class ThreadNotFoundError extends NotFoundError {}
+
 /** A message that reached its conversation after the time it was good until (`expiresAt`): not sent. */
 export class MessageExpired extends Error {}
 
 /** A channel stopped for a move, one in the Trash, and one that is not on this machine. */
 export type NotRunning = "moving" | "deleted" | "unknown";
 
+/** A request that breaks a channel rule. */
 export class ChannelRuleError extends Error {
   override name = "ChannelRuleError";
 }
@@ -92,6 +94,8 @@ export class Channel {
   #greeting = false;
   /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
   readonly #sendingMachines = new Map<number, string>();
+  /** How often each conversation was stopped, so a message still reading its files then is not sent. */
+  readonly #stops = new Map<number, number>();
   /** Deleted threads whose work is being stopped, so may still write entries. */
   readonly #stopping = new Set<number>();
   /** The deleted threads that write no more, and the newest entry of them all. */
@@ -163,7 +167,7 @@ export class Channel {
     const conversation = thread && (await this.harness.conversation(toConversationId(conversationId), ctx));
     if (conversation) return conversation;
     if (routing === "reply") return main;
-    throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
+    throw new ThreadNotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
   }
 
   /**
@@ -260,27 +264,33 @@ export class Channel {
       readonly check?: () => Promise<void>;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
-      /** Images the person attached: what the model sees, and the references the entry keeps. */
-      readonly images?: {
-        readonly attachments: readonly MessageAttachment[];
-        readonly content: readonly ImageContent[];
-      };
+      /** Reads the files the person attached: what the model gets, and the references the entry keeps. */
+      readonly files?: () => Promise<MessageFiles>;
     } = {},
   ) {
+    // A message's files are read before its turn: that can take a while, and a deletion does not wait for it.
+    let files: MessageFiles | undefined;
+    let stopped = () => false;
+    if (options.files) {
+      const { id } = await this.conversation(conversationId, options.routing);
+      const stops = this.#stops.get(id);
+      stopped = () => this.#stops.get(id) !== stops;
+      files = await options.files();
+    }
     return this.#inTurn(async () => {
       const conversation = await this.conversation(conversationId, options.routing);
       if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
       // A just-chosen model reaches each channel's conversations a moment after the profile saves.
       if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
+      if (stopped()) throw new Error("Stopped before the message was sent.");
       const note = this.#note();
-      const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
-        .filter(Boolean)
-        .join("\n\n");
-      const images = options.images?.content ?? [];
+      // Each note ends in a blank line, also with no text after it: the chat hides it by that.
+      const notes = [note, round === 0 && context ? contextNote(context) : undefined].filter(Boolean);
+      const words = notes.map((line) => `${line}\n\n`).join("") + text;
       const draft: InputSubmissionDraft = {
         type: "input",
-        content: images.length
-          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+        content: files
+          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...files.images, ...files.blocks]
           : words,
         whenBusy: options.whenBusy ?? "steer",
         ...(options.requestId ? { requestId: options.requestId } : {}),
@@ -292,10 +302,8 @@ export class Channel {
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
             ...(options.fromChannel ? { fromChannel: { ...options.fromChannel } } : {}),
-            // The chat and the library copy show these; the model has the images themselves.
-            ...(options.images?.attachments.length
-              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
-              : {}),
+            // The chat and the library copy show these, in place of the blocks the model gets.
+            ...(files ? { attachments: files.attachments.map((attachment) => ({ ...attachment })) } : {}),
           },
         },
       };
@@ -340,10 +348,11 @@ export class Channel {
    * follow-ups are withdrawn (settled unanswered, never placed), the run and its tools and
    * subagents are aborted, and this resolves once the conversation is idle. A committed partial
    * reply stays in the transcript as an aborted assistant entry. Background work (compaction) is
-   * left alone. A no-op on an idle conversation.
+   * left alone. A message still reading its files is not sent. A no-op on an idle conversation.
    */
   async abort(conversationId?: number): Promise<Conversation> {
     const conversation = await this.conversation(conversationId);
+    this.#stops.set(conversation.id, (this.#stops.get(conversation.id) ?? 0) + 1);
     await conversation.abort(ctx);
     return conversation;
   }
@@ -380,11 +389,21 @@ export class Channel {
     return this.#inTurn(() => this.harness.close(ctx));
   }
 
-  /** Stops what is left running in threads whose deletion was cut short. Returns those of `live`. */
-  async stopDeletedThreads(live: ReadonlySet<number>, onError: (error: unknown) => void): Promise<Set<number>> {
+  /**
+   * Stops what is left running in threads whose deletion was cut short, once `from` resolves: a stop
+   * sets the whole channel's interrupted work going. Returns those of `live`.
+   */
+  async stopDeletedThreads(
+    live: ReadonlySet<number>,
+    from: Promise<void>,
+    onError: (error: unknown) => void,
+  ): Promise<Set<number>> {
     const left = new Set([...(await this.#registry.deletedThreads(this.id)).keys()].filter((id) => live.has(id)));
     // Not waited for: a tool slow to stop must not keep the channel closed.
-    for (const id of left) void this.#stop(id).catch(onError);
+    for (const id of left) {
+      this.#stopping.add(id);
+      void from.then(() => this.#stop(id)).catch(onError);
+    }
     return left;
   }
 
@@ -642,6 +661,8 @@ export type ChannelManagerOptions = {
   readonly db: SqliteDatabase;
   /** Harness options for one channel (models, registry, default agent). */
   readonly harnessOptions: (channel: ChannelRecord, manager: ChannelManager) => ChannelHarnessOptions;
+  /** Work a restart interrupted goes on after this; at once without it. */
+  readonly resuming?: Promise<void>;
   readonly onChannelClosed?: (channel: ChannelRecord, reason: string) => void;
   /** A channel's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onChannelOpened?: (channel: Channel) => void;
@@ -1098,7 +1119,7 @@ export class ChannelManager {
 
   /**
    * After a restart or crash: reconcile the thread registry with the stored forks, inspect live
-   * work, then resume scheduling so interrupted runs and queued input continue. Pi Durable's open
+   * work, then (after `resuming`) resume scheduling so interrupted runs and queued input continue. Pi Durable's open
    * already reconciled interrupted invocations; `resume()` lets them run again.
    */
   async #recover(channel: Channel): Promise<RecoveryReport> {
@@ -1109,13 +1130,15 @@ export class ChannelManager {
     const resumed = new Set<number>();
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
-    const stopping = await channel.stopDeletedThreads(resumed, (error) =>
+    const stopping = await channel.stopDeletedThreads(resumed, this.#options.resuming ?? Promise.resolve(), (error) =>
       this.#options.log?.(`channel ${channel.id}: a deleted thread did not stop: ${String(error)}`),
     );
     for (const id of stopping) resumed.delete(id);
     // Reconciled threads must run the current profile from their first recovered request.
     await this.#applyProfile(channel);
-    harness.resume();
+    // The channel may close while it waits: a closed harness does not resume.
+    if (this.#options.resuming) void this.#options.resuming.then(() => harness.resume()).catch(() => {});
+    else harness.resume();
     const retitledThreads: number[] = [];
     if (this.titles) {
       for (const thread of await this.registry.listThreads(channel.id)) {

@@ -181,8 +181,9 @@ when an intentional design change is accepted.
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
-  sweep, unread dot and active timer icon chat rows show; while its threads are hidden, the
-  channel's row shows theirs too. A group's channels are not indented. New channel asks for a name and which
+  sweep, unread dot and active timer icon chat rows show, and "Needs approval" in warning's ink while a private card
+  waits there (on the channel's row, at the end of its second line), as its Inbox row does; while its threads are hidden, the channel's row shows
+  theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
   the list's only row, and the channel it makes greets the person.
   The search field sits under the header as in a project. It finds channels by name and
@@ -215,6 +216,9 @@ when an intentional design change is accepted.
   **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
+  A profile's Speed, a list with Standard first, sits below its main model's Reasoning, only for a
+  model that offers more than one. A saved speed the model doesn't offer stays in the list, marked
+  "(not available)", also when another main model is picked: only the person changes it.
   Profiles and channels are summary rows that open for editing, and Back from them returns
   to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
   the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update
@@ -636,6 +640,8 @@ when an intentional design change is accepted.
   the earlier notes go into the fold. Opened, the note shows in its place in
   the work. Channel chats use that same elapsed header, latest note and dots,
   but only the channel's progress messages unfold, never thinking or tool calls.
+  A running channel reply's checklist shows as Tasks on the composer, as in chats,
+  and hides while a private card is open; the tool call behind it stays hidden.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its

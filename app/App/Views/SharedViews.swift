@@ -142,6 +142,8 @@ struct RailRow: View {
     var conversationID: String? = nil
     /// A reply the person has not seen: the dot chat rows show.
     var isUnread = false
+    /// The chat waits on the person.
+    var isWaiting = false
     var iconColor: Color? = nil
     var pinMenuTitle: String? = nil
     var onTogglePin: (() -> Void)? = nil
@@ -199,6 +201,7 @@ struct RailRow: View {
                         .layoutPriority(1)
                 }
                 if showsTimer { ActiveTimerIcon() }
+                if isWaiting { WaitingLabel().fixedSize() }
                 if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
@@ -615,6 +618,8 @@ struct ConversationRowLabel: View {
     /// Its subagents' count and chevron, which the row overlays here.
     var fold: SubagentFold? = nil
     var isSubagent = false
+    /// A channel's chat waits on the person.
+    var isWaiting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -643,6 +648,7 @@ struct ConversationRowLabel: View {
                     WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: fold == nil)
                 }
                 if showsTimer { ActiveTimerIcon() }
+                if isWaiting { WaitingLabel() }
                 if let fold { fold.placeholder }
                 Group {
                     if let harnessLogo {
@@ -690,6 +696,7 @@ struct ChannelChatRow: View {
     let device: String
     let selected: Bool
     let isRunning: Bool
+    let isWaiting: Bool
     /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
@@ -720,7 +727,8 @@ struct ChannelChatRow: View {
                 selected: selected,
                 hovered: hovered,
                 activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
-                hoverAction: hoverAction
+                hoverAction: hoverAction,
+                isWaiting: isWaiting
             )
         }
         .buttonStyle(RailButtonStyle())
@@ -739,7 +747,7 @@ struct ChannelChatRow: View {
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(([chat.unread ? "Unread" : nil, hasTimer ? "Active timer" : nil, subtitle, device, time,
+        .accessibilityValue(([isWaiting ? "Needs approval" : nil, chat.unread ? "Unread" : nil, hasTimer ? "Active timer" : nil, subtitle, device, time,
                               chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")

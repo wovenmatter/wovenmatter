@@ -354,6 +354,7 @@ extension ChannelsHost {
     try? await ensureRunning()
     _ = try? await runtimeCall(.object(["type": .string("channels.resume"), "channelId": .string(channelID)]))
     await channelsChanged?()
+    endOpened(of: channelID)
     return false
   }
 
