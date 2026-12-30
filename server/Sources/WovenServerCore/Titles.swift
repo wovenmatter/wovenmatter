@@ -25,8 +25,8 @@ package final class HistoryTurnHook: Sendable {
 /// runtime. A chat still untitled takes the message's first words at once.
 /// Then, unless `titles.enabled` is turned off, a throwaway native session of
 /// the title runtime (Codex, with `titles.model` and `titles.thinking`, by
-/// default GPT-6 Luna at medium) is asked for a short title, which replaces
-/// the chat's own unless it was renamed in the meantime. Without the title
+/// default GPT-6 Luna at medium) is asked for a short title. A name the
+/// person gives the chat always takes precedence. Without the title
 /// runtime, as on a device, or when it fails, the first words stay.
 package final class Titles: Sendable {
   /// How long the title runtime may take.
@@ -62,15 +62,19 @@ package final class Titles: Sendable {
     do {
       try await library.setAutomaticTitle(title, for: sessionID)
     } catch {
-      FileHandle.standardOutput.write(Data("woven-server: could not save automatic title for \(sessionID)\n".utf8))
+      FileHandle.standardError.write(Data("woven-server: could not save automatic title for \(sessionID): \(error)\n".utf8))
     }
   }
 
   /// A title for a chat or channel thread from its first message. Nil when
   /// titles are off, the title runtime is missing, or it made none.
   package func title(for text: String) async -> String? {
-    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime),
-          let title = try? await generate(text, with: runtime), !title.isEmpty else { return nil }
+    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime) else { return nil }
+    guard let title = try? await generate(text, with: runtime), !title.isEmpty else {
+      // Provider errors can include the prompt. Keep them out of the server log.
+      FileHandle.standardError.write(Data("woven-server: the title runtime returned no usable title\n".utf8))
+      return nil
+    }
     return title
   }
 

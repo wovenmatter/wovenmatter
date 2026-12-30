@@ -179,3 +179,20 @@ func aTitleSurvivesAnOfflineInboxChangeUnlessThePersonRenamedTheChat(rename: Boo
   }
   await viewer.close()
 }
+
+@Test(.timeLimit(.minutes(1)))
+func aRenameBeforeTheFirstMessageStaysWhenGenerationFinishes() async throws {
+  let machine = try await TitleMachine.start(titles: TitleRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: ConversationTitles.untitled))
+  _ = try await client.call(UpdateSession(sessionID: chat.id, title: "Retreat"))
+  let changes = try await client.subscribe(SubscribeLibrary())
+  try await turn(client, chat.id, "Plan the offsite")
+  // The title runtime has finished when its own row has been saved.
+  for try await event in changes.events where event.tables.contains("session_titles") { break }
+  try await client.unsubscribe(changes.id)
+  let titles = try await machine.server.library.rows("session_titles", where: "session_id", is: .text(chat.id))
+  #expect(titles.contains { $0.values["title"] == .text("Offsite plan") })
+  #expect(try await client.call(ListSessions(ids: [chat.id])).first?.title == "Retreat")
+}

@@ -262,6 +262,9 @@ extension Library {
       if let title {
         // Channel renames come through the runtime along with its other title changes.
         let source: SessionTitle = row.text("runtime") == RuntimeKind.channels.rawValue ? .automatic : .person
+        if source == .person, title.allSatisfy(\.isWhitespace) {
+          throw LibraryError(.invalid, "Give the chat a name.")
+        }
         try source.save(title, for: id, writer)
       }
       if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
@@ -1132,7 +1135,7 @@ extension Library {
   /// Sessions this machine owns whose synced row names another harness than
   /// their native session here, with that native session's harness. A row
   /// is replaced whole by a newer one, so one another machine wrote (a
-  /// rename, a read) before a switch reached it names the harness the chat
+  /// pin, a read) before a switch reached it names the harness the chat
   /// left. The native session is the harness it runs on (`restoreRuntime`).
   public func sessionsOffTheirHarness(_ sessionID: String? = nil) async throws -> [(sessionID: String, runtime: RuntimeKind)] {
     let machineID = machineID

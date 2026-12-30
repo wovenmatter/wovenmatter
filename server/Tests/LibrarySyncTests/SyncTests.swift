@@ -398,6 +398,23 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await fresh.cursor(for: a.machineID) == 0)
 }
 
+@Test func openingALibraryWithoutTitleRowsKeepsItsChatNames() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-titles-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let initial = try await makeLibrary("mac", folder: folder)
+  let chat = try await initial.createSession(runtime: .codex, title: "Original")
+  await initial.close()
+  try Connection(path: initial.fileURL.path, readOnly: false).execute("DROP TABLE session_titles")
+
+  let reopened = try await makeLibrary("mac", folder: folder)
+  #expect(try await reopened.session(chat.id)?.title == "Original")
+  await #expect(throws: LibraryError.self) { _ = try await reopened.updateSession(chat.id, title: " \n") }
+  try await reopened.setAutomaticTitle("Generated", for: chat.id)
+  #expect(try await reopened.session(chat.id)?.title == "Generated")
+  #expect(try await reopened.updateSession(chat.id, title: "Renamed").title == "Renamed")
+  await reopened.close()
+}
+
 @Test(arguments: [false, true])
 func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async throws {
   let owner = try await makeLibrary("owner"), viewer = try await makeLibrary("viewer"), relay = try await makeLibrary("relay")

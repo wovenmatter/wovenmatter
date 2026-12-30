@@ -238,10 +238,12 @@ final class ApplicationModel {
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
         if any("sessions", "session_items") { await self.sessions.synced(sessions) }
-        if any("channels", "channel_chats", "session_titles") { await channels.loadSavedChats() }
+        // Skip a full channel list read for an ordinary chat's new title.
+        let channelTitle = any("session_titles") && (sessions?.contains { workspace.conversation(id: $0) == nil } ?? true)
+        if any("channels", "channel_chats") || channelTitle { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("schedules", "sessions", "session_titles", "projects", "project_joins") { await scheduledTasks.reload() }
+        if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("vault") { vault.revision += 1 }
         if any("usage_hours") { usage.usageChanged() }
