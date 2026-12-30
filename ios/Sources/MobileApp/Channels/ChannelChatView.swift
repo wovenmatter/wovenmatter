@@ -15,7 +15,7 @@ struct ChannelChatView: View {
     let embedded: Bool
     @State private var attached: ChannelChatStore?
     @State private var following = true
-    @State private var firstShownID: ChannelTurn.ID?
+    @State private var firstShown: Int?
     @State private var expanded: Set<ChannelTurn.ID> = []
     @State private var loadingEarlier = false
     @State private var dismissedStatus: String?
@@ -27,7 +27,7 @@ struct ChannelChatView: View {
     private var state: ChannelConversationState { controller.state }
     private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
     private var shownTurns: ArraySlice<ChannelTurn> {
-        ChannelTurn.shown(controller.turns, from: firstShownID, newest: Self.messagePage)
+        ChannelTurn.shown(controller.turns, from: firstShown, newest: Self.messagePage)
     }
     private var threads: [ChannelThread] { channels.threads(for: channel.id) }
     private var thread: ChannelThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
@@ -67,10 +67,10 @@ struct ChannelChatView: View {
             attached = controller
         }
         .onChange(of: entries.last?.id, initial: true) { _, _ in
-            if !controller.loading { firstShownID = shownTurns.first?.id }
+            if !controller.loading { firstShown = shownTurns.first?.place }
         }
         .onChange(of: controller.loading) { _, loading in
-            firstShownID = loading ? nil : controller.turns.suffix(Self.messagePage).first?.id
+            firstShown = loading ? nil : controller.turns.suffix(Self.messagePage).first?.place
         }
         .onDisappear {
             attached?.detach()
@@ -100,7 +100,7 @@ struct ChannelChatView: View {
                         if shown.startIndex == 0, !(await controller.loadEarlier()) { return }
                         let turns = controller.turns
                         guard let first = shown.first, let index = turns.firstIndex(where: { $0.id == first.id }) else { return }
-                        firstShownID = turns[max(0, index - Self.messagePage)].id
+                        firstShown = turns[max(0, index - Self.messagePage)].place
                         await Task.yield()
                         proxy.scrollTo(first.id, anchor: .top)
                     }

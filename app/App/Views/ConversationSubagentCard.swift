@@ -84,12 +84,28 @@ struct SubagentSummary {
 /// runs, hovering offers Stop.
 struct ConversationSubagentCard: View {
     let summary: SubagentSummary
+    var opens = true
     @Environment(\.openWorkspaceConversation) private var open
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.startedSessionNoun) private var noun
     @State private var hovered = false
 
     var body: some View {
+        if opens {
+            card
+                .contentShape(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous))
+                .onTapGesture { open(summary.id) }
+                .onHover { hovered = $0 }
+                .help("Open this \(noun)")
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open(summary.id) }
+        } else {
+            card.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var card: some View {
         HStack(alignment: .top, spacing: ConversationMetrics.iconGap) {
             SubagentLogo(runtime: summary.runtime, status: summary.status, size: 14)
                 .frame(width: 26, height: 26)
@@ -126,14 +142,7 @@ struct ConversationSubagentCard: View {
         .padding(.horizontal, ConversationMetrics.blockInset)
         .padding(.vertical, ConversationMetrics.rowGap + ConversationMetrics.hair)
         .background(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous)
-            .fill(hovered ? WovenPalette.foreground.opacity(0.06) : WovenPalette.muted))
-        .contentShape(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous))
-        .onTapGesture { open(summary.id) }
-        .onHover { hovered = $0 }
-        .help("Open this \(noun)")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { open(summary.id) }
+            .fill(opens && hovered ? WovenPalette.foreground.opacity(0.06) : WovenPalette.muted))
     }
 }
 

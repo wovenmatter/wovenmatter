@@ -31,13 +31,43 @@ struct ChannelTurn: Identifiable {
         return expanded ? nil : commentary.last?.text
     }
 
-    /// Each pane pins the first turn it has shown. A reply extends
+    /// The entry a row is found by, once it has one. Its id is not enough: a report's row comes and goes,
+    /// and a message steered into a turn divides its row while it shows.
+    var place: Int? { messages.first?.id ?? commentary.last?.id }
+    private var end: Int { (isRunning ? nil : messages.last?.id ?? commentary.last?.id) ?? .max }
+
+    /// The row that has the entry `place`, else the next one.
+    static func index(of place: Int, in turns: [Self]) -> Int? { turns.firstIndex { $0.end >= place } }
+
+    /// Each pane pins the first turn it has shown, by its place. A reply extends
     /// the window without pushing older turns off the top.
-    static func shown(_ turns: [Self], from first: ID?, newest: Int) -> ArraySlice<Self> {
-        if let first, let index = turns.firstIndex(where: { $0.id == first }) {
-            return turns[index...]
-        }
+    static func shown(_ turns: [Self], from place: Int?, newest: Int) -> ArraySlice<Self> {
+        if let place, let index = index(of: place, in: turns) { return turns[index...] }
         return turns.suffix(newest)
+    }
+
+    /// What to keep where it was as the rows change.
+    enum Hold: Equatable {
+        /// No row came or went at or above the one being read.
+        case unchanged
+        case row(ID, top: CGFloat)
+        /// None of what shows, or comes after it, is left.
+        case none
+    }
+
+    /// Holds the row at the top of what shows (`visible`) as `rows`, with these `tops`, become `turns`, or the
+    /// next one left when it goes. The channel's machine leaving or coming back numbers the entries anew.
+    static func hold(_ rows: ArraySlice<Self>, tops: [CGFloat], visible: CGFloat, in turns: ArraySlice<Self>) -> Hold {
+        guard !rows.isEmpty, rows.count == tops.count else { return .unchanged }
+        let reading = tops.lastIndex { $0 <= visible } ?? 0
+        if turns.prefix(reading + 1).map(\.id) == rows.prefix(reading + 1).map(\.id) { return .unchanged }
+        for (row, top) in zip(rows, tops).dropFirst(reading) {
+            guard let entry = row.messages.first ?? row.commentary.last else { continue }
+            if let now = turns.first(where: { turn in (turn.messages + turn.commentary).contains { $0.isSame(as: entry) } }) {
+                return .row(now.id, top: top)
+            }
+        }
+        return .none
     }
 
     /// The entries in `quiet` (`ChannelDisplayEntry.quietReports`) time their turns as the others do, without a row.
@@ -152,6 +182,12 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sessions: [Notice] = []
     /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
+
+    /// The same message, whether the runtime or the library numbered it.
+    func isSame(as other: Self) -> Bool {
+        isUser == other.isUser && abs(createdAt.timeIntervalSince(other.createdAt)) < 0.001 && text == other.text
+            && sender?.sessionID == other.sender?.sessionID && sessions == other.sessions
+    }
 
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty || !sessions.isEmpty }
     /// Nothing but the sessions it started: no words to copy or to start a thread from.

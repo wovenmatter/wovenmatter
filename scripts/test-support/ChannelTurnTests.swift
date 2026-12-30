@@ -53,14 +53,14 @@ struct ChannelTurnTests {
         // Page into the middle of a turn, then prepend the rest. The
         // reply keeps its identity as the earlier notes rejoin it.
         chat = try state([second, answer], running: false)
-        let pin = ChannelTurn.shown(rows(), from: nil, newest: 1).first!.id
+        let pin = ChannelTurn.shown(rows(), from: nil, newest: 1).first!.place
         chat = try state([input, first, second, answer], running: false)
         let rejoined = ChannelTurn.shown(rows(), from: pin, newest: 1)
         precondition(rejoined.startIndex == 1 && rejoined.first?.commentary.count == 2)
         try receive(#"{"id":7,"conversationId":4,"role":"user","text":"Next","createdAt":9000}"#)
         let live = ChannelTurn.shown(rows(), from: pin, newest: 1)
         precondition(live.map(\.id) == [.reply(6), .user(7)])
-        precondition(ChannelTurn.shown(rows(), from: .reply(99), newest: 1).first?.id == .user(7))
+        precondition(ChannelTurn.shown(rows(), from: 99, newest: 1).first?.id == .user(7))
 
         chat = try state([input, first], running: true)
         try receive(#"{"id":3,"conversationId":4,"role":"user","text":"One more thing","createdAt":2400,"steering":true}"#)
@@ -154,6 +154,46 @@ struct ChannelTurnTests {
             precondition(rows().flatMap(\.messages).map(\.id) == [1, 3, 4] + (running ? [] : [6]))
             precondition(rows()[3].commentary.map(\.text) == ["One"] && rows()[3].startedAt == Date(timeIntervalSince1970: 1))
         }
+
+        // A report comes and goes with its machine. The window stays where it was, and so does the row being read:
+        // the one at the top of what shows, or the next when it is the one that goes.
+        let reports = try state((10..<22).flatMap { n in
+            [report(n * 2, "finished"), #"{"id":\#(n * 2 + 1),"conversationId":4,"role":"assistant","text":"Noted","createdAt":\#(n)000}"#]
+        }, running: false).entries
+        func reported(_ hidden: Set<Int>) -> [ChannelTurn] {
+            ChannelTurn.rows(reports, running: false, streaming: nil, startedAt: nil, quiet: hidden)
+        }
+        let every = Set((10..<22).map { $0 * 2 })
+        precondition(reported([]).count == 24 && reported(every).count == 12)
+        let away = ChannelTurn.shown(reported([]), from: 20, newest: 4)
+        let back = ChannelTurn.shown(reported(every), from: away.first?.place, newest: 4)
+        precondition(away.count == 24 && back.count == 12 && back.first?.id == .reply(21))
+        let tops = away.indices.map { CGFloat($0) * 50 }
+        func held(_ visible: CGFloat, in turns: ArraySlice<ChannelTurn>) -> ChannelTurn.Hold {
+            ChannelTurn.hold(away, tops: tops, visible: visible, in: turns)
+        }
+        // Reading the reply 25 (row 5), then the report 26 (row 6), which goes.
+        precondition(held(260, in: back) == .row(.reply(25), top: 250) && held(310, in: back) == .row(.reply(27), top: 350))
+        precondition(held(310, in: away) == .unchanged && held(10, in: reported([42])[...]) == .unchanged)
+        let shownAgain = ChannelTurn.shown(reported([]), from: back.first?.place, newest: 4)
+        precondition(shownAgain.first?.id == .reply(21)
+            && ChannelTurn.hold(back, tops: back.indices.map { CGFloat($0) * 50 }, visible: 60, in: shownAgain) == .row(.reply(23), top: 50))
+        // The library's copy numbers them anew: the same message is held, not the same number.
+        let saved = reports.map { entry in
+            var copy = ChannelDisplayEntry(id: entry.id - 10, conversationId: 4, isUser: entry.isUser, text: entry.text,
+                                           createdAt: entry.createdAt.addingTimeInterval(0.0000001), error: nil, issue: nil, isStopped: false)
+            copy.sender = entry.sender
+            return copy
+        }
+        precondition(held(260, in: ChannelTurn.rows(saved, running: false, streaming: nil, startedAt: nil)[...]) == .row(.reply(15), top: 250))
+        precondition(held(260, in: []) == .none)
+        // A report steered into a turn divides its row: the cards above it stay in the window, where they were.
+        chat = try state([input, first, started, report(4, "finished").replacingOccurrences(of: "\"from\"", with: "\"steering\":true,\"from\""), answer], running: false)
+        let whole = ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: [4])
+        precondition(whole.map(\.id) == [.user(1), .reply(6)])
+        let divided = ChannelTurn.shown(rows(), from: whole[1].place, newest: 1)
+        precondition(divided.map(\.id) == [.published(3), .user(4), .reply(6)])
+        precondition(ChannelTurn.hold(whole[...], tops: [0, 50], visible: 60, in: rows()[...]) == .row(.published(3), top: 50))
 
         // The checklist follows the running turn, a reopened chat has it at once, and it
         // goes when the turn ends or another begins, whatever is left open.
