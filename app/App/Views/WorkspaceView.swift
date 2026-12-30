@@ -2021,6 +2021,10 @@ struct WorkspaceSurface: View {
     private func panelInputs(_ panelID: ChatPanelID, conversation: WorkspaceConversationRecord?,
                              starting: StartingChat?, focusRequestGeneration: Int?) -> ConversationPanelInputs {
         let draftKey = conversation?.id ?? NewChatDraft.draftKey(panelID)
+        // `/goal` only sets the chat's goal: no message goes, and nothing is shared.
+        let setsGoal = AgentMessageInput(
+            text: ConversationCitation.message(draftsByConversationID[draftKey, default: ""], citing: citationsByConversation[draftKey] ?? []),
+            attachments: attachmentDraftsByConversation[draftKey] ?? []).goal != nil
         return ConversationPanelInputs(
             panelID: panelID,
             agent: agent(for: conversation) ?? starting?.agent,
@@ -2028,7 +2032,7 @@ struct WorkspaceSurface: View {
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
             newChat: conversation == nil && starting == nil ? newChat(panelID) : nil,
-            attachedNoteTitle: sharedWorkspace(for: panelID)?.sharedLabel,
+            attachedNoteTitle: setsGoal ? nil : sharedWorkspace(for: panelID)?.sharedLabel,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
             citations: citationsByConversation[draftKey] ?? [],
