@@ -185,6 +185,11 @@ when an intentional design change is accepted.
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
   the list's only row, and the channel it makes greets the person.
+  The search field sits under the header as in a project. It finds channels by name and
+  threads by title, and either by its last message, on every machine, one that is away too.
+  A thread it finds shows under its channel, even where the threads or the group are folded,
+  and nothing folds while searching. New channel and groups without a match are hidden; with
+  no match the list says "No channels match".
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
@@ -926,7 +931,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   order, under "Channels" and how many there are; a row opens its main chat
   and its chevron its threads. New channel asks which machine runs it when more
   than one could, then its name; a device never runs one. A machine that is
-  away is named once above the rows. At regular width the list sits beside the
+  away is named once above the rows. The search field above the list finds
+  what the Mac's does. At regular width the list sits beside the
   open chat. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,

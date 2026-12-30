@@ -70,6 +70,58 @@ struct ChannelsLayoutEditTests {
         let partial = ChannelsLayout(groups: [home], order: ["c"], groupOf: ["b": "removed", "d": "home"])
         let shown = ChannelSidebarLayout(partial, channels: channels.reversed())
         try check(shown.ungrouped.map(\.id) == ["c", "a", "b"] && shown.groups.map { $0.rows.map(\.id) } == [["d"]])
+        try searchChecks(channel, groups: [home, work])
         print("Channel group edit checks passed")
+    }
+
+    /// The Channels page's search keeps the sidebar's order and groups and shows only what matches.
+    static func searchChecks(_ channel: (String, Double) -> ChannelSummary, groups: [ChannelsLayout.Group]) throws {
+        let home = groups[0], work = groups[1]
+        let layout = ChannelsLayout(groups: groups, order: ["Notes", "Eli", "Cleo", "Ada"], groupOf: ["Cleo": "work", "Ada": "home"])
+        let channels = ChannelSidebarLayout.placed([channel("Ada", 1), channel("Cleo", 2), channel("Eli", 3), channel("Notes", 4)], by: layout)
+        func thread(_ id: Int, _ title: String?) -> ChannelThread {
+            ChannelThread(conversationId: id, parentConversationId: 1, forkedAt: nil, title: title,
+                          createdAt: Date(timeIntervalSince1970: 0), isPinned: false)
+        }
+        let threads = ["Cleo": [thread(2, "Budget plan"), thread(3, "Trip notes")], "Eli": [thread(2, nil)]]
+        let messages = ["Ada": "Sent the BUDGET", "Eli/2": "Résumé is ready"]
+        func search(_ words: String) -> ChannelSearchResults {
+            ChannelSearchResults(words, channels: channels, groups: ChannelSidebarLayout.groups(of: layout), threads: { threads[$0] ?? [] }) { channelID, conversationID in
+                messages[conversationID.map { "\(channelID)/\($0)" } ?? channelID]
+            }
+        }
+        // A channel by name, with a thread by title bringing the channel it is in; no other thread or group.
+        let notes = search("notes")
+        try check(notes.layout.ungrouped.map(\.id) == ["Notes"] && notes.layout.groups.map(\.id) == ["work"])
+        try check(notes.threads.mapValues { $0.map(\.id) } == ["Cleo": [3]])
+        // The last message counts too, in the groups' own order.
+        let budget = search("budget")
+        try check(budget.layout.rows.map(\.id) == ["Ada", "Cleo"] && budget.threads.mapValues { $0.map(\.id) } == ["Cleo": [2]])
+        try check(search("résumé").threads.keys.sorted() == ["Eli"] && search("untitled").threads.keys.sorted() == ["Eli"])
+        try check(search("nothing").isEmpty)
+        // Moves are judged by the rows that show: "Eli" is between these two in the full order.
+        let ungrouped = ChannelsLayout(order: ["Ada", "Eli", "Cleo"])
+        let two = ChannelSearchResults("a", channels: ChannelSidebarLayout.placed([channel("Ada", 1), channel("Cleo a", 2), channel("Eli", 3)], by: ungrouped),
+                                       groups: [], threads: { _ in [] }, lastMessage: { _, _ in nil }).layout
+        try check(two.rows.map(\.id) == ["Ada", "Cleo a"])
+        try check(!two.moves("Ada", beside: "Cleo a", .before) && two.moves("Ada", beside: "Cleo a", .after))
+        let three = [home, ChannelsLayout.Group(id: "hidden", name: "Hidden"), work]
+        try check(!budget.layout.movesGroup("home", beside: "work", .before) && budget.layout.movesGroup("home", beside: "work", .after))
+        // Moving down passes the next one that shows, and every one between.
+        func stepped(_ edit: ChannelsLayoutEdit?, _ layout: ChannelsLayout) throws -> ChannelsLayout {
+            var layout = layout
+            try edit?.apply(to: &layout, channels: [channel("Ada", 1), channel("Cleo a", 2), channel("Eli", 3)])
+            return layout
+        }
+        let full = ChannelsLayout(groups: three, order: ["Ada", "Eli", "Cleo a"])
+        try check(try stepped(two.step("Ada", by: 1), full).order == ["Eli", "Cleo a", "Ada"])
+        try check(try stepped(budget.layout.stepGroup("home", by: 1), full).groups.map(\.id) == ["hidden", "work", "home"])
+        try check(two.step("Ada", by: -1) == nil && budget.layout.stepGroup("work", by: 1) == nil)
+        // The one it would pass went to a group meanwhile: the channel stays in its own list and place.
+        var regrouped = full
+        regrouped.groupOf["Cleo a"] = "work"
+        try check(try stepped(two.step("Ada", by: 1), regrouped) == regrouped)
+        // Spaces alone are no search.
+        try check(ChannelSearchResults.words("  ") == nil && ChannelSearchResults.words(" plan ") == "plan")
     }
 }
