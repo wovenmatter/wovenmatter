@@ -1504,6 +1504,20 @@ func aCopyThatAMoveGivenBackCouldNotRemoveStaysStoppedAndFiresNothingUntilItIsRe
   #expect(try await channelHost(machines.onA, "b2") == a.server.machineID)
   #expect(FileManager.default.fileExists(atPath: marker))
 
+  // Nor is it taken for the channel by an old record that names this machine, in every library.
+  try await b.server.library.write {
+    _ = try $0.put("channels", id: "b1", ["name": .text("Ada"), "machine_id": .text(b.server.machineID)])
+  }
+  while try await channelHost(machines.onA, "b1") != b.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
+  await runtimeB.crash()
+  while runtimeB.launches < 3 || !runtimeB.connected { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(runtimeB.config["suspended"] == .array([.string("b1")]))
+  clock.advance(3601)
+  try await schedulerLooks(b)
+  try await scheduler(a) { runtimeA.timerMessages.count == 3 }
+  #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil && $0["type"]?.string != "channels.resume" })
+  #expect(FileManager.default.fileExists(atPath: marker))
+
   // It is removed as soon as it can be, and the channel can move there.
   runtimeB.set(failsRemovals: false)
   await runtimeB.crash()
@@ -1517,7 +1531,34 @@ func aCopyThatAMoveGivenBackCouldNotRemoveStaysStoppedAndFiresNothingUntilItIsRe
   clock.advance(3601)
   try await scheduler(b) { runtimeB.timerMessages.count == 1 }
   try await schedulerLooks(a)
-  #expect(runtimeA.timerMessages.count == 2)
+  #expect(runtimeA.timerMessages.count == 3)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aCopyLeftByARestartStaysGivenBackWhateverMachineTheLibraryNamesLater() async throws {
+  let runtime = StandInChannelsRuntime()
+  runtime.set(failsRemovals: true)
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-channels-\(UUID().uuidString)", isDirectory: true)
+  let own = folder.appendingPathComponent("channels-runtime", isDirectory: true)
+  try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+  // The server stopped after it had read the channel in.
+  let marker = own.appendingPathComponent("move-in.json")
+  try Data(#"{"id": "m1", "channelID": "b1", "machineID": "other", "step": "installed"}"#.utf8).write(to: marker)
+  let host = try await TestServer.start(name: "Laptop", runtime: runtime, channels: [adaWithThread()], folder: folder)
+  defer { host.finishLater() }
+  func removals(_ count: Int) async throws {
+    while runtime.received.filter({ $0["type"]?.string == "channels.remove" }).count < count { try await Task.sleep(for: .milliseconds(10)) }
+    while await host.server.channels.ending != nil { try await Task.sleep(for: .milliseconds(10)) }
+  }
+  try await removals(1)
+  try await host.server.library.write {
+    _ = try $0.put("channels", id: "b1", ["name": .text("Ada"), "machine_id": .text(host.server.machineID)])
+  }
+  await runtime.crash()
+  try await removals(2)
+  #expect(runtime.config["suspended"] == .array([.string("b1")]))
+  #expect(!runtime.received.contains { $0["type"]?.string == "channels.resume" })
+  #expect(await host.server.channels.heldChannels == ["b1"])
 }
 
 @Test(.timeLimit(.minutes(1)))

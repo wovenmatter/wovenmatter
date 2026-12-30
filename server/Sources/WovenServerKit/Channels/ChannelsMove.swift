@@ -69,6 +69,8 @@ enum OutgoingStep: String, Codable {
 /// The target's steps, as far as a restart needs them.
 enum IncomingStep: String, Codable {
   case receiving, installed
+  /// Given back, whatever the library says: what is left of it here is still to be removed.
+  case gaveBack
 }
 
 /// A side's step, kept in a file so a restart knows how a move ended.
@@ -586,6 +588,7 @@ extension ChannelsHost {
     incoming = nil
     watchdog?.cancel()
     watchdog = nil
+    if move.work != nil { markGivenBack(id, move.channelID, move.source) }
     await beginEnding { await self.giveBack(move) }.value
     return true
   }
@@ -604,6 +607,12 @@ extension ChannelsHost {
 
   private func ended(_ number: Int) {
     if endings == number { ending = nil }
+  }
+
+  /// Before anything of it is removed: a library can name this machine for the channel by an older record,
+  /// and a marker that does not say so would then be read as a move that was committed.
+  private func markGivenBack(_ id: String, _ channelID: String, _ source: String) {
+    try? writeMarker(MoveMarker(id: id, channelID: channelID, machineID: source, step: IncomingStep.gaveBack), to: incomingMarker)
   }
 
   private func giveBack(_ move: IncomingMove) async {
@@ -633,7 +642,7 @@ extension ChannelsHost {
     let library = library, me = thisMachine
     _ = beginEnding {
       let host = try? await library.channelHost(marker.channelID)
-      await self.recoverIncoming(marker, committed: host == me)
+      await self.recoverIncoming(marker, committed: marker.step != .gaveBack && host == me)
     }
   }
 
@@ -680,7 +689,8 @@ extension ChannelsHost {
     if committed {
       // It took the channel just before the restart.
       try? marker.id.write(to: committedFile, atomically: true, encoding: .utf8)
-    } else if marker.step == .installed {
+    } else if marker.step != .receiving {
+      markGivenBack(marker.id, marker.channelID, marker.machineID)
       try? await ensureRunning()
       guard await removeReceived(marker.channelID, imported: true) else { return remove(incomingFolder) }
     }

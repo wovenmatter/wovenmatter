@@ -246,6 +246,15 @@ describe("running chats", () => {
     await expect.poll(async () => (await listed()).length).toBe(0);
     const again = await server.request<{ acceptedAt: number }>("message.send", timer(2));
     expect(again).toEqual({ duplicate: true, acceptedAt: expect.any(Number) });
+    // Stopped between the runtime's first look and opening the channel, it is not an error either.
+    for (const [time, answer] of [[2, again], [3, { notRunning: "moving" }]] as const) {
+      vi.spyOn(app.manager, "notRunning").mockImplementationOnce(async () => {
+        await server.request("channels.suspend", { channelId: channel.id });
+        return undefined;
+      });
+      expect(await server.request("message.send", timer(time))).toEqual(answer);
+      await server.request("channels.resume", { channelId: channel.id });
+    }
     await server.request("channels.suspend", { channelId: channel.id });
     expect(await server.request("message.send", timer(2))).toEqual(again);
     expect(await server.request("message.send", timer(3))).toEqual({ notRunning: "moving" });
@@ -257,6 +266,14 @@ describe("running chats", () => {
     // Once it has moved away nothing of it is read, or made again.
     await server.request("channels.remove", { channelId: channel.id });
     expect(await server.request("message.send", timer(2))).toEqual({ notRunning: "unknown" });
+    // Nor of one deleted for good while it looks.
+    for (let steps = 0; steps < 16; steps++) {
+      const { channel: gone } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Bo" });
+      await server.request("channels.delete", { channelId: gone.id });
+      const looking = app.manager.accepted(gone.id, main.id, "timer:t-1@1");
+      for (let step = 0; step < steps; step++) await Promise.resolve();
+      await Promise.all([looking, app.manager.purge(gone.id)]);
+    }
     // The server can hold one stopped that is not here.
     vi.spyOn(app.manager, "notRunning").mockResolvedValue("moving");
     expect(await server.request("message.send", timer(2))).toEqual({ notRunning: "moving" });
@@ -267,7 +284,7 @@ describe("running chats", () => {
     expect(tables).toEqual([]);
   });
 
-  it("takes a timer's message once when the runtime stops before or after it is saved", async () => {
+  it("takes a timer's message once when the runtime is closed while it waits or after it is saved", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
     const main = await (await app.manager.get(channel.id)).main();
     const timer = (time: number) => ({
@@ -285,7 +302,7 @@ describe("running chats", () => {
     await restart();
     expect(await server.request("message.send", timer(1))).toEqual({ duplicate: true, acceptedAt: saved.acceptedAt });
 
-    // The next waits behind another write, and the runtime stops before its turn comes.
+    // The next waits behind another write as the runtime is closed, in order, so it may still be saved or not.
     const held = await (await app.manager.get(channel.id)).main();
     const stuck = held.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 500)), BACKGROUND_CONTEXT);
     void server.request("message.send", timer(2)).catch(() => {});

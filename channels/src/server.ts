@@ -498,40 +498,40 @@ class Connection {
         };
         const refused = await notRunning();
         if (refused) return (await accepted()) ?? { notRunning: refused };
-        const target = await manager.get(request.channelId);
-        if (request.routing && request.conversationId === undefined) {
-          throw new Error("invalid request: routing needs a conversationId");
-        }
-        const attachments = request.attachments ?? [];
-        if (!request.text.trim() && !attachments.length) {
-          throw new Error("invalid request: a message needs text or an image");
-        }
-        const submit = async () => {
-          const images = attachments.length
-            ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
-            : undefined;
-          const { conversation, submission, repeated, acceptedAt } = await target.send(
-            request.text,
-            request.conversationId,
-            0,
-            request.context,
-            {
-              routing: request.routing,
-              from: request.from,
-              ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
-              ...(request.deliveryId ? { requestId: request.deliveryId } : {}),
-              ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
-              check: async () => {
-                if (await notRunning()) throw new Error("the channel does not run here now");
-              },
-              ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
-              ...(images ? { images } : {}),
-            },
-          );
-          if (repeated) return { duplicate: true as const, acceptedAt };
-          return { conversationId: conversation.id, submissionId: submission.id, acceptedAt };
-        };
         try {
+          const target = await manager.get(request.channelId);
+          if (request.routing && request.conversationId === undefined) {
+            throw new Error("invalid request: routing needs a conversationId");
+          }
+          const attachments = request.attachments ?? [];
+          if (!request.text.trim() && !attachments.length) {
+            throw new Error("invalid request: a message needs text or an image");
+          }
+          const submit = async () => {
+            const images = attachments.length
+              ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
+              : undefined;
+            const { conversation, submission, repeated, acceptedAt } = await target.send(
+              request.text,
+              request.conversationId,
+              0,
+              request.context,
+              {
+                routing: request.routing,
+                from: request.from,
+                ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
+                ...(request.deliveryId ? { requestId: request.deliveryId } : {}),
+                ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
+                check: async () => {
+                  if (await notRunning()) throw new Error("the channel does not run here now");
+                },
+                ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
+                ...(images ? { images } : {}),
+              },
+            );
+            if (repeated) return { duplicate: true as const, acceptedAt };
+            return { conversationId: conversation.id, submissionId: submission.id, acceptedAt };
+          };
           // A timer always goes to the same conversation, which knows its id.
           return await (request.deliveryId && request.expiresAt === undefined
             ? this.#server.delivery(request.deliveryId, submit)

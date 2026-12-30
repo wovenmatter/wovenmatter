@@ -19,10 +19,11 @@ import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } fro
 import { contextNote } from "./message-context.ts";
 import type { ProfileStore } from "./profiles.ts";
 import type { ChannelConversation, MessageFrom, MessageRouting } from "./protocol.ts";
-import { sharedDatabaseView } from "./storage/database.ts";
+import { sharedDatabaseView, transactionView } from "./storage/database.ts";
 import {
   type ChannelRecord,
   ChannelRegistry,
+  CHANNELS_TABLE,
   channelPrefix,
   type DeletedChannelRecord,
   type ThreadRecord,
@@ -1133,17 +1134,18 @@ export class ChannelManager {
 
   /**
    * Whether a channel here holds the message sent to `conversation` as `requestId`, and since when: read from its
-   * tables, so also while it is stopped or in the Trash.
+   * tables, so also while it is stopped or in the Trash. One transaction, so none of them goes meanwhile: opening
+   * the storage of a channel that is gone would make them again.
    */
   async accepted(id: string, conversation: number, requestId: string): Promise<{ acceptedAt?: number } | undefined> {
-    const record =
-      (await this.registry.get(id)) ?? (await this.registry.listDeleted()).find((deleted) => deleted.id === id);
-    if (!record) return undefined;
-    const storage = await SqliteStorage.open(sharedDatabaseView(this.#options.db), { prefix: channelPrefix(id) });
-    const sent = await storage.submissionByRequest(toConversationId(conversation), requestId, ctx);
-    if (!sent) return undefined;
-    const entry = sent.entry === undefined ? undefined : await storage.entry(sent.entry, ctx);
-    return { acceptedAt: entry?.entry.model?.[0]?.timestamp };
+    return this.#options.db.transaction(async (tx) => {
+      if (!(await tx.get(`SELECT id FROM ${CHANNELS_TABLE} WHERE id = ?`, id))) return undefined;
+      const storage = await SqliteStorage.open(transactionView(tx), { prefix: channelPrefix(id) });
+      const sent = await storage.submissionByRequest(toConversationId(conversation), requestId, ctx);
+      if (!sent) return undefined;
+      const entry = sent.entry === undefined ? undefined : await storage.entry(sent.entry, ctx);
+      return { acceptedAt: entry?.entry.model?.[0]?.timestamp };
+    });
   }
 
   /** Whether the channel is stopped while it moves to another machine. */
