@@ -64,8 +64,8 @@ struct ChannelSettingsProfiles: View {
         let fallbacks = profile.fallbacks
         return SettingsSummaryRow(profile.name, value: (profile.isDefault ? "Default · " : "") + (profile.main.isEmpty ? "No model yet" : profile.main)) {
             SettingsValueRow(label: "Reasoning", value: profile.reasoning.capitalized)
-            if ChannelModelCatalog.speeds(providers, profile.main).count > 1 {
-                SettingsValueRow(label: "Speed", value: ChannelModelCatalog.speed(providers, profile.main, chosen: profile.speed).capitalized)
+            if ChannelModelCatalog.choices(providers, profile.main, chosen: profile.speed).count > 1 {
+                SettingsValueRow(label: "Speed", value: ChannelModelCatalog.speedName(providers, profile.main, profile.speed))
             }
             SettingsValueRow(label: "Fallbacks", value: fallbacks.isEmpty ? "None" : fallbacks.joined(separator: " → "))
             SettingsValueRow(label: "Model pool", value: profile.pool.isEmpty ? "Main model only" : "Main model + " + profile.pool.map(\.model).joined(separator: ", "))

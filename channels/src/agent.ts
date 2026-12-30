@@ -1,8 +1,10 @@
 import {
+  type Api,
   type AssistantMessage,
   contentText,
   type FetchFunction,
   type Message,
+  type Model,
   type Models,
 } from "@earendil-works/pi-ai";
 import {
@@ -25,6 +27,7 @@ import {
   parseModelRef,
   type RawSettings,
   type Reasoning,
+  STANDARD_SPEED,
 } from "./config.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
@@ -35,6 +38,7 @@ import {
   type LimitEntry,
   observeLimits,
 } from "./limits.ts";
+import type { ChannelSpeeds } from "./speeds.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import { type SubagentLog, subagentExtension } from "./subagent.ts";
 import { type ChannelPlatform, channelTools } from "./tools.ts";
@@ -99,8 +103,8 @@ export type ChannelAgentOptions = {
    * `run_subagent` runs on the conversation's own current model or a pool model. Never hardcoded.
    */
   readonly profile: Profile | (() => Profile);
-  /** The channel's models with each request at the speed its profile gives it (`ChannelSpeeds.at`). */
-  readonly atSpeed?: (models: Models) => Models;
+  /** A request's body at the profile's speed (`ChannelSpeeds.payload`); omitted: always Standard. */
+  readonly atSpeed?: ChannelSpeeds["payload"];
   /** Server-side log of model choices (subagent runs). */
   readonly onSubagent?: SubagentLog;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the subagent model list. */
@@ -248,6 +252,26 @@ async function roles(options: ChannelAgentOptions): Promise<string> {
 }
 
 /**
+ * Runs a conversation's requests at the profile's speed. The main chat and threads have it; a
+ * subagent has it or not from its start, whatever the channel falls back to meanwhile.
+ */
+const speedExtension = (profile: () => Profile, atSpeed: ChannelAgentOptions["atSpeed"]): Extension =>
+  defineExtension({
+    name: "speed",
+    hooks: [
+      {
+        task: "pi.generation",
+        handlers: {
+          beforeProviderRequest: async ({ model, payload }: { model: Model<Api>; payload: unknown }) => {
+            const changed = await atSpeed?.(model, profile().speed ?? STANDARD_SPEED, payload);
+            return changed === undefined ? undefined : { payload: changed };
+          },
+        },
+      },
+    ],
+  });
+
+/**
  * Harness options for one channel, following the pi-durable-chat composition: one registry and
  * extension, `conversationCreated` configures only the root (main chat) conversation; forks
  * keep the copies they were forked with. With an environment adapter the channel also gets Pi Durable's
@@ -309,6 +333,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const childTools = [...(options.env ? [coding] : []), ...(web ? [web] : [])].flatMap(
     (installed) => (installed.tools ?? []).map((tool) => tool.name),
   );
+  const speed = speedExtension(profile, options.atSpeed);
   const subagent = subagentExtension({
     childTools,
     profile,
@@ -322,11 +347,14 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
     ],
+    // The profile's speed is its main model's: a subagent on "self" keeps it.
+    removeFromPoolChild: [speed],
     ...(options.onSubagent ? { log: options.onSubagent } : {}),
   });
   const extensions = [
     identity,
     extension,
+    speed,
     ...(options.env ? [coding] : []),
     ...(tools ? [tools] : []),
     ...(woven ? [woven] : []),
@@ -337,11 +365,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     // Last: it fits what every tool above returns.
     ...(options.images ? [createFitImagesExtension(options.images)] : []),
   ];
-  const observed = observeLimits(native.models(), options.fetch);
   const registry = createCompactionRegistry();
   for (const installed of extensions) registry.install(installed);
   return {
-    models: options.atSpeed?.(observed) ?? observed,
+    models: observeLimits(native.models(), options.fetch),
     registry,
     settings: {
       extensions,

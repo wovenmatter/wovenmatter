@@ -10,16 +10,17 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createChannelHarnessOptions } from "../src/agent.ts";
 import { ChannelManager } from "../src/channels.ts";
-import { normalizeProfiles, type Profile, profilesToRaw } from "../src/config.ts";
+import { normalizeProfiles, type Profile, type ProfileSet, profilesToRaw } from "../src/config.ts";
 import { ModelAvailability } from "../src/limits.ts";
 import { createChannelModels } from "../src/models.ts";
 import { ProfileStore } from "../src/profiles.ts";
 import type { ModelCatalog, ProfilesList } from "../src/protocol.ts";
 import { parseSettings } from "../src/settings/store.ts";
 import { ChannelSpeeds } from "../src/speeds.ts";
+import type { SubagentLog } from "../src/subagent.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import { tempDir } from "./helpers.ts";
 import { startTestRuntime, testSettings } from "./runtime.ts";
@@ -91,7 +92,11 @@ describe("profile speeds", () => {
   async function open(
     models: Models,
     first: Profile,
-    { source = offline, fetch }: { source?: typeof offline; fetch?: typeof globalThis.fetch } = {},
+    { source = offline, fetch, onSubagent }: {
+      source?: typeof offline;
+      fetch?: typeof globalThis.fetch;
+      onSubagent?: SubagentLog;
+    } = {},
   ) {
     const speeds = new ChannelSpeeds({ directory: dir.path, models, ...source });
     const profiles = new ProfileStore(
@@ -109,8 +114,9 @@ describe("profile speeds", () => {
           channel,
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
-          atSpeed: (given) => speeds.at(given, (ref) => self.speed(channel.id, ref)),
+          atSpeed: (model, speed, body) => speeds.payload(model, speed, body),
           ...(fetch ? { fetch } : {}),
+          ...(onSubagent ? { onSubagent } : {}),
         }),
     });
     const channel = await manager.get((await manager.create("Alpha")).id);
@@ -182,6 +188,86 @@ describe("profile speeds", () => {
     }
   });
 
+  it("keeps a subagent at the speed it started with when the channel falls back meanwhile", async () => {
+    const { faux, models, asked, reply } = chatgpt();
+    const astra = `${CODEX}/astra`;
+    const run = await open(models, profile({ speed: "fast", fallbacks: [astra], pool: [{ model: astra, useFor: "" }] }), {
+      // Sol runs out as the subagent starts: Astra is then the channel's model.
+      onSubagent: ({ phase }) => {
+        if (phase === "start") void run.availability.mark({ provider: CODEX, modelId: "sol" }, { kind: "weekly" });
+      },
+    });
+    const subagent = (model: string) =>
+      reply(
+        fauxAssistantMessage([fauxToolCall("run_subagent", { model, reasoning: "low", task: "Add 2 and 2." })], {
+          stopReason: "toolUse",
+        }),
+      );
+    const answer = () => reply(fauxAssistantMessage([fauxText("4")]));
+    try {
+      faux.setResponses([subagent(astra), answer(), answer()]);
+      await run.turn("What is 2 + 2?");
+      expect(asked).toEqual([["sol", "priority"], ["astra", undefined], ["astra", "priority"]]);
+
+      // One on "self" is the channel's model at the channel's speed.
+      run.availability.clear(CODEX);
+      const back = { id: "a", name: "A", main: `${CODEX}/sol`, fallbacks: [astra] };
+      await run.profiles.save(back);
+      asked.length = 0;
+      faux.setResponses([subagent("self"), answer(), answer()]);
+      await run.turn("And again?");
+      expect(asked).toEqual([["sol", "priority"], ["sol", "priority"], ["astra", "priority"]]);
+    } finally {
+      await run.close();
+    }
+  });
+
+  it("asks nothing of the ChatGPT sign-in for another provider's request", async () => {
+    const { models } = chatgpt();
+    const other = fauxProvider({ provider: "openrouter", tokensPerSecond: 5000, models: [{ id: "one", reasoning: true }] });
+    models.setProvider(other.provider);
+    const auth = vi.spyOn(models, "getAuth");
+    const run = await open(models, profile({ speed: "fast", fallbacks: ["openrouter/one"] }));
+    let body: unknown;
+    try {
+      await run.availability.mark({ provider: CODEX, modelId: "sol" }, { kind: "weekly" });
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, fallbacks: ["openrouter/one"] });
+      auth.mockClear();
+      other.setResponses([
+        async (_context, options, _state, model) => {
+          body = (await options?.onPayload?.({ asked: true }, model as never)) ?? { asked: true };
+          return fauxAssistantMessage([fauxText("Hello.")]);
+        },
+      ]);
+      await run.turn("Hi");
+      expect(body).toEqual({ asked: true });
+      expect(auth.mock.calls.filter(([of]) => (typeof of === "string" ? of : of.provider) === CODEX)).toEqual([]);
+    } finally {
+      await run.close();
+    }
+  });
+
+  it("keeps another machine's edit that arrives while a new main model's speeds are read", async () => {
+    let read = (_speeds: Profile["speed"][]): void => {};
+    const saved: ProfileSet[] = [];
+    const first = profile({ speed: "fast" });
+    const profiles = new ProfileStore(
+      { defaultId: "a", profiles: [first] },
+      {
+        speeds: () => new Promise((resolve) => { read = resolve as typeof read; }),
+        persist: async (set) => { saved.push(set); },
+      },
+    );
+    const saving = profiles.save({ id: "a", name: "A", main: `${CODEX}/astra` });
+    const added = profile({ id: "b", name: "From the other machine" });
+    void profiles.replace({ defaultId: "a", profiles: [first, added] });
+    await new Promise((resolve) => setImmediate(resolve));
+    read(["standard", "fast"]);
+    expect(await saving).toMatchObject({ main: `${CODEX}/astra`, speed: "fast" });
+    expect(saved.at(-1)?.profiles).toContainEqual(added);
+    expect(profiles.list()).toEqual(saved.at(-1)?.profiles);
+  });
+
   it("carries a speed to a new main model that offers it, and goes back to Standard on one that doesn't", async () => {
     const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline });
     const profiles = new ProfileStore(
@@ -242,7 +328,7 @@ describe("profile speeds", () => {
     }
   });
 
-  it("asks ChatGPT for the service tier and records the cost it answered at, as a chat does", async () => {
+  it.each([["fast", "priority"], ["ultrafast", "ultrafast"]])("asks ChatGPT for %s as a chat does, and records its cost", async (speed, tier) => {
     const credentials: CredentialStore = {
       read: async (provider) =>
         provider === CODEX ? { type: "oauth", access: token, refresh: "r", expires: Date.now() + 3_600_000 } : undefined,
@@ -271,19 +357,20 @@ describe("profile speeds", () => {
         headers: { "content-type": "text/event-stream" },
       });
     }) as typeof globalThis.fetch;
-    const tiers = { models: [{ slug: model.id, service_tiers: [{ id: "priority" }] }] };
+    const tiers = { models: [{ slug: model.id, service_tiers: [{ id: tier }] }] };
     const run = await open(models, profile({ main: `${CODEX}/${model.id}` }), { source: answering(tiers), fetch });
     try {
       await run.turn("Hi");
-      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/${model.id}`, speed: "fast" });
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/${model.id}`, speed });
       await run.turn("Faster");
-      expect(bodies.map((body) => body.service_tier)).toEqual([undefined, "priority"]);
+      expect(bodies.map((body) => body.service_tier)).toEqual([undefined, tier]);
       const entries = (await (await run.channel.main()).entries({ order: "ascending" }, 50, undefined, ctx)).items;
       const costs = entries.flatMap((entry) =>
         (entry.model ?? []).flatMap((message) => (message.role === "assistant" ? [message.usage.cost.total] : [])),
       );
       expect(costs).toHaveLength(2);
-      expect(costs[1]).toBeGreaterThan(costs[0]!);
+      // pi-ai has a price for Fast alone: Ultrafast is recorded at the standard price, in chats too.
+      if (speed === "fast") expect(costs[1]).toBeGreaterThan(costs[0]!);
     } finally {
       await run.close();
     }

@@ -28,10 +28,18 @@ struct ChannelProfileSpeedTests {
         draft.setMain("openai-codex/luna", providers: providers)
         precondition(draft.speed == "standard")
 
-        // A saved speed no sign-in offers now shows as Standard and is kept while the model stays.
-        draft.speed = "ultrafast"
-        draft.setMain("openai-codex/luna", providers: providers)
-        precondition(ChannelModelCatalog.speed(providers, draft.main, chosen: draft.speed) == "standard" && draft.speed == "ultrafast")
+        // A saved speed no sign-in offers now is kept while the model stays, and shows as what it
+        // is, so Standard can be chosen instead.
+        for (model, offered) in [("openai-codex/luna", []), ("openai-codex/astra", ["fast"])] {
+            draft.setMain(model, providers: providers)
+            draft.speed = "ultrafast"
+            draft.setMain(model, providers: providers)
+            precondition(draft.speed == "ultrafast")
+            precondition(ChannelModelCatalog.choices(providers, model, chosen: draft.speed) == ["standard"] + offered + ["ultrafast"])
+            precondition(ChannelModelCatalog.speedName(providers, model, draft.speed) == "Ultrafast (not available)")
+            draft.speed = "standard"
+            precondition(ChannelModelCatalog.choices(providers, model, chosen: draft.speed) == (offered.isEmpty ? [] : ["standard"] + offered))
+        }
         print("Channel profile speeds passed.")
     }
 }

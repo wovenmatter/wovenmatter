@@ -36,7 +36,7 @@ struct ChannelSettingsProfileEditor: View {
                 }
                 if speeds.count > 1 {
                     SettingsRow(title: "Speed") {
-                        SettingsPicker("Main model speed", selection: Binding(get: { speed }, set: { draft.speed = $0 }), options: speeds) { $0.capitalized }
+                        SettingsPicker("Main model speed", selection: $draft.speed, options: speeds) { speedName($0) }
                     }
                 }
             }
@@ -65,14 +65,14 @@ struct ChannelSettingsProfileEditor: View {
         .accessibilityLabel(profile.map { "Edit \($0.name)" } ?? "New profile")
     }
 
-    /// What the main model offers; a model with one speed shows none.
-    private var speeds: [String] { ChannelModelCatalog.speeds(providers, draft.main) }
+    /// What the main model offers and what the profile has; with one speed there is nothing to choose.
+    private var speeds: [String] { ChannelModelCatalog.choices(providers, draft.main, chosen: draft.speed) }
 
-    private var speed: String { ChannelModelCatalog.speed(providers, draft.main, chosen: draft.speed) }
+    private func speedName(_ speed: String) -> String { ChannelModelCatalog.speedName(providers, draft.main, speed) }
 
     private var mainSummary: String {
         guard !draft.main.isEmpty else { return "Not set" }
-        return ([draft.main, draft.reasoning.capitalized] + (speed == ChannelModelSpeed.standard ? [] : [speed.capitalized])).joined(separator: " · ")
+        return ([draft.main, draft.reasoning.capitalized] + (draft.speed == ChannelModelSpeed.standard ? [] : [speedName(draft.speed)])).joined(separator: " · ")
     }
 
     private var fallbacks: some View {

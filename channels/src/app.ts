@@ -276,7 +276,7 @@ export async function startRuntime(
           gatewayTools: (install) => gatewayTools(host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
-          atSpeed: (given) => speeds.at(given, (ref) => self.speed(channel.id, ref)),
+          atSpeed: (model, speed, body) => speeds.payload(model, speed, body),
           onSubagent: (event) =>
             log(
               `channel ${channel.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,

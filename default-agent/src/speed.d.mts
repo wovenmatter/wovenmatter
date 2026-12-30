@@ -8,6 +8,8 @@ type RequestOptions = {
 };
 
 export declare const standard: "standard";
+/** The only provider whose models have speeds. */
+export declare const codexProvider: "openai-codex";
 /** Every speed's name, slowest first. */
 export declare const speedNames: Readonly<Record<Speed, string>>;
 

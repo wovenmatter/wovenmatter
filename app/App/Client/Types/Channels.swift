@@ -396,7 +396,19 @@ struct ChannelModelCatalog: Equatable, Sendable {
         find(providers, ref)?.model.speeds ?? []
     }
 
-    /// `speed` where `ref` offers it, else the standard one it then runs at.
+    /// The speeds to choose from for a profile on `ref` that is at `chosen`: those `ref` offers and
+    /// `chosen` itself, which is what is saved even while no sign-in here offers it.
+    static func choices(_ providers: [ChannelProviderModels], _ ref: String, chosen: String) -> [String] {
+        let offered = speeds(providers, ref)
+        return chosen == ChannelModelSpeed.standard ? offered : ChannelModelSpeed.merged(offered, [ChannelModelSpeed.standard, chosen])
+    }
+
+    /// The speed's name, saying so when `ref` doesn't offer it.
+    static func speedName(_ providers: [ChannelProviderModels], _ ref: String, _ speed: String) -> String {
+        speed == ChannelModelSpeed.standard || speeds(providers, ref).contains(speed) ? speed.capitalized : "\(speed.capitalized) (not available)"
+    }
+
+    /// `speed` where `ref` offers it, else the standard one.
     static func speed(_ providers: [ChannelProviderModels], _ ref: String, chosen: String) -> String {
         speeds(providers, ref).contains(chosen) ? chosen : ChannelModelSpeed.standard
     }
