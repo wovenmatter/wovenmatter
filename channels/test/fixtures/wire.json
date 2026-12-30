@@ -131,6 +131,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -180,6 +181,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",
@@ -550,6 +556,7 @@
       "name": "Default",
       "main": "openai-codex/gpt-6-sol",
       "reasoning": "high",
+      "speed": "fast",
       "fallbacks": [
         "anthropic/claude-opus-5"
       ],
@@ -573,6 +580,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -597,6 +605,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -621,6 +630,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -645,6 +655,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -884,6 +895,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",

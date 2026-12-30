@@ -27,11 +27,17 @@ struct ChannelSettingsProfileEditor: View {
                     TextField("e.g. coding", text: $draft.id).wovenInput().frame(width: 260).accessibilityLabel("Id")
                 }
             }
-            ChannelSettingsEditorSection(title: "Main model", summary: draft.main.isEmpty ? "Not set" : "\(draft.main) · \(draft.reasoning.capitalized)", open: true) {
+            ChannelSettingsEditorSection(title: "Main model", summary: mainSummary, open: true) {
                 SettingsNote("Runs the main chat and every thread.")
-                ChannelSettingsModelPicker(providers: providers, selection: $draft.main, label: "Main model")
+                ChannelSettingsModelPicker(providers: providers, selection: Binding(
+                    get: { draft.main }, set: { draft.setMain($0, providers: providers) }), label: "Main model")
                 SettingsRow(title: "Reasoning") {
                     SettingsPicker("Main model reasoning", selection: $draft.reasoning, options: reasoningLevels) { $0.capitalized }
+                }
+                if speeds.count > 1 {
+                    SettingsRow(title: "Speed") {
+                        SettingsPicker("Main model speed", selection: Binding(get: { speed }, set: { draft.speed = $0 }), options: speeds) { $0.capitalized }
+                    }
                 }
             }
             fallbacks
@@ -57,6 +63,16 @@ struct ChannelSettingsProfileEditor: View {
         .disabled(saving)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(profile.map { "Edit \($0.name)" } ?? "New profile")
+    }
+
+    /// What the main model offers; a model with one speed shows none.
+    private var speeds: [String] { ChannelModelCatalog.speeds(providers, draft.main) }
+
+    private var speed: String { ChannelModelCatalog.speed(providers, draft.main, chosen: draft.speed) }
+
+    private var mainSummary: String {
+        guard !draft.main.isEmpty else { return "Not set" }
+        return ([draft.main, draft.reasoning.capitalized] + (speed == ChannelModelSpeed.standard ? [] : [speed.capitalized])).joined(separator: " · ")
     }
 
     private var fallbacks: some View {

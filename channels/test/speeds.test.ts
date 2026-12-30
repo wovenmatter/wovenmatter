@@ -1,0 +1,291 @@
+import { join } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { CredentialStore, Models } from "@earendil-works/pi-ai";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  type FauxResponseFactory,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createChannelHarnessOptions } from "../src/agent.ts";
+import { ChannelManager } from "../src/channels.ts";
+import { normalizeProfiles, type Profile, profilesToRaw } from "../src/config.ts";
+import { ModelAvailability } from "../src/limits.ts";
+import { createChannelModels } from "../src/models.ts";
+import { ProfileStore } from "../src/profiles.ts";
+import type { ModelCatalog, ProfilesList } from "../src/protocol.ts";
+import { parseSettings } from "../src/settings/store.ts";
+import { ChannelSpeeds } from "../src/speeds.ts";
+import { openSharedDatabase } from "../src/storage/database.ts";
+import { tempDir } from "./helpers.ts";
+import { startTestRuntime, testSettings } from "./runtime.ts";
+import { FakeServer } from "./ws-client.ts";
+
+const ctx = BACKGROUND_CONTEXT;
+const CODEX = "openai-codex";
+
+/** What the account's Codex catalog says: Sol has both faster speeds, Astra Fast alone, Luna none. */
+const catalog = {
+  models: [
+    { slug: "sol", service_tiers: [{ id: "priority" }, { id: "ultrafast" }] },
+    { slug: "astra", service_tiers: [{ id: "priority" }] },
+    { slug: "luna", service_tiers: [] },
+  ],
+};
+const account = { "https://api.openai.com/auth": { chatgpt_account_id: "one" } };
+const token = ["x", Buffer.from(JSON.stringify(account)).toString("base64url"), "x"].join(".");
+/** Reaches no provider. */
+const answering = (body: unknown) => ({
+  codexRelease: async () => "1.2.3",
+  fetch: (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch,
+});
+const offline = answering(catalog);
+
+/** A ChatGPT stand-in: Sol, Astra and Luna, and the service tier each request named, by model. */
+function chatgpt() {
+  const faux = fauxProvider({
+    provider: CODEX,
+    tokensPerSecond: 5000,
+    models: ["sol", "astra", "luna"].map((id) => ({ id, reasoning: true })),
+  });
+  const models = createModels();
+  models.setProvider({
+    ...faux.provider,
+    auth: { apiKey: { name: "Test", resolve: async () => ({ auth: { apiKey: token } }) } },
+  } as typeof faux.provider);
+  const asked: [string, unknown][] = [];
+  const reply =
+    (message: ReturnType<typeof fauxAssistantMessage>): FauxResponseFactory =>
+    async (_context, options, _state, model) => {
+      const body = ((await options?.onPayload?.({}, model as never)) ?? {}) as { service_tier?: string };
+      asked.push([model.id, body.service_tier]);
+      return message;
+    };
+  return { faux, models, asked, reply };
+}
+
+const profile = (more: Partial<Profile>): Profile => ({
+  id: "a",
+  name: "A",
+  main: `${CODEX}/sol`,
+  reasoning: "high",
+  memoryReasoning: "medium",
+  pool: [],
+  ...more,
+});
+
+describe("profile speeds", () => {
+  let dir: Awaited<ReturnType<typeof tempDir>>;
+  beforeEach(async () => {
+    dir = await tempDir();
+  });
+  afterEach(async () => {
+    await dir.cleanup();
+  });
+
+  /** A manager as the app composes it: profiles, usage limits and the speeds this machine offers. */
+  async function open(
+    models: Models,
+    first: Profile,
+    { source = offline, fetch }: { source?: typeof offline; fetch?: typeof globalThis.fetch } = {},
+  ) {
+    const speeds = new ChannelSpeeds({ directory: dir.path, models, ...source });
+    const profiles = new ProfileStore(
+      { defaultId: "a", profiles: [first] },
+      { speeds: (ref) => speeds.offeredFor(ref) },
+    );
+    const availability = new ModelAvailability();
+    const db = await openSharedDatabase(join(dir.path, "channels.sqlite"));
+    const manager = await ChannelManager.open({
+      db,
+      profiles,
+      availability,
+      harnessOptions: (channel, self) =>
+        createChannelHarnessOptions({
+          channel,
+          models,
+          profile: () => profiles.resolve(self.assignedProfile(channel.id)),
+          atSpeed: (given) => speeds.at(given, (ref) => self.speed(channel.id, ref)),
+          ...(fetch ? { fetch } : {}),
+        }),
+    });
+    const channel = await manager.get((await manager.create("Alpha")).id);
+    return {
+      profiles,
+      availability,
+      channel,
+      async turn(text: string, conversationId?: number) {
+        const sent = await channel.send(text, conversationId);
+        await expect(sent.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
+      },
+      async close() {
+        await manager.close();
+        availability.close();
+        await db.close();
+      },
+    };
+  }
+
+  it("runs the main chat and threads at the profile's speed, and a pool subagent at Standard", async () => {
+    const { faux, models, asked, reply } = chatgpt();
+    const run = await open(models, profile({ speed: "ultrafast", pool: [{ model: `${CODEX}/astra`, useFor: "" }] }));
+    try {
+      faux.setResponses([
+        reply(
+          fauxAssistantMessage(
+            [
+              fauxToolCall("run_subagent", { model: `${CODEX}/astra`, reasoning: "low", task: "Add 2 and 2." }),
+            ],
+            { stopReason: "toolUse" },
+          ),
+        ),
+        reply(fauxAssistantMessage([fauxText("4")])),
+        reply(fauxAssistantMessage([fauxText("It is 4.")])),
+        reply(fauxAssistantMessage([fauxText("In a thread.")])),
+        reply(fauxAssistantMessage([fauxText("At standard.")])),
+      ]);
+      await run.turn("What is 2 + 2?");
+      expect(asked).toEqual([["sol", "ultrafast"], ["astra", undefined], ["sol", "ultrafast"]]);
+
+      const main = await run.channel.main();
+      const last = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
+      const thread = await run.channel.fork({ entryId: Number(last?.id) });
+      await run.turn("And here?", thread.conversationId);
+      expect(asked.at(-1)).toEqual(["sol", "ultrafast"]);
+
+      // An edit applies from the next reply.
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, speed: "standard" });
+      await run.turn("Slower.");
+      expect(asked.at(-1)).toEqual(["sol", undefined]);
+    } finally {
+      await run.close();
+    }
+  });
+
+  it("runs a fallback at the profile's speed where it offers it, else at Standard", async () => {
+    const { faux, models, asked, reply } = chatgpt();
+    const run = await open(models, profile({ speed: "fast", fallbacks: [`${CODEX}/astra`] }));
+    try {
+      faux.setResponses([1, 2].map(() => reply(fauxAssistantMessage([fauxText("Hello.")]))));
+      await run.availability.mark({ provider: CODEX, modelId: "sol" }, { kind: "weekly" });
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, fallbacks: [`${CODEX}/astra`] });
+      await run.turn("Hi");
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, fallbacks: [`${CODEX}/astra`], speed: "ultrafast" });
+      await run.turn("Hi again");
+      expect(asked).toEqual([["astra", "priority"], ["astra", undefined]]);
+    } finally {
+      await run.close();
+    }
+  });
+
+  it("carries a speed to a new main model that offers it, and goes back to Standard on one that doesn't", async () => {
+    const speeds = new ChannelSpeeds({ directory: dir.path, models: chatgpt().models, ...offline });
+    const profiles = new ProfileStore(
+      { defaultId: "a", profiles: [profile({ speed: "fast" })] },
+      { speeds: (ref) => speeds.offeredFor(ref) },
+    );
+    const save = (main: string, speed?: string) =>
+      profiles.save({ id: "a", name: "A", main: `${CODEX}/${main}`, ...(speed ? { speed } : {}) });
+    expect((await save("astra")).speed).toBe("fast");
+    expect((await save("luna")).speed).toBeUndefined();
+    // Another machine's sign-in may offer what this one's doesn't: it is kept while the model stays.
+    expect((await save("luna", "ultrafast")).speed).toBe("ultrafast");
+    expect((await save("luna")).speed).toBe("ultrafast");
+    expect((await profiles.setDefaultMain(`${CODEX}/astra`)).speed).toBeUndefined();
+    await expect(save("sol", "warp")).rejects.toThrow('unknown speed "warp"');
+  });
+
+  it("reads profiles saved before speeds, and writes none for Standard", async () => {
+    const saved = parseSettings({ profiles: { a: { name: "A", main: `${CODEX}/sol` } }, defaultProfile: "a" });
+    const set = normalizeProfiles(saved);
+    expect(set.profiles[0]?.speed).toBeUndefined();
+    expect(profilesToRaw(set).profiles.a).not.toHaveProperty("speed");
+    const fast = profilesToRaw({ ...set, profiles: [profile({ speed: "fast" })] });
+    expect(normalizeProfiles(parseSettings(fast)).profiles[0]?.speed).toBe("fast");
+  });
+
+  it("lists each model's speeds, and takes a profile's speed from another machine", async () => {
+    const app = await startTestRuntime(dir.path, {
+      models: chatgpt().models,
+      settings: testSettings(`${CODEX}/luna`),
+      speeds: offline,
+    });
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": () => ({}),
+    });
+    try {
+      const { providers } = await server.request<ModelCatalog>("models.catalog");
+      expect(Object.fromEntries((providers[0]?.models ?? []).map((model) => [model.id, model.speeds]))).toEqual({
+        sol: ["standard", "fast", "ultrafast"],
+        astra: ["standard", "fast"],
+        luna: undefined,
+      });
+      const settings = app.settings.current;
+      const synced = { ...settings.profiles.default, speed: "fast" };
+      await server.request("settings.changed", { settings: { ...settings, profiles: { default: synced } } });
+      // This sign-in offers Luna no faster speed, and the profile keeps what the other machine set.
+      await expect
+        .poll(async () => (await server.request<ProfilesList>("profiles.list")).profiles[0]?.speed)
+        .toBe("fast");
+      const { id, name, main, pool } = (await server.request<ProfilesList>("profiles.list")).profiles[0]!;
+      const edited = await server.request<ProfilesList>("profiles.save", { profile: { id, name: `${name} 2`, main, pool } });
+      expect(edited.profiles[0]).toMatchObject({ name: "Default 2", speed: "fast" });
+    } finally {
+      await server.close();
+      await app.close();
+    }
+  });
+
+  it("asks ChatGPT for the service tier and records the cost it answered at, as a chat does", async () => {
+    const credentials: CredentialStore = {
+      read: async (provider) =>
+        provider === CODEX ? { type: "oauth", access: token, refresh: "r", expires: Date.now() + 3_600_000 } : undefined,
+      list: async () => [],
+      modify: async () => undefined,
+      delete: async () => {},
+    };
+    const models = createChannelModels(credentials);
+    const model = models.getModels(CODEX)[0]!;
+    const bodies: { service_tier?: string }[] = [];
+    const fetch = (async (_url: unknown, init?: RequestInit) => {
+      const sent = init?.body as string | Uint8Array;
+      const body = JSON.parse(typeof sent === "string" ? sent : zstdDecompressSync(sent).toString()) as { service_tier?: string };
+      bodies.push(body);
+      const text = { type: "output_text", text: "Hello.", annotations: [] };
+      const item = { type: "message", id: "m", role: "assistant", status: "completed", content: [text] };
+      const usage = { input_tokens: 1000, output_tokens: 100, total_tokens: 1100 };
+      const response = { id: "r", status: "completed", service_tier: body.service_tier ?? "default", usage };
+      const frames = [
+        { type: "response.created", response: { id: "r" } },
+        { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response },
+      ];
+      return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as typeof globalThis.fetch;
+    const tiers = { models: [{ slug: model.id, service_tiers: [{ id: "priority" }] }] };
+    const run = await open(models, profile({ main: `${CODEX}/${model.id}` }), { source: answering(tiers), fetch });
+    try {
+      await run.turn("Hi");
+      await run.profiles.save({ id: "a", name: "A", main: `${CODEX}/${model.id}`, speed: "fast" });
+      await run.turn("Faster");
+      expect(bodies.map((body) => body.service_tier)).toEqual([undefined, "priority"]);
+      const entries = (await (await run.channel.main()).entries({ order: "ascending" }, 50, undefined, ctx)).items;
+      const costs = entries.flatMap((entry) =>
+        (entry.model ?? []).flatMap((message) => (message.role === "assistant" ? [message.usage.cost.total] : [])),
+      );
+      expect(costs).toHaveLength(2);
+      expect(costs[1]).toBeGreaterThan(costs[0]!);
+    } finally {
+      await run.close();
+    }
+  });
+});

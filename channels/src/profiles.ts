@@ -8,9 +8,16 @@ import {
   type ProfileSet,
   parseModelRef,
   REASONING,
+  SPEEDS,
+  type Speed,
+  STANDARD_SPEED,
 } from "./config.ts";
 
 export class ProfileError extends Error {}
+
+type Change<T> = { readonly next: ProfileSet; readonly result: T };
+
+const isSpeed = (value: string): value is Speed => (SPEEDS as readonly string[]).includes(value);
 
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
@@ -23,6 +30,11 @@ export type ProfileInput = {
   readonly main?: string;
   /** The main model's and fallbacks' reasoning level; omitted: unchanged (high for a new profile). */
   readonly reasoning?: string;
+  /**
+   * The main model's and fallbacks' speed; omitted: unchanged, or Standard when the main model
+   * changes to one that doesn't offer it (and for a new profile).
+   */
+  readonly speed?: string;
   /** Ordered main-model fallbacks for usage limits, at most 5. */
   readonly fallbacks?: readonly string[];
   /** Memory extraction model; omitted, null or "": the active main model. */
@@ -43,6 +55,8 @@ export type ProfileStoreOptions = {
   readonly persist?: (set: ProfileWrite) => Promise<void>;
   /** Throws for a model this server does not know (Settings' model check). */
   readonly checkModel?: (ref: string) => void;
+  /** The speeds a model offers on this machine's sign-in; omitted: Standard alone. */
+  readonly speeds?: (ref: string) => Promise<readonly Speed[]>;
 };
 
 /**
@@ -92,9 +106,9 @@ export class ProfileStore {
 
   /** Create (`create: true`, the id must be new) or replace a profile. */
   save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
-    return this.#change((set) => {
+    return this.#change(async (set) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
-      const profile = this.#validate(input, current);
+      const profile = await this.#withSpeed(this.#validate(input, current), input.speed, current);
       const exists = current !== undefined;
       if (options.create && exists)
         throw new ProfileError(`profile "${profile.id}" already exists`);
@@ -111,7 +125,7 @@ export class ProfileStore {
    * pick, applied to the default profile as it is when the change runs.
    */
   setDefaultMain(model: string): Promise<Profile> {
-    return this.#change((set) => {
+    return this.#change(async (set) => {
       const current = set.profiles.find((entry) => entry.id === set.defaultId);
       if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
       // Only the pick is checked: the rest was checked when saved, and a model that has left a
@@ -119,7 +133,8 @@ export class ProfileStore {
       this.#checkModel(model);
       const { fallbacks: _, ...rest } = current;
       const fallbacks = (current.fallbacks ?? []).filter((ref) => ref !== model);
-      const profile: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const picked: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const profile = await this.#withSpeed(picked, undefined, current);
       const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
       return { next: { ...set, profiles }, result: profile };
     });
@@ -153,6 +168,23 @@ export class ProfileStore {
       throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
     }
     this.#options.checkModel?.(ref);
+  }
+
+  /**
+   * `profile` at the speed `asked` for, else the one it had. As in chats, a speed carries over to a
+   * new main model that offers it, and goes back to Standard on one that doesn't.
+   */
+  async #withSpeed(profile: Profile, asked: string | undefined, current: Profile | undefined): Promise<Profile> {
+    const { speed: _, ...rest } = profile;
+    if (asked !== undefined && !isSpeed(asked)) {
+      throw new ProfileError(`unknown speed "${asked}": ${SPEEDS.join(", ")}`);
+    }
+    let speed: Speed = asked ?? current?.speed ?? STANDARD_SPEED;
+    if (asked === undefined && speed !== STANDARD_SPEED && rest.main !== current?.main) {
+      const offered = rest.main ? await this.#options.speeds?.(rest.main) : undefined;
+      if (!offered?.includes(speed)) speed = STANDARD_SPEED;
+    }
+    return speed === STANDARD_SPEED ? rest : { ...rest, speed };
   }
 
   #validate(input: ProfileInput, current: Profile | undefined): Profile {
@@ -221,10 +253,13 @@ export class ProfileStore {
   }
 
   /** Serialize changes: compute, persist, swap, notify. */
-  #change<T>(compute: (set: ProfileSet) => { next: ProfileSet; result: T }, persist = true): Promise<T> {
+  #change<T>(
+    compute: (set: ProfileSet) => Change<T> | Promise<Change<T>>,
+    persist = true,
+  ): Promise<T> {
     const run = this.#queue.then(async () => {
       const previous = this.#set;
-      const { next, result } = compute(previous);
+      const { next, result } = await compute(previous);
       if (persist) await this.#options.persist?.({ ...next, previous });
       this.#set = next;
       for (const listener of this.#listeners) await listener(previous);
@@ -242,6 +277,7 @@ export function describeProfile(profile: Profile, defaultId: string) {
     name: profile.name,
     main: profile.main ?? "",
     reasoning: profile.reasoning,
+    ...(profile.speed ? { speed: profile.speed } : {}),
     ...(profile.fallbacks?.length ? { fallbacks: [...profile.fallbacks] } : {}),
     ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
     memoryReasoning: profile.memoryReasoning,

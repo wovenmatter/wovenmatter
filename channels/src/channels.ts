@@ -12,7 +12,7 @@ import {
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
 import type { MessageAttachment } from "./attachments.ts";
-import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
+import { type ModelRef, type Profile, parseModelRef, type Reasoning, type Speed, STANDARD_SPEED } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
@@ -728,6 +728,17 @@ export class ChannelManager {
       (ref): ref is string => ref !== undefined && availability?.limit(ref) === undefined,
     );
     return [...new Set(candidates)];
+  }
+
+  /**
+   * The speed a request on `ref` asks for: the profile's, on the main model or the fallback the
+   * channel runs in its place (a subagent on "self" runs that model too). Any other model, like a
+   * subagent's from the pool, runs at Standard.
+   */
+  speed(id: string, ref: string): Speed {
+    const profile = this.profileOf(id);
+    if (!profile?.speed || !hasMain(profile)) return STANDARD_SPEED;
+    return effectiveModel(profile, this.#options.availability).model === ref ? profile.speed : STANDARD_SPEED;
   }
 
   /**

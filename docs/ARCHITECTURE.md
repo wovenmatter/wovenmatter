@@ -1556,7 +1556,11 @@ keeps it for all its channels.
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
-  start or a channel's next open; the sidebar's groups and order are
+  start or a channel's next open. A profile's speed is kept as the person set
+  it on every machine, and each runtime applies it where its own machine's
+  sign-in offers it, read as Pi Durable's chats read it: to the main model or
+  the fallback in its place, and Standard to everything else. The sidebar's
+  groups and order are
   `channels.layout`, which the app writes, and any server for the channel group
   tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
   `rename_channel_group`, `remove_channel_group`). Those run on the caller's own

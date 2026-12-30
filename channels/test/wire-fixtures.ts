@@ -110,6 +110,7 @@ const profile = {
   name: "Default",
   main: "openai-codex/gpt-6-sol",
   reasoning: "high",
+  speed: "fast",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
   memoryReasoning: "medium",
@@ -144,6 +145,7 @@ const catalog = {
           maxTokens: 128_000,
           input: ["text", "image"],
           unsupportedReasoning: ["minimal"],
+          speeds: ["standard", "fast", "ultrafast"],
           pricing: {
             status: "listed",
             rates: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },

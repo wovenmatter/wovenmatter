@@ -28,6 +28,7 @@ import { channelLocalServers, checkModelRoles, createChannelModels, refreshChann
 import { wovenTools } from "./woven-tools.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ChannelRuns } from "./runs.ts";
+import { ChannelSpeeds, type ChannelSpeedsOptions } from "./speeds.ts";
 import { type ChannelServer, type ChannelMoves, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
@@ -61,6 +62,8 @@ export type StartOptions = {
   readonly settings?: SettingsStore;
   /** Pi's model catalog service (tests point it at a fake). */
   readonly catalog?: { readonly fetch?: typeof fetch; readonly baseUrl?: string; readonly now?: () => number };
+  /** Where the account's speeds are read from (tests reach no provider). */
+  readonly speeds?: Pick<ChannelSpeedsOptions, "fetch" | "codexRelease">;
   /** How long a host request waits for the server (tests shorten it). */
   readonly hostTimeoutMs?: number;
   /** Library copy timing (tests shorten it). */
@@ -153,6 +156,7 @@ export async function startRuntime(
           onLocalServersChanged: (ids) => log(`local model servers: ${ids.join(", ")} changed`),
         });
     const models = options.models ?? (live as NonNullable<typeof live>);
+    const speeds = new ChannelSpeeds({ directory: config.paths.dataDir, models, ...options.speeds });
     // This machine's local model servers, from the server: on every connection, when it says they
     // changed, and when someone opens a model list. Their keys are asked for again each time.
     const localServers = live ? channelLocalServers(live) : undefined;
@@ -206,6 +210,7 @@ export async function startRuntime(
     const profiles = new ProfileStore(profileSet, {
       persist: (set) => settings.update((current) => ({ ...current, ...profilesToRaw(set) })).then(() => {}),
       checkModel: (ref) => settingsService?.checkModel(ref),
+      speeds: (ref) => speeds.offeredFor(ref),
     });
     const availability = new ModelAvailability({
       store: registry,
@@ -271,6 +276,7 @@ export async function startRuntime(
           gatewayTools: (install) => gatewayTools(host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
+          atSpeed: (given) => speeds.at(given, (ref) => self.speed(channel.id, ref)),
           onSubagent: (event) =>
             log(
               `channel ${channel.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
@@ -388,11 +394,12 @@ export async function startRuntime(
       store: settings,
       searchProvider,
       modelLimit: (ref) => availability.limit(ref),
+      speeds,
       // Whoever opens a model list sees Pi's current one (fetched when the stored one is over
-      // four hours old) and this machine's local model servers; a slow catalog never holds the
-      // list up long.
+      // four hours old), this machine's local model servers and the speeds its sign-in offers; a
+      // slow catalog never holds the list up long.
       refreshModels: async () => {
-        await Promise.all([refreshModels(), loadLocalServers()]);
+        await Promise.all([refreshModels(), loadLocalServers(), speeds.refresh()]);
       },
     });
     server = await startServer({
