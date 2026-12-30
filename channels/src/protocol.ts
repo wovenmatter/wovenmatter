@@ -13,6 +13,12 @@ const machineId = z.string().min(1).max(200);
 /** A channel's main chat or one of its threads. */
 export type ChannelConversation = { readonly id: number; readonly threadTitle?: string };
 
+/** Who sent a message the server passes on: an agent session, or a timer or wake-up the channel set. */
+const messageFrom = z.union([
+  z.strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) }),
+  z.strictObject({ name: z.string().trim().min(1).max(200), source: z.enum(["timer", "wakeUp"]) }),
+]);
+export type MessageFrom = z.infer<typeof messageFrom>;
 const messageRouting = z.enum(["thread", "reply"]);
 export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
@@ -160,10 +166,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
     fromMachine: machineId.optional(),
-    /** Set by the server: an agent session sent this (`message_channel`), saved as from it. */
-    from: z
-      .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
-      .optional(),
+    /** Set by the server: who sent this, when not the person. Saved with the message. */
+    from: messageFrom.optional(),
+    /** Set by the server for a timer: a message that finds a turn running is not sent (`busy`), instead of steering it. */
+    whenBusy: z.literal("reject").optional(),
     /** Set by the server: a retry with the same id is accepted without submitting again. */
     deliveryId: z.string().min(1).max(128).optional(),
   }),
@@ -450,8 +456,8 @@ export type Replies = {
   "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
-  /** `duplicate`: a retry of a delivery id already accepted. */
-  "message.send": { conversationId: number; submissionId: number } | { duplicate: true };
+  /** `duplicate`: a retry of a delivery id already accepted. `busy`: not sent, as `whenBusy` asked. */
+  "message.send": { conversationId: number; submissionId: number } | { duplicate: true } | { busy: true };
   "message.fromChannel": { conversationId: number; name: string };
   "thread.fork": { thread: ThreadSummary };
   "thread.setTitle": { thread: ThreadSummary };
@@ -526,8 +532,8 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: joined a turn that was already running. */
   steering?: true;
-  /** user: an agent session that sent it (`message_channel`), not the person. */
-  from?: { name: string; sessionId: string };
+  /** user: an agent session (`message_channel`), or a timer or wake-up, that sent it, not the person. */
+  from?: MessageFrom;
   /**
    * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.

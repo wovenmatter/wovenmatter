@@ -3,8 +3,8 @@ import WovenLibrary
 import WovenProtocol
 
 // The scheduler's entries in the one Woven tool catalog.
-// Channels keep their own schedules in the channels' database, so these are not
-// offered to them.
+// A channel's agent uses them as a chat's does: its timers and wake-ups prompt the main
+// chat or thread that set them.
 
 private func schema(_ properties: [String: JSONValue], required: [String] = []) -> JSONValue {
   .object(["type": .string("object"), "properties": .object(properties),
@@ -131,7 +131,6 @@ let scheduleTools: [WovenTool] = [
                                     "description": .string("Only this kind.")])]),
     output: scheduleListing.schema,
     readOnly: true,
-    forChannels: false,
     groups: [.scheduledTasks, .timers],
     run: { call in
       let id = call.arguments.optionalString("scheduleID")
@@ -149,7 +148,6 @@ let scheduleTools: [WovenTool] = [
     description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its project's devices while that one is offline, even while no one has the app open.",
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
-    forChannels: false,
     groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
@@ -162,7 +160,7 @@ let scheduleTools: [WovenTool] = [
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
         enabled: arguments.bool("enabled") ?? true)
       try await call.applyTaskSettings(to: &draft)
-      let entry = try await ScheduleBook.save(nil, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
+      let entry = try await ScheduleBook.save(nil, draft, by: call.caller.sessionID ?? call.caller.channelChatID, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": firesAt(entry)])
     }),
   WovenTool(
@@ -171,7 +169,6 @@ let scheduleTools: [WovenTool] = [
     input: schema(taskFields
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
-    forChannels: false,
     groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
@@ -189,7 +186,7 @@ let scheduleTools: [WovenTool] = [
       try await call.applyTaskSettings(to: &draft)
       if let each = arguments.bool("newSessionEachRun") { draft.newSessionEachRun = each }
       if let enabled = arguments.bool("enabled") { draft.enabled = enabled }
-      let saved = try await ScheduleBook.save(id, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
+      let saved = try await ScheduleBook.save(id, draft, by: call.caller.sessionID ?? call.caller.channelChatID, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(saved.id), "firesAt": firesAt(saved)])
     }),
   WovenTool(
@@ -197,7 +194,6 @@ let scheduleTools: [WovenTool] = [
     description: "Delete a scheduler entry (a scheduled task, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
     input: schema(["scheduleID": text("The entry.")], required: ["scheduleID"]),
     output: deletedShape.schema,
-    forChannels: false,
     groups: [.scheduledTasks, .timers],
     run: { call in
       let tools = call.tools
@@ -209,16 +205,15 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "set_timer",
-    description: "Have this session prompted again after a delay, with an instruction to yourself; returns its `scheduleID`.\nRepeats when `repeatMinutes` is given. Cancel it with `delete_schedule`.",
+    description: "Have this chat prompted again after a delay, with an instruction to yourself; returns its `scheduleID`.\nRepeats when `repeatMinutes` is given. Cancel it with `delete_schedule`.",
     input: schema(["afterSeconds": integer("Seconds from now until it fires."), "instruction": text("What you will be told when it fires."),
                    "repeatMinutes": integer("Fire again every this many minutes."), "title": text("A short name for it.")],
                   required: ["afterSeconds", "instruction"]),
     output: scheduleActionShape.schema,
-    forChannels: false,
     groups: [.timers],
     run: { call in
       let tools = call.tools
-      let session = try await call.callingSession()
+      let session = try await call.callingChat()
       guard let seconds = call.arguments.int("afterSeconds"), seconds >= 0 else { throw ToolFailure("Give `afterSeconds`, 0 or more.") }
       let repeatMinutes = call.arguments.int("repeatMinutes")
       let draft = ScheduleDraft(machineID: session.machineID, kind: .timer, title: call.arguments.optionalString("title") ?? "Timer",
@@ -230,15 +225,14 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "set_wake_up",
-    description: "Have this session woken at a time with a message to yourself, e.g. to check on something later; returns its `scheduleID`.\nCancel it with `delete_schedule`.",
+    description: "Have this chat woken at a time with a message to yourself, e.g. to check on something later; returns its `scheduleID`.\nCancel it with `delete_schedule`.",
     input: schema(["at": text("When, as ISO 8601 with a time zone offset."), "message": text("What you will be told then.")],
                   required: ["at", "message"]),
     output: scheduleActionShape.schema,
-    forChannels: false,
     groups: [.timers],
     run: { call in
       let tools = call.tools
-      let session = try await call.callingSession()
+      let session = try await call.callingChat()
       let at = try date(call.arguments.string("at"), "at")!
       let draft = ScheduleDraft(machineID: session.machineID, kind: .wakeUp, title: "Wake-up",
                                 prompt: try call.arguments.string("message"), sessionID: session.id, startsAt: at)

@@ -21,10 +21,29 @@ struct WorkspaceSessionIndicators: View {
             if showsPullRequest { WorkspacePullRequestBadge(sessionID: sessionID) }
             #endif
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
-                Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
-                    .help("Active timer").accessibilityLabel("Active timer")
+                ActiveTimerIcon()
             }
         }
+    }
+}
+
+/// On the row of a chat with a timer or wake-up set.
+struct ActiveTimerIcon: View {
+    var body: some View {
+        Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
+            .help("Active timer").accessibilityLabel("Active timer")
+    }
+}
+
+extension ApplicationModel {
+    /// A timer or wake-up is set in a channel's main chat, or its thread `conversationID`, or with
+    /// `includingThreads` in any of its chats. While the channel may not use timers, none fires.
+    func hasActiveTimer(channelID: String, conversationID: Int? = nil, includingThreads: Bool = false) -> Bool {
+        guard !agentTools.timers.isEmpty, let access = channels.wovenTools, access.allows(channelID),
+              access.groups(for: channelID).contains(.timers) else { return false }
+        let chats = includingThreads ? channels.savedChats.filter { $0.channelID == channelID }
+            : [channels.savedChat(channelID: channelID, conversationID: conversationID)].compactMap { $0 }
+        return agentTools.timers.contains { timer in !timer.isPaused && chats.contains { $0.session.id == timer.sessionID } }
     }
 }
 

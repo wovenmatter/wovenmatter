@@ -244,6 +244,7 @@ enum ScheduledTaskTerms {
     /// Who wrote an entry: the person, or the agent's chat.
     static func author(_ sessionID: String?, model: MobileModel) -> String {
         guard let sessionID else { return "You" }
+        if let chat = model.app.workspace.channelChat(id: sessionID) { return "Channel · \(chat.title)" }
         guard let session = model.app.workspace.conversation(id: sessionID) else { return "Agent" }
         return "\(session.runtimeKind?.displayName ?? "Agent") · \(session.title)"
     }

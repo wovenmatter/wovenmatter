@@ -14,13 +14,13 @@ export const MIRROR_BATCH = 200;
 
 type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
 
-/** The agent session a chat message came from (`message_channel`), when not the person. */
+/** The agent session (`message_channel`), or the timer or wake-up, a chat message came from, when not the person. */
 function sender(entry: EntryRecord): MirrorItem["from"] {
-  const data = entry.data as { from?: { name?: unknown; sessionId?: unknown } } | undefined;
+  const data = entry.data as { from?: { name?: unknown; sessionId?: unknown; source?: unknown } } | undefined;
   const from = data && typeof data === "object" && !Array.isArray(data) ? data.from : undefined;
-  return typeof from?.name === "string" && typeof from.sessionId === "string"
-    ? { name: from.name, sessionId: from.sessionId }
-    : undefined;
+  if (typeof from?.name !== "string") return undefined;
+  if (typeof from.sessionId === "string") return { name: from.name, sessionId: from.sessionId };
+  return from.source === "timer" || from.source === "wakeUp" ? { name: from.name, source: from.source } : undefined;
 }
 
 /**

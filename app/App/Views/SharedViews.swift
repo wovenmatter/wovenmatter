@@ -135,6 +135,8 @@ struct RailRow: View {
     let hoverID: String
     var trailing: String? = nil
     var showsPin = false
+    /// A channel thread's timer; a row with a `conversationID` shows its own.
+    var showsTimer = false
     var selected = false
     var isRunningConversation = false
     var conversationID: String? = nil
@@ -196,6 +198,7 @@ struct RailRow: View {
                     WorkspaceSessionIndicators(sessionID: conversationID, showsSubagents: false, showsPullRequest: true)
                         .layoutPriority(1)
                 }
+                if showsTimer { ActiveTimerIcon() }
                 if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
@@ -599,6 +602,8 @@ struct ConversationRowLabel: View {
     let glyph: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
     var sessionID: String? = nil
+    /// A channel chat's timer; a row with a `sessionID` shows its own.
+    var showsTimer = false
     let unread: Bool
     let selected: Bool
     let hovered: Bool
@@ -634,6 +639,7 @@ struct ConversationRowLabel: View {
                 if let sessionID {
                     WorkspaceSessionIndicators(sessionID: sessionID, showsWorking: fold == nil)
                 }
+                if showsTimer { ActiveTimerIcon() }
                 if let fold { fold.placeholder }
                 Group {
                     if let harnessLogo {
@@ -675,6 +681,7 @@ extension View {
 /// A channel's main chat or own thread, listed like a chat.
 struct ChannelChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
     let chat: ChannelChatSummary
     let device: String
@@ -694,6 +701,7 @@ struct ChannelChatRow: View {
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
         let time = shortTime(chat.lastActivityAt)
         let hoverAction = hovered ? inboxAction : nil
+        let hasTimer = appModel?.hasActiveTimer(channelID: chat.target.channelID, conversationID: chat.target.conversationID) == true
         Button(action: action) {
             ConversationRowLabel(
                 title: title,
@@ -702,6 +710,7 @@ struct ChannelChatRow: View {
                 harness: "Channels",
                 time: time,
                 glyph: glyph,
+                showsTimer: hasTimer,
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
@@ -722,7 +731,7 @@ struct ChannelChatRow: View {
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, device, time,
+        .accessibilityValue(([chat.unread ? "Unread" : nil, hasTimer ? "Active timer" : nil, subtitle, device, time,
                               chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")

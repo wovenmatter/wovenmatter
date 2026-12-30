@@ -1,7 +1,9 @@
 import { chmod, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Conversation, ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
+import {
+  type Conversation, ConversationBusy, type ConversationView, type ConversationWatch, type LiveState,
+} from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { hostImages } from "./attachments.ts";
 import type { ChannelManager, ModelStatus } from "./channels.ts";
@@ -506,13 +508,19 @@ class Connection {
             {
               routing: request.routing,
               from: request.from,
+              ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };
-        return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
+        try {
+          return await (request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit());
+        } catch (error) {
+          if (request.whenBusy && error instanceof ConversationBusy) return { busy: true };
+          throw error;
+        }
       }
       case "message.fromChannel": {
         const target = await manager.get(request.channelId);

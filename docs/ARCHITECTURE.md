@@ -1530,6 +1530,20 @@ harness than the task's (it was switched), when the task starts a new one with
 its own. An entry that came due while the machines that run it were off fires
 once, late, when one is back. No occurrence fires twice, unless the devices
 that could run it cannot reach each other at that moment.
+
+A channel's agent uses the same schedule tools, when its **Timers** and
+**Scheduled tasks** groups allow them, and the same entries. Its timers and
+wake-ups prompt the main chat or thread that set them, through the channels
+runtime, as a message that says what sent it. One that finds the chat in a turn,
+or the runtime not running, is tried again a little later. The runtime takes
+each occurrence once by a delivery id made from the entry and its time, and the
+entry moves on only after that, so neither a lost answer nor a restart loses or
+repeats one. While the channel or chat is in the Trash, or the channel may not
+use Timers, a timer waits, and then fires once, late. It is handed to the
+machine its channel moves to, where it does not repeat what has fired, and goes
+with a deleted thread or purged channel. A task a channel creates runs in a
+session of its own, as any task does.
+
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.

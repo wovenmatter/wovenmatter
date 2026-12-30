@@ -259,6 +259,8 @@ export class MemoryExtractor {
     for (const { conversationId } of await channel.memoryConversations()) {
       for await (const entry of channel.ownEntries(conversationId, memory.checkpoint)) {
         checkpoint = Math.max(checkpoint, entry.id);
+        // A timer's words are the channel's own to itself, not the user's.
+        if (entry.kind === "channel.input" && (entry.data as { from?: { source?: unknown } } | undefined)?.from?.source) continue;
         const shown = displayEntry(entry);
         const text = shown?.text.trim();
         if (!shown || !text) continue;

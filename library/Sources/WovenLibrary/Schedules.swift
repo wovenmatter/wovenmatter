@@ -143,6 +143,86 @@ extension Library {
     }
   }
 
+  /// The channel chat a timer or wake-up prompts.
+  public struct ChannelTimer: Sendable, Hashable {
+    public var channelID: String
+    public var conversationID: Int
+    /// The channel, or this chat of it, is in the Trash.
+    public var trashed: Bool
+  }
+
+  /// This machine's timers and wake-ups of channel chats, by entry, once they have followed
+  /// their channels: one whose channel has moved goes to its new machine, one whose chat is saved
+  /// under another session here names that one, and one whose channel or thread is deleted is
+  /// deleted. One whose channel is not saved here in full yet is left out, and left alone.
+  public func channelTimers() async throws -> [String: ChannelTimer] {
+    let machineID = machineID
+    let found = try await read { db in try Self.channelTimers(db, here: machineID) }
+    guard found.contains(where: { $0.change != nil }) else {
+      return Dictionary(uniqueKeysWithValues: found.compactMap { found in found.timer.map { (found.id, $0) } })
+    }
+    return try await write { writer in
+      var timers: [String: ChannelTimer] = [:]
+      for found in try Self.channelTimers(writer.db, here: machineID) {
+        timers[found.id] = found.timer
+        switch found.change {
+        case .delete: try writer.delete("schedules", id: found.id)
+        case .put(let values): try writer.put("schedules", id: found.id, values)
+        case nil: break
+        }
+      }
+      return timers
+    }
+  }
+
+  private struct FoundChannelTimer: Sendable {
+    enum Change: Sendable { case delete, put([String: SQLValue]) }
+    var id: String
+    var timer: ChannelTimer?
+    var change: Change?
+  }
+
+  private static func channelTimers(_ db: Connection, here: String) throws -> [FoundChannelTimer] {
+    try db.query("""
+      SELECT s.id, s.session_id, s.created_at, s.edited_at, st.last_fired_at, st.fired_at
+      FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
+      WHERE s.deleted = 0 AND s.kind != 'task' AND s.machine_id = ? AND s.session_id LIKE 'channel:%'
+      """, [.text(here)]).compactMap { row in
+      // channel:<machine>:<stint>:<channel>:<conversation>
+      let session = row.text("session_id") ?? ""
+      let parts = session.split(separator: ":")
+      guard let id = row.text("id"), parts.count >= 4, let conversationID = Int(parts[parts.count - 1]) else { return nil }
+      let channelID = String(parts[parts.count - 2])
+      guard let channel = try db.query("SELECT machine_id, trashed, deleted FROM channels WHERE id = ?", [.text(channelID)]).first,
+            let host = channel.text("machine_id") else { return nil }
+      if channel.bool("deleted") { return FoundChannelTimer(id: id, change: .delete) }
+      if host != here {
+        var values: [String: SQLValue] = ["machine_id": .text(host)]
+        // What has fired is known only here, and a machine counts an entry from a minute
+        // before it was written: written as of its last firing, it does not repeat there.
+        if let fired = [row.integer("last_fired_at"), row.integer("fired_at")].compactMap({ $0 }).max() {
+          values["edited_at"] = .integer(max(row.integer("edited_at") ?? row.integer("created_at") ?? 0, fired + 60_000))
+        }
+        return FoundChannelTimer(id: id, change: .put(values))
+      }
+      let chats = try db.query("""
+        SELECT c.session_id, c.conversation_id, c.kind, s.archived FROM channel_chats c JOIN sessions s ON s.id = c.session_id
+        WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.channel_id = ?
+        """, [.text(here), .text(channelID)])
+      guard let chat = chats.first(where: { $0.integer("conversation_id") == Int64(conversationID) }),
+            let current = chat.text("session_id") else {
+        // Its main chat is always saved: with it here, a chat that is not has been deleted.
+        let saved = chats.contains { $0.text("kind") == SavedChannelChat.Kind.main.rawValue }
+        return saved ? FoundChannelTimer(id: id, change: .delete) : nil
+      }
+      return FoundChannelTimer(
+        id: id,
+        timer: ChannelTimer(channelID: channelID, conversationID: conversationID,
+                            trashed: channel.bool("trashed") || chat.bool("archived")),
+        change: current == session ? nil : .put(["session_id": .text(current)]))
+    }
+  }
+
   /// Sets when an entry next fires, worked out from the row with `stamp`.
   public func setNextFire(_ id: String, at next: Date?, stamp: String) async throws {
     try await write { writer in

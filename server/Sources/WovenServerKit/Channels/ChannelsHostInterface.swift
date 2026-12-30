@@ -211,7 +211,9 @@ struct MirrorChannel: Decodable, Sendable {
 
     struct From: Decodable, Sendable {
       var name: String
-      var sessionId: String
+      var sessionId: String?
+      /// `timer` or `wakeUp`, when one of the channel's own sent it.
+      var source: ItemSource?
     }
   }
 
@@ -339,7 +341,7 @@ enum ChannelsMirrorMapping {
     let items = push.items.map { item in
       let session = channelSession(host: host, channelID: channel.id, conversationID: item.conversationId)
       return ChannelMirror.Item(id: "\(session):\(item.key)", sessionID: session, content: content(item),
-                            author: item.from.map { ItemAuthor(channelID: nil, name: $0.name, sessionID: $0.sessionId) },
+                            author: item.from.map { ItemAuthor(channelID: nil, name: $0.name, sessionID: $0.sessionId, source: $0.source) },
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return ChannelMirror(

@@ -105,6 +105,7 @@ struct ChannelsSidebarSection: View {
     let onSelect: (ChannelTarget) -> Void
     let onOpenSettings: () -> Void
 
+    @Environment(\.workspaceApplicationModel) private var appModel
     @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
     @State private var creatingChannel = false
     @State private var newChannelName = ""
@@ -338,6 +339,7 @@ struct ChannelsSidebarSection: View {
                 selected: onMain,
                 isRunning: running,
                 isUnread: unread,
+                hasTimer: appModel?.hasActiveTimer(channelID: channel.id, includingThreads: !expanded) == true,
                 threadsExpanded: expanded,
                 onToggleThreads: { toggleThreads(channel.id) }
             ) {
@@ -400,6 +402,7 @@ struct ChannelsSidebarSection: View {
                     title: thread.label,
                     hoverID: "channel-thread:\(channel.id):\(thread.conversationId)",
                     showsPin: thread.isPinned,
+                    showsTimer: appModel?.hasActiveTimer(channelID: channel.id, conversationID: thread.conversationId) == true,
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
                     isUnread: channels.isUnread(target),
@@ -517,6 +520,7 @@ private struct ChannelListRow: View {
     let selected: Bool
     let isRunning: Bool
     let isUnread: Bool
+    let hasTimer: Bool
     let threadsExpanded: Bool
     let onToggleThreads: () -> Void
     let action: () -> Void
@@ -529,7 +533,7 @@ private struct ChannelListRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(name)
-            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+            .accessibilityValue([isUnread ? "Unread" : nil, hasTimer ? "Active timer" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) { chevron }
             .scrollAwareHover($hovered, token: hoverID)
@@ -544,6 +548,7 @@ private struct ChannelListRow: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if hasTimer { ActiveTimerIcon() }
                 if isUnread { UnreadDot() }
                 if let status {
                     Text(status)

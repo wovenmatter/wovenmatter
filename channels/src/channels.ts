@@ -17,7 +17,7 @@ import { conversationId as toConversationId, entryId as toEntryId } from "./ids.
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
 import type { ProfileStore } from "./profiles.ts";
-import type { ChannelConversation, MessageRouting } from "./protocol.ts";
+import type { ChannelConversation, MessageFrom, MessageRouting } from "./protocol.ts";
 import { sharedDatabaseView } from "./storage/database.ts";
 import {
   type ChannelRecord,
@@ -215,8 +215,10 @@ export class Channel {
       readonly routing?: MessageRouting;
       /** The channel and chat a channel-to-channel message came from, for routing replies. */
       readonly fromChannel?: { readonly channelId: string; readonly conversationId?: number };
-      /** An agent session sent it: saved in the library as from that session. */
-      readonly from?: { readonly name: string; readonly sessionId: string };
+      /** An agent session, or a timer or wake-up, sent it: saved in the library as from that. */
+      readonly from?: MessageFrom;
+      /** Throws `ConversationBusy` while the conversation works, instead of steering it. */
+      readonly whenBusy?: "reject";
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */
@@ -235,6 +237,7 @@ export class Channel {
       .filter(Boolean)
       .join("\n\n");
     const images = options.images?.content ?? [];
+    const sendingMachine = this.#sendingMachines.get(conversation.id);
     // Before the turn can call a tool.
     if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
     else this.#sendingMachines.delete(conversation.id);
@@ -244,7 +247,7 @@ export class Channel {
         content: images.length
           ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
           : words,
-        whenBusy: "steer",
+        whenBusy: options.whenBusy ?? "steer",
         // Hidden inputs reach the model but never the chat (transcript.ts).
         entry: {
           kind: "channel.input",
@@ -261,7 +264,11 @@ export class Channel {
         },
       },
       ctx,
-    );
+    ).catch((error: unknown) => {
+      // Not sent: the running turn still answers the message before.
+      if (sendingMachine && !this.#sendingMachines.has(conversation.id)) this.#sendingMachines.set(conversation.id, sendingMachine);
+      throw error;
+    });
     const main = await this.main();
     if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
     return { conversation, submission };

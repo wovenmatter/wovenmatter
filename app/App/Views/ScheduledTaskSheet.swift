@@ -193,6 +193,7 @@ struct ScheduledTaskSheet: View {
 
     private func author(_ sessionID: String?) -> String {
         guard let sessionID else { return "You" }
+        if let chat = model.workspace.channelChat(id: sessionID) { return "Channel · \(chat.title)" }
         guard let session = model.workspace.conversation(id: sessionID) else { return "Agent" }
         return "\(session.runtimeKind?.displayName ?? "Agent") · \(session.title)"
     }

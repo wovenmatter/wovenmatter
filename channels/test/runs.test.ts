@@ -1,6 +1,8 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mirrorItems } from "../src/mirror.ts";
 import type {
   ChannelRun,
   ChannelSummary,
@@ -81,5 +83,36 @@ describe("running chats", () => {
     await server.until(() => pushed(channel.id).length === 4);
     expect(pushed(channel.id)[3]).toEqual(idle);
     await expect.poll(() => app.idleForUpdate()).toBe(true);
+  });
+
+  it("takes a timer's message once, when the running turn has ended, as from the timer", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const ada = await app.manager.get(channel.id);
+    const main = await ada.main();
+    const timer = {
+      channelId: channel.id, conversationId: main.id, text: "Check the build.", context: "A timer you set has fired.",
+      from: { name: "Build check", source: "timer" }, whenBusy: "reject", deliveryId: "timer:t-1@1",
+    };
+    hold();
+    await server.request("message.send", { channelId: channel.id, text: "hello", fromMachine: "studio" });
+    expect(await server.request("message.send", timer)).toEqual({ busy: true });
+    // The running turn still answers the person's message, from the machine they sent it on.
+    expect(ada.sendingMachine(main.id)).toBe("studio");
+    letGo();
+    await expect.poll(async () => (await listed()).length).toBe(0);
+
+    // Refused while busy, the same delivery goes through now, and only once.
+    expect(await server.request("message.send", timer)).toMatchObject({ conversationId: main.id });
+    expect(await server.request("message.send", timer)).toEqual({ duplicate: true });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const entries: EntryRecord[] = [];
+    for await (const entry of ada.ownEntries(main.id)) entries.push(entry);
+    const sent = mirrorItems(entries).items.map(({ item }) => item).filter((item) => item.kind === "user");
+    // The chat shows the instruction alone; that a timer sent it is told to the model beside it.
+    expect(sent.map((item) => [item.text, item.from])).toEqual([
+      ["hello", undefined],
+      ["Check the build.", { name: "Build check", source: "timer" }],
+    ]);
+    expect(JSON.stringify(entries)).toContain("A timer you set has fired.");
   });
 });
