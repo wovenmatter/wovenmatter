@@ -210,6 +210,20 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(!ProviderLimits.ProviderRefusal(status: 500).signedOut)
 }
 
+@Test func aSignedInClaudeWhoseLimitsCouldNotBeReadStaysAnAccount() throws {
+  let failed = try #require(ProviderLimits.claude(try json("""
+    {"email": "A@example.com", "organization": "Org", "plan": "Claude Max", "error": "Claude Code could not get its limits."}
+    """)))
+  let alone = UsageLimit.merged([(machineID: "air", limits: [failed])])
+  #expect(alone.map(\.limit) == [failed] && failed.error != nil && failed.plan == "Claude Max")
+  // Read on another machine, it is that account, with the reading that succeeded.
+  let read = try #require(ProviderLimits.claude(try json("""
+    {"email": "a@example.com", "organization": "Org", "plan": "Claude Max", "rateLimits": {"seven_day": {"utilization": 40}}}
+    """)))
+  let merged = UsageLimit.merged([(machineID: "air", limits: [failed]), (machineID: "mini", limits: [read])])
+  #expect(merged.count == 1 && merged[0].limit == read && merged[0].machineIDs == ["air", "mini"])
+}
+
 @Test func aReadingWithoutItsWorkspaceJoinsThePersonsOneAccount() {
   let full = UsageLimit(provider: "codex", account: "acct/a@example.com", accountLabel: "a@example.com", checkedAt: now)
   let partial = UsageLimit(provider: "codex", account: "/a@example.com", accountLabel: "a@example.com",
