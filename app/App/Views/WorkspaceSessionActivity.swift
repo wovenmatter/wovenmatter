@@ -22,10 +22,39 @@ struct WorkspaceSessionIndicators: View {
             if showsPullRequest { WorkspacePullRequestBadge(sessionID: sessionID) }
             #endif
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
-                Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
-                    .help("Active timer").accessibilityLabel("Active timer")
+                ActiveTimerIcon()
             }
         }
+    }
+}
+
+/// On the row of a chat with a timer or wake-up set.
+struct ActiveTimerIcon: View {
+    var body: some View {
+        Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
+            .help("Active timer").accessibilityLabel("Active timer")
+    }
+}
+
+extension ApplicationModel {
+    /// A timer or wake-up is set there (`activeTimers`).
+    func hasActiveTimer(channelID: String, conversationID: Int? = nil, includingThreads: Bool = false,
+                        besides shown: [ChannelThread] = []) -> Bool {
+        activeTimers(channelID: channelID, conversationID: conversationID, includingThreads: includingThreads, besides: shown) > 0
+    }
+
+    /// How many timers and wake-ups are set in a channel's main chat, or its thread `conversationID`, or with
+    /// `includingThreads` in any of its chats, besides the threads that show. While the channel may not use timers, none fires.
+    func activeTimers(channelID: String, conversationID: Int? = nil, includingThreads: Bool = false,
+                      besides shown: [ChannelThread] = []) -> Int {
+        guard !agentTools.timers.isEmpty, let access = channels.wovenTools, access.allows(channelID),
+              access.groups(for: channelID).contains(.timers) else { return 0 }
+        let chats = includingThreads
+            ? channels.savedChats.filter { chat in
+                chat.channelID == channelID && !shown.contains { $0.conversationId == chat.conversationID }
+            }
+            : [channels.savedChat(channelID: channelID, conversationID: conversationID)].compactMap { $0 }
+        return agentTools.timers.count { timer in !timer.isPaused && chats.contains { $0.session.id == timer.sessionID } }
     }
 }
 
@@ -34,11 +63,18 @@ struct WorkspaceSessionProvenance: View {
     let sessionID: String
     var body: some View {
         if let tools = model?.agentTools {
-            let timers = tools.timers.filter { $0.sessionID == sessionID && !$0.isPaused }
-            if !timers.isEmpty {
-                Label(timers.count == 1 ? "Active timer" : "\(timers.count) active timers", systemImage: "timer")
-                    .font(.system(size: 12)).foregroundStyle(WovenPalette.foreground)
-            }
+            ActiveTimersLabel(count: tools.timers.count { $0.sessionID == sessionID && !$0.isPaused })
+        }
+    }
+}
+
+/// A hover card's line for the timers and wake-ups that are set; nothing for none.
+struct ActiveTimersLabel: View {
+    let count: Int
+    var body: some View {
+        if count > 0 {
+            Label(count == 1 ? "Active timer" : "\(count) active timers", systemImage: "timer")
+                .font(.system(size: 12)).foregroundStyle(WovenPalette.foreground)
         }
     }
 }
@@ -54,13 +90,20 @@ struct WorkspaceIncomingAgentHeader: View {
                 HStack(spacing: 5) { LucideIcon(glyph: .compass, size: 12); Text("Goal continuation") }
                     .font(.system(size: 11.5, weight: .medium)).foregroundStyle(WovenPalette.mutedForeground)
             } else if kind == .timer {
-                Label("Timer", systemImage: "timer").font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(WovenPalette.mutedForeground)
+                WorkspaceTimerLabel()
             } else {
                 WorkspaceSenderLink(name: message.senderSessionTitle ?? "session",
                                     harness: message.senderAgent.map { AgentRuntimeKind(rawValue: $0)?.displayName ?? $0 }) { open(source) }
             }
         }
+    }
+}
+
+/// Above a message a timer or wake-up sent.
+struct WorkspaceTimerLabel: View {
+    var body: some View {
+        Label("Timer", systemImage: "timer").font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(WovenPalette.mutedForeground)
     }
 }
 
@@ -148,6 +191,8 @@ struct ChannelSenderHeader: View {
         let open = target.map { id in { openConversation(id) } }
         if let report = sender.report {
             WorkspaceSessionOutcomeRow(title: session?.title ?? sender.name, outcome: report, open: open)
+        } else if sender.isTimer {
+            WorkspaceTimerLabel()
         } else {
             WorkspaceSenderLink(name: session?.title ?? sender.name, harness: session?.runtimeName,
                                 help: sender.channelID == nil ? "Open the session that sent this message"

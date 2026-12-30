@@ -137,6 +137,43 @@ struct HomeChatRow: View {
     }
 }
 
+/// A channel's main chat or thread as Recents shows it: a chat's row, with the
+/// channel's or thread's glyph and what it is under the title.
+struct HomeChannelRow: View {
+    let chat: ChannelChatSummary
+    let running: Bool
+    /// It waits on the person.
+    let waiting: Bool
+    let action: () -> Void
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        let label = InboxChannelChatLabel(chat)
+        Button(action: action) {
+            HomeRowLabel(title: label.title, subtitle: label.place, emphasized: chat.unread) {
+                HomeGlyph(glyph: label.glyph)
+            } trailing: {
+                HStack(spacing: 6) {
+                    if chat.isPinned { LucideIcon(glyph: .pin, size: 12).foregroundStyle(WovenPalette.mutedForeground) }
+                    if waiting {
+                        LucideIcon(glyph: .alertCircle, size: 13).foregroundStyle(theme.palette.themeAccent)
+                    } else if running {
+                        ConversationRunningDots()
+                    }
+                    if chat.unread { Circle().fill(theme.palette.themeAccent).frame(width: 8, height: 8) }
+                    Text(homeRowTime(chat.lastActivityAt))
+                        .font(.caption).monospacedDigit().foregroundStyle(WovenPalette.mutedForeground)
+                }
+            }
+        }
+        .buttonStyle(HomeRowButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue([waiting ? "Waiting for you" : running ? "Running" : nil, chat.unread ? "Unread" : nil, chat.isPinned ? "Pinned" : nil]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("home-channel-\(chat.sessionID)")
+    }
+}
+
 /// A note or app as lists show it: its kind, title, a line under it, and its time.
 struct HomeArtifactRow: View {
     let note: WorkspaceNoteRecord

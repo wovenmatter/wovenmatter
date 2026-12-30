@@ -14,11 +14,12 @@ Right-click a chat in the sidebar:
 
 ## Channels and threads
 
-Right-click a channel or thread, in the Channels list or the Inbox, and choose
+Right-click a channel or thread, in the Channels list, Recents or the Inbox, and choose
 **Export messages**. It saves the whole main chat or thread in the same form,
 from the synced copy while the channel's machine is offline, which can miss the
-newest messages. A message from another channel is under that channel's name,
-and a session's report is one line. There is no full run, because channels
+newest messages. A message from a session or another channel is under its
+name, one from a timer under "Timer", and a session's report is one line.
+Attached files are listed, not included. There is no full run, because channels
 don't show thinking or tool calls.
 
 ## Notes and apps

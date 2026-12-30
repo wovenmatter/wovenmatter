@@ -34,6 +34,13 @@ when one of them is back, then carries on from its next time; missed runs are
 not each repeated. An entry whose chat is busy is tried again a little later. A
 one-time timer or wake-up is removed after it fires.
 
+Channels can do all of this too, in their main chat and their threads. A timer
+a channel sets prompts the chat it was set in, moves with the channel, and is
+removed if you delete that thread. While you have the channel's **Timers** tools
+off, or the channel is deleted but can still be restored, its timers wait. One
+that came due meanwhile fires once when you turn them back on or restore the
+channel. A task a channel creates runs in its own chat.
+
 **Scheduled tasks** in the sidebar lists every task. You can create, edit and
 delete tasks there, whichever device they prefer. Timers and wake-ups stay
 with the chats that set them.

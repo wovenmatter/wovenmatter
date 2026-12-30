@@ -275,6 +275,14 @@ final class WorkspaceStore {
         return workspaceOverview?.channelChats.first { $0.id == id }
     }
 
+    /// The channel chat that wrote something as session `id`. Its session is another once its channel
+    /// has moved: the channel and the conversation, which end the id, stay the same.
+    func channelChat(author id: String) -> WorkspaceConversationRecord? {
+        let chat = id.split(separator: ":").suffix(2)
+        guard id.hasPrefix("channel:"), chat.count == 2 else { return nil }
+        return channelChat(id: id) ?? workspaceOverview?.channelChats.first { $0.id.split(separator: ":").suffix(2) == chat }
+    }
+
     /// Sessions with a turn running.
     var runningConversationIDs: Set<String> {
         Set(workspaceOverview?.conversations.filter { $0.activity == .working }.map(\.id) ?? [])
@@ -296,7 +304,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Channel chats show only in the channels' own surfaces and the Inbox.
+            // Channel chats show only in the channels' own surfaces, Recents and the Inbox.
             let sessions = listed.filter { $0.runtime != .channels }
             let channelChats = listed.filter { $0.runtime == .channels }
             let notes = await listedNotes

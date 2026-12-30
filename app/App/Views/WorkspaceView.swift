@@ -77,6 +77,7 @@ extension EnvironmentValues {
     }
     private lazy var forwardedMenu = WorkspaceMenuActions(
         newChat: { [weak self] in self?.menu?.newChat() },
+        newChannel: { [weak self] in self?.menu?.newChannel() },
         newNote: { [weak self] in self?.menu?.newNote() },
         newBrowserTab: { [weak self] in self?.menu?.newBrowserTab() },
         refresh: { [weak self] in self?.menu?.refresh() })
@@ -126,6 +127,7 @@ struct WorkspaceView: View {
     @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
+    @State private var creatingChannel = false
     /// The pictures shown over the window, when any are.
     @State private var imageViewer: ImageViewerRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -240,6 +242,7 @@ struct WorkspaceView: View {
         .environment(\.openImageViewer, windowActions.forwarding(openImageViewer: { imageViewer = $0 }))
         .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
+            newChannel: { creatingChannel = true },
             newNote: { createNote() },
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
@@ -288,6 +291,8 @@ struct WorkspaceView: View {
         .debugCommand("new:", startDebugChat)
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
+        // `new-channel` asks for a new channel, as File > New Channel does.
+        .debugRequest("new-channel") { creatingChannel = true }
         // `channel:ID` opens a channel's chat; `channels-settings` Settings > Channels;
         // `channels` the channel list in the sidebar; `project:ID` a project (`project:` All projects).
         .debugCommand("channel:") { selectChannel(ChannelTarget(machineID: model.channels.machineID(of: $0) ?? "", channelID: $0)) }
@@ -483,6 +488,10 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented: $showsWorkspaceTrash) {
             WorkspaceTrashSheet(model: model)
+        }
+        .holdsHoverCards(while: creatingChannel)
+        .sheet(isPresented: $creatingChannel) {
+            NewChannelPrompt(channels: model.channels, onClose: { creatingChannel = false }, onCreate: selectChannel)
         }
         .sheet(item: $archivedLibrarySource) { item in
             LibrarySourceSheet(item: item, model: model)
@@ -1628,35 +1637,11 @@ struct WorkspaceView: View {
         _ attachment: AgentMessageAttachmentDraft,
         conversationID: String
     ) {
-        var current = attachmentDraftsByConversation[conversationID] ?? []
-        let duplicate = current.contains { existing in
-            switch (existing, attachment) {
-            case (.file(let lhs), .file(let rhs)): lhs.contentHash == rhs.contentHash
-            case (.reference(let lhs), .reference(let rhs)):
-                lhs.kind == rhs.kind && lhs.resourceID == rhs.resourceID
-            default: false
-            }
+        do {
+            try attachmentDraftsByConversation[conversationID, default: []].attach(attachment)
+        } catch {
+            showNotice(error.localizedDescription)
         }
-        guard !duplicate else { return }
-        let files = (current + [attachment]).compactMap { draft -> AgentFileAttachmentDraft? in
-            guard case .file(let file) = draft else { return nil }
-            return file
-        }
-        guard files.count <= AgentMessageAttachmentLimits.maximumCount else {
-            showNotice(AgentMessageAttachmentError.tooManyFiles(
-                maximum: AgentMessageAttachmentLimits.maximumCount
-            ).localizedDescription)
-            return
-        }
-        guard files.reduce(Int64(0), { $0 + $1.sizeBytes })
-                <= AgentMessageAttachmentLimits.maximumTotalBytes else {
-            showNotice(AgentMessageAttachmentError.totalTooLarge(
-                maximumBytes: AgentMessageAttachmentLimits.maximumTotalBytes
-            ).localizedDescription)
-            return
-        }
-        current.append(attachment)
-        attachmentDraftsByConversation[conversationID] = current
     }
 
     /// Adds text cited from a reply to the panel's next message, and puts

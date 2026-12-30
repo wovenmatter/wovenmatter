@@ -25,6 +25,10 @@ final class ChannelChatStore {
     private(set) var loading = true
     private(set) var sending = false
     private(set) var stopping = false
+    /// How often the person pressed Stop, so a message whose files are still on their way then is not sent.
+    @ObservationIgnored private var stops = 0
+    /// Ends the wait for a message's files. The one on its way goes on, and no other starts.
+    @ObservationIgnored private var stopUpload: (() -> Void)?
     var error: String?
 
     /// The runtime and the library number their history differently.
@@ -68,6 +72,12 @@ final class ChannelChatStore {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
+    /// The running turn's checklist, for the composer's Tasks badge.
+    var taskProgress: ConversationTaskProgress? {
+        ConversationTaskProgress(runID: key.channelID, planID: "plan",
+                                 entries: state.plan.map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) })
+    }
+
     var turns: [ChannelTurn] {
         ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
@@ -107,10 +117,15 @@ final class ChannelChatStore {
                     self?.opened(opened)
                 }, event: { [weak self] event in
                     self?.receive(event)
-                }, failure: { [weak self] failure in
+                }, stopOnNotFound: true, failure: { [weak self] failure in
                     guard let self else { return }
-                    error = failure.message
                     loading = false
+                    if failure.code == .notFound, viewedID != nil {
+                        // Its thread was deleted: nothing runs, and no error shows until the list closes the page.
+                        state.apply(.run(started: false))
+                    } else {
+                        error = failure.message
+                    }
                     // A thread deleted while the app was closed: the channel's list tells.
                     let channelID = key.channelID
                     if key.conversationID != nil { Task { [weak channels = self.channels] in await channels?.loadThreads(channelID: channelID) } }
@@ -258,11 +273,19 @@ final class ChannelChatStore {
         return await task.value
     }
 
+    /// The most the channels runtime takes as one message's text.
+    private static let maximumCharacters = 100_000
+
     /// Reports whether the server took the message, so the composer keeps it otherwise.
-    func send(text: String, images: [Attachment] = [], context: String?) async -> Bool {
+    func send(text: String, attachments: [AgentMessageAttachmentDraft] = [], context: String?) async -> Bool {
         guard isReady, let viewedID, let channels else { return false }
-        if text.count > ChannelAttachmentDraft.maxMessageCharacters {
-            error = "Message and attachments must total fewer than 100,000 characters."
+        if text.count > Self.maximumCharacters {
+            error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
+            return false
+        }
+        // One put back after a failed send can have more than one message takes.
+        do { try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes)) } catch {
+            self.error = error.localizedDescription
             return false
         }
         sending = true
@@ -273,22 +296,47 @@ final class ChannelChatStore {
         state.pending.append(.init(id: pendingID, text: text))
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text)]
-        if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
+        let stops = stops
         do {
-            _ = try await channels.call("message.send", fields)
-            return true
+            let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
+            if let files, stops == self.stops {
+                if !files.isEmpty { fields["attachments"] = try JSONValue(encoding: files) }
+                _ = try await channels.call("message.send", fields)
+                return true
+            }
         } catch {
-            state.pending.removeAll { $0.id == pendingID }
-            self.error = error.localizedDescription
-            return false
+            if stops == self.stops { self.error = error.localizedDescription }
         }
+        state.pending.removeAll { $0.id == pendingID }
+        return false
+    }
+
+    /// The message's files on the channel's machine, or nil when Stop came first.
+    private func upload(_ attachments: [AgentMessageAttachmentDraft], with channels: ChannelsStore) async throws -> [Attachment]? {
+        let (uploaded, finish) = AsyncThrowingStream<[Attachment], any Error>.makeStream()
+        let channelID = key.channelID
+        let work = Task {
+            do {
+                finish.yield(try await channels.attachments(attachments, for: channelID))
+                finish.finish()
+            } catch { finish.finish(throwing: error) }
+        }
+        stopUpload = {
+            work.cancel()
+            finish.finish()
+        }
+        defer { stopUpload = nil }
+        for try await files in uploaded { return files }
+        return nil
     }
 
     func stop() async {
         guard !stopping, let viewedID, let channels else { return }
         stopping = true
+        stops += 1
+        stopUpload?()
         defer { stopping = false }
         error = nil
         do {
@@ -315,34 +363,34 @@ final class ChannelChatStore {
     }
 }
 
-/// Text, attachments and citations not sent yet, keyed by channel and conversation.
+/// Text, attachments and citations not sent yet, by channel and conversation: they stay
+/// with the channel when it moves to another machine.
 @MainActor
 @Observable
 final class ChannelDraftStore {
     struct Draft: Equatable {
         var text = ""
-        var attachments: [ChannelAttachmentDraft] = []
-        /// Images, already in the channel's machine's content store.
-        var images: [AgentFileAttachmentDraft] = []
+        /// Files, already in this device's content store.
+        var attachments: [AgentMessageAttachmentDraft] = []
         #if os(macOS)
         /// Text cited from the channel's replies, sent as quotes before the message.
         var citations: [ConversationCitation] = []
         #endif
+    }
+    /// Without the machine: a draft goes along when its channel moves to another.
+    private struct Place: Hashable {
+        let channelID: String
+        let conversationID: Int?
 
-        /// Adds what was staged, each image once; refuses images past what one message takes.
-        mutating func add(text: [ChannelAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {
-            let new = added.filter { image in !images.contains { $0.contentHash == image.contentHash } }
-            guard images.count + new.count <= AgentMessageAttachmentLimits.maximumCount else {
-                throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
-            }
-            attachments += text
-            images += new
+        init(_ key: ChannelConversationKey) {
+            channelID = key.channelID
+            conversationID = key.conversationID
         }
     }
-    private var drafts: [ChannelConversationKey: Draft] = [:]
+    private var drafts: [Place: Draft] = [:]
 
     subscript(key: ChannelConversationKey) -> Draft {
-        get { drafts[key] ?? Draft() }
-        set { drafts[key] = newValue == Draft() ? nil : newValue }
+        get { drafts[Place(key)] ?? Draft() }
+        set { drafts[Place(key)] = newValue == Draft() ? nil : newValue }
     }
 }

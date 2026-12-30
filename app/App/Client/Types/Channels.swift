@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 import WovenProtocol
 
 // What the channels views show, as each machine's server reports it.
@@ -83,7 +82,7 @@ struct ChannelThread: Equatable, Identifiable, Sendable {
     }
 }
 
-/// A channel's main chat or own thread, as the Inbox lists it.
+/// A channel's main chat or own thread, as the Inbox and Recents list it.
 struct ChannelChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String
     let target: ChannelTarget
@@ -93,6 +92,10 @@ struct ChannelChatSummary: Identifiable, Equatable, Sendable {
     let preview: String?
     let lastActivityAt: Date
     let unread: Bool
+    /// Someone or something has sent it a message. Recents leaves out a chat with none yet.
+    let hasMessages: Bool
+    /// A thread's pin among its channel's threads.
+    let isPinned: Bool
     /// Sort key for the latest settle action, or nil when the chat is unsettled.
     let settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
@@ -307,58 +310,6 @@ enum ChannelsLayoutEdit: Equatable, Sendable {
     }
 }
 
-/// A text file on its way into a message. Channels take text files as message text,
-/// and images as images (`ChannelDraftStore.Draft.images`).
-struct ChannelAttachmentDraft: Equatable, Identifiable, Sendable {
-    static let maxFileBytes = 80_000
-    static let maxMessageCharacters = 100_000
-    static let textExtensions: Set<String> = [
-        "txt", "md", "csv", "json", "log", "xml", "yaml", "yml", "ts", "tsx", "js", "jsx", "py", "html", "css", "sh",
-    ]
-
-    enum Problem: LocalizedError, Equatable {
-        case tooLarge, notText, binary
-        var errorDescription: String? {
-            switch self {
-            case .tooLarge: "Attach text files smaller than 80 KB."
-            case .notText: "Attach images, or text, code and CSV files. Other documents are not supported yet."
-            case .binary: "This file contains binary data. Choose a text file."
-            }
-        }
-    }
-
-    let id: String
-    let name: String
-    let text: String
-    let url: URL
-
-    init(id: String = UUID().uuidString, name: String, text: String, url: URL) {
-        self.id = id; self.name = name; self.text = text; self.url = url
-    }
-
-    static func read(_ url: URL) throws -> ChannelAttachmentDraft {
-        let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
-        if size > maxFileBytes { throw Problem.tooLarge }
-        let fileExtension = url.pathExtension.lowercased()
-        let isText = textExtensions.contains(fileExtension) || UTType(filenameExtension: fileExtension)?.conforms(to: .text) == true
-        guard isText else { throw Problem.notText }
-        let data = try Data(contentsOf: url)
-        if data.contains(0) { throw Problem.binary }
-        guard let text = String(data: data, encoding: .utf8) else { throw Problem.binary }
-        return ChannelAttachmentDraft(name: url.lastPathComponent, text: text, url: url)
-    }
-
-    /// What the file chooser offers: images and the text files channels read.
-    static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-
-    /// The message text for a draft and its attachments.
-    static func message(draft: String, attachments: [ChannelAttachmentDraft]) -> String {
-        ([draft.trimmingCharacters(in: .whitespacesAndNewlines)] + attachments.map { "Attached text file: \($0.name)\n\n\($0.text)" })
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-    }
-}
-
 // MARK: - Models and profiles
 
 struct ChannelPriceRates: Equatable, Sendable {
@@ -393,6 +344,19 @@ struct ChannelModelOption: Equatable, Identifiable, Sendable {
     let input: [String]
     let pricing: ChannelModelPricing?
     let limit: Limit?
+    /// The speeds it offers, standard first; empty when it has only one.
+    var speeds: [String]
+}
+
+enum ChannelModelSpeed {
+    static let standard = "standard"
+    /// Slowest first.
+    private static let order = [standard, "fast", "ultrafast"]
+
+    /// What two machines' sign-ins offer for one model, together.
+    static func merged(_ one: [String], _ other: [String]) -> [String] {
+        order.filter { one.contains($0) || other.contains($0) }
+    }
 }
 
 struct ChannelProviderModels: Equatable, Identifiable, Sendable {
@@ -410,23 +374,45 @@ struct ChannelModelCatalog: Equatable, Sendable {
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
     /// What `other`, another machine's list, has that this one lacks: a provider connected only
-    /// there, or a model only its list has. For a model server seen only there,
-    /// the name says which machine.
+    /// there, a model only its list has, or a speed only its sign-in offers. For a model server
+    /// seen only there, the name says which machine.
     mutating func add(_ other: ChannelModelCatalog, machine: String) {
         for provider in other.providers {
             if let index = providers.firstIndex(where: { $0.id == provider.id }) {
-                let known = Set(providers[index].models.map(\.id))
-                let added = provider.models.filter { !known.contains($0.id) }
-                guard !added.isEmpty else { continue }
                 let current = providers[index]
+                let known = Set(current.models.map(\.id))
+                let added = provider.models.filter { !known.contains($0.id) }
+                let speeds = Dictionary(provider.models.map { ($0.id, $0.speeds) }, uniquingKeysWith: { first, _ in first })
+                let models = current.models.map { model in
+                    var model = model
+                    model.speeds = ChannelModelSpeed.merged(model.speeds, speeds[model.id] ?? [])
+                    return model
+                }
                 providers[index] = ChannelProviderModels(id: current.id, name: current.name, accessLabel: current.accessLabel,
-                                                       models: current.models + added)
+                                                       models: models + added)
             } else {
                 let name = provider.id.hasPrefix("local-server-") ? "\(provider.name) on \(machine)" : provider.name
                 providers.append(ChannelProviderModels(id: provider.id, name: name, accessLabel: provider.accessLabel,
                                                      models: provider.models))
             }
         }
+    }
+
+    /// The speeds `ref` offers on any of the machines, standard first; empty when it has only one.
+    static func speeds(_ providers: [ChannelProviderModels], _ ref: String) -> [String] {
+        find(providers, ref)?.model.speeds ?? []
+    }
+
+    /// The speeds to choose from for a profile on `ref` that is at `chosen`: those `ref` offers and
+    /// `chosen` itself, which is what is saved even while no sign-in here offers it.
+    static func choices(_ providers: [ChannelProviderModels], _ ref: String, chosen: String) -> [String] {
+        let offered = speeds(providers, ref)
+        return chosen == ChannelModelSpeed.standard ? offered : ChannelModelSpeed.merged(offered, [ChannelModelSpeed.standard, chosen])
+    }
+
+    /// The speed's name, saying so when `ref` doesn't offer it.
+    static func speedName(_ providers: [ChannelProviderModels], _ ref: String, _ speed: String) -> String {
+        speed == ChannelModelSpeed.standard || speeds(providers, ref).contains(speed) ? speed.capitalized : "\(speed.capitalized) (not available)"
     }
 
     static func find(_ providers: [ChannelProviderModels], _ ref: String) -> (provider: ChannelProviderModels, model: ChannelModelOption)? {
@@ -505,6 +491,7 @@ struct ChannelProfile: Equatable, Identifiable, Sendable {
     let name: String
     let main: String
     let reasoning: String
+    let speed: String
     let fallbacks: [String]
     let memoryModel: String?
     let memoryReasoning: String
@@ -534,6 +521,9 @@ struct ChannelProfileDraft: Equatable, Sendable {
     var name = ""
     var main = ""
     var reasoning = "high"
+    /// Only the person changes it: another main model keeps it, as the list of what models
+    /// offer may be out of date.
+    var speed = ChannelModelSpeed.standard
     var fallbacks: [Fallback] = []
     var memoryModel = ""
     var memoryReasoning = "medium"
@@ -542,7 +532,7 @@ struct ChannelProfileDraft: Equatable, Sendable {
 
     init(profile: ChannelProfile? = nil) {
         guard let profile else { return }
-        id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning
+        id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning; speed = profile.speed
         fallbacks = profile.fallbacks.map { Fallback(model: $0) }
         memoryModel = profile.memoryModel ?? ""
         memoryReasoning = profile.memoryReasoning
@@ -644,3 +634,64 @@ struct ChannelOnboardingStatus: Equatable, Sendable {
     let needed: Bool
 }
 
+/// A connection to one machine's server, as the cards that came over it know it.
+@MainActor
+protocol ChannelCardLink: AnyObject {
+    var isConnected: Bool { get }
+    /// Counts the connections made; a card holds only for the one it came over.
+    var generation: Int { get }
+    /// The machine that answers there.
+    var connectedMachineID: String? { get }
+}
+
+/// The chats that wait on the person, as each machine's server says, each
+/// known only for as long as the connection it came over lasts. An answer
+/// goes back over that same connection or nowhere.
+@MainActor
+struct ChannelCards<Link: ChannelCardLink> {
+    private struct Source {
+        let link: Link
+        let generation: Int
+        var chats: [ChannelPrompts]
+    }
+
+    private var sources: [String: Source] = [:]
+
+    /// Everything open on a machine, over a connection just made or subscribed again.
+    mutating func opened(_ chats: [ChannelPrompts], on machineID: String, over link: Link) {
+        sources[machineID] = Source(link: link, generation: link.generation, chats: chats)
+    }
+
+    /// What one chat has open now.
+    mutating func changed(_ chat: ChannelPrompts, on machineID: String) {
+        sources[machineID]?.chats.removeAll { $0.channelID == chat.channelID && $0.conversationID == chat.conversationID }
+        if !chat.prompts.isEmpty { sources[machineID]?.chats.append(chat) }
+    }
+
+    mutating func forget(_ machineID: String) { sources[machineID] = nil }
+
+    /// The machine's connection, while it is still the one its cards came over.
+    private func current(_ machineID: String?) -> Source? {
+        guard let machineID, let source = sources[machineID], source.link.isConnected,
+              source.link.generation == source.generation, source.link.connectedMachineID == machineID else { return nil }
+        return source
+    }
+
+    /// The channel's chats that wait on the person, on the machine it runs on.
+    func chats(of channelID: String, on machineID: String?) -> [ChannelPrompts] {
+        current(machineID)?.chats.filter { $0.channelID == channelID } ?? []
+    }
+
+    /// What a channel's main chat (nil) or thread waits on.
+    func chat(channelID: String, conversationID: Int?, on machineID: String?) -> ChannelPrompts? {
+        chats(of: channelID, on: machineID).first { chat in conversationID.map { chat.conversationID == $0 } ?? chat.main }
+    }
+
+    /// Where the answer to a card a chat still has open goes; nil when it is
+    /// closed, its machine is away, or the channel runs elsewhere by now.
+    func link(answering promptID: String, channelID: String, conversationID: Int?, on machineID: String?) -> (link: Link, chat: ChannelPrompts)? {
+        guard let source = current(machineID), let chat = chat(channelID: channelID, conversationID: conversationID, on: machineID),
+              chat.prompts.contains(where: { $0.id == promptID }) else { return nil }
+        return (source.link, chat)
+    }
+}
