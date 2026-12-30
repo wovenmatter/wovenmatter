@@ -53,9 +53,11 @@ extension ChannelThread {
                   isPinned: thread.pinned == true)
     }
 
-    init(saved chat: SavedChannelChat) {
+    /// `record` is its session as the chat lists have it, which a new title or pin reaches first.
+    init(saved chat: SavedChannelChat, record: WorkspaceConversationRecord? = nil) {
         self.init(conversationId: chat.conversationID, parentConversationId: chat.parentConversationID, forkedAt: nil,
-                  title: chat.session.title, createdAt: chat.session.createdAt, isPinned: chat.session.pinned)
+                  title: record?.title ?? chat.session.title, createdAt: chat.session.createdAt,
+                  isPinned: record?.isPinned ?? chat.session.pinned)
     }
 }
 

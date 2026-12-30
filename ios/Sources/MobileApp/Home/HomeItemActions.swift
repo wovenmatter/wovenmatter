@@ -2,9 +2,9 @@ import Observation
 import SwiftUI
 import WovenProtocol
 
-/// What Home and the project pages do to chats, notes, apps and projects, through the
-/// shared `WorkspaceStore` as the Mac's sidebar does: renames, pins, moves,
-/// Trash, and project removal. Each page keeps its own, so its prompts show
+/// What Home, the project pages, the Inbox and Channels do to chats, notes, apps, projects
+/// and channel threads, through the shared stores as the Mac's sidebar does: renames, pins,
+/// moves, Trash, and the removal of projects and threads. Each page keeps its own, so its prompts show
 /// over that page.
 @MainActor
 @Observable
@@ -13,12 +13,14 @@ final class HomeItemActions {
         case chat(String)
         case artifact(String)
         case project(String)
+        case thread(ChannelTarget)
     }
 
     /// What the rename prompt renames, and the name being typed.
     var renaming: Target?
     var name = ""
     var removingProject: ProjectRecord?
+    var deletingThread: (target: ChannelTarget, title: String)?
     /// The project whose devices are showing.
     var showingDevices: ProjectRecord?
     /// A move its server asked about before making it.
@@ -39,6 +41,13 @@ final class HomeItemActions {
         case .chat(let id): mutate(chat: id, .rename(name), app)
         case .artifact(let id): mutate(artifact: id, .rename(name), app)
         case .project(let id): project(app) { await $0.updateProject(id: id, name: name) }
+        case .thread(let target): thread(app) { try await $0.renameThread(target, title: name) }
+        }
+    }
+
+    func thread(_ app: ApplicationModel, _ change: @escaping (ChannelsStore) async throws -> Void) {
+        Task {
+            do { try await change(app.channels) } catch { self.error = error.localizedDescription }
         }
     }
 
@@ -141,6 +150,17 @@ struct HomeMenus {
         Divider()
         Button("Move to Trash", role: .destructive) { actions.mutate(chat: chat.id, .moveToTrash, app) }
             .disabled(chat.activity == .working)
+    }
+
+    /// A thread has no Trash, so Delete asks first. Neither works while the channel's machine is away.
+    @ViewBuilder
+    func thread(_ target: ChannelTarget, title: String) -> some View {
+        let isLive = app.channels.isLive(target.channelID)
+        Button("Rename") { actions.rename(.thread(target), from: title) }
+            .disabled(!isLive)
+        Divider()
+        Button("Delete…", role: .destructive) { actions.deletingThread = (target, title) }
+            .disabled(!isLive || app.channels.isRunning(target))
     }
 
     @ViewBuilder
@@ -282,7 +302,7 @@ struct HomeMenus {
     }
 }
 
-/// The rename prompt, the project removal and chat move questions, a project's
+/// The rename prompt, the project removal, thread deletion and chat move questions, a project's
 /// devices, and failures, over one page.
 private struct HomeItemPrompts: ViewModifier {
     @Bindable var actions: HomeItemActions
@@ -314,6 +334,17 @@ private struct HomeItemPrompts: ViewModifier {
             } message: { project in
                 Text(removalMessage(project))
             }
+            .confirmationDialog(actions.deletingThread.map { "Delete “\($0.title)”?" } ?? "",
+                                isPresented: Binding(get: { actions.deletingThread != nil },
+                                                     set: { if !$0 { actions.deletingThread = nil } }),
+                                titleVisibility: .visible, presenting: actions.deletingThread) { thread in
+                Button("Delete Thread", role: .destructive) {
+                    actions.thread(model.app) { try await $0.deleteThread(thread.target) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Its messages are deleted from every device. This can’t be undone.")
+            }
             .alert(actions.moveQuestion?.question ?? "",
                    isPresented: Binding(get: { actions.moveQuestion != nil }, set: { if !$0 { actions.moveQuestion = nil } }),
                    presenting: actions.moveQuestion) { move in
@@ -344,6 +375,7 @@ private struct HomeItemPrompts: ViewModifier {
         case .artifact(let id):
             model.app.workspace.workspaceOverview?.notes.first { $0.id == id }?.kind == .html ? "Rename App" : "Rename Note"
         case .project: "Rename Project"
+        case .thread: "Rename Thread"
         case nil: ""
         }
     }

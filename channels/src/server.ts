@@ -29,7 +29,7 @@ import {
 import type { SettingsService } from "./settings/service.ts";
 import type { SettingsStore } from "./settings/store.ts";
 import type { ChannelRecord, ThreadRecord } from "./storage/registry.ts";
-import { assistantText, type DisplayEntry, displayEntry } from "./transcript.ts";
+import { assistantText, type DisplayEntry, displayEntry, type MessageSender } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
@@ -88,7 +88,7 @@ export type ChannelServer = {
   idleCheckpoint(): () => boolean;
   /** Tell every client the channel list changed. */
   channelsChanged(): void;
-  /** Tell every client a channel's thread list changed (a thread was titled). */
+  /** Tell every client a channel's thread list changed. */
   threadsChanged(channelId: string): void;
   /** Tell every client a channel's memory changed (an extraction added facts). */
   memoryChanged(channelId: string): void;
@@ -461,13 +461,13 @@ class Connection {
             : { fromConversationId: request.conversationId }),
           entryId: request.entryId,
         });
-        this.#server.threadsChanged(request.channelId);
+        manager.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.setTitle": {
         await manager.get(request.channelId);
         const record = await manager.registry.setThreadTitle(request.channelId, request.conversationId, request.title);
-        this.#server.threadsChanged(request.channelId);
+        manager.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.setPinned": {
@@ -477,13 +477,17 @@ class Connection {
           request.conversationId,
           request.pinned,
         );
-        this.#server.threadsChanged(request.channelId);
+        manager.threadsChanged(request.channelId);
         return { thread: thread(record) };
       }
       case "thread.delete": {
         const target = await manager.get(request.channelId);
-        await target.deleteThread(request.conversationId);
-        this.#server.threadsChanged(request.channelId);
+        const { stopped } = await target.deleteThread(request.conversationId);
+        // Deleted from here on: neither the reply nor the library waits for a tool slow to stop.
+        stopped.catch((error: unknown) => {
+          this.#server.log(`channel ${request.channelId}: a deleted thread did not stop yet: ${String(error)}`);
+        });
+        manager.threadsChanged(request.channelId);
         return { deleted: true };
       }
       case "message.send": {
@@ -495,6 +499,9 @@ class Connection {
         if (!request.text.trim() && !attachments.length) {
           throw new Error("invalid request: a message needs text or an image");
         }
+        const from: MessageSender | undefined = request.from
+          ? { ...request.from, ...(request.report ? { source: "subagent", outcome: request.report } : {}) }
+          : request.outsideAgent ? { name: request.outsideAgent } : undefined;
         const submit = async () => {
           const images = attachments.length
             ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
@@ -506,14 +513,14 @@ class Connection {
             request.context,
             {
               routing: request.routing,
-              from: request.from,
+              ...(from ? { from } : {}),
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };
-        return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
+        return request.deliveryId ? this.#server.delivery(request.deliveryId, request.channelId, submit) : submit();
       }
       case "message.fromChannel": {
         const target = await manager.get(request.channelId);
@@ -694,12 +701,12 @@ class Server {
    * One submission per delivery id. A retry that overlaps the original joins it, a later one
    * finds it accepted, and only a retry after a crash in between can repeat it.
    */
-  delivery<T>(id: string, submit: () => Promise<T>): Promise<T | { duplicate: true }> {
+  delivery<T>(id: string, channelId: string, submit: () => Promise<T>): Promise<T | { duplicate: true }> {
     const running = this.#deliveries.get(id) as Promise<T | { duplicate: true }> | undefined;
     if (running) return running;
     const registry = this.manager.registry;
     const work = (async (): Promise<T | { duplicate: true }> => {
-      if (!(await registry.claimDelivery(id))) return { duplicate: true };
+      if (!(await registry.claimDelivery(id, channelId))) return { duplicate: true };
       try {
         const result = await submit();
         await registry.acceptDelivery(id);
