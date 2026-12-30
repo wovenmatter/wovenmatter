@@ -204,7 +204,8 @@ async function discoverModels(workspace) {
 // Claude Code's plan limits on this machine, as its own /usage reads them, with the account
 // it is signed in as. It starts the runtime with an empty input, so no model request is
 // made. Null when Claude Code is signed in some other way than a Claude subscription. When it
-// is, but Claude Code could not get the limits, the account comes with an `error` instead.
+// is, but Claude Code could not get the limits, the account comes with an `error` instead. Claude
+// Code names a subscription's plan even when the sign-in lacks the permission to read its limits.
 export async function claudeLimits(workspace) {
   await mkdir(workspace, { recursive: true, mode: 0o700 });
   const controller = new AbortController();
@@ -217,12 +218,15 @@ export async function claudeLimits(workspace) {
     const account = (await session.initializationResult())?.account ?? {};
     if (account.apiProvider && account.apiProvider !== 'firstParty') return null;
     const usage = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-    if (!usage?.rate_limits_available) return null;
+    const available = usage?.rate_limits_available === true;
+    if (!available && typeof account.subscriptionType !== 'string') return null;
     return {
       email: typeof account.email === 'string' ? account.email : null,
       organization: typeof account.organization === 'string' ? account.organization : null,
       plan: typeof account.subscriptionType === 'string' ? account.subscriptionType : usage.subscription_type ?? null,
-      ...(usage.rate_limits ? { rateLimits: usage.rate_limits } : { error: 'Claude Code could not get its limits. Try again later.' }),
+      ...(available && usage.rate_limits ? { rateLimits: usage.rate_limits } : { error: available
+        ? 'Claude Code could not get its limits. Try again later.'
+        : 'This Claude Code sign-in cannot read its limits. Signing in to Claude again may fix it.' }),
     };
   } finally { clearTimeout(timer); controller.abort(); session.close?.(); }
 }

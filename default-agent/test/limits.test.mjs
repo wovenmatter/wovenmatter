@@ -14,8 +14,8 @@ const status = async () => ({ signedIn: true, account: 'a@example.com', organiza
 test('Claude Code is read in its own workspace', async () => {
   let asked;
   const result = await readLimits({ dataDirectory: '/data', status,
-    claude: async workspace => { asked = workspace; return { email: 'a@example.com', rateLimits: {} }; } });
-  assert.deepEqual(result, { claude: { email: 'a@example.com', rateLimits: {} } });
+    claude: async workspace => { asked = workspace; return { email: 'a@example.com', organization: 'Org', rateLimits: {} }; } });
+  assert.deepEqual(result, { claude: { email: 'a@example.com', organization: 'Org', rateLimits: {} } });
   assert.equal(asked, join('/data', 'claude-workspace'));
 });
 
@@ -33,6 +33,17 @@ test('A reading that fails or takes too long names the account it was for', asyn
   assert.match(late.claude.error, /did not answer/);
 });
 
+test('A reading takes what it leaves out of its account from the sign-in, never from another account', async () => {
+  const read = async reading => (await readLimits({ dataDirectory: '/data', status, claude: async () => reading })).claude;
+  const whole = { email: 'a@example.com', organization: 'Org' };
+  assert.deepEqual(await read({ email: null, organization: null, error: 'No limits.' }), { ...whole, error: 'No limits.' });
+  assert.deepEqual(await read({ email: 'A@example.com', organization: null, rateLimits: {} }), { ...whole, email: 'A@example.com', rateLimits: {} });
+  for (const other of [{ email: 'b@example.com', organization: null }, { email: null, organization: 'Other' }]) {
+    assert.deepEqual(await read({ ...other, rateLimits: {} }), { ...other, rateLimits: {} });
+  }
+  assert.equal(await read(null), null);
+});
+
 test('A Claude Code that never says who is signed in is still reported', async () => {
   const result = await readLimits({ dataDirectory: '/data', status: () => new Promise(() => {}), claudeWait: 10 });
   assert.equal(result.claude.email, null);
@@ -41,7 +52,7 @@ test('A Claude Code that never says who is signed in is still reported', async (
 
 // A stand-in for the installed Claude Code. As the real one does, it gives no limits when told
 // to avoid nonessential traffic, though it is signed in and says its plan has limits.
-async function installClaude(t, usage) {
+async function installClaude(t, usage, plan = 'Claude Max') {
   const folder = await mkdtemp(join(tmpdir(), 'woven-claude-'));
   const path = process.env.PATH, setting = process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
   t.after(async () => {
@@ -58,7 +69,7 @@ async function installClaude(t, usage) {
       const { type, request_id, request } = JSON.parse(line);
       if (type !== 'control_request') continue;
       const response = request.subtype === 'initialize'
-        ? { commands: [], models: [], account: { email: 'a@example.com', organization: 'Org', subscriptionType: 'Claude Max', apiProvider: 'firstParty' } }
+        ? { commands: [], models: [], account: { email: 'a@example.com', organization: 'Org', subscriptionType: ${JSON.stringify(plan)}, apiProvider: 'firstParty' } }
         : request.subtype === 'get_usage' ? usage : {};
       console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }));
     }`);
@@ -83,7 +94,14 @@ test('Limits Claude Code could not get are a failure of the account, not a missi
   assert.deepEqual(await claudeLimits(workspace), { ...account, error: 'Claude Code could not get its limits. Try again later.' });
 });
 
-test('A sign-in without plan limits has none to show', async t => {
+test('A subscription whose sign-in may not read its limits stays an account', async t => {
   const workspace = await installClaude(t, { rate_limits_available: false, rate_limits: null });
+  const { error, ...rest } = await claudeLimits(workspace);
+  assert.deepEqual(rest, account);
+  assert.match(error, /cannot read its limits/);
+});
+
+test('A sign-in without a subscription has no limits to show', async t => {
+  const workspace = await installClaude(t, { rate_limits_available: false, rate_limits: null }, null);
   assert.equal(await claudeLimits(workspace), null);
 });

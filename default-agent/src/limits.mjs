@@ -2,6 +2,14 @@ import { join } from 'node:path';
 import { claudeLimits, claudeStatus } from './claude.mjs';
 import { humanMessage } from './rpc.mjs';
 
+// A reading that leaves out part of who it is for takes it from the sign-in's status, unless
+// the two name different accounts.
+function named(reading, account) {
+  const agree = field => !reading[field] || !account[field] || reading[field].toLowerCase() === account[field].toLowerCase();
+  if (!reading || !agree('email') || !agree('organization')) return reading;
+  return { ...reading, email: reading.email || account.email, organization: reading.organization || account.organization };
+}
+
 // What the server needs from Pi Durable to read this machine's plan limits: Claude Code's
 // limits, which only its SDK reads, or null when Claude Code is not signed in here. The server
 // reads the others itself. Claude Code is given up on after `claudeWait`, well before the
@@ -14,7 +22,7 @@ export async function readLimits({ dataDirectory, status = claudeStatus, claude 
     if (found.signedIn === false) return null;
     account = { email: found.account ?? null, organization: found.organization ?? null };
     try {
-      return await claude(join(dataDirectory, 'claude-workspace'));
+      return named(await claude(join(dataDirectory, 'claude-workspace')), account);
     } catch (error) {
       return { ...account, error: humanMessage(error) };
     }
