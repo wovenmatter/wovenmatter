@@ -51,6 +51,8 @@ actor Scheduler {
   static let longestRetry: TimeInterval = 5 * 60
   /// The longest the scheduler sleeps without looking again.
   static let longestSleep: TimeInterval = 60
+  /// How long a channel's timers wait, unless a change is announced, once its runtime said it does not run it.
+  static let recheckChannel: TimeInterval = 60
   /// How soon a task due on another machine is looked at again, in case that one has gone.
   static let recheck: TimeInterval = 15
 
@@ -73,6 +75,9 @@ actor Scheduler {
   private var retries: [String: Date] = [:]
   /// The same for channel chats' timers, by entry and the stamp it was tried with, and how long this wait is.
   private var channelRetries: [String: (stamp: String, at: Date, wait: TimeInterval)] = [:]
+  /// The channels the runtime here does not run now, and when to ask about each again (`rest`).
+  private var notRunning: [String: Date] = [:]
+  private var channelChanges = 0
   /// Channel chats' entries being delivered now.
   private var delivering: Set<String> = []
   /// This machine's channels, once the server has them, and how long their runtime has to answer.
@@ -98,7 +103,17 @@ actor Scheduler {
     self.resumedAt = now()
   }
 
-  func serve(_ host: ChannelsHost, wait: Duration) { channels = (host, wait) }
+  func serve(_ host: ChannelsHost, wait: Duration) {
+    channels = (host, wait)
+    poke()
+  }
+
+  /// A channel here may run again: its timers need not wait.
+  func channelsChanged() {
+    channelChanges += 1
+    notRunning.removeAll()
+    poke()
+  }
 
   func start() {
     let changes = library.changes()
@@ -156,10 +171,10 @@ actor Scheduler {
     var soonest = Self.longestSleep
     if let pullRequests { soonest = await pullRequests.due(now: Date()) }
     // Before the entries are read, as it may change them.
-    let runningChannels = await channels?.host.runningChannels() ?? []
-    let channelTimers = try? await library.channelTimers(channels: runningChannels)
+    let held = Set(await channels?.host.heldChannels ?? [])
+    let channelTimers = try? await library.channelTimers(held: held)
     let channelTools = try? await library.channelsWovenTools()
-    guard let items = try? await library.runnableSchedules(channels: runningChannels) else { return soonest }
+    guard let items = try? await library.runnableSchedules(held: held) else { return soonest }
     channelRetries = channelRetries.filter { id, retry in items.contains { $0.entry.id == id && $0.stamp == retry.stamp } }
     // Consume completed checks once. A check that finishes during this pass
     // wakes the next pass, which reads the runs that arrived in the meantime.
@@ -226,9 +241,11 @@ actor Scheduler {
         continue
       }
       if ofChannel {
-        guard !delivering.contains(item.entry.id), let timer = channelTimers?[item.entry.id],
+        guard channels != nil, !delivering.contains(item.entry.id), let timer = channelTimers?[item.entry.id],
               let channelTools, Self.mayFire(timer, channelTools) else { continue }
-        if let retry = channelRetries[item.entry.id], retry.at > now {
+        if let again = notRunning[timer.channelID], again > now {
+          soonest = min(soonest, again.timeIntervalSince(now))
+        } else if let retry = channelRetries[item.entry.id], retry.at > now {
           soonest = min(soonest, retry.at.timeIntervalSince(now))
         } else {
           delivering.insert(item.entry.id)
@@ -317,7 +334,7 @@ actor Scheduler {
   }
 
   private enum ChannelDelivery {
-    /// Delivered, or no longer to be.
+    /// Delivered, or no longer to be, or its channel does not run here now (`notRunning`).
     case settled
     /// To be tried again: the chat is in a turn, or its runtime did not take it, or not in time.
     case refused
@@ -333,10 +350,13 @@ actor Scheduler {
       guard let channels else { return .refused }
       let expires = now().addingTimeInterval(Self.channelDelivery)
       // As they are now: the pass may have read them a while ago.
-      guard let timer = try await library.channelTimers(channels: await channels.host.runningChannels())[entry.id],
+      guard let timer = try await library.channelTimers(held: Set(await channels.host.heldChannels))[entry.id],
             timer.stamp == item.stamp,
             Self.mayFire(timer, try await library.channelsWovenTools()) else { return .settled }
-      // Straight to the runtime here, wherever the library says the channel is.
+      let changes = channelChanges
+      // One still starting does not run it yet, and says when it does.
+      guard await channels.host.isReady else { return rest(timer.channelID, since: changes) }
+      // Straight to the runtime here, wherever the library says the channel is: only it knows whether it runs it.
       let reply = try await channels.host.runtimeCall(.object([
         "type": .string("message.send"), "channelId": .string(timer.channelID), "conversationId": .integer(Int64(timer.conversationID)),
         "text": .string(entry.draft.prompt), "context": .string(Self.channelContext(entry)),
@@ -346,6 +366,7 @@ actor Scheduler {
         "deliveryId": .string("timer:\(entry.id)@\(Int64((due.timeIntervalSince1970 * 1000).rounded()))"),
         "expiresAt": .integer(Int64((expires.timeIntervalSince1970 * 1000).rounded())),
       ]), limit: channels.wait)
+      if reply["notRunning"] != nil { return rest(timer.channelID, since: changes) }
       if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return .refused }
       if reply["pending"]?.bool == true { return .unanswered }
       // Its answer can be late, or to one it had accepted before: what came due since is still to fire.
@@ -366,6 +387,12 @@ actor Scheduler {
     let next = entry.draft.firstOccurrence(after: accepted)
     return (try? await library.takeFire(entry.id, due: due, next: next, at: accepted, stamp: item.stamp)) != nil
       ? .settled : .refused
+  }
+
+  /// The channel does not run here now: its timers wait, unless a change was announced since it was asked.
+  private func rest(_ channelID: String, since changes: Int) -> ChannelDelivery {
+    if changes == channelChanges { notRunning[channelID] = now().addingTimeInterval(Self.recheckChannel) }
+    return .settled
   }
 
   /// A title as the channels runtime takes a sender's name: at most 200 UTF-16 units.

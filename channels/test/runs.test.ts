@@ -159,6 +159,46 @@ describe("running chats", () => {
     expect(mirrorItems(entries).items.map(({ item }) => item).filter((item) => item.kind === "user").map((item) => item.text)).toEqual(["Done."]);
   });
 
+  it("refuses a timer's message with the reason while the channel does not run here, in one step with what stopped it", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const ada = await app.manager.get(channel.id);
+    const { harness } = ada;
+    const main = await ada.main();
+    const timer = (time: number, channelId = channel.id) => ({
+      channelId, conversationId: main.id, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject", deliveryId: `timer:t-1@${time}`, expiresAt: Date.now() + 60_000,
+    });
+    expect(await server.request("message.send", timer(1, crypto.randomUUID()))).toEqual({ notRunning: "unknown" });
+
+    // It comes first, and waits; the channel goes to the Trash before it is sent, and is slow to close.
+    let goOn = () => {}, closeNow = () => {};
+    const closing = new Promise<void>((resolve) => (closeNow = resolve));
+    const close = harness.close.bind(harness);
+    vi.spyOn(harness, "close").mockImplementation(async (context) => {
+      await closing;
+      return close(context);
+    });
+    const stuck = main.commit(() => new Promise<void>((resolve) => (goOn = resolve)), BACKGROUND_CONTEXT);
+    const waiting = server.request("message.send", timer(1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const deleted = server.request("channels.delete", { channelId: channel.id });
+    await expect.poll(async () => (await app.manager.list()).length).toBe(0);
+    goOn();
+    expect(await waiting).toEqual({ notRunning: "deleted" });
+    closeNow();
+    await stuck.catch(() => {});
+    expect(await deleted).toEqual({ deleted: true });
+    expect(await server.request("message.send", timer(1))).toEqual({ notRunning: "deleted" });
+
+    await server.request("channels.restore", { channelId: channel.id });
+    await server.request("channels.suspend", { channelId: channel.id });
+    expect(await server.request("message.send", timer(1))).toEqual({ notRunning: "moving" });
+    await server.request("channels.resume", { channelId: channel.id });
+    expect(await server.request("message.send", timer(1))).toMatchObject({ conversationId: main.id });
+    expect(await server.request("message.send", timer(1))).toMatchObject({ duplicate: true });
+    await expect.poll(async () => (await listed()).length).toBe(0);
+  });
+
   it("takes a timer's message again once the time of one that hangs is over, and still only once", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
     const ada = await app.manager.get(channel.id);

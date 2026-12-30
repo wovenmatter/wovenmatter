@@ -488,6 +488,10 @@ class Connection {
         return { deleted: true };
       }
       case "message.send": {
+        // A timer is refused, with the reason, by a runtime that does not run its channel: the server does not know.
+        const notRunning = async () => (request.expiresAt === undefined ? undefined : manager.notRunning(request.channelId));
+        const refused = await notRunning();
+        if (refused) return { notRunning: refused };
         const target = await manager.get(request.channelId);
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
@@ -511,6 +515,9 @@ class Connection {
               ...(request.whenBusy ? { whenBusy: request.whenBusy } : {}),
               ...(request.deliveryId ? { requestId: request.deliveryId } : {}),
               ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
+              check: async () => {
+                if (await notRunning()) throw new Error("the channel does not run here now");
+              },
               ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
               ...(images ? { images } : {}),
             },
@@ -526,6 +533,9 @@ class Connection {
         } catch (error) {
           if (error instanceof MessageExpired) return { expired: true };
           if (request.whenBusy && error instanceof ConversationBusy) return { busy: true };
+          // Stopped meanwhile, whichever step that failed.
+          const stopped = await notRunning();
+          if (stopped) return { notRunning: stopped };
           throw error;
         }
       }

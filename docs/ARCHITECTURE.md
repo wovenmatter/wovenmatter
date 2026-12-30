@@ -1551,11 +1551,14 @@ still as it was sent. While the
 channel or chat is in the Trash, or the channel may not use Timers, a timer
 waits, and then fires once, late. Such a timer is the channel's, and names no
 machine: it is listed with the machine and chat the library names, and any
-machine may write or delete it. The machine that fires it is the one whose own
-runtime runs the channel: the runtime tells its server each time that changes,
-and the server also asks again as the scheduler looks. A channel in the Trash, stopped for a move or not yet committed to this
-machine does not count. The library's record can be behind, so it does not
-decide this. So a move changes no timer. Its switch sends the new machine what sync may not have
+machine may write or delete it. Which machine fires it is for the runtimes to say,
+as the library's record can be behind. A server sends a due timer to its own
+runtime when it has saved the channel's chats itself, which a move deletes on the
+machine it leaves, and no move holds the channel there. The runtime takes it only
+if it runs the channel, and refuses one for a channel in the Trash, stopped for a
+move or not on that machine, in the same commit that would add it. The timer then
+stays due, and is sent again when the runtime announces a change or a minute later.
+So a move changes no timer. Its switch sends the new machine what sync may not have
 brought it yet, as synced rows with their own stamps: the latest deletions, and
 as many of the channel's timers as one piece of a move holds, the latest first.
 It also says when each last fired, which is the machine's own to know. Nothing

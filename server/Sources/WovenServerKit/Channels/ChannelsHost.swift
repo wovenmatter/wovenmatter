@@ -59,17 +59,8 @@ actor ChannelsHost {
   let tenure: ChannelsTenure
   /// The channels a move brings here, before the switch.
   let receiving = ChannelsReceiving()
-  /// What the runtime said last of the channels it runs (`readRunning`).
-  private var running: Set<String> = []
-  private var readRunningAt: ContinuousClock.Instant?
-  /// The read begun last, the latest one answered, and how many have no answer yet.
-  private var lastRead = 0, answeredRead = 0, openReads = 0
-  private static let mostReads = 10
-  /// Whether the last is still waited for, and whether another is wanted after it.
-  private var readingRunning = false, readAgain = false
-  /// The channels asked to stop, with the first read that can say they run (`stopping`).
-  private var stopped: [String: Int] = [:]
-  private(set) var runningChanged: (@Sendable () async -> Void)?
+  /// Hears when a channel here may have come, gone, stopped or started. Missing one only costs time.
+  private(set) var channelsChanged: (@Sendable () async -> Void)?
   let hosting: ChannelsHosting
   let dataFolder: URL
   /// Where each channel's own folder is made.
@@ -486,7 +477,7 @@ actor ChannelsHost {
     removeEarlierEngine()
     // A change made while it started.
     Task { await self.pushSettings() }
-    readRunning()
+    Task { await self.channelsChanged?() }
     await withTaskGroup(of: Void.self) { group in
       group.addTask { await process.exited() }
       group.addTask {
@@ -508,8 +499,6 @@ actor ChannelsHost {
   private func endConnection(_ ended: Int) {
     guard connection?.generation == ended else { return }
     connection = nil
-    running = []
-    (readingRunning, readAgain, openReads, readRunningAt) = (false, false, 0, nil)
     let failed = pending
     pending.removeAll()
     for waiting in failed.values {
@@ -547,7 +536,7 @@ actor ChannelsHost {
     case "runtime.updating":
       restartRequested = true
     case "channels.changed":
-      readRunning()
+      Task { await self.channelsChanged?() }
       route(message)
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
@@ -675,93 +664,13 @@ actor ChannelsHost {
     }
   }
 
-  // MARK: The channels that run here
-
-  /// The channels this machine runs, as its runtime says and not the library, whose record can be
-  /// behind or wrong: none in the Trash, nor one a move holds, until it is committed here. The runtime
-  /// announces a change, but not one that met an error, so an older answer is also asked for again.
-  func runningChannels() -> Set<String> {
-    if !readingRunning, readRunningAt.map({ .now - $0 > .seconds(5) }) ?? true { readRunning() }
-    return running.isEmpty ? [] : running.subtracting(heldChannels)
-  }
-
-  /// `body` hears each time they changed.
-  func onRunningChange(_ body: @escaping @Sendable () async -> Void) { runningChanged = body }
-
-  /// Asks the runtime which channels it runs, one read at a time: a change announced meanwhile has it
-  /// ask once more after. A read not answered in time is passed over, ever later, by at most
-  /// `mostReads` in all, and its answer still counts when it comes.
-  private func readRunning() {
-    guard connection != nil else { return }
-    guard !readingRunning, openReads < Self.mostReads else {
-      readAgain = true
-      return
-    }
-    openReads += 1
-    lastRead += 1
-    (readingRunning, readAgain) = (true, false)
-    let number = lastRead, current = generation, wait = Duration.seconds(min(5 << (openReads - 1), 300))
-    Task {
-      let reply = try? await runtimeCall(.object(["type": .string("channels.list")]))
-      await self.answered(number, reply?["channels"]?.array, generation: current)
-    }
-    Task { [weak self] in
-      try? await Task.sleep(for: wait)
-      await self?.endRead(number, again: true)
-    }
-  }
-
-  private func answered(_ number: Int, _ channels: [JSONValue]?, generation current: Int) async {
-    guard connection?.generation == current else { return }
-    openReads -= 1
-    guard let channels else {
-      try? await Task.sleep(for: .seconds(1))
-      return endRead(number, again: true)
-    }
-    let before = running
-    // One that comes after a later read's says nothing new.
-    if number > answeredRead {
-      (answeredRead, readRunningAt) = (number, .now)
-      stopped = stopped.filter { $0.value > number }
-      running = Set(channels.filter { $0["moving"]?.bool != true }.compactMap { $0["id"]?.string }).subtracting(stopped.keys)
-    }
-    endRead(number, again: false)
-    if running != before { await runningChanged?() }
-  }
-
-  /// Read `number` was answered, or passed over; the next starts if one is wanted.
-  private func endRead(_ number: Int, again: Bool) {
-    if number == lastRead, readingRunning {
-      readingRunning = false
-      if again { readAgain = true }
-    }
-    if readAgain, !readingRunning { readRunning() }
-  }
-
-  /// Sends the runtime a request that stops a channel. The channel no longer counts as running, and only
-  /// a read begun after the runtime dealt with this can say that it does.
-  private func stopping(_ channelID: String, _ body: () async throws -> JSONValue) async throws -> JSONValue {
-    running.remove(channelID)
-    stopped[channelID] = .max
-    defer {
-      stopped[channelID] = lastRead + 1
-      readRunning()
-    }
-    return try await body()
-  }
-
   // MARK: Requests
+
+  func onChannelsChanged(_ body: @escaping @Sendable () async -> Void) { channelsChanged = body }
 
   /// One request to this machine's runtime. With `limit` it fails with `didNotAnswer` once that has
   /// passed without an answer.
   func runtimeCall(_ request: JSONValue, limit: Duration? = nil) async throws -> JSONValue {
-    if ["channels.delete", "channels.suspend", "channels.remove"].contains(request["type"]?.string), let id = request["channelId"]?.string {
-      return try await stopping(id) { try await ask(request, limit: limit) }
-    }
-    return try await ask(request, limit: limit)
-  }
-
-  private func ask(_ request: JSONValue, limit: Duration?) async throws -> JSONValue {
     try await withCheckedThrowingContinuation { continuation in
       do {
         let id = try send(request, .call(continuation))

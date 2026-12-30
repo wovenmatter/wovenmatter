@@ -52,6 +52,9 @@ export class NotFoundError extends Error {
 /** A message that reached its conversation after the time it was good until (`expiresAt`): not sent. */
 export class MessageExpired extends Error {}
 
+/** A channel stopped for a move, one in the Trash, and one that is not on this machine. */
+export type NotRunning = "moving" | "deleted" | "unknown";
+
 export class ChannelRuleError extends Error {
   override name = "ChannelRuleError";
 }
@@ -231,6 +234,8 @@ export class Channel {
       readonly requestId?: string;
       /** Throws `MessageExpired` instead of sending it after this time, in epoch milliseconds. */
       readonly expiresAt?: number;
+      /** Throws instead of sending it: read last. */
+      readonly check?: () => Promise<void>;
       /** The machine whose app the person sent it from (`sendingMachine`). */
       readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */
@@ -276,6 +281,7 @@ export class Channel {
       const sent = options.requestId ? await tx.submissionByRequest(conversation.id, options.requestId) : undefined;
       if (sent) return { id: sent.id, repeated: true };
       if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
+      await options.check?.();
       const id = await conversation.admit(tx, draft);
       // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
       if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
@@ -1115,6 +1121,13 @@ export class ChannelManager {
     await this.get(id);
     this.#options.onChannelsChanged?.();
     return this.record(id);
+  }
+
+  /** Why the channel does not run here now, if it does not. */
+  async notRunning(id: string): Promise<NotRunning | undefined> {
+    if (this.#suspended.has(id)) return "moving";
+    if (await this.registry.get(id)) return undefined;
+    return (await this.registry.listDeleted()).some((record) => record.id === id) ? "deleted" : "unknown";
   }
 
   /** Whether the channel is stopped while it moves to another machine. */

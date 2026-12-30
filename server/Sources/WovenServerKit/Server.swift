@@ -234,7 +234,7 @@ public final class WovenServer: Sendable {
     registerLoopback(&routes, loopback: loopback, library: library)
     await channels.offerTools(tools)
     await scheduler.serve(channels, wait: options.channelTimerWait)
-    await channels.onRunningChange { await scheduler.poke() }
+    await channels.onChannelsChanged { await scheduler.channelsChanged() }
     await channels.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
