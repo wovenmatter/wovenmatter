@@ -196,11 +196,9 @@ struct PullRequestNews: Sendable, Equatable {
     switch read.state {
     case .merged, .closed:
       if row.closedByAgent { return PullRequestNews(lines: [], summary: "", wakes: false, silent: true, mark: ending) }
-      var settling = ending
-      settling.settles = true
       guard read.state == .merged else {
         return PullRequestNews(lines: ["The \(name) was closed without merging, so Woven Matter stopped watching it."],
-                               summary: "#\(row.number) was closed", wakes: false, mark: settling)
+                               summary: "#\(row.number) was closed", wakes: false, mark: ending)
       }
       let base = read.base.isEmpty ? "its base branch" : read.base
       let by = read.mergedBy.map { " by \($0)" } ?? ""
@@ -209,7 +207,7 @@ struct PullRequestNews: Sendable, Equatable {
         "The \(name) was merged into \(base)\(by)\(commit), so Woven Matter stopped watching it.",
         "If you worked on its branch: switch back to \(base) and pull, and remove the worktree you made for it, if any, "
           + "when it has nothing uncommitted. Then end your turn.",
-      ], summary: "#\(row.number) was merged into \(base)\(by)", wakes: true, mark: settling)
+      ], summary: "#\(row.number) was merged into \(base)\(by)", wakes: true, mark: ending)
     case .open, .draft:
       let failing = read.failing.filter { !row.told.failing.contains($0.name) }
       let conflict = read.conflict == true && !row.told.conflict

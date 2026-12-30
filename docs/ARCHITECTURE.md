@@ -925,9 +925,8 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 - **Merging.** A pull request the agent merged or closed itself ends its
   watch in silence. One merged by someone else wakes the chat once to switch
   back to its base, pull and remove its worktree; one closed unmerged only
-  says so (`pullRequestEnded`). Either settles the chat once its turn ends,
-  unless that turn failed or was stopped, a goal goes on, or it is pinned in
-  the Inbox. Settling a chat, on any machine, ends its watches on its owner.
+  says so (`pullRequestEnded`). Neither settles the chat: only the person
+  does. Settling a chat, on any machine, ends its watches on its owner.
   A goal is not met while a watch remains, and goes on when one ends.
 - **The chat.** The chat's row in Recents, a project and the Inbox shows its
   pull request's number in the color of how it stands.

@@ -215,10 +215,10 @@ extension Library {
 
   private static let unsettled: [String: SQLValue] = ["settled_at": .integer(0), "settled_order": .text("")]
 
-  /// Manual and automatic settling use the same clock. Only the settle action
-  /// orders the shelf. The item time tells us when a newer message reopens it.
-  static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
-                           settled: Bool?) throws -> [String: SQLValue] {
+  /// Only the settle action orders the shelf. The item time tells us when a
+  /// newer message reopens it.
+  private static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
+                                   settled: Bool?) throws -> [String: SQLValue] {
     let newest = try writer.db.query(
       "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
       [.text(id)]).first?.integer("newest") ?? 0
@@ -1186,7 +1186,7 @@ extension Library {
     let settledThrough = row.integer("settled_at") ?? 0
     var settledOrder: String?
     if settledThrough > 0 && shownAt <= settledThrough {
-      // Older automatic settlements recorded only the time of the last covered item.
+      // Older settlements recorded only the time of the last covered item.
       let stamp = row.text("settled_order") ?? ""
       settledOrder = stamp.isEmpty ? Stamp(time: settledThrough, count: 0, machine: "").text : stamp
     }
