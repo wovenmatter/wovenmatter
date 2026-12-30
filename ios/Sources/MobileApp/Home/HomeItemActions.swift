@@ -73,8 +73,8 @@ final class HomeItemActions {
         let oldName = oldName, typed = self.name
         Task {
             let channels = app.channels
-            guard let failure = await channels.make(.edit, to: chat, named: oldName, done: "renamed to “\(name)”", work) else { return }
-            guard isShown, renaming == nil, !channels.isGone(chat) else { return channels.notice = failure.text }
+            guard let failure = await app.change(.edit, to: chat, named: oldName, done: "renamed to “\(name)”", work) else { return }
+            guard isShown, renaming == nil, !app.isGone(chat) else { return channels.notice = failure.text }
             prompt = 1 - prompt
             rename(target, from: oldName)
             self.name = typed
@@ -86,7 +86,7 @@ final class HomeItemActions {
     func change(_ change: ChannelChange, _ target: ChannelTarget, named name: String, done: String, _ app: ApplicationModel,
                 _ work: @escaping (ChannelsStore) async throws -> Void) {
         Task {
-            if let failure = await app.channels.make(change, to: target, named: name, done: done, work) { app.channels.notice = failure.text }
+            if let failure = await app.change(change, to: target, named: name, done: done, work) { app.channels.notice = failure.text }
         }
     }
 
@@ -96,7 +96,7 @@ final class HomeItemActions {
         // Before it is sent: the page can see the channel go before the answer comes.
         deletedChannelID = channel.id
         Task {
-            let failure = await app.channels.make(.delete, to: target, named: channel.name, done: "deleted") {
+            let failure = await app.change(.delete, to: target, named: channel.name, done: "deleted") {
                 _ = try await $0.call("channels.delete", ["channelId": .string(channel.id)])
             }
             guard let failure else { return }
@@ -223,7 +223,7 @@ struct HomeMenus {
     func channel(_ channel: ChannelSummary) -> some View {
         let channels = app.channels
         let item = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
-        let isStill = channels.refusal(of: .edit, for: item) == nil
+        let isStill = app.refusal(of: .edit, for: item) == nil
         Button("Rename") { actions.rename(.channel(item), from: channel.name) }
             .disabled(!isStill)
         let machines = channels.machineChoices
@@ -231,7 +231,7 @@ struct HomeMenus {
             if isStill {
                 Menu("Move to") {
                     ForEach(machines) { machine in
-                        let refusal = channels.refusal(of: .move(to: machine.id), for: item)
+                        let refusal = app.refusal(of: .move(to: machine.id), for: item)
                         target(moveTitle(machine, refusal), chosen: refusal == .alreadyThere) { move(channel, item, to: machine) }
                             .disabled(refusal != nil)
                     }
@@ -243,13 +243,14 @@ struct HomeMenus {
         }
         Divider()
         Button("Delete…", role: .destructive) { actions.deletingChannel = channel }
-            .disabled(channels.refusal(of: .delete, for: item) != nil)
+            .disabled(app.refusal(of: .delete, for: item) != nil)
     }
 
     private func moveTitle(_ machine: Machine, _ refusal: ChannelRefusal?) -> String {
         switch refusal {
         case .destinationAway: "\(machine.name) · Offline"
         case .cannotSync: "\(machine.name) · Can’t sync"
+        case .notKnown: "\(machine.name) · Connecting"
         default: machine.name
         }
     }
@@ -274,7 +275,7 @@ struct HomeMenus {
                     try await $0.pinThread(channelID: target.channelID, conversationID: thread, pinned: !isPinned)
                 }
             }
-            .disabled(app.channels.refusal(of: .edit, for: target) != nil)
+            .disabled(app.refusal(of: .edit, for: target) != nil)
         }
     }
 
@@ -282,10 +283,10 @@ struct HomeMenus {
     @ViewBuilder
     func thread(_ target: ChannelTarget, title: String) -> some View {
         Button("Rename") { actions.rename(.thread(target), from: title) }
-            .disabled(app.channels.refusal(of: .edit, for: target) != nil)
+            .disabled(app.refusal(of: .edit, for: target) != nil)
         Divider()
         Button("Delete…", role: .destructive) { actions.deletingThread = (target, title) }
-            .disabled(app.channels.refusal(of: .delete, for: target) != nil)
+            .disabled(app.refusal(of: .delete, for: target) != nil)
     }
 
     @ViewBuilder

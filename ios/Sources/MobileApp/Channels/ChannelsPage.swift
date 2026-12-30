@@ -29,7 +29,8 @@ struct ChannelsPage: View {
                         Rectangle().fill(theme.palette.border).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
                         if let shown {
                             ChannelPage(model: model, target: shown, embedded: true)
-                                .id(shown)
+                                // Not its machine: a channel that moves keeps its page, and a prompt open on it.
+                                .id([shown.channelID, shown.conversationID.map(String.init)])
                                 .frame(maxWidth: .infinity)
                         } else {
                             Spacer().frame(maxWidth: .infinity)
@@ -113,11 +114,10 @@ struct ChannelsPage: View {
         // The person's first channel greets them and helps choose a model.
         let first = channels.hasLoadedChannels && !channels.hasChannels
         Task {
-            if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
-                open(ChannelTarget(machineID: machineID, channelID: channel.id))
-            } else if let failure = channels.notice {
-                channels.notice = "“\(name)” wasn’t created. \(failure)"
+            let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                channels.notice = "“\(name)” wasn’t created. \($0)"
             }
+            if let channel { open(ChannelTarget(machineID: machineID, channelID: channel.id)) }
         }
     }
 }

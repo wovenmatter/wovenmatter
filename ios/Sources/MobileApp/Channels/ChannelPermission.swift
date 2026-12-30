@@ -13,6 +13,8 @@ enum ChannelChange: Equatable {
 enum ChannelRefusal: Equatable {
     case deleted, away, moving, working
     case destinationAway, cannotSync, alreadyThere
+    /// A machine has just connected and has not said yet what decides it.
+    case notKnown
 
     var text: String {
         switch self {
@@ -23,6 +25,7 @@ enum ChannelRefusal: Equatable {
         case .destinationAway: "That machine is not connected."
         case .cannotSync: "One of your devices runs another release and can’t sync. Update the one that’s behind, then try again."
         case .alreadyThere: "It is already there."
+        case .notKnown: "A machine has only just connected. Try again in a moment."
         }
     }
 }
@@ -35,7 +38,11 @@ protocol ChannelConditions {
     func isLive(_ channelID: String) -> Bool
     func isMoving(_ channelID: String) -> Bool
     func isGone(_ target: ChannelTarget) -> Bool
-    func isWorking(_ target: ChannelTarget) -> Bool
+    /// Nil until its machine has said what runs on the connection open now.
+    func isWorking(_ target: ChannelTarget) -> Bool?
+    /// Whether the machine and this device run releases that sync; nil until it has said so on the
+    /// connection open now.
+    func syncs(_ machineID: String) -> Bool?
 }
 
 extension ChannelConditions {
@@ -47,13 +54,16 @@ extension ChannelConditions {
         if isMoving(target.channelID) { return .moving }
         switch change {
         case .edit: return nil
-        case .delete: return isWorking(target) ? .working : nil
+        case .delete:
+            guard let isWorking = isWorking(target) else { return .notKnown }
+            return isWorking ? .working : nil
         case .move(let machineID):
-            let owner = self.machineID(of: target.channelID)
+            guard let owner = self.machineID(of: target.channelID) else { return .away }
             if machineID == owner { return .alreadyThere }
-            guard let destination = machine(machineID), destination.isOnline else { return .destinationAway }
+            guard machine(machineID)?.isOnline == true else { return .destinationAway }
             // Each is compared with this device: both match it, or they may not match each other.
-            return destination.syncs && machine(owner)?.syncs == true ? nil : .cannotSync
+            let syncs = [syncs(owner), syncs(machineID)]
+            return syncs.contains(false) ? .cannotSync : syncs.contains(nil) ? .notKnown : nil
         }
     }
 }
