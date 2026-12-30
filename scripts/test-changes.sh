@@ -203,6 +203,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
+          scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"
+        "$scratch/check-panel-machine"
       )
     fi
     run_swift_tests "${1:---all}"
