@@ -237,7 +237,7 @@ struct RailRow: View {
             if isHovered, let details {
                 detailsHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(440))
-                    guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
+                    guard !Task.isCancelled, hovered, HoverCardPointer.isFree else { return }
                     presentedDetailsID.wrappedValue = details.id
                 }
             } else {

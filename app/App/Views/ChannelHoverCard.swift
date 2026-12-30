@@ -63,6 +63,11 @@ struct ChannelHoverCard: View {
     }
 }
 
+/// Whether a hover card may open now: no button is held, and no menu is open over the row.
+@MainActor enum HoverCardPointer {
+    static var isFree: Bool { NSEvent.pressedMouseButtons == 0 && RunLoop.main.currentMode != .eventTracking }
+}
+
 /// Shows a channel row's card once the pointer has rested on it, as a chat's row does.
 struct ChannelHoverPreview: ViewModifier {
     let details: ChannelHoverDetails
@@ -78,7 +83,7 @@ struct ChannelHoverPreview: ViewModifier {
                 guard resting else { return }
                 delay = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(440))
-                    guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
+                    guard !Task.isCancelled, HoverCardPointer.isFree else { return }
                     isPresented = true
                 }
             }
