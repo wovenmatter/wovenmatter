@@ -82,10 +82,12 @@ extension Library {
   }
 
   /// Deletes an entry, with its runs and state: any task or channel's timer, or a timer or wake-up of this machine.
-  public func deleteSchedule(_ id: String) async throws {
+  /// With `stamp`, only as it was then: one changed since is left as it is.
+  public func deleteSchedule(_ id: String, stamp: String? = nil) async throws {
     let machineID = machineID
     try await write { writer in
       if let row = try writer.row("schedules", id), !row.bool("deleted") {
+        if let stamp, row.text("stamp") != stamp { return }
         try Self.checkOwner(row, machineID)
         try writer.delete("schedules", id: id)
       }
@@ -111,10 +113,10 @@ extension Library {
     public var run: ScheduleRun?
   }
 
-  /// Every task, and the timers and wake-ups of this machine and of the channels it runs; forgets the
-  /// state of any that are gone, but not of one still to arrive (`receive`). Which machine runs a
+  /// Every task, and the timers and wake-ups of this machine and of `channels`, those it runs; forgets
+  /// the state of any that are gone, but not of one still to arrive (`receive`). Which machine runs a
   /// task's occurrence is the scheduler's to decide.
-  public func runnableSchedules() async throws -> [RunnableSchedule] {
+  public func runnableSchedules(channels: Set<String>) async throws -> [RunnableSchedule] {
     let machineID = machineID
     let condition = "s.deleted = 0 AND (s.kind = 'task' OR s.machine_id = ? OR (\(Self.ofChannel)))"
     try await write { writer in
@@ -136,7 +138,7 @@ extension Library {
     }
     return try await read { db in
       let rows = try db.query(Self.scheduleQuery(condition), [.text(machineID)])
-      let map = try ProjectMap(db), places = try ChannelPlaces(for: rows, db)
+      let map = try ProjectMap(db), places = try ChannelPlaces(for: rows, db, running: (channels, machineID))
       return try rows.compactMap { row in
         guard let entry = try Self.schedule(row, here: machineID, map, places),
               entry.kind == .task || entry.machineID == machineID else { return nil }
@@ -153,40 +155,41 @@ extension Library {
   public struct ChannelTimer: Sendable, Hashable {
     public var channelID: String
     public var conversationID: Int
-    /// The channel, or this chat of it, is in the Trash.
+    /// This chat of it is in the Trash.
     public var trashed: Bool
     /// The stamp of the entry's row, as read.
     public var stamp: String
   }
 
-  /// The timers and wake-ups of the channels this machine runs, by entry. One whose channel or
+  /// The timers and wake-ups of `channels`, those this machine runs, by entry. One whose channel or
   /// thread is deleted is deleted. One whose channel is not saved here in full yet is left out,
   /// and left alone.
-  public func channelTimers() async throws -> [String: ChannelTimer] {
-    let machineID = machineID
-    let (timers, gone) = try await read { db in try Self.channelTimers(db, here: machineID) }
+  public func channelTimers(channels: Set<String>) async throws -> [String: ChannelTimer] {
+    let running = (channels, machineID)
+    let (timers, gone) = try await read { db in try Self.channelTimers(db, running) }
     guard !gone.isEmpty else { return timers }
     return try await write { writer in
-      let (timers, gone) = try Self.channelTimers(writer.db, here: machineID)
+      let (timers, gone) = try Self.channelTimers(writer.db, running)
       for id in gone { try writer.delete("schedules", id: id) }
       return timers
     }
   }
 
-  private static func channelTimers(_ db: Connection, here: String) throws -> (timers: [String: ChannelTimer], gone: [String]) {
+  private static func channelTimers(_ db: Connection, _ running: (channels: Set<String>, here: String)) throws
+    -> (timers: [String: ChannelTimer], gone: [String]) {
     let rows = try db.query("SELECT id, stamp, session_id FROM schedules s WHERE s.deleted = 0 AND \(ofChannel)")
-    let places = try ChannelPlaces(for: rows, db)
+    let places = try ChannelPlaces(for: rows, db, running: running)
     var timers: [String: ChannelTimer] = [:], gone: [String] = []
     for row in rows {
       guard let id = row.text("id"), let chat = ChannelPlaces.chat(row.text("session_id")),
             let channel = places.channels[chat.channelID] else { continue }
       if channel.deleted {
         gone.append(id)
-      } else if channel.machineID != here {
+      } else if channel.machineID == nil {
         continue
       } else if let session = places.session(chat) {
         timers[id] = ChannelTimer(channelID: chat.channelID, conversationID: chat.conversationID,
-                                  trashed: channel.trashed || session.archived, stamp: row.text("stamp") ?? "")
+                                  trashed: session.archived, stamp: row.text("stamp") ?? "")
       } else if places.saved.contains(chat.channelID) {
         // Its main chat is always saved: with it here, a chat that is not has been deleted.
         gone.append(id)
@@ -433,9 +436,8 @@ struct ChannelPlaces {
     var channelID: String, conversationID: Int
   }
   struct Channel {
-    /// Nil once it is deleted.
     var machineID: String?
-    var trashed: Bool, deleted: Bool
+    var deleted: Bool
   }
 
   private(set) var channels: [String: Channel] = [:]
@@ -443,19 +445,24 @@ struct ChannelPlaces {
   private(set) var saved: Set<String> = []
   private var sessions: [Chat: (id: String, archived: Bool)] = [:]
 
-  /// Reads nothing while none of `rows`, entries, is a channel's.
-  init(for rows: [Row], _ db: Connection) throws {
+  /// Reads nothing while none of `rows`, entries, is a channel's. The library says where each channel
+  /// runs, which can be behind or wrong; with `running`, what this machine's own runtime runs decides
+  /// instead, and any other channel has no machine.
+  init(for rows: [Row], _ db: Connection, running: (channels: Set<String>, here: String)? = nil) throws {
     guard rows.contains(where: { $0.text("session_id")?.hasPrefix("channel:") == true }) else { return }
-    for row in try db.query("SELECT id, machine_id, trashed, deleted FROM channels") {
+    for row in try db.query("SELECT id, machine_id, deleted FROM channels") {
       guard let id = row.text("id") else { continue }
-      channels[id] = Channel(machineID: row.text("machine_id"), trashed: row.bool("trashed"), deleted: row.bool("deleted"))
+      var channel = Channel(machineID: row.text("machine_id"), deleted: row.bool("deleted"))
+      if let running { channel.machineID = running.channels.contains(id) ? running.here : nil }
+      channels[id] = channel
     }
     for row in try db.query("""
-      SELECT c.session_id, c.channel_id, c.conversation_id, c.kind, s.archived FROM channel_chats c
-      JOIN sessions s ON s.id = c.session_id JOIN channels h ON h.id = c.channel_id AND h.machine_id = s.machine_id
-      WHERE c.deleted = 0 AND s.deleted = 0 AND h.deleted = 0
+      SELECT c.session_id, c.channel_id, c.conversation_id, c.kind, s.archived, s.machine_id FROM channel_chats c
+      JOIN sessions s ON s.id = c.session_id WHERE c.deleted = 0 AND s.deleted = 0
       """) {
-      guard let id = row.text("session_id"), let channelID = row.text("channel_id"), let conversation = row.integer("conversation_id") else { continue }
+      guard let id = row.text("session_id"), let channelID = row.text("channel_id"), let conversation = row.integer("conversation_id"),
+            let channel = channels[channelID], !channel.deleted, let machineID = channel.machineID, machineID == row.text("machine_id")
+      else { continue }
       sessions[Chat(channelID: channelID, conversationID: Int(conversation))] = (id, row.bool("archived"))
       if row.text("kind") == SavedChannelChat.Kind.main.rawValue { saved.insert(channelID) }
     }

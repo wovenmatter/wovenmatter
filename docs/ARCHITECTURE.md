@@ -1541,16 +1541,21 @@ running or not answering, is tried again a little later, and holds up no other
 entry. A runtime that gets to one more than ten seconds after it was sent
 refuses it, so the scheduler, which stops waiting shortly after that, can look
 again at whether it is still to fire and send it again, ever less often while
-nothing answers. It keeps one of each timer at most: a repeat adds nothing while
-the one before waits. The runtime takes each occurrence once by a delivery id
+nothing answers. A repeat adds nothing while the one before may still be taken,
+and at most ten of one timer's can hang in the runtime. The runtime takes each occurrence once by a delivery id
 made from the entry and its time, which it keeps with the message itself, and
-says since when it has it; the entry moves on only after that, from that time,
-so neither a lost answer, a restart nor a move loses or repeats one. While the
+says since when it has it; the entry moves on only after that, from the later of
+that time and when it was due, so neither a lost answer, a restart, a move nor a
+clock that is off loses or repeats one. A one-time entry is deleted only if it is
+still as it was sent. While the
 channel or chat is in the Trash, or the channel may not use Timers, a timer
 waits, and then fires once, late. Such a timer is the channel's, and names no
-machine: the machine that runs the channel fires it, in the chat it was set in,
-both read when it is listed or due, and any machine may write or delete it. So a
-move changes no timer. Its switch sends the new machine what sync may not have
+machine: it is listed with the machine and chat the library names, and any
+machine may write or delete it. The machine that fires it is the one whose own
+runtime runs the channel: the runtime tells its server each time that changes,
+and a channel in the Trash, stopped for a move or not yet committed to this
+machine does not count. The library's record can be behind, so it does not
+decide this. So a move changes no timer. Its switch sends the new machine what sync may not have
 brought it yet, as synced rows with their own stamps: the latest deletions, and
 as many of the channel's timers as one piece of a move holds, the latest first.
 It also says when each last fired, which is the machine's own to know. Nothing

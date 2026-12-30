@@ -75,8 +75,8 @@ actor Scheduler {
   private var channelRetries: [String: (stamp: String, at: Date, wait: TimeInterval)] = [:]
   /// Channel chats' entries being delivered now.
   private var delivering: Set<String> = []
-  /// Sends a request to this machine's channels runtime, once there is one.
-  private var toChannels: (@Sendable (JSONValue) async throws -> JSONValue)?
+  /// This machine's channels, once the server has them, and how long their runtime has to answer.
+  private var channels: (host: ChannelsHost, wait: Duration)?
   /// Reads this machine's chats' pull requests and runs on each pass.
   private let pullRequests: PullRequestWatcher?
   private var loop: Task<Void, Never>?
@@ -98,7 +98,7 @@ actor Scheduler {
     self.resumedAt = now()
   }
 
-  func setChannelDelivery(_ deliver: @escaping @Sendable (JSONValue) async throws -> JSONValue) { toChannels = deliver }
+  func serve(_ host: ChannelsHost, wait: Duration) { channels = (host, wait) }
 
   func start() {
     let changes = library.changes()
@@ -156,9 +156,10 @@ actor Scheduler {
     var soonest = Self.longestSleep
     if let pullRequests { soonest = await pullRequests.due(now: Date()) }
     // Before the entries are read, as it may change them.
-    let channelTimers = try? await library.channelTimers()
+    let runningChannels = await channels?.host.runningChannels() ?? []
+    let channelTimers = try? await library.channelTimers(channels: runningChannels)
     let channelTools = try? await library.channelsWovenTools()
-    guard let items = try? await library.runnableSchedules() else { return soonest }
+    guard let items = try? await library.runnableSchedules(channels: runningChannels) else { return soonest }
     channelRetries = channelRetries.filter { id, retry in items.contains { $0.entry.id == id && $0.stamp == retry.stamp } }
     // Consume completed checks once. A check that finishes during this pass
     // wakes the next pass, which reads the runs that arrived in the meantime.
@@ -297,7 +298,7 @@ actor Scheduler {
     return true
   }
 
-  /// A channel's timer is held, still due, while the channel is in the Trash or may not use timers.
+  /// A channel's timer is held, still due, while its chat is in the Trash or the channel may not use timers.
   private static func mayFire(_ timer: Library.ChannelTimer, _ tools: ChannelsWovenTools) -> Bool {
     !timer.trashed && tools.allows(timer.channelID) && tools.groups(for: timer.channelID).contains(.timers)
   }
@@ -329,12 +330,14 @@ actor Scheduler {
     let entry = item.entry
     let accepted: Date
     do {
-      guard let toChannels else { return .refused }
+      guard let channels else { return .refused }
       let expires = now().addingTimeInterval(Self.channelDelivery)
       // As they are now: the pass may have read them a while ago.
-      guard let timer = try await library.channelTimers()[entry.id], timer.stamp == item.stamp,
+      guard let timer = try await library.channelTimers(channels: await channels.host.runningChannels())[entry.id],
+            timer.stamp == item.stamp,
             Self.mayFire(timer, try await library.channelsWovenTools()) else { return .settled }
-      let reply = try await toChannels(.object([
+      // Straight to the runtime here, wherever the library says the channel is.
+      let reply = try await channels.host.runtimeCall(.object([
         "type": .string("message.send"), "channelId": .string(timer.channelID), "conversationId": .integer(Int64(timer.conversationID)),
         "text": .string(entry.draft.prompt), "context": .string(Self.channelContext(entry)),
         "from": .object(["name": .string(Self.senderName(entry.draft.title)),
@@ -342,11 +345,12 @@ actor Scheduler {
         "whenBusy": .string("reject"),
         "deliveryId": .string("timer:\(entry.id)@\(Int64((due.timeIntervalSince1970 * 1000).rounded()))"),
         "expiresAt": .integer(Int64((expires.timeIntervalSince1970 * 1000).rounded())),
-      ]))
+      ]), limit: channels.wait)
       if reply["busy"]?.bool == true || reply["expired"]?.bool == true { return .refused }
       if reply["pending"]?.bool == true { return .unanswered }
       // Its answer can be late, or to one it had accepted before: what came due since is still to fire.
-      accepted = min(reply["acceptedAt"]?.int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now(), now())
+      // By whichever machine's clock, never before it was due: this occurrence is done.
+      accepted = max(reply["acceptedAt"]?.int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now(), due)
     } catch {
       let error = ProtocolError(error)
       if !stopped, entry.state?.lastError != error.message {
@@ -355,7 +359,8 @@ actor Scheduler {
       return error == ChannelsHost.didNotAnswer ? .unanswered : .refused
     }
     if entry.draft.recurrence == nil {
-      return (try? await library.deleteSchedule(entry.id)) != nil ? .settled : .refused
+      // One changed meanwhile, on any machine, is looked at again as it is now.
+      return (try? await library.deleteSchedule(entry.id, stamp: item.stamp)) != nil ? .settled : .refused
     }
     // From when it was accepted, which can be long after it was due.
     let next = entry.draft.firstOccurrence(after: accepted)

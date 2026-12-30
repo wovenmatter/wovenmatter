@@ -350,6 +350,7 @@ extension ChannelsHost {
     // After a restart the runtime may still be starting, with the channel held by its config.
     try? await ensureRunning()
     _ = try? await runtimeCall(.object(["type": .string("channels.resume"), "channelId": .string(channelID)]))
+    await runningChanged?()
     return false
   }
 
@@ -548,6 +549,7 @@ extension ChannelsHost {
     incoming = nil
     remove(incomingFolder)
     remove(incomingMarker)
+    await runningChanged?()
   }
 
   /// `AbortReceivedChannels`: replies once this machine holds nothing of the

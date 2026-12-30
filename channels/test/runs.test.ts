@@ -140,8 +140,8 @@ describe("running chats", () => {
       whenBusy: "reject", deliveryId: "timer:t-1@1",
     };
     // The channel's store is held up when it comes, and until after its time.
-    const stuck = main.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 300)), BACKGROUND_CONTEXT);
-    const waiting = server.request("message.send", { ...timer, expiresAt: Date.now() + 100 });
+    const stuck = main.commit(() => new Promise<void>((resolve) => setTimeout(resolve, 1500)), BACKGROUND_CONTEXT);
+    const waiting = server.request("message.send", { ...timer, expiresAt: Date.now() + 1000 });
     // Sent again meanwhile, it does not wait as well.
     for (let i = 0; i < 12; i++) {
       expect(await server.request("message.send", { ...timer, expiresAt: Date.now() + 60_000 })).toEqual({ pending: true });
@@ -157,5 +157,38 @@ describe("running chats", () => {
     const entries: EntryRecord[] = [];
     for await (const entry of (await app.manager.get(channel.id)).ownEntries(main.id)) entries.push(entry);
     expect(mirrorItems(entries).items.map(({ item }) => item).filter((item) => item.kind === "user").map((item) => item.text)).toEqual(["Done."]);
+  });
+
+  it("takes a timer's message again once the time of one that hangs is over, and still only once", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const ada = await app.manager.get(channel.id);
+    const main = await ada.main();
+    const timer = {
+      channelId: channel.id, conversationId: main.id, text: "Check the build.", from: { name: "Build check", source: "timer" },
+      whenBusy: "reject",
+    };
+    let goOn = () => {};
+    const hung = new Promise<typeof ada>((resolve) => (goOn = () => resolve(ada)));
+    const get = vi.spyOn(app.manager, "get").mockReturnValue(hung);
+    const expiresAt = Date.now() + 1000;
+    const first = server.request("message.send", { ...timer, deliveryId: "timer:t-1@1", expiresAt });
+    expect(await server.request("message.send", { ...timer, deliveryId: "timer:t-1@1", expiresAt })).toEqual({ pending: true });
+    await expect.poll(() => Date.now() > expiresAt, { timeout: 3000 }).toBe(true);
+
+    // Only so many may hang.
+    const late = Array.from({ length: 10 }, () =>
+      server.request("message.send", { ...timer, deliveryId: "timer:t-2@1", expiresAt }));
+    expect(await server.request("message.send", { ...timer, deliveryId: "timer:t-2@1", expiresAt })).toEqual({ pending: true });
+
+    get.mockRestore();
+    const again = { ...timer, deliveryId: "timer:t-1@1", expiresAt: Date.now() + 60_000 };
+    expect(await server.request("message.send", again)).toMatchObject({ conversationId: main.id });
+    goOn();
+    expect(await first).toMatchObject({ duplicate: true });
+    expect(await Promise.all(late)).toEqual(Array.from({ length: 10 }, () => ({ expired: true })));
+    await expect.poll(async () => (await listed()).length).toBe(0);
+    const entries: EntryRecord[] = [];
+    for await (const entry of ada.ownEntries(main.id)) entries.push(entry);
+    expect(mirrorItems(entries).items.filter(({ item }) => item.kind === "user")).toHaveLength(1);
   });
 });

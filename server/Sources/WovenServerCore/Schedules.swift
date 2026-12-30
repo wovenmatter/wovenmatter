@@ -74,6 +74,10 @@ package enum ScheduleBook {
     case .timer, .wakeUp:
       draft.projectID = nil
       guard !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "Say what the session should be told.") }
+      // The most the channels runtime takes (`message.send`'s text, in UTF-16 units).
+      guard !draft.isOfChannel || draft.prompt.utf16.count <= 100_000 else {
+        throw ProtocolError(.badRequest, "That is too long: at most 100,000 characters. Save the details in a file or note and name it here.")
+      }
       guard let sessionID = draft.sessionID, let session = try await library.session(sessionID) else {
         throw ProtocolError(.notFound, "A timer or wake-up needs the session it is for.")
       }

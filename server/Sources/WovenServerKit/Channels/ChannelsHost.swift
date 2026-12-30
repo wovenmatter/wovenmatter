@@ -59,6 +59,10 @@ actor ChannelsHost {
   let tenure: ChannelsTenure
   /// The channels a move brings here, before the switch.
   let receiving = ChannelsReceiving()
+  /// What the runtime said last of the channels it runs (`readRunning`).
+  private var running: Set<String> = []
+  private var runningReads = 0
+  private(set) var runningChanged: (@Sendable () async -> Void)?
   let hosting: ChannelsHosting
   let dataFolder: URL
   /// Where each channel's own folder is made.
@@ -475,6 +479,7 @@ actor ChannelsHost {
     removeEarlierEngine()
     // A change made while it started.
     Task { await self.pushSettings() }
+    Task { await self.readRunning() }
     await withTaskGroup(of: Void.self) { group in
       group.addTask { await process.exited() }
       group.addTask {
@@ -496,6 +501,8 @@ actor ChannelsHost {
   private func endConnection(_ ended: Int) {
     guard connection?.generation == ended else { return }
     connection = nil
+    running = []
+    runningReads += 1
     let failed = pending
     pending.removeAll()
     for waiting in failed.values {
@@ -532,6 +539,9 @@ actor ChannelsHost {
     switch message["type"]?.string {
     case "runtime.updating":
       restartRequested = true
+    case "channels.changed":
+      Task { await self.readRunning() }
+      route(message)
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"
@@ -658,6 +668,33 @@ actor ChannelsHost {
     }
   }
 
+  // MARK: The channels that run here
+
+  /// The channels this machine runs, as its runtime says and not the library, whose record can be
+  /// behind or wrong: none in the Trash, nor one a move holds, until it is committed here.
+  func runningChannels() -> Set<String> {
+    running.isEmpty ? [] : running.subtracting(heldChannels)
+  }
+
+  /// `body` hears each time they may have changed.
+  func onRunningChange(_ body: @escaping @Sendable () async -> Void) { runningChanged = body }
+
+  /// Asks the runtime, again until it answers or a later read takes over.
+  private func readRunning() async {
+    runningReads += 1
+    let mine = runningReads
+    while mine == runningReads, connection != nil {
+      let reply = try? await runtimeCall(.object(["type": .string("channels.list")]), limit: .seconds(30))
+      guard mine == runningReads else { return }
+      if let channels = reply?["channels"]?.array {
+        running = Set(channels.filter { $0["moving"]?.bool != true }.compactMap { $0["id"]?.string })
+        await runningChanged?()
+        return
+      }
+      try? await Task.sleep(for: .seconds(1))
+    }
+  }
+
   // MARK: Requests
 
   /// One request to this machine's runtime. With `limit` it fails with `didNotAnswer` once that has
@@ -697,9 +734,8 @@ actor ChannelsHost {
     try await call(request, relayed: caller.hello.role == .server)
   }
 
-  /// `relayed`: another server sent it, so it is never sent on again. `limit`: how long this machine's
-  /// runtime has to answer.
-  func call(_ request: JSONValue, relayed: Bool, limit: Duration? = nil) async throws -> JSONValue {
+  /// `relayed`: another server sent it, so it is never sent on again.
+  func call(_ request: JSONValue, relayed: Bool) async throws -> JSONValue {
     let type = request["type"]?.string
     if ["conversation.open", "conversation.close"].contains(type) {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeChannels.")
@@ -730,7 +766,7 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
-    return try await runtimeCall(request, limit: limit)
+    return try await runtimeCall(request)
   }
 
   /// `SubscribeChannels`: the status and the messages for everyone, or with
