@@ -61,8 +61,23 @@ public struct ChannelMirror: Sendable {
     }
   }
 
+  /// A thread the person deleted, whether or not it was ever saved here.
+  public struct DeletedThread: Sendable {
+    public var channelID: String
+    public var conversationID: Int
+    /// When, as its runtime recorded it: the same on every machine its channel moves to.
+    public var deletedAt: Date
+
+    public init(channelID: String, conversationID: Int, deletedAt: Date) {
+      self.channelID = channelID
+      self.conversationID = conversationID
+      self.deletedAt = deletedAt
+    }
+  }
+
   public var channel: Channel?
   public var chats: [Chat]
+  public var deletedThreads: [DeletedThread]
   /// In order; each session's items continue its sequence.
   public var items: [Item]
   /// `channel:<channelId>`.
@@ -70,9 +85,10 @@ public struct ChannelMirror: Sendable {
   /// The runtime's entries through this one are covered.
   public var upTo: Int64
 
-  public init(channel: Channel?, chats: [Chat], items: [Item], checkpoint: String, upTo: Int64) {
+  public init(channel: Channel?, chats: [Chat], deletedThreads: [DeletedThread] = [], items: [Item], checkpoint: String, upTo: Int64) {
     self.channel = channel
     self.chats = chats
+    self.deletedThreads = deletedThreads
     self.items = items
     self.checkpoint = checkpoint
     self.upTo = upTo
@@ -85,12 +101,20 @@ extension Library {
   /// lacks one, their titles and pinned flags, every item not stored yet,
   /// and the checkpoint, all in one transaction. A chat whose
   /// session the person deleted is left deleted, and its items are dropped.
+  /// A deleted thread's session goes alone, as when its channel moves: every
+  /// session started from it stays, and reports as `channelsLeftBehind` says.
   public func saveChannelMirror(_ mirror: ChannelMirror) async throws {
     let machineID = machineID
     try await write { writer in
       if let channel = mirror.channel { try Self.saveChannel(channel, machineID: machineID, writer) }
-      for chat in mirror.chats { try Self.saveChat(chat, machineID: machineID, writer) }
-      for item in mirror.items {
+      try Self.deleteThreads(mirror.deletedThreads, writer)
+      var gone: Set<String> = []
+      for chat in mirror.chats {
+        // One read before its thread was deleted.
+        if try writer.isDeletedThread(chat.channelID, chat.conversationID) { gone.insert(chat.sessionID) }
+        else { try Self.saveChat(chat, machineID: machineID, writer) }
+      }
+      for item in mirror.items where !gone.contains(item.sessionID) {
         guard let session = try writer.row("sessions", item.sessionID) else {
           throw LibraryError(.invalid, "Channel items for \(item.sessionID) came before its conversation.")
         }
@@ -106,6 +130,34 @@ extension Library {
     }
   }
 
+  /// Records each of `threads` deleted, once: a machine the channel moves to later finds it recorded,
+  /// with the time it has. The writer deletes every saved copy with it.
+  private static func deleteThreads(_ threads: [ChannelMirror.DeletedThread], _ writer: Writer) throws {
+    guard !threads.isEmpty else { return }
+    let recorded = try deletedThreadTimes(writer.db)
+    for thread in threads {
+      let id = deletedThreadID(thread.channelID, thread.conversationID)
+      if recorded[id] == nil { try writer.put("deleted_channel_threads", id: id, ["deleted_at": .integer(millis(thread.deletedAt))]) }
+    }
+  }
+
+  /// Channel `channelID`'s thread `conversationID` was deleted.
+  public func isDeletedChannelThread(_ channelID: String, _ conversationID: Int) async throws -> Bool {
+    try await read { db in
+      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ?",
+                    [.text(Self.deletedThreadID(channelID, conversationID))]).isEmpty
+    }
+  }
+
+  static func deletedThreadID(_ channelID: String, _ conversationID: Int) -> String { "\(channelID):\(conversationID)" }
+
+  /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`.
+  static func deletedThreadTimes(_ db: Connection) throws -> [String: Int64] {
+    Dictionary(try db.query("SELECT id, deleted_at FROM deleted_channel_threads").compactMap { row in
+      row.text("id").map { ($0, row.integer("deleted_at") ?? 0) }
+    }, uniquingKeysWith: { first, _ in first })
+  }
+
   private static func saveChannel(_ channel: ChannelMirror.Channel, machineID: String, _ writer: Writer) throws {
     let values: [String: SQLValue] = [
       "machine_id": .text(machineID), "name": .text(channel.name), "trashed": .integer(channel.trashed ? 1 : 0),
@@ -115,16 +167,17 @@ extension Library {
   }
 
   private static func saveChat(_ chat: ChannelMirror.Chat, machineID: String, _ writer: Writer) throws {
-    if let row = try writer.row("sessions", chat.sessionID), row.bool("deleted") { return }
     let title = chat.title
     let parent = chat.parentConversationID
-    if try writer.row("sessions", chat.sessionID) == nil {
+    if let row = try writer.row("sessions", chat.sessionID) {
+      guard !row.bool("deleted") else { return }
+      try SessionTitle.automatic.save(title, for: chat.sessionID, initial: row.text("title"), writer)
+      try putChanged("sessions", id: chat.sessionID, ["pinned": .integer(chat.pinned ? 1 : 0)], writer)
+    } else {
       try writer.put("sessions", id: chat.sessionID, [
         "machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue), "title": .text(title),
         "pinned": .integer(chat.pinned ? 1 : 0), "created_at": .integer(millis(chat.createdAt)),
       ])
-    } else {
-      try putChanged("sessions", id: chat.sessionID, ["title": .text(title), "pinned": .integer(chat.pinned ? 1 : 0)], writer)
     }
     try putChanged("channel_chats", id: chat.sessionID, [
       "session_id": .text(chat.sessionID), "channel_id": .text(chat.channelID),
@@ -207,7 +260,8 @@ extension Library {
     let machineID = machineID
     return try await read { db in
       let chats = try db.query("""
-        SELECT c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
+        SELECT c.conversation_id, \(SessionTitle.selection) AS title, s.archived, s.archived_at, s.folder_id,
+          s.pinned, s.read_at, s.settled_at,
           s.settled_order, s.inbox_pinned, s.created_at
         FROM channel_chats c JOIN sessions s ON s.id = c.session_id
         WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0 AND c.channel_id = ? AND c.kind IN ('main', 'thread')
@@ -239,7 +293,7 @@ extension Library {
     try await write { writer in
       for chat in expected.chats {
         let id = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
-        guard try writer.row("sessions", id) == nil else { continue }
+        guard try writer.row("sessions", id) == nil, try !writer.isDeletedThread(chat.channelID, chat.conversationID) else { continue }
         let carried = chat.session
         try writer.put("sessions", id: id, [
           "machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue), "title": .text(carried.title),
@@ -254,7 +308,8 @@ extension Library {
 
   /// What of `expected` this machine's library does not hold yet: a chat
   /// (under session ids starting `sessions`), or a live channel's entries up
-  /// to the old machine's checkpoint. Nil when it holds everything.
+  /// to the old machine's checkpoint. Nil when it holds everything. A thread
+  /// deleted just before the move, which the old machine still held, is not missing.
   public func channelsTransferMissing(_ expected: ChannelsTransferExpected, sessions: String) async throws -> String? {
     try await read { db in
       var live: Set<String> = []
@@ -266,7 +321,10 @@ extension Library {
       }
       for chat in expected.chats {
         let session = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
-        if try db.query("SELECT id FROM channel_chats WHERE id = ? AND deleted = 0", [.text(session)]).isEmpty { return "chat \(session)" }
+        if try db.query("""
+          SELECT id FROM channel_chats WHERE id = ? AND deleted = 0
+          UNION ALL SELECT id FROM deleted_channel_threads WHERE id = ?
+          """, [.text(session), .text(Self.deletedThreadID(chat.channelID, chat.conversationID))]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]
       for row in try db.query("SELECT key, entry FROM channel_checkpoints") {
@@ -319,8 +377,8 @@ extension Library {
       }
       guard let main = chats.first(where: { $0.text("kind") == SavedChannelChat.Kind.main.rawValue }),
             let session = main.text("session_id") else { return nil }
-      guard unsaved, let id = conversationID, let mainID = main.integer("conversation_id"),
-            session.hasSuffix(":\(mainID)") else { return session }
+      guard unsaved, let id = conversationID else { return session }
+      guard let mainID = main.integer("conversation_id"), session.hasSuffix(":\(mainID)") else { return nil }
       return session.dropLast(String(mainID).count) + String(id)
     }
   }
@@ -339,12 +397,7 @@ extension Library {
   /// machines are away.
   public func savedChannels() async throws -> SavedChannels {
     let rows = try await read { db in
-      (try db.query("SELECT * FROM channels WHERE deleted = 0 ORDER BY created_at, id"),
-       try db.query("SELECT * FROM channel_chats WHERE deleted = 0"))
-    }
-    let channels = rows.0.map { row in
-      SavedChannel(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-               trashed: row.bool("trashed"), createdAt: row.date("created_at"))
+      (try Self.savedChannels(db), try db.query("SELECT * FROM channel_chats WHERE deleted = 0"))
     }
     let sessions = Dictionary(try await self.sessions(includeArchived: true).filter { $0.runtime == .channels }.map { ($0.id, $0) },
                               uniquingKeysWith: { first, _ in first })
@@ -355,6 +408,46 @@ extension Library {
                           conversationID: Int(row.integer("conversation_id") ?? 0), kind: kind,
                           parentConversationID: row.integer("parent_conversation_id").map { Int($0) })
     }.sorted { $0.session.createdAt == $1.session.createdAt ? $0.session.id < $1.session.id : $0.session.createdAt < $1.session.createdAt }
-    return SavedChannels(channels: channels, chats: chats)
+    return SavedChannels(channels: rows.0, chats: chats)
+  }
+
+  /// Every channel, oldest first, in the Trash or not.
+  private static func savedChannels(_ db: Connection) throws -> [SavedChannel] {
+    try db.query("SELECT * FROM channels WHERE deleted = 0 ORDER BY created_at, id").map { row in
+      SavedChannel(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
+               trashed: row.bool("trashed"), createdAt: row.date("created_at"))
+    }
+  }
+
+  /// The sidebar's layout, and every machine's channels, in one read.
+  public func channelsLayout() async throws -> (layout: ChannelsLayout, channels: [SavedChannel]) {
+    try await read { db in (try Self.channelsLayout(db), try Self.savedChannels(db)) }
+  }
+
+  /// Changes the sidebar's layout (`channels.layout`) on the library's one write lane: `change` gets
+  /// the layout and the channels as they are then, so changes made here at once all stay. One that
+  /// throws, or changes nothing, writes nothing, and neither does any while part of the saved
+  /// layout cannot be read, which writing it back would drop.
+  public func changeChannelsLayout<T: Sendable>(
+    _ change: @escaping @Sendable (inout ChannelsLayout, [SavedChannel]) throws -> T
+  ) async throws -> T {
+    try await write { writer in
+      if let saved = try Self.setting(channelsLayoutSetting, writer.db), !ChannelsLayout.reads(saved.value) {
+        throw LibraryError(.invalid, "The sidebar's saved channel groups cannot be read in full, so nothing was changed.")
+      }
+      let before = try Self.channelsLayout(writer.db)
+      var layout = before
+      let result = try change(&layout, Self.savedChannels(writer.db))
+      if layout != before {
+        try writer.put("settings", id: channelsLayoutSetting,
+                       ["value": .text(String(decoding: Wire.encoder.encode(layout), as: UTF8.self))])
+      }
+      return result
+    }
+  }
+
+  /// As the app reads it: a layout that is unset or not as written is empty.
+  private static func channelsLayout(_ db: Connection) throws -> ChannelsLayout {
+    (try setting(channelsLayoutSetting, db)).flatMap { try? $0.value.decode(ChannelsLayout.self) } ?? ChannelsLayout()
   }
 }

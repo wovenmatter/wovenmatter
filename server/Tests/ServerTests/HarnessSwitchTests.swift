@@ -674,9 +674,9 @@ private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
   return false
 }
 
-/// A row another machine wrote before a switch reached it (a rename) names
+/// A row another machine wrote before a switch reached it (a pin) names
 /// the harness the chat left, and replaces the row whole: the owner writes
-/// the harness the chat runs on again, and the rename stays.
+/// the harness the chat runs on again, and the pin and local rename stay.
 @Test(.timeLimit(.minutes(1)))
 func aRowWrittenElsewhereBeforeASwitchReachedItDoesNotTakeTheChatBack() async throws {
   let storeB = StandInRuntime.NativeStore()
@@ -688,15 +688,17 @@ func aRowWrittenElsewhereBeforeASwitchReachedItDoesNotTakeTheChatBack() async th
   try await turn(client, session.id, "apples")
   let stale = try #require(try await library.pull(after: 0).rows.last { $0.table == "sessions" && $0.id == session.id })
   try await turn(client, session.id, "pears", on: kindB)
+  _ = try await client.call(UpdateSession(sessionID: session.id, title: "Renamed"))
 
   let other = UUID().uuidString.lowercased()
   let later = String(Int64(Date().timeIntervalSince1970 * 1000) + 60_000, radix: 16)
   let stamp = String(repeating: "0", count: 12 - later.count) + later + ".000000." + other
   var values = stale.values
-  values["title"] = .text("Renamed")
+  values["pinned"] = .integer(1)
   _ = try await library.apply(SyncPage(rows: [SyncRow(table: "sessions", id: session.id, stamp: stamp, deleted: false, values: values)],
                                        next: 0, more: false), from: other)
   #expect(try await eventually { try await library.session(session.id)?.runtime == kindB })
+  #expect(try await library.session(session.id)?.pinned == true)
   #expect(try await library.session(session.id)?.title == "Renamed")
   try await turn(client, session.id, "plums")
   #expect(replies(try await client.call(SessionItems(sessionID: session.id))).last == "Turn 2: plums")

@@ -474,14 +474,17 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var channelConversation: ChannelConversation?
   /// Another chat of the same channel may send messages without requesting a report.
   public var otherChannelChat: Bool?
+  /// On a channel's message that is a session's report (its `source` is `subagent`): what it says.
+  public var outcome: SubagentMark.Outcome?
 
   public init(channelID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
-              channelConversation: ChannelConversation? = nil) {
+              channelConversation: ChannelConversation? = nil, outcome: SubagentMark.Outcome? = nil) {
     self.channelID = channelID
     self.name = name
     self.sessionID = sessionID
     self.source = source
     self.channelConversation = channelConversation
+    self.outcome = outcome
   }
 }
 
@@ -1440,7 +1443,7 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
   /// The synced tables written since the previous event; every table in the
   /// subscription's first reply.
   public var tables: [String]
-  /// The sessions whose rows or items were written since the previous
+  /// The sessions whose rows, titles, items or links were written since the previous
   /// event, when they are few (`fewSessions`), so a list reads only those
   /// again; nil when they are many, and in the subscription's first reply.
   public var sessions: [String]?

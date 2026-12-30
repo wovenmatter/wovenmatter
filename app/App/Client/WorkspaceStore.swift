@@ -236,6 +236,12 @@ final class WorkspaceStore {
         return found
     }
 
+    /// What a chat or channel chat does as the Inbox places it: its own turn,
+    /// else those of its subagents (`SessionActivity.inInbox`).
+    func inboxActivity(of sessionID: String, own: SessionActivity) -> SessionActivity {
+        .inInbox(own: own, subagents: subagentsBelow(sessionID))
+    }
+
     /// Stops the session's running turn on its owner, as Stop in its chat
     /// does; its own working subagents stop with it.
     func stopTurn(of sessionID: String) async {

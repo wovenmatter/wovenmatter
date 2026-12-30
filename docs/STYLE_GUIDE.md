@@ -185,6 +185,11 @@ when an intentional design change is accepted.
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
   the list's only row, and the channel it makes greets the person.
+  The search field sits under the header as in a project. It finds channels by name and
+  threads by title, and either by its last message, on every machine, one that is away too.
+  A thread it finds shows under its channel, even where the threads or the group are folded,
+  and nothing folds while searching. New channel and groups without a match are hidden; with
+  no match the list says "No channels match".
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
@@ -192,6 +197,9 @@ when an intentional design change is accepted.
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
+  A thread's menu, here and in the Inbox, has Rename and Delete… after its pin. Delete asks
+  first, since a thread has no Trash, and is disabled while the thread runs; both are disabled
+  while the channel's machine is away.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -518,12 +526,13 @@ when an intentional design change is accepted.
   chat and channel chat (a channel's main chat or own thread) from
   every project that is not pinned, settled or working, newest first,
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
-  those waiting on the person first; it is gone while nothing runs. On hover a row's time
+  its own or a subagent's, those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
   marks it read and moves it to the top of **Settled**, most recently settled first.
   This shelf at the bottom is collapsed by default, shows ten rows and then Show more,
   and offers **Un-settle** on hover. Anything new in a settled thread brings it back.
-  A new turn puts it in **Working**, then back in the main list when the turn ends.
+  A new turn puts it in **Working**, then back in the main list when the turn and
+  its subagents' turns end.
   Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
@@ -677,7 +686,10 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. A subagent's chat opens with
+  stop notices and reports from independently managed chats. Channel chats, on
+  iPhone and iPad too, use that row for reports and questions of the sessions they
+  started, and put "From ‹name›" above the bubble of any other message the person did
+  not send. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -798,13 +810,15 @@ when an intentional design change is accepted.
   A link in the text to one of those files opens it as its chip does, and
   one to a file without a chip stays plain text.
   In channel chats, the pictures and chips of handed-back files
-  follow the channel's words. In an agent chat, selecting text in a reply shows a
-  small Cite button under the end of the selection, one reply at a time; it
-  opens a popover under it with an optional comment, Cancel and Save. Each
-  saved citation waits as a chip before the composer's attachments (the cited
-  words, then the comment, on one line each); clicking the chip opens the same
-  popover with the cited text above the comment, both editable. It is sent as
-  a quote, with its comment under it, before the message's text. A reply's
+  follow the channel's words. In agent chats and channel chats, selecting text
+  in a reply shows a small Cite button under the end of the selection, one
+  reply at a time; it opens a popover under it with an optional comment, Cancel
+  and Save. Each saved citation waits as a chip before the composer's
+  attachments (the cited words, then the comment, on one line each); clicking
+  the chip opens the same popover with the cited text above the comment, both
+  editable. It is sent as a quote, with its comment under it, before the
+  message's text. A main chat and the thread beside it each keep their own
+  citations. A reply's
   selection covers only the selected text, line by line, each line as tall as
   its text with half the line spacing above and below; a press between lines
   lands on the line whose text is nearer. Over a control drawn on a reply,
@@ -896,7 +910,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
-  trashed anywhere closes.
+  trashed, or whose thread is deleted, anywhere closes.
 - **New:** the plus button opens a native menu with New Quick Chat, New Chat
   and New Note. Each opens on the current tab. New Quick Chat opens the
   usual composer with this iPhone or iPad and No project selected. New Chat
@@ -926,7 +940,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   order, under "Channels" and how many there are; a row opens its main chat
   and its chevron its threads. New channel asks which machine runs it when more
   than one could, then its name; a device never runs one. A machine that is
-  away is named once above the rows. At regular width the list sits beside the
+  away is named once above the rows. The search field above the list finds
+  what the Mac's does. At regular width the list sits beside the
   open chat. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,

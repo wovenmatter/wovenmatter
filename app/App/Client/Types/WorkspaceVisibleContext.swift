@@ -3,6 +3,7 @@ import WovenProtocol
 
 /// Immutable, bounded metadata captured when Send is pressed. It conveys
 /// awareness, never artifact or web page contents, authentication or permission to use tools.
+/// It holds only what fits in a message, so its counts are of what is sent.
 public struct WorkspaceVisibleContext: Codable, Equatable, Sendable {
   /// An open note, page, sheet or app.
   public struct Artifact: Codable, Equatable, Sendable {
@@ -31,28 +32,31 @@ public struct WorkspaceVisibleContext: Codable, Equatable, Sendable {
   }
   public private(set) var artifacts: [Artifact]
   public private(set) var browserTabs: [BrowserTab]
+  /// A snapshot whose `promptContext` is longer than
+  /// `SendTurn.maximumContextLength` loses browser tabs, then artifacts, last
+  /// first and the selected tab last, until it fits.
   public init(artifacts: [Artifact], browserTabs: [BrowserTab]) {
     self.artifacts = Array(artifacts.prefix(WorkspaceAssetTabs.maximumNotes))
     self.browserTabs = Array(browserTabs.prefix(WorkspaceAssetTabs.maximumBrowsers))
-  }
-  /// What sessions and channels are sent with the person's message, at most
-  /// `SendTurn.maximumContextLength` long. A snapshot that does not fit loses
-  /// browser tabs, then artifacts, last first and the selected tab last,
-  /// until it does.
-  public var promptContext: String? {
-    var trimmed = self
-    while true {
-      guard let text = trimmed.fullPromptContext else { return nil }
-      if text.utf16.count <= SendTurn.maximumContextLength { return text }
-      if let index = trimmed.browserTabs.lastIndex(where: { !$0.active }) ?? trimmed.browserTabs.indices.last {
-        trimmed.browserTabs.remove(at: index)
-      } else if let index = trimmed.artifacts.lastIndex(where: { !$0.active }) ?? trimmed.artifacts.indices.last {
-        trimmed.artifacts.remove(at: index)
+    while let text = promptContext, text.utf16.count > SendTurn.maximumContextLength {
+      if let index = self.browserTabs.lastIndex(where: { !$0.active }) ?? self.browserTabs.indices.last {
+        self.browserTabs.remove(at: index)
+      } else if let index = self.artifacts.lastIndex(where: { !$0.active }) ?? self.artifacts.indices.last {
+        self.artifacts.remove(at: index)
       }
     }
   }
 
-  private var fullPromptContext: String? {
+  /// What the composer says is shared on send; nil when nothing is.
+  public var sharedLabel: String? {
+    var labels: [String] = []
+    if !artifacts.isEmpty { labels.append("\(artifacts.count) open \(artifacts.count == 1 ? "note or app" : "notes and apps")") }
+    if !browserTabs.isEmpty { labels.append("\(browserTabs.count) browser URL\(browserTabs.count == 1 ? "" : "s")") }
+    return labels.isEmpty ? nil : labels.joined(separator: " · ")
+  }
+
+  /// What sessions and channels are sent with the person's message.
+  public var promptContext: String? {
     guard !artifacts.isEmpty || !browserTabs.isEmpty else { return nil }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

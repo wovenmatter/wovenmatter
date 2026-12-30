@@ -271,10 +271,10 @@ Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
 names under `.localhost`, addresses starting `127.`, `::1`) is that machine's own, on
 every port, for pages and WebSockets alike. A tab opened by hand belongs to
 this Mac. A tab a session's `browser` call opens, or a link the person follows
-in a chat, belongs to the chat's machine. A tab a page opens, and every
-navigation, keeps its tab's machine. The address stays as written, so a page
-on another machine's `localhost` keeps its origin, its secure context, its
-cookies and its sign-in redirects.
+in a chat or channel, belongs to the machine that chat or channel runs on. A
+tab a page opens, and every navigation, keeps its tab's machine. The address
+stays as written, so a page on another machine's `localhost` keeps its origin,
+its secure context, its cookies and its sign-in redirects.
 
 - **The tab's side.** Tabs of this Mac use the browser's own profile and
   reach this Mac's loopback directly. The tabs of each other machine share an
@@ -339,7 +339,8 @@ fetched by digest when needed.
 
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), projects,
+- **Newest write wins**: machines, sessions (initial title, folder, archived),
+  session titles, deleted channel threads, projects,
   project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
   catalogs and token limits, database descriptions, usage hours, pull request
@@ -358,6 +359,14 @@ fetched by digest when needed.
   session handles' process state, provider sign-ins, how far the harness
   histories have been read, the responses read from them, and the Library's
   index (below), which each library works out from the transcript it holds.
+
+The name a chat started with stays on its session. Its first words and then
+its generated title share one automatic row in `session_titles`. The name
+the person gives it has its own row and always takes precedence, even when
+they rename it offline. Neither title changes when another machine marks
+the chat read or pins it. For a channel chat the runtime handles renames
+and supplies the current title in the automatic row. Both kinds of row
+belong to the session and go with it when it is deleted.
 
 Rows that belong to a machine or an Apple device (sessions, folders, databases,
 timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a
@@ -757,8 +766,10 @@ for permissions and waits.
   never reattaches them. These are ordinary synced session writes, subject
   to whole-row newest-wins for concurrent edits. Explicit deletion markers
   carry `tree_deleted` so a subagent arriving later is also deleted and a
-  late independent is detached. Retiring a moved channel's mirrored sessions and
-  removing a machine do not authorize deletion of work on other machines.
+  late independent is detached. Retiring a moved channel's mirrored sessions,
+  deleting a channel's thread and removing a machine do not authorize deletion
+  of work: every session started from a deleted thread stays, attached by an
+  earlier release or not, and reports as below.
 - **Delivery.** `wake` defaults to true for either kind. Turning it off
   suppresses completion reports only. Questions, forms and eligible approvals
   still go to the manager. Independent work never holds up the manager's own
@@ -811,11 +822,19 @@ for permissions and waits.
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
   The channel's server delivers one session report at a time through its
   runtime to the launching chat. Requests from that chat count as asks.
-  A session whose channel chat is gone (a legacy deleted thread, or a new session
+  A session whose channel chat is gone (a deleted thread, or a new session
   as the channel moved) reports to the chat that holds its conversation
-  now, else the channel's main chat, found from its first message's author; a
+  now, else the channel's main chat, found from its first message's author. That
+  chat may then answer, direct and stop it: a thread's new session once it is
+  here, the main chat only once that thread's own deletion is recorded here
+  (`deleted_channel_threads`), whether or not the thread was ever saved, not
+  while its copy is just missing. Every tool call names the channel chat it is
+  made from: one that names none is refused, never taken for the main chat, as
+  are those of a deleted thread's unfinished work, by the runtime and again by
+  the server. A
   turn that ended before its chat went counts as reported, as that chat's
-  record went with it. A channel's start in a thread its machine has not saved
+  record went with it. For a deleted thread that is the time of its deletion,
+  on whichever machine the channel was. A channel's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
   session and its turn's end, which a channel keeps as it moves, and the
@@ -925,9 +944,8 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 - **Merging.** A pull request the agent merged or closed itself ends its
   watch in silence. One merged by someone else wakes the chat once to switch
   back to its base, pull and remove its worktree; one closed unmerged only
-  says so (`pullRequestEnded`). Either settles the chat once its turn ends,
-  unless that turn failed or was stopped, a goal goes on, or it is pinned in
-  the Inbox. Settling a chat, on any machine, ends its watches on its owner.
+  says so (`pullRequestEnded`). Neither settles the chat: only the person
+  does. Settling a chat, on any machine, ends its watches on its owner.
   A goal is not met while a watch remains, and goes on when one ends.
 - **The chat.** The chat's row in Recents, a project and the Inbox shows its
   pull request's number in the color of how it stands.
@@ -1267,7 +1285,9 @@ in `settled_at`, like `read_at`, and the settle action's clock stamp in
 `settled_order`. The Settled shelf lists the latest settle first. A newer
 shown item brings the session back. Starting a turn clears both fields even
 when the turn starts without a message, so the chat leaves Working for the
-main Inbox when the turn ends. A subagent's chat is left out while
+main Inbox when the turn ends. While a subagent of it, however deep, runs a
+turn, a chat or channel chat is under Working too, its own turn ended or
+not. One pinned in the Inbox stays under Pinned. A subagent's chat is left out while
 its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its channel's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
@@ -1380,7 +1400,8 @@ in a hidden web view and returns a screenshot without saving it.
   `preview_html`, `browser`, `computer` and `simulator` put their images
   beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
-  use. A tool in no group (goals, places, `render_html`, `preview_html`,
+  use. A tool in no group (goals, places, `list_channels`,
+  `list_channel_groups`, `render_html`, `preview_html`,
   `send_file`, `simulator`, `request_secret`, `use_secret`, `watch_pull_request` and `unwatch_pull_request`) is
   always offered to sessions. Channels can call only tools intended for them.
   The synced setting `channels.wovenTools` stores **Give channels Woven MCP**,
@@ -1396,8 +1417,9 @@ in a hidden web view and returns a screenshot without saving it.
   for them.
 - Sessions and channels alike start (`start_session`), steer (`send_to_session`),
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
-  machine. Each call runs on the session's owner. Only the launching chat
-  may change or stop it. Message authorship never grants that authority.
+  machine. Each call runs on the session's owner. Only the launching chat,
+  or for a channel the chat that took its place (see Subagents), may change or
+  stop it. Message authorship never grants that authority.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -1546,7 +1568,18 @@ keeps it for all its channels.
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
-  `channels.layout`, which the app writes. A runtime that kept them on its own
+  `channels.layout`, which the app writes, and any server for the channel group
+  tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
+  `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
+  server, for every machine's channels, whether or not the app is open or the
+  channel's machine is online. A server reads, checks and writes the layout in
+  one transaction, and changes nothing while part of what is stored cannot be
+  read. The app saves what the person did, not the layout it shows
+  (`ChannelsLayoutEdit`), with the value it was made on (`replacing` of
+  `settings.set`): when the layout changed meanwhile the server writes nothing
+  and answers with the stored one, and the app does the same again on that.
+  It is one synced setting, so of two changes made on machines that have not
+  synced, the later one stays. A runtime that kept them on its own
   machine in an earlier release saves them there once. The icon the person
   gave a channel, a Lucide icon's name, is a setting of its own,
   `channels.icon.<channel>`, which the app writes: it is the same on every
@@ -1610,7 +1643,7 @@ keeps it for all its channels.
   stops as notices. Their usage is read from the store of its machine.
 - Channel chats use the session’s synced read state. Running turns are
   live state. Only the channel’s own turn counts, excluding subagents
-  and background work. The runtime broadcasts `runs.changed` per channel
+  and background work; the Inbox adds its subagents’ turns itself. The runtime broadcasts `runs.changed` per channel
   and returns its active turns with `runs.list`. On connection the UI
   requests the list and keeps updates received while waiting. It clears
   that machine’s running indicators when the runtime disconnects.
@@ -1668,7 +1701,24 @@ keeps it for all its channels.
 - A channel's new machine saves its chats under sessions of its own, under a
   stint new each time the channel arrives, and carries over what the person
   set on the old ones: title, Trash, project, pin and read state. Deleting a
-  channel chat deletes it in the runtime, so it never comes back.
+  thread deletes it in the runtime, which records that first: from then on it
+  refuses messages to the thread and stops its work, again when the channel next
+  opens, here or where it moved, if that was cut short. The deletion does not
+  wait for the work to stop. The runtime names the channel's deleted threads to
+  the server, each with the time it was deleted, on every connection and
+  whenever they change. The server deletes the copy it has of any, so none comes
+  back or is left behind, and records the deletion once in
+  `deleted_channel_threads`, by channel and conversation, as the thread's session
+  is another on each machine. A library that knows of a deletion holds no copy of
+  the thread: those it has go, and one that comes later, from the runtime, a move
+  or another machine, is not saved. A channel chat's session id ends with its
+  channel and conversation, so this needs no other row and the order does not
+  matter. Purging the channel keeps the record; the runtime first saves what the
+  library lacks, and refuses the purge when it cannot or when the channel's
+  deletions changed meanwhile. The deleted threads, their times and
+  the delivery ids of reports go with a channel that moves. A machine that
+  receives a channel refuses to delete its threads or to purge it until the move
+  is committed: a move given back could not take that back.
 
 ## Sign-ins and secrets
 

@@ -195,9 +195,11 @@ extension Library {
   /// when a message was last sent to it or a turn of it last ended or was
   /// cut short (`Session.lastActivityAt`), its newest shown item and its
   /// newest message. A channel chat, whose turns save no end, is active at its
-  /// newest shown item.
+  /// newest shown item. Its sessions' reports, which other chats save as
+  /// notices, are messages to the channel, and no list shows their words.
   private static let sessionSelect = """
-    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
+    SELECT s.*, \(SessionTitle.selection) AS shown_title,
+      CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
       ELSE COALESCE((
         SELECT created_at FROM session_items WHERE session_id = s.id AND deleted = 0 AND (kind = 'userMessage'
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
@@ -210,15 +212,18 @@ extension Library {
         ORDER BY sequence DESC LIMIT 1)
     LEFT JOIN session_items message ON message.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0
-        AND kind IN ('userMessage', 'assistantMessage') ORDER BY sequence DESC LIMIT 1)
+        AND kind IN ('userMessage', 'assistantMessage')
+        AND NOT (kind = 'userMessage' AND author IS NOT NULL
+          AND json_extract(author, '$.source') IS '\(ItemSource.subagent.rawValue)')
+        ORDER BY sequence DESC LIMIT 1)
     """
 
   private static let unsettled: [String: SQLValue] = ["settled_at": .integer(0), "settled_order": .text("")]
 
-  /// Manual and automatic settling use the same clock. Only the settle action
-  /// orders the shelf. The item time tells us when a newer message reopens it.
-  static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
-                           settled: Bool?) throws -> [String: SQLValue] {
+  /// Only the settle action orders the shelf. The item time tells us when a
+  /// newer message reopens it.
+  private static func inboxChanges(_ writer: Writer, id: String, session: Row, read: Bool? = nil,
+                                   settled: Bool?) throws -> [String: SQLValue] {
     let newest = try writer.db.query(
       "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
       [.text(id)]).first?.integer("newest") ?? 0
@@ -247,7 +252,6 @@ extension Library {
     if let tools {
       values["tools"] = .text(String(decoding: try Wire.encoder.encode(tools.map(\.rawValue).sorted()), as: UTF8.self))
     }
-    if let title { values["title"] = .text(title) }
     if let archived { values["archived"] = .integer(archived ? 1 : 0) }
     if pinned == false { values["pinned"] = .integer(0) }
     if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
@@ -259,6 +263,14 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
+      if let title {
+        // Channel renames come through the runtime along with its other title changes.
+        let source: SessionTitle = row.text("runtime") == RuntimeKind.channels.rawValue ? .automatic : .person
+        if source == .person, title.allSatisfy(\.isWhitespace) {
+          throw LibraryError(.invalid, "Give the chat a name.")
+        }
+        try source.save(title, for: id, writer)
+      }
       if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
       if inboxPinned == false {
         changes["inbox_pinned"] = .integer(0)
@@ -641,21 +653,28 @@ extension Library {
     try await read { db in try Self.setting(key, db) }
   }
 
-  private static func setting(_ key: String, _ db: Connection) throws -> Setting? {
+  static func setting(_ key: String, _ db: Connection) throws -> Setting? {
     try db.query("SELECT id, value FROM settings WHERE id = ? AND deleted = 0 AND value != 'null'", [.text(key)]).first
       .map(Self.setting)
   }
 
-  /// Sets a setting everywhere; setting `null` unsets it.
+  /// Sets a setting everywhere; setting `null` unsets it. With `replacing`, only while that is
+  /// still its value (`null`: unset). Returns the setting as it is then.
   @discardableResult
-  public func setSetting(_ key: String, to value: JSONValue) async throws -> Setting {
-    if value == .null {
-      try await delete("settings", id: key)
-      return Setting(key: key, value: .null)
-    }
+  public func setSetting(_ key: String, to value: JSONValue, replacing: JSONValue? = nil) async throws -> Setting {
     let text = String(decoding: try Wire.encoder.encode(value), as: UTF8.self)
-    try await put("settings", id: key, ["value": .text(text)])
-    return Setting(key: key, value: value)
+    return try await write { writer in
+      if let replacing {
+        let current = try Self.setting(key, writer.db) ?? Setting(key: key, value: .null)
+        guard current.value == replacing else { return current }
+      }
+      if value == .null {
+        try writer.delete("settings", id: key)
+      } else {
+        try writer.put("settings", id: key, ["value": .text(text)])
+      }
+      return Setting(key: key, value: value)
+    }
   }
 
   // MARK: Native sessions (this machine only)
@@ -1120,7 +1139,7 @@ extension Library {
   /// Sessions this machine owns whose synced row names another harness than
   /// their native session here, with that native session's harness. A row
   /// is replaced whole by a newer one, so one another machine wrote (a
-  /// rename, a read) before a switch reached it names the harness the chat
+  /// pin, a read) before a switch reached it names the harness the chat
   /// left. The native session is the harness it runs on (`restoreRuntime`).
   public func sessionsOffTheirHarness(_ sessionID: String? = nil) async throws -> [(sessionID: String, runtime: RuntimeKind)] {
     let machineID = machineID
@@ -1179,12 +1198,12 @@ extension Library {
     let settledThrough = row.integer("settled_at") ?? 0
     var settledOrder: String?
     if settledThrough > 0 && shownAt <= settledThrough {
-      // Older automatic settlements recorded only the time of the last covered item.
+      // Older settlements recorded only the time of the last covered item.
       let stamp = row.text("settled_order") ?? ""
       settledOrder = stamp.isEmpty ? Stamp(time: settledThrough, count: 0, machine: "").text : stamp
     }
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
-                   runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
+                   runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("shown_title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), speed: row.text("speed"),
                    archived: row.bool("archived"),

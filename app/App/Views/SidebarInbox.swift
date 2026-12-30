@@ -74,7 +74,8 @@ private struct InboxSectionRow: Identifiable {
 /// Every chat and channel chat the person has not settled, from every
 /// project, newest first. Above them, under Pinned, are those pinned in the Inbox,
 /// which is apart from a chat's pin in its project, and below them, under Working,
-/// every other thread with a turn running, those waiting on the person first.
+/// every other thread with a turn running, its own or a subagent's, those waiting
+/// on the person first.
 /// Settling one unpins it and moves it to the Settled shelf at the bottom until
 /// something new comes. It opens in the content rail as a project does.
 struct SidebarInboxPage: View {
@@ -114,9 +115,11 @@ struct SidebarInboxPage: View {
         // In the order the person gave them, not by activity.
         let pinned = items.filter(\.isPinned).sorted { PinnedOrder.precedes(($0.pinOrder, $0.sessionID), ($1.pinOrder, $1.sessionID)) }
         let rest = items.filter { !$0.isPinned }
-        let working = rest.filter { activity($0) == .blocked } + rest.filter { activity($0) == .working }
-        let attention = rest.filter { activity($0) == nil && !$0.isSettled }
-        let settled = rest.filter { activity($0) == nil && $0.isSettled }
+        let activities = Dictionary(rest.map { ($0.id, activity($0)) }, uniquingKeysWith: { first, _ in first })
+        let working = rest.filter { activities[$0.id] == .blocked } + rest.filter { activities[$0.id] == .working }
+        let idle = rest.filter { activities[$0.id] == .idle }
+        let attention = idle.filter { !$0.isSettled }
+        let settled = idle.filter(\.isSettled)
             .sorted { ($0.settledOrder ?? "") > ($1.settledOrder ?? "") }
         let order = pinned + attention + working
         VStack(spacing: 0) {
@@ -177,18 +180,14 @@ struct SidebarInboxPage: View {
         .onChange(of: filterChoices) { _, choices in dropRemovedFilters(choices) }
     }
 
-    /// A thread's running turn, waiting on the person or not; nil while none runs.
-    private func activity(_ item: InboxItem) -> SessionActivity? {
-        switch item {
-        case .chat(let chat):
-            switch chat.activity {
-            case .blocked: return .blocked
-            case .working: return .working
-            case .idle, .failed: return runningConversationIDs.contains(chat.id) ? .working : nil
-            }
-        case .channel(let chat):
-            return channels.isRunning(chat.target) ? .working : nil
+    /// What a thread or its subagents are doing: `.idle`, `.working`, or
+    /// `.blocked` while a turn waits on the person.
+    private func activity(_ item: InboxItem) -> SessionActivity {
+        let own: SessionActivity = switch item {
+        case .chat(let chat): chat.activity
+        case .channel(let chat): channels.isRunning(chat.target) ? .working : .idle
         }
+        return model.workspace.inboxActivity(of: item.sessionID, own: own)
     }
 
     private var emptyText: String {
@@ -339,9 +338,12 @@ struct SidebarInboxPage: View {
                 chat: chat,
                 device: machines.first { $0.id == chat.target.machineID }?.name ?? "Unknown",
                 selected: isSelected(item),
-                isRunning: channels.isRunning(chat.target),
+                isRunning: activity(item) != .idle,
                 inboxAction: inboxAction(item, order: order),
-                inboxPin: pin(item, neighbors: pinnedNeighbors)
+                inboxPin: pin(item, neighbors: pinnedNeighbors),
+                threadMenu: chat.kind == .thread
+                    ? ChannelThreadMenuButtons(channels: channels, target: chat.target, title: chat.title, onAction: actions.onThreadAction)
+                    : nil
             ) {
                 actions.onSelectChannel(chat.target)
             }

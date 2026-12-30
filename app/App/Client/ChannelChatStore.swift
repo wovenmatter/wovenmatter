@@ -108,8 +108,12 @@ final class ChannelChatStore {
                 }, event: { [weak self] event in
                     self?.receive(event)
                 }, failure: { [weak self] failure in
-                    self?.error = failure.message
-                    self?.loading = false
+                    guard let self else { return }
+                    error = failure.message
+                    loading = false
+                    // A thread deleted while the app was closed: the channel's list tells.
+                    let channelID = key.channelID
+                    if key.conversationID != nil { Task { [weak channels = self.channels] in await channels?.loadThreads(channelID: channelID) } }
                 })
             }
         } else if channels.isReadingSaved(key.channelID) {
@@ -311,7 +315,7 @@ final class ChannelChatStore {
     }
 }
 
-/// Text and attachments not sent yet, keyed by channel and conversation.
+/// Text, attachments and citations not sent yet, keyed by channel and conversation.
 @MainActor
 @Observable
 final class ChannelDraftStore {
@@ -320,6 +324,10 @@ final class ChannelDraftStore {
         var attachments: [ChannelAttachmentDraft] = []
         /// Images, already in the channel's machine's content store.
         var images: [AgentFileAttachmentDraft] = []
+        #if os(macOS)
+        /// Text cited from the channel's replies, sent as quotes before the message.
+        var citations: [ConversationCitation] = []
+        #endif
 
         /// Adds what was staged, each image once; refuses images past what one message takes.
         mutating func add(text: [ChannelAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {

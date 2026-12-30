@@ -139,6 +139,25 @@ var signInSaid = false
     ]])
     return
   }
+  if text.hasPrefix("grok form") {
+    // Grok asks an MCP server's form its own way, and says when the server withdrew it.
+    nextRequest += 1
+    waiting[nextRequest] = { result in
+      let content = result["content"] as? [String: Any]
+      finish([result["outcome"] as? String, content?["colour"] as? String].compactMap { $0 }.joined(separator: " "))
+    }
+    send(["id": nextRequest, "method": "_x.ai/mcp/elicit", "params": [
+      "sessionId": session, "toolCallId": "mcp-elicit-1", "serverName": "probe", "message": "Which colour?",
+      "mode": text.contains("link") ? "url" : "form",
+      "requestedSchema": ["type": "object", "required": ["colour"], "properties": ["colour": ["type": "string"]]],
+    ]])
+    if text.contains("withdrawn") {
+      send(["method": "_x.ai/session_notification", "params": ["sessionId": session, "update": [
+        "sessionUpdate": "interaction_resolved", "tool_call_id": "mcp-elicit-1",
+      ]]])
+    }
+    return
+  }
   if text.contains("question") {
     nextRequest += 1
     waiting[nextRequest] = { result in

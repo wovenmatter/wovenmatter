@@ -2008,6 +2008,315 @@
     "readOnly" : false
   },
   {
+    "description" : "The sidebar's channel groups in order, each with its id, name and `channels`, and the `ungrouped` channels, which the sidebar shows above them.\nCovers the channels of every machine, each with its id, name and the machine it runs on.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+
+      },
+      "required" : [
+
+      ],
+      "type" : "object"
+    },
+    "name" : "list_channel_groups",
+    "outputSchema" : {
+      "properties" : {
+        "groups" : {
+          "items" : {
+            "properties" : {
+              "channels" : {
+                "items" : {
+                  "properties" : {
+                    "id" : {
+                      "type" : "string"
+                    },
+                    "machineID" : {
+                      "type" : "string"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [
+                    "id"
+                  ],
+                  "type" : "object"
+                },
+                "type" : "array"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id",
+              "name",
+              "channels"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        },
+        "ungrouped" : {
+          "items" : {
+            "properties" : {
+              "id" : {
+                "type" : "string"
+              },
+              "machineID" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [
+        "groups",
+        "ungrouped"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : true
+  },
+  {
+    "description" : "Move a channel, on any machine, to a sidebar group, or with `ungroup` out of its group, when the person asks.\nGive exactly one of `groupID` and `ungroup`. To put it with other channels, use the id of the group `list_channel_groups` shows them in. Only its group changes: not its machine, its chats or the other channels.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "channelID" : {
+          "description" : "The channel, by its id from `list_channel_groups`.",
+          "type" : "string"
+        },
+        "groupID" : {
+          "description" : "The group to move it to, by its id from `list_channel_groups`.",
+          "type" : "string"
+        },
+        "ungroup" : {
+          "description" : "Leave it in no group.",
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "channelID"
+      ],
+      "type" : "object"
+    },
+    "name" : "set_channel_group",
+    "outputSchema" : {
+      "properties" : {
+        "channelID" : {
+          "type" : "string"
+        },
+        "groupID" : {
+          "type" : "string"
+        },
+        "groupName" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "channelID",
+        "name"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Create a sidebar group for channels, after the others, when the person asks; returns its `groupID`.\n`channelIDs` moves those channels into it, out of any group they are in.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "channelIDs" : {
+          "description" : "Channels to move into it, by id.",
+          "items" : {
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "name" : {
+          "description" : "Its name (1-80 characters), which no other group has.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "name"
+      ],
+      "type" : "object"
+    },
+    "name" : "create_channel_group",
+    "outputSchema" : {
+      "properties" : {
+        "channels" : {
+          "items" : {
+            "properties" : {
+              "id" : {
+                "type" : "string"
+              },
+              "machineID" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        },
+        "groupID" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "groupID",
+        "name",
+        "channels"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Rename a sidebar group of channels, when the person asks. Its channels and its place stay.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "groupID" : {
+          "description" : "The group, by its id from `list_channel_groups`.",
+          "type" : "string"
+        },
+        "name" : {
+          "description" : "The new name (1-80 characters), which no other group has.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "groupID",
+        "name"
+      ],
+      "type" : "object"
+    },
+    "name" : "rename_channel_group",
+    "outputSchema" : {
+      "properties" : {
+        "channels" : {
+          "items" : {
+            "properties" : {
+              "id" : {
+                "type" : "string"
+              },
+              "machineID" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        },
+        "groupID" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "groupID",
+        "name",
+        "channels"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Remove a sidebar group of channels. Its channels are not deleted: they stay as they are, in no group, and are returned as `ungrouped`.\nConfirm with the person first unless they asked for this change.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "groupID" : {
+          "description" : "The group, by its id from `list_channel_groups`.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "groupID"
+      ],
+      "type" : "object"
+    },
+    "name" : "remove_channel_group",
+    "outputSchema" : {
+      "properties" : {
+        "groupID" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "ungrouped" : {
+          "items" : {
+            "properties" : {
+              "id" : {
+                "type" : "string"
+              },
+              "machineID" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [
+        "groupID",
+        "name",
+        "ungrouped"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
     "description" : "Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with `-destination 'generic/platform=iOS Simulator'`), then install the .app it made and launch it. Every screenshot also shows in this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), screenshot (caption), shutdown. Without `device`, an action uses the one booted simulator.",
     "images" : true,
     "inputSchema" : {

@@ -67,6 +67,8 @@ struct ConversationComposer: View {
     let startsCollapsed: Bool
     @Binding var collapseOverride: Bool?
     let focusRequestGeneration: Int?
+    /// Grows when the composer's own pane asks for the typing focus, where two share a panel.
+    var ownFocusRequest = 0
     let onActivate: () -> Void
     let onSelectModel: ((String) -> Void)?
     let onSelectThinking: ((String) -> Void)?
@@ -227,12 +229,11 @@ struct ConversationComposer: View {
                 }
             }
             if let attachedNoteTitle {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "doc.text")
-                    Text(attachedNoteTitle)
-                        .lineLimit(1)
-                    Text("shared on send")
-                        .foregroundStyle(WovenPalette.mutedForeground)
+                    // One text, so a narrow panel wraps it and hides none of what is shared.
+                    Text("\(attachedNoteTitle)\u{2002}\(Text("shared on send").foregroundStyle(WovenPalette.mutedForeground))")
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 11.5, weight: .medium))
@@ -350,6 +351,7 @@ struct ConversationComposer: View {
         .onChange(of: focusRequestGeneration, initial: true) { _, generation in
             focus.requestOnce(generation)
         }
+        .onChange(of: ownFocusRequest) { _, _ in focus.request(true) }
         .onChange(of: focused) { _, isFocused in
             if isFocused {
                 onActivate()
