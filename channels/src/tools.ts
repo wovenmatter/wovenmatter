@@ -171,6 +171,7 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
           if (args.channelID === channelId) throw new Error("a channel cannot message itself");
           const manager = platform.manager();
           const sender = await manager.get(channelId);
+          const chat = await sender.chat(api.conversationId);
           const here = await isHere(platform, args.channelID);
           const target = here ? await manager.get(args.channelID) : undefined;
           // A request is the chain of channel-to-channel messages after one user message.
@@ -186,16 +187,15 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target?.record.name ?? "that channel"}`,
             );
           }
-          const chat = await sender.chat(api.conversationId);
           const destination = args.mainChat
             ? undefined
             : args.threadID ?? (await sender.replyTo(api.conversationId, args.channelID));
-          const origin = chat?.threadTitle
+          const origin = chat.threadTitle
             ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
-            : chat ? ` in its main chat (conversation ${chat.id})` : "";
+            : ` in its main chat (conversation ${chat.id})`;
           const message = `[Message from channel "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`;
           const routing = args.threadID === undefined ? "reply" : "thread";
-          const fromChannel = { channelId, ...(chat ? { conversationId: chat.id } : {}) };
+          const fromChannel = { channelId, conversationId: chat.id };
           if (!target) {
             const delivered = (await elsewhere(platform, {
               type: "message.fromChannel",

@@ -123,17 +123,7 @@ final class Writer {
       try put(table.name, id: id, Self.cleared(table, keeping: key))
       return
     }
-    try writeMarker(table, id: id, stamp: clock.tick(over: current.text("stamp")),
-                    marks: sessionTree ? ["tree_deleted": .integer(1)] : [:])
-    try cascade(from: table, id: id)
-  }
-
-  /// Deletes the session of a channel's thread, or marks one already gone, as the thread the
-  /// person deleted at `time` (milliseconds). The first time stays.
-  func deleteThreadSession(_ id: String, at time: Int64) throws {
-    let table = try synced("sessions")
-    guard let current = try row(table.name, id), current.integer("thread_deleted_at") ?? 0 == 0 else { return }
-    try writeMarker(table, id: id, stamp: clock.tick(over: current.text("stamp")), marks: ["thread_deleted_at": .integer(max(time, 1))])
+    try writeMarker(table, id: id, stamp: clock.tick(over: current.text("stamp")), sessionTree: sessionTree)
     try cascade(from: table, id: id)
   }
 
@@ -292,10 +282,10 @@ final class Writer {
                "VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))", names.map { columns[$0]! })
   }
 
-  private func writeMarker(_ table: Table, id: String, stamp: String, marks: [String: SQLValue] = [:]) throws {
+  private func writeMarker(_ table: Table, id: String, stamp: String, sessionTree: Bool = false) throws {
     var columns: [(String, SQLValue)] = [("deleted", .integer(1)), ("stamp", .text(stamp)), ("changed", .integer(nextChanged()))]
     columns += table.columns.map { column in
-      (column.name, marks[column.name] ?? column.fallback ?? .null)
+      (column.name, sessionTree && column.name == "tree_deleted" ? .integer(1) : column.fallback ?? .null)
     }
     try db.run("UPDATE \(table.name) SET \(columns.map { "\($0.0) = ?" }.joined(separator: ", ")) WHERE id = ?",
                columns.map(\.1) + [.text(id)])

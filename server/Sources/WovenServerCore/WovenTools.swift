@@ -161,6 +161,10 @@ package final class WovenTools: Sendable {
         if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
     }
+    // Never taken for the main chat, whose sessions it could then stop or change.
+    guard forwarded || caller.channelID == nil || caller.channelConversation != nil else {
+      return .error("A channel's call must name the chat it is made from.")
+    }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
     var caller = caller
     if !forwarded {

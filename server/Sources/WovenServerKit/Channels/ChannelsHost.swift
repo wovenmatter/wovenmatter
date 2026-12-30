@@ -712,6 +712,12 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
+    // A move that is given back drops this copy of the channel, and a deletion, which spreads to every
+    // library, cannot be taken back with it. Nothing is awaited between here and the send.
+    if type == "thread.delete", let channelID = request["channelId"]?.string,
+       receiving.contains(channelID) || incoming?.channelID == channelID {
+      throw ProtocolError(.busy, "The channel is moving to this machine. Delete the thread once it has.")
+    }
     return try await runtimeCall(request)
   }
 

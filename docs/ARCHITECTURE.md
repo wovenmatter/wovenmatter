@@ -340,7 +340,7 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (initial title, folder, archived),
-  session titles, projects,
+  session titles, deleted channel threads, projects,
   project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
   catalogs and token limits, database descriptions, usage hours, pull request
@@ -826,8 +826,11 @@ for permissions and waits.
   as the channel moved) reports to the chat that holds its conversation
   now, else the channel's main chat, found from its first message's author. That
   chat may then answer, direct and stop it: a thread's new session once it is
-  here, the main chat only once that thread's own deletion is recorded here, not
-  while its copy is just missing. A
+  here, the main chat only once that thread's own deletion is recorded here
+  (`deleted_channel_threads`), whether or not the thread was ever saved, not
+  while its copy is just missing. Every tool call names the channel chat it is
+  made from: one that names none is refused, never taken for the main chat, as
+  are those of a deleted thread's unfinished work. A
   turn that ended before its chat went counts as reported, as that chat's
   record went with it. For a deleted thread that is the time of its deletion,
   on whichever machine the channel was. A channel's start in a thread its machine has not saved
@@ -1703,9 +1706,12 @@ keeps it for all its channels.
   wait for the work to stop. The runtime names the channel's deleted threads to
   the server, each with the time it was deleted, on every connection and
   whenever they change. The server deletes the copy it has of any, so none comes
-  back or is left behind, and records the time once, on the tombstone of the
-  thread's session (`thread_deleted_at`). The deleted threads, their times and
-  the delivery ids of reports go with a channel that moves.
+  back or is left behind, and records the deletion once in
+  `deleted_channel_threads`, by channel and conversation, as the thread's session
+  is another on each machine. The deleted threads, their times and
+  the delivery ids of reports go with a channel that moves. A machine that
+  receives a channel refuses to delete its threads until the move is committed:
+  a move given back could not take that back.
 
 ## Sign-ins and secrets
 

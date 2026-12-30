@@ -187,20 +187,23 @@ public enum Schema {
       .text("archived_by"),
       // Only explicit tree deletions set this on the tombstone.
       .integer("tree_deleted", 0),
-      // On the tombstone of a channel thread the person deleted: when (milliseconds). 0 on any
-      // other, such as a chat retired as its channel moved.
-      .integer("thread_deleted_at", 0),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
       // The scheduled task that started it.
       .text("schedule_id"),
-    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"], ["thread_deleted_at"]]),
+    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
     // One row per source and chat (SessionTitle), so a rename and a title
     // the owner generates while the person is offline both reach every copy.
     Table("session_titles", .newestWins, [
       .text("session_id", ""),
       .text("title", ""),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
+    // A channel's thread the person deleted; `id` is `<channel>:<conversation>`. Its machine saves
+    // it. Not the thread's session, which is another on each machine the channel moves to.
+    Table("deleted_channel_threads", .newestWins, [
+      .text("channel_id", ""),
+      .integer("deleted_at", 0),
+    ], parents: [Parent(column: "channel_id", table: "channels")]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),

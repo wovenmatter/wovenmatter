@@ -839,7 +839,6 @@ private struct MovingChannel {
     // Everything else of the channel is there, and the deletion was not recorded again.
     #expect(Set(try await next.library.savedChannels().chats.map(\.session.id)) == [channel.session(next.host, 1), channel.session(next.host, 9)])
     #expect(try await next.library.read { try Library.deletedThreadTimes($0) } == ["b1:7": Library.millis(deletedAt)])
-    #expect(try await next.library.read { try $0.query("SELECT id FROM sessions WHERE thread_deleted_at > 0").count } == 1)
     let written = next.library.changed
     try await channel.save(on: next.library, as: next.host)
     #expect(next.library.changed == written)
@@ -850,6 +849,34 @@ private struct MovingChannel {
   #expect(Set(left.map(\.sessionID)) == [before, after])
   let owed = try await a.subagents(left.map { ($0.sessionID, $0.goneAt) }, ofChannel: "b1", reportsIn: channel.session("a2", 1)).filter(\.due)
   #expect(owed.map(\.session.id) == [after])
+}
+
+/// A thread's session whose thread was never saved where it began still passes to the main chat of the
+/// machine the channel moved to, once the thread is deleted there.
+@Test func aThreadMovedBeforeItWasSavedStillPassesItsSessionsOn() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), worker = try await makeLibrary("w")
+  var channel = MovingChannel(threads: [])
+  try await channel.save(on: a, as: "a")
+  let session = try await channel.start(on: worker, from: 9, at: "a")
+  try await sync(b, from: a)
+  try await b.setChannelHost("b1", b.machineID)
+  channel.threads = [9]
+  try await channel.save(on: b, as: "b")
+  try await a.removeChannelChats("b1")
+  channel.threads = []
+  channel.deleted = [9: Date()]
+  try await channel.save(on: b, as: "b")
+  try await Task.sleep(for: .milliseconds(20))
+  _ = try await worker.appendItem(sessionID: session, content: .notice(Notice(kind: .turnEnded, text: "completed")))
+  for from in [a, b] { try await sync(worker, from: from) }
+  for from in [a, worker] { try await sync(b, from: from) }
+
+  let main = channel.session("b", 1)
+  #expect(try await worker.transferredManager(main, channelID: "b1", of: session))
+  let left = try await b.channelsLeftBehind()
+  #expect(left.map(\.sessionID) == [session])
+  let owed = try await b.subagents(left.map { ($0.sessionID, $0.goneAt) }, ofChannel: "b1", reportsIn: main).filter(\.due)
+  #expect(owed.map(\.session.id) == [session])
 }
 
 /// A channel moving here is not ready until this library holds it, its chats
@@ -883,6 +910,7 @@ private struct MovingChannel {
     .init(sessionID: "channel:b:b1:7", channelID: "b1", conversationID: 7, deletedAt: Date())], items: [],
                                               checkpoint: "channel:b1", upTo: 5))
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == nil)
+  #expect(try await b.session("channel:b:b1:7") == nil)
   // The old machine had saved further than this library holds.
   move.checkpoints["channel:b1"] = 9
   #expect(try await b.channelsTransferMissing(move, sessions: "b") == "the entries of channel:b1")

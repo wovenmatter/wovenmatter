@@ -30,8 +30,8 @@ export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 
 /** What a channel's Woven tools need to know of its conversations. */
 export type WovenChats = {
-  /** The originating chat of a call. */
-  chat(conversationId: number): Promise<ChannelConversation | undefined>;
+  /** The originating chat of a call; throws for a deleted thread. */
+  chat(conversationId: number): Promise<ChannelConversation>;
   /** The machine whose app the person sent the message the conversation's turn answers from. */
   sendingMachine(conversationId: number): Promise<string | undefined>;
 };

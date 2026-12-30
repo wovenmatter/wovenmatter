@@ -158,12 +158,15 @@ export class Channel {
     throw new NotFoundError(`no thread ${conversationId} on channel "${this.record.name}" (${this.id})`);
   }
 
-  /** The sender's chat as it was when it sent a message. */
-  async chat(id: number): Promise<ChannelConversation | undefined> {
+  /**
+   * The chat a tool call or message comes from, as it is now. A deleted thread is none, and never taken
+   * for the main chat: what is left of its work may not act for the channel.
+   */
+  async chat(id: number): Promise<ChannelConversation> {
     if (id === (await this.main()).id) return { id };
     const thread = await this.#registry.getThread(this.id, id);
     if (thread) return { id, threadTitle: thread.title || "Untitled thread" };
-    return undefined;
+    throw new NotFoundError("this thread was deleted, so its work can no longer use tools");
   }
 
   /** Where the most recent message from this channel to this chat came from. */

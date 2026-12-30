@@ -128,35 +128,30 @@ extension Library {
     }
   }
 
-  /// Deletes the saved copies of `threads`, and records each deletion once in the library, on the
-  /// tombstone of the thread's session. A machine the channel moved to later adds none of its own.
+  /// Deletes this machine's saved copies of `threads`, and records each deletion once: a machine the
+  /// channel moves to later finds it recorded, with the time it has.
   private static func deleteThreads(_ threads: [ChannelMirror.DeletedThread], machineID: String, _ writer: Writer) throws {
-    guard !threads.isEmpty else { return }
+    // A purged channel's threads went with it.
+    guard let channelID = threads.first?.channelID, try writer.row("channels", channelID)?.bool("deleted") != true else { return }
     let recorded = try deletedThreadTimes(writer.db)
-    let live = Set(try writer.db.query("SELECT id FROM sessions WHERE machine_id = ? AND runtime = ? AND deleted = 0",
-                                       [.text(machineID), .text(RuntimeKind.channels.rawValue)]).compactMap { $0.text("id") })
+    let saved = Set(try writer.db.query("SELECT id FROM sessions WHERE machine_id = ? AND runtime = ? AND deleted = 0",
+                                        [.text(machineID), .text(RuntimeKind.channels.rawValue)]).compactMap { $0.text("id") })
     for thread in threads {
-      let isLive = live.contains(thread.sessionID)
-      if !isLive, recorded["\(thread.channelID):\(thread.conversationID)"] != nil { continue }
-      // One never saved here gets a tombstone too: a session started from it would
-      // otherwise wait for it to sync, and never report.
-      if !isLive, try writer.row("sessions", thread.sessionID) == nil {
-        try writer.put("sessions", id: thread.sessionID, ["machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue)])
+      let id = deletedThreadID(channelID, thread.conversationID)
+      if recorded[id] == nil {
+        try writer.put("deleted_channel_threads", id: id, ["channel_id": .text(channelID), "deleted_at": .integer(millis(thread.deletedAt))])
       }
-      try writer.deleteThreadSession(thread.sessionID, at: millis(thread.deletedAt))
+      if saved.contains(thread.sessionID) { try writer.delete("sessions", id: thread.sessionID) }
     }
   }
 
-  /// When each deleted thread this library knows of was deleted (milliseconds), by
-  /// `<channel>:<conversation>`, the end of its session's id on whichever machine recorded it.
+  static func deletedThreadID(_ channelID: String, _ conversationID: Int) -> String { "\(channelID):\(conversationID)" }
+
+  /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`.
   static func deletedThreadTimes(_ db: Connection) throws -> [String: Int64] {
-    var times: [String: Int64] = [:]
-    for row in try db.query("SELECT id, thread_deleted_at FROM sessions WHERE thread_deleted_at > 0") {
-      guard let id = row.text("id"), let time = row.integer("thread_deleted_at") else { continue }
-      let thread = id.split(separator: ":").suffix(2).joined(separator: ":")
-      times[thread] = min(times[thread] ?? time, time)
-    }
-    return times
+    Dictionary(try db.query("SELECT id, deleted_at FROM deleted_channel_threads WHERE deleted = 0").compactMap { row in
+      row.text("id").map { ($0, row.integer("deleted_at") ?? 0) }
+    }, uniquingKeysWith: { first, _ in first })
   }
 
   private static func saveChannel(_ channel: ChannelMirror.Channel, machineID: String, _ writer: Writer) throws {
@@ -324,8 +319,8 @@ extension Library {
         let session = "channel:\(sessions):\(chat.channelID):\(chat.conversationID)"
         if try db.query("""
           SELECT id FROM channel_chats WHERE id = ? AND deleted = 0
-          UNION ALL SELECT id FROM sessions WHERE id = ? AND thread_deleted_at > 0
-          """, [.text(session), .text(session)]).isEmpty { return "chat \(session)" }
+          UNION ALL SELECT id FROM deleted_channel_threads WHERE id = ? AND deleted = 0
+          """, [.text(session), .text(Self.deletedThreadID(chat.channelID, chat.conversationID))]).isEmpty { return "chat \(session)" }
       }
       var held: [String: Int64] = [:]
       for row in try db.query("SELECT key, entry FROM channel_checkpoints") {
@@ -378,8 +373,8 @@ extension Library {
       }
       guard let main = chats.first(where: { $0.text("kind") == SavedChannelChat.Kind.main.rawValue }),
             let session = main.text("session_id") else { return nil }
-      guard unsaved, let id = conversationID, let mainID = main.integer("conversation_id"),
-            session.hasSuffix(":\(mainID)") else { return session }
+      guard unsaved, let id = conversationID else { return session }
+      guard let mainID = main.integer("conversation_id"), session.hasSuffix(":\(mainID)") else { return nil }
       return session.dropLast(String(mainID).count) + String(id)
     }
   }

@@ -67,7 +67,7 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(try await eventually { try await b.server.library.savedChannels().channels.contains { $0.id == "b1" } })
 
   let tools = try #require(await a.server.channels.toolsForTests)
-  let channel = ToolCaller(machineID: a.server.machineID, channelID: "b1")
+  let channel = ToolCaller(machineID: a.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   let places = await tools.call("list_places", arguments: .object([:]), caller: channel)
   let laptop = try #require(places.structuredContent?["machines"]?.array?.first { $0["id"]?.string == b.server.machineID },
                             "\(text(places))")
@@ -107,7 +107,7 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
           && reading.structuredContent?["state"]?.string == "running", "\(text(reading))")
 
   // A caller that never touched the session may not stop it; the channel that started it may.
-  let stranger = ToolCaller(machineID: a.server.machineID, channelID: "b2")
+  let stranger = ToolCaller(machineID: a.server.machineID, channelID: "b2", channelConversation: ChannelConversation(id: 1))
   let refused = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: stranger)
   #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
   let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: channel)
@@ -140,7 +140,7 @@ func aChannelStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   }
   #expect(messages.map(\.content) == [.userMessage(text: "Map the repo."), .userMessage(text: "Count the files too."),
                                        .userMessage(text: "Keep going.")])
-  #expect(messages.allSatisfy { $0.author == ItemAuthor(channelID: "b1", name: "Scout") })
+  #expect(messages.allSatisfy { $0.author == ItemAuthor(channelID: "b1", name: "Scout", channelConversation: ChannelConversation(id: 1)) })
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])

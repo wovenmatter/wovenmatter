@@ -269,6 +269,7 @@ export async function startRuntime(
                 (await self.get(channel.id)).sendingMachine(conversationId),
             }),
           gatewayTools: (install) => gatewayTools(host, install),
+          chat: async (conversationId) => (await self.get(channel.id)).chat(conversationId),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
           onSubagent: (event) =>

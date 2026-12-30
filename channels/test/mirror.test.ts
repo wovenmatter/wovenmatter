@@ -1,7 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -274,6 +274,31 @@ describe("a channel's turns in the library", () => {
       const start = events.findLastIndex((event) => event.kind === "run" && event.state === "start");
       expect(events[start - 1]).toMatchObject({ kind: "entry", entry: { text: "another request" } });
     }
+  });
+
+  it.each(["before the call", "as the call goes out"])("refuses a tool call of a thread deleted %s", async (when) => {
+    const { id: channelId } = await start();
+    const channel = await app.manager.get(channelId);
+    // Until the channel has the tools the server listed.
+    await expect.poll(async () => {
+      await (await channel.send("look it up")).submission.wait(BACKGROUND_CONTEXT);
+      return server.calls("tools.call").map((call) => call.conversation);
+    }).toEqual([{ id: 1 }]);
+    const { conversationId } = await channel.fork({ entryId: await channel.latestEntryId() });
+    // The call asks which chat it is from before it starts, and again as it goes to the server.
+    let asks = when === "before the call" ? 1 : 2;
+    const chat = channel.chat.bind(channel);
+    vi.spyOn(channel, "chat").mockImplementation(async (id) => {
+      // Its work goes on: stopping it takes a while, or failed.
+      if (--asks === 0) await app.manager.registry.deleteThread(channelId, conversationId);
+      return chat(id);
+    });
+    await (await channel.send("look it up", conversationId)).submission.wait(BACKGROUND_CONTEXT);
+    expect(asks).toBeLessThanOrEqual(0);
+    expect(server.calls("tools.call")).toHaveLength(1);
+    const said: string[] = [];
+    for await (const entry of channel.ownEntries(conversationId)) said.push(JSON.stringify(entry.model ?? ""));
+    expect(said.join()).toContain("this thread was deleted");
   });
 
   it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {

@@ -211,22 +211,23 @@ extension Library {
   /// After a host transfer the same conversation has a new session id, and
   /// after a thread is deleted its channel's main chat takes its place.
   /// Require a retired channel mirror and the original channel and conversation. For the main
-  /// chat to take a thread's place that thread's own deletion must be recorded here: a thread
-  /// this library just lacks may be one whose new machine has not synced yet.
+  /// chat to take a thread's place that thread's own deletion must be recorded here, whether or not
+  /// its chat was ever saved: a thread this library just lacks may be one whose new machine has
+  /// not synced yet.
   public func transferredManager(_ chatID: String, channelID: String, of sessionID: String) async throws -> Bool {
     try await read { db in
       try !db.query("""
-        SELECT 1 FROM sessions child JOIN sessions old ON old.id = child.parent_id
+        SELECT 1 FROM sessions child LEFT JOIN sessions old ON old.id = child.parent_id
         JOIN channel_chats chat ON chat.session_id = ? AND chat.channel_id = ? AND chat.deleted = 0
         JOIN session_items first ON first.id = (
           SELECT id FROM session_items WHERE session_id = child.id AND deleted = 0
             AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL ORDER BY sequence LIMIT 1)
-        WHERE child.id = ? AND child.deleted = 0 AND old.deleted = 1 AND old.id LIKE 'channel:%'
+        WHERE child.id = ? AND child.deleted = 0 AND child.parent_id LIKE 'channel:%'
           AND json_extract(first.author, '$.channelID') = chat.channel_id
-          AND (json_extract(first.author, '$.channelConversation.id') = chat.conversation_id
-               OR (chat.kind = 'main' AND (json_extract(first.author, '$.channelConversation.id') IS NULL OR EXISTS (
-                 SELECT 1 FROM sessions gone WHERE gone.thread_deleted_at > 0
-                   AND gone.id LIKE 'channel:%:' || chat.channel_id || ':' || json_extract(first.author, '$.channelConversation.id')))))
+          AND ((old.deleted = 1 AND (json_extract(first.author, '$.channelConversation.id') = chat.conversation_id
+                 OR (json_extract(first.author, '$.channelConversation.id') IS NULL AND chat.kind = 'main')))
+               OR (chat.kind = 'main' AND EXISTS (SELECT 1 FROM deleted_channel_threads gone WHERE gone.deleted = 0
+                 AND gone.id = chat.channel_id || ':' || json_extract(first.author, '$.channelConversation.id'))))
         """, [.text(chatID), .text(channelID), .text(sessionID)]).isEmpty
     }
   }
@@ -249,7 +250,8 @@ extension Library {
   /// which wake it: each with that channel and conversation, when its chat went
   /// (when the thread was deleted, on whichever machine that was, else the stamp of its
   /// session's deletion, in milliseconds), and a mark that changes
-  /// whenever an item is saved in it. A parent not synced yet is not gone.
+  /// whenever an item is saved in it. A parent not synced yet is not gone, unless
+  /// its thread's deletion is recorded: that one may never have been saved.
   public func channelsLeftBehind() async throws -> [(sessionID: String, channelID: String, conversationID: Int?, goneAt: Int64, mark: Int)] {
     let machineID = machineID
     return try await read { db in
@@ -266,14 +268,15 @@ extension Library {
             (SELECT json_extract(author, '$.channelConversation.id') FROM session_items
               WHERE session_id = child.id AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
               ORDER BY sequence LIMIT 1) AS conversation
-          FROM sessions AS child JOIN sessions AS parent ON parent.id = child.parent_id AND parent.deleted = 1
-          WHERE child.deleted = 0
+          FROM sessions AS child LEFT JOIN sessions AS parent ON parent.id = child.parent_id
+          WHERE child.deleted = 0 AND child.parent_id IS NOT NULL AND (parent.id IS NULL OR parent.deleted = 1)
         ) WHERE channel IN (SELECT id FROM channels WHERE machine_id = ? AND deleted = 0)
         """, [.text(machineID)]).compactMap { row in
-        guard let id = row.text("id"), let channelID = row.text("channel"),
-              let retired = row.text("gone").flatMap(Stamp.init(text:))?.time else { return nil }
+        guard let id = row.text("id"), let channelID = row.text("channel")
+        else { return nil }
         let conversationID = row.integer("conversation").map { Int($0) }
-        let gone = conversationID.flatMap { deleted["\(channelID):\($0)"] } ?? retired
+        guard let gone = conversationID.flatMap({ deleted[Self.deletedThreadID(channelID, $0)] })
+                ?? row.text("gone").flatMap(Stamp.init(text:))?.time else { return nil }
         return (id, channelID, conversationID, gone, Int(row.integer("mark") ?? 0))
       }
     }
