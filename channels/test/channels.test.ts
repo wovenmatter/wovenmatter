@@ -15,6 +15,7 @@ import {
   THREADS_TABLE,
 } from "../src/storage/registry.ts";
 import { displayEntry } from "../src/transcript.ts";
+import { TitleGenerator } from "../src/titles.ts";
 import { FAUX_MODEL, openTestManager, tempDir } from "./helpers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -151,6 +152,31 @@ describe("channel lifecycle", () => {
       expect(await texts(channel, threadId)).toHaveLength(4);
     } finally {
       await reopened.close();
+    }
+  });
+
+  it("keeps the name the person gave a thread while its title was being made", async () => {
+    const asked = Promise.withResolvers<void>();
+    const made = Promise.withResolvers<string>();
+    const t = await openTestManager(join(dir.path, "channels.sqlite"), {
+      titles: new TitleGenerator(() => { asked.resolve(); return made.promise; }),
+    });
+    try {
+      const record = await t.manager.create("Alpha");
+      const channel = await t.manager.get(record.id);
+      const main = await channel.main();
+      await (await channel.send("hello")).submission.wait(ctx);
+      const last = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
+      if (!last) throw new Error("empty main");
+      const threadId = (await channel.fork({ entryId: last.id as unknown as number })).conversationId;
+      await (await channel.send("side note", threadId)).submission.wait(ctx);
+      await asked.promise;
+      await t.manager.registry.setThreadTitle(record.id, threadId, "My name");
+      made.resolve("Generated title");
+      await t.manager.titles?.idle();
+      expect((await channel.threads()).map((thread) => thread.title)).toEqual(["My name"]);
+    } finally {
+      await t.close();
     }
   });
 

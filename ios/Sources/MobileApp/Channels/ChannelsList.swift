@@ -6,6 +6,8 @@ import SwiftUI
 /// lists start closed, and a closed row also shows what its threads are doing.
 struct ChannelsList: View {
     @Bindable var channels: ChannelsStore
+    /// A thread's Rename and Delete….
+    let menus: HomeMenus
     /// The chat shown beside the list, on iPad.
     let selected: ChannelTarget?
     /// Some machine that can run a new channel is online.
@@ -88,8 +90,13 @@ struct ChannelsList: View {
                     ChannelsThreadRow(title: thread.label, isPinned: thread.isPinned, running: channels.isRunning(target),
                                   unread: channels.isUnread(target),
                                   selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
-                                  canPin: channels.isLive(channel.id), onOpen: { onOpen(target) }) {
-                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                                  onOpen: { onOpen(target) })
+                    .contextMenu {
+                        Button(thread.isPinned ? "Unpin thread" : "Pin thread") {
+                            Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                        }
+                        .disabled(!channels.isLive(channel.id))
+                        menus.thread(target, title: thread.label)
                     }
                     .accessibilityIdentifier("channels-thread-\(channel.id)-\(thread.conversationId)")
                 }
@@ -219,9 +226,7 @@ private struct ChannelsThreadRow: View {
     let running: Bool
     let unread: Bool
     let selected: Bool
-    let canPin: Bool
     let onOpen: () -> Void
-    let onTogglePin: () -> Void
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -250,9 +255,6 @@ private struct ChannelsThreadRow: View {
         .padding(.leading, 34)
         .hoverEffect(.highlight)
         .foregroundStyle(WovenPalette.foreground)
-        .contextMenu {
-            Button(isPinned ? "Unpin thread" : "Pin thread", action: onTogglePin).disabled(!canPin)
-        }
         .accessibilityLabel(isPinned ? "\(title), pinned" : title)
         .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -58,6 +58,7 @@ struct SidebarChannelsPage: View {
             isWorkspaceDestination: isWorkspaceDestination,
             disclosureRaw: $disclosureRaw,
             onSelect: actions.onSelectChannel,
+            onThreadAction: actions.onThreadAction,
             onOpenSettings: actions.onOpenChannelSettings)
     }
 
@@ -97,12 +98,75 @@ struct ChannelsMenu: ViewModifier {
     }
 }
 
+/// What a thread's menu asks the window to do.
+struct ChannelThreadAction: Identifiable {
+    enum Kind { case rename, delete }
+    let kind: Kind
+    let target: ChannelTarget
+    let title: String
+    let id = UUID()
+}
+
+/// A thread's Rename and Delete… in its row's menu. A thread has no Trash, so
+/// Delete asks first. Neither works while the channel's machine is away.
+struct ChannelThreadMenuButtons: View {
+    let channels: ChannelsStore
+    let target: ChannelTarget
+    let title: String
+    let onAction: (ChannelThreadAction) -> Void
+
+    var body: some View {
+        let isLive = channels.isLive(target.channelID)
+        let isRunning = channels.isRunning(target)
+        Button("Rename") { onAction(ChannelThreadAction(kind: .rename, target: target, title: title)) }
+            .disabled(!isLive)
+        Divider()
+        Button("Delete…", role: .destructive) { onAction(ChannelThreadAction(kind: .delete, target: target, title: title)) }
+            .disabled(!isLive || isRunning)
+            .help(isRunning ? "Stop this thread before deleting it." : "Delete this thread")
+    }
+}
+
+/// The window's rename sheet and delete question for the thread whose menu asked.
+struct ChannelThreadPrompts: ViewModifier {
+    let channels: ChannelsStore
+    @Binding var action: ChannelThreadAction?
+    let onError: (String) -> Void
+
+    private func shows(_ kind: ChannelThreadAction.Kind) -> Binding<ChannelThreadAction?> {
+        Binding(get: { action?.kind == kind ? action : nil }, set: { if $0 == nil, action?.kind == kind { action = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        let deleting = shows(.delete)
+        content
+            .sheet(item: shows(.rename)) { thread in
+                RenameSheet(heading: "Rename thread", placeholder: "Thread name", initialTitle: thread.title) { title in
+                    try await channels.renameThread(thread.target, title: title)
+                }
+            }
+            .confirmationDialog("Delete \(deleting.wrappedValue?.title ?? "thread")?", isPresented: Binding(
+                get: { deleting.wrappedValue != nil }, set: { if !$0 { deleting.wrappedValue = nil } }
+            ), titleVisibility: .visible, presenting: deleting.wrappedValue) { thread in
+                Button("Delete thread", role: .destructive) {
+                    Task {
+                        do { try await channels.deleteThread(thread.target) } catch { onError(error.localizedDescription) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Its messages are deleted from every device. This can't be undone.")
+            }
+    }
+}
+
 struct ChannelsSidebarSection: View {
     @Bindable var channels: ChannelsStore
     let selectedTarget: ChannelTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
     let onSelect: (ChannelTarget) -> Void
+    let onThreadAction: (ChannelThreadAction) -> Void
     let onOpenSettings: () -> Void
 
     @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
@@ -402,14 +466,18 @@ struct ChannelsSidebarSection: View {
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
-                    isUnread: channels.isUnread(target),
-                    pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
-                    onTogglePin: {
-                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                    }
+                    isUnread: channels.isUnread(target)
                 ) {
                     onSelect(target)
                 }
+                .contextMenu {
+                    Button(thread.isPinned ? "Unpin thread" : "Pin thread") {
+                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                    }
+                    ChannelThreadMenuButtons(channels: channels, target: target, title: thread.label, onAction: onThreadAction)
+                }
+                .id(RowMenuIdentity(id: "\(channel.id):\(thread.conversationId)", title: thread.label, isPinned: thread.isPinned,
+                                    actionsRestricted: channels.isRunning(target), isReadOnly: !channels.isLive(channel.id)))
             }
         }
         .padding(.leading, 8)

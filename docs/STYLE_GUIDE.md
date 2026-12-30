@@ -192,6 +192,9 @@ when an intentional design change is accepted.
   (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
+  A thread's menu, here and in the Inbox, has Rename and Delete… after its pin. Delete asks
+  first, since a thread has no Trash, and is disabled while the thread runs; both are disabled
+  while the channel's machine is away.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -899,7 +902,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
-  trashed anywhere closes.
+  trashed, or whose thread is deleted, anywhere closes.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every

@@ -703,6 +703,35 @@ private func chatsSettle(_ clients: [Client], _ channelID: String, count: Int, o
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aThreadDeletedFromAnotherMachineLeavesEveryLibraryAndDoesNotComeBack() async throws {
+  let push = json("""
+    {"method": "mirror.channel", "params": {
+       "channel": {"id": "b1", "name": "Ada", "deleted": false, "createdAt": "2026-11-01T10:00:00.000Z"},
+       "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"},
+                         {"conversationId": 7, "kind": "thread", "title": "Build changes", "parentConversationId": 1,
+                          "createdAt": "2026-11-01T11:00:00.000Z"},
+                         {"conversationId": 9, "kind": "thread", "title": "Review", "parentConversationId": 1,
+                          "createdAt": "2026-11-01T12:00:00.000Z"}],
+       "items": [{"key": "3", "conversationId": 7, "createdAt": 1000, "kind": "user", "text": "Hello"}],
+       "upTo": 3}}
+    """)
+  let machines = try await TwoMachines.start(channels: [push])
+  defer { machines.finishLater() }
+  let (a, onA, onB) = (machines.a, machines.onA, machines.onB)
+  try await chatsSettle([onA, onB], "b1", count: 3, on: a.server.machineID)
+
+  _ = try await onB.call(ChannelsCall(request: .object([
+    "type": .string("thread.delete"), "channelId": .string("b1"), "conversationId": .integer(7),
+  ])))
+  try await chatsSettle([onA, onB], "b1", count: 2, on: a.server.machineID)
+
+  // A push the runtime had already begun still names it.
+  _ = try await machines.runtimeA.host("mirror.channel", push["params"] ?? .null)
+  let left = try await onA.call(ListSavedChannels()).chats.filter { $0.channelID == "b1" }
+  #expect(Set(left.map(\.conversationID)) == [1, 9])
+}
+
+@Test(.timeLimit(.minutes(1)))
 func movingAChannelTakesOnlyItAndSwitchesItsMachineWithNothingTwice() async throws {
   let digest = Library.digest(of: visualReplyHTML)
   let machines = try await TwoMachines.start(channels: [adaPush(visualReply: digest), boPush],

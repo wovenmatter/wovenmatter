@@ -436,6 +436,13 @@ final class ChannelsStore {
         guard let library, let saved = try? await library.call(ListSavedChannels()) else { return }
         let hosts = Dictionary(saved.channels.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
         let chats = saved.chats.filter { hosts[$0.channelID] == $0.session.machineID }
+        // A thread gone from a channel that is still there was deleted, here or on another machine.
+        let kept = Set(chats.map { ThreadID(channelID: $0.channelID, conversationID: $0.conversationID) })
+        let gone = savedChats.compactMap { chat in
+            let id = ThreadID(channelID: chat.channelID, conversationID: chat.conversationID)
+            return chat.kind == .thread && hosts[chat.channelID] == chat.session.machineID && !kept.contains(id) ? id : nil
+        }
+        if !gone.isEmpty { deletedThreads.formUnion(gone) }
         if saved.channels != savedChannels { savedChannels = saved.channels }
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
@@ -555,6 +562,7 @@ final class ChannelsStore {
             guard let record = records[chat.session.id], !hasLoadedChannels || names[chat.channelID] != nil else { return nil }
             let target = ChannelTarget(machineID: chat.session.machineID, channelID: chat.channelID,
                                    conversationID: chat.kind == .thread ? chat.conversationID : nil)
+            guard !isDeleted(target) else { return nil }
             let channelName = names[chat.channelID]
             let title = chat.kind == .main ? (channelName ?? record.title) : record.title
             return ChannelChatSummary(
@@ -772,6 +780,35 @@ final class ChannelsStore {
                                                     "pinned": .bool(pinned)])
         }
         await loadThreads(channelID: channelID)
+    }
+
+    private struct ThreadID: Hashable {
+        let channelID: String
+        let conversationID: Int
+    }
+    /// Threads deleted while the app runs, here or on another machine: what still shows one lets it go.
+    private var deletedThreads: Set<ThreadID> = []
+
+    func isDeleted(_ target: ChannelTarget) -> Bool {
+        target.conversationID.map { deletedThreads.contains(ThreadID(channelID: target.channelID, conversationID: $0)) } ?? false
+    }
+
+    /// The runtime keeps this title: it only ever titles a thread that has none.
+    func renameThread(_ target: ChannelTarget, title: String) async throws {
+        guard let conversationID = target.conversationID else { return }
+        // The most the runtime takes.
+        let title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        _ = try await call("thread.setTitle", ["channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID)),
+                                               "title": .string(title)])
+        await loadThreads(channelID: target.channelID)
+    }
+
+    /// Deletes a thread for good, on every machine; the runtime stops a turn it has running.
+    func deleteThread(_ target: ChannelTarget) async throws {
+        guard let conversationID = target.conversationID else { return }
+        _ = try await call("thread.delete", ["channelId": .string(target.channelID), "conversationId": .integer(Int64(conversationID))])
+        deletedThreads.insert(ThreadID(channelID: target.channelID, conversationID: conversationID))
+        await loadThreads(channelID: target.channelID)
     }
 
     func loadThreads(channelID: String) async {

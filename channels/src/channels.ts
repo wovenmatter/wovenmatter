@@ -304,8 +304,8 @@ export class Channel {
 
   /**
    * Fork a thread off any message of the main chat or another thread. The fork inherits the
-   * context up to and including `entryId` as is: no compaction, no rewriting. Threads have no
-   * user-visible name and cannot be renamed; a title is generated later from the first message.
+   * context up to and including `entryId` as is: no compaction, no rewriting. A thread starts
+   * untitled; its title is generated later from the first message unless the person names it first.
    */
   async fork(options: {
     readonly fromConversationId?: number;

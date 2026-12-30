@@ -712,7 +712,16 @@ actor ChannelsHost {
     if type == "channels.purge", !(await usage.read()) {
       throw ProtocolError(.failed, "The channel's usage could not be counted before it is purged. Try again.")
     }
-    return try await runtimeCall(request)
+    let reply = try await runtimeCall(request)
+    // The runtime pushes nothing more of a deleted thread, so its saved chat goes here.
+    if type == "thread.delete" {
+      for chat in try await library.savedChannels().chats
+      where chat.kind == .thread && chat.channelID == request["channelId"]?.string
+        && chat.conversationID == request["conversationId"]?.int && chat.session.machineID == thisMachine {
+        try await library.deleteSession(chat.session.id)
+      }
+    }
+    return reply
   }
 
   /// `SubscribeChannels`: the status and the messages for everyone, or with

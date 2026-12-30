@@ -188,6 +188,10 @@ final class MobileModel {
         for connection in connections.remotes.values { connection.retryNow() }
     }
 
+    func removeChannelChat(_ target: ChannelTarget) {
+        for tab in paths.keys { paths[tab]?.removeAll { $0 == .channel(target) } }
+    }
+
     func removeChat(_ id: String) {
         for (tab, chat) in chats where chat.sessionID == id {
             paths[tab]?.removeAll { $0 == .chat }
