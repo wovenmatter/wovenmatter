@@ -85,14 +85,48 @@ build() {
   step "Build ready: $tag from $revision."
 }
 
+# The signing workflow and gh release upload both find drafts by pending tag.
+# Wait for that lookup to return this run's draft. Never retry a mutation here.
+wait_for_draft() {
+  local id="$1" revision="$2" expected="$3" attempt response state
+  local fields=databaseId,isDraft,isPrerelease,tagName,targetCommitish,assets
+  for ((attempt=1; attempt<=13; attempt++)); do
+    if response="$(gh release view "$tag" --json "$fields" 2>&1)"; then
+      state="$(jq -er --argjson id "$id" --arg tag "$tag" --arg sha "$revision" --argjson expected "$expected" '
+        if .databaseId != $id or .isDraft != true or .isPrerelease != false or
+           .tagName != $tag or .targetCommitish != $sha or (.assets | type) != "array"
+        then error("Unexpected draft for " + $tag)
+        elif any(.assets[]; ($expected[.name] == null) or
+                 (.state != "uploaded" and (.state != "starter" or .digest != null)) or
+                 (.digest != null and .digest != $expected[.name])) or
+             ((.assets | map(.name) | unique | length) != (.assets | length))
+        then error("Unexpected assets on " + $tag + ": " + (.assets | map({name,state,digest}) | tostring))
+        elif (.assets | length) == ($expected | length) and all(.assets[]; .digest != null)
+        then "ready" else "pending" end
+      ' <<< "$response")"
+      if [ "$state" = ready ]; then return; fi
+    elif [ "$response" != 'release not found' ]; then
+      echo "$response" >&2
+      exit 65
+    fi
+    if [ "$attempt" -lt 13 ]; then
+      echo "Waiting for GitHub to show draft $id and its expected assets for $tag ($attempt/13)"
+      sleep 5
+    fi
+  done
+  echo "Timed out verifying draft $id for $tag. Leaving the draft in place." >&2
+  exit 65
+}
+
 ship() {
   [ -f "$upload/unsigned-input.json" ] && [ -f "$upload/WovenMatter-unsigned.zip" ] \
     || { echo "No build for $tag; run scripts/cut-release.sh build $version first." >&2; exit 65; }
-  local revision
+  local revision archive_digest
   revision="$(jq -er .source_revision "$upload/unsigned-input.json")"
   test "$revision" = "$WOVEN_RELEASE_SHA"
   test "$(jq -er .version "$upload/unsigned-input.json")" = "$version"
-  test "$(shasum -a 256 "$upload/WovenMatter-unsigned.zip" | cut -d' ' -f1)" = "$(jq -er .sha256 "$upload/unsigned-input.json")" \
+  archive_digest="$(shasum -a 256 "$upload/WovenMatter-unsigned.zip" | cut -d' ' -f1)"
+  test "$archive_digest" = "$(jq -er .sha256 "$upload/unsigned-input.json")" \
     || { echo 'The built app changed since it was checked.' >&2; exit 65; }
 
   step 'Checking GitHub access'
@@ -102,13 +136,27 @@ ship() {
   git -C "$repo_root" merge-base --is-ancestor "$revision" origin/main \
     || { echo "$revision is not on origin/main." >&2; exit 65; }
 
-  step 'Uploading the app to the private draft'
-  # Never adopt an existing draft or overwrite its assets.
-  gh api "repos/wovenmatter/wovenmatter/releases" -f tag_name="$tag" -f target_commitish="$revision" \
+  local draft_id expected
+  step "Creating the private draft for $tag"
+  draft_id="$(gh api repos/wovenmatter/wovenmatter/releases -f tag_name="$tag" -f target_commitish="$revision" \
     -f name="Woven Matter $tag" -F draft=true -f body='Signed and notarized Apple Silicon release.' \
-    | jq -er 'select(.draft) | .id' > "$work/draft-id"
-  test "$(gh release view "$tag" --json databaseId --jq .databaseId)" = "$(cat "$work/draft-id")"
+    | jq -er --arg tag "$tag" --arg sha "$revision" '
+      select(.draft == true and .prerelease == false and .tag_name == $tag and
+             .target_commitish == $sha and .assets == []) | .id')"
+  [[ "$draft_id" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid draft ID' >&2; exit 65; }
+  echo "$draft_id" > "$work/draft-id"
+
+  step "Checking empty private draft $draft_id for $tag"
+  wait_for_draft "$draft_id" "$revision" '{}'
+  local record_digest
+  record_digest="$(shasum -a 256 "$upload/unsigned-input.json" | cut -d' ' -f1)"
+  expected="$(jq -n --arg app "sha256:$archive_digest" --arg record "sha256:$record_digest" \
+    '{"WovenMatter-unsigned.zip": $app, "unsigned-input.json": $record}')"
+  step "Uploading the app and build record to draft $draft_id"
   gh release upload "$tag" "$upload/WovenMatter-unsigned.zip" "$upload/unsigned-input.json"
+
+  step "Checking both uploads on draft $draft_id"
+  wait_for_draft "$draft_id" "$revision" "$expected"
 
   step "Pushing $tag to start signing and notarization"
   git -C "$repo_root" tag -a "$tag" "$revision" -m "Woven Matter $tag"
