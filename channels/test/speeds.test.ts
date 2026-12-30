@@ -259,6 +259,7 @@ describe("profile speeds", () => {
       },
     );
     const saving = profiles.save({ id: "a", name: "A", main: `${CODEX}/astra` });
+    await new Promise((resolve) => setImmediate(resolve));
     const added = profile({ id: "b", name: "From the other machine" });
     void profiles.replace({ defaultId: "a", profiles: [first, added] });
     await new Promise((resolve) => setImmediate(resolve));
@@ -266,6 +267,35 @@ describe("profile speeds", () => {
     expect(await saving).toMatchObject({ main: `${CODEX}/astra`, speed: "fast" });
     expect(saved.at(-1)?.profiles).toContainEqual(added);
     expect(profiles.list()).toEqual(saved.at(-1)?.profiles);
+  });
+
+  it.each(["save", "setDefaultMain"])("gives overlapping edits the result they have one after the other (%s)", async (how) => {
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    let persisted = (): void => {};
+    let read = (_speeds: Profile["speed"][]): void => {};
+    const profiles = new ProfileStore(
+      { defaultId: "a", profiles: [profile({})] },
+      {
+        speeds: () => new Promise((resolve) => { read = resolve as typeof read; }),
+        persist: () => new Promise((resolve) => { persisted = resolve; }),
+      },
+    );
+    const astra = `${CODEX}/astra`;
+    const faster = profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, speed: "fast" });
+    const switched = how === "save" ? profiles.save({ id: "a", name: "A", main: astra }) : profiles.setDefaultMain(astra);
+    const renamed = profiles.save({ id: "a", name: "Last", main: astra });
+    await settle();
+    persisted();
+    expect((await faster).speed).toBe("fast");
+    await settle();
+    read(["standard", "fast"]);
+    await settle();
+    persisted();
+    expect(await switched).toMatchObject({ main: astra, speed: "fast" });
+    await settle();
+    persisted();
+    await renamed;
+    expect(profiles.get("a")).toMatchObject({ name: "Last", main: astra, speed: "fast" });
   });
 
   it("carries a speed to a new main model that offers it, and goes back to Standard on one that doesn't", async () => {

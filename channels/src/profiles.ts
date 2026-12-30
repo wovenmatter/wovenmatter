@@ -15,6 +15,15 @@ import {
 
 export class ProfileError extends Error {}
 
+/** An edit needs to know which speeds `main` offers, which it cannot wait for. */
+class SpeedsUnread extends Error {
+  readonly main: string;
+  constructor(main: string) {
+    super(`the speeds of ${main} are not read yet`);
+    this.main = main;
+  }
+}
+
 const isSpeed = (value: string): value is Speed => (SPEEDS as readonly string[]).includes(value);
 
 /** The most main-model fallbacks a profile may list. */
@@ -67,6 +76,8 @@ export class ProfileStore {
   readonly #options: ProfileStoreOptions;
   readonly #listeners = new Set<(previous: ProfileSet) => void | Promise<void>>();
   #queue: Promise<unknown> = Promise.resolve();
+  /** This machine's edits, in the order they were asked for. */
+  #edits: Promise<unknown> = Promise.resolve();
 
   constructor(set: ProfileSet, options: ProfileStoreOptions = {}) {
     this.#set = set;
@@ -103,9 +114,8 @@ export class ProfileStore {
   }
 
   /** Create (`create: true`, the id must be new) or replace a profile. */
-  async save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
-    const offered = input.speed === undefined ? await this.#offeredToNew(input.id.trim(), input.main?.trim()) : [];
-    return this.#change((set) => {
+  save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
+    return this.#edit((set, offered) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
       const profile = this.#withSpeed(this.#validate(input, current), input.speed, current, offered);
       const exists = current !== undefined;
@@ -123,9 +133,8 @@ export class ProfileStore {
    * Make `model` the default profile's main model, and no longer one of its fallbacks: onboarding's
    * pick, applied to the default profile as it is when the change runs.
    */
-  async setDefaultMain(model: string): Promise<Profile> {
-    const offered = await this.#offeredToNew(this.#set.defaultId, model);
-    return this.#change((set) => {
+  setDefaultMain(model: string): Promise<Profile> {
+    return this.#edit((set, offered) => {
       const current = set.profiles.find((entry) => entry.id === set.defaultId);
       if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
       // Only the pick is checked: the rest was checked when saved, and a model that has left a
@@ -142,7 +151,7 @@ export class ProfileStore {
 
   /** Delete a profile. The default cannot be deleted; channels on it fall back to the default. */
   remove(id: string): Promise<void> {
-    return this.#change((set) => {
+    return this.#edit((set) => {
       if (id === set.defaultId) throw new ProfileError("the default profile cannot be deleted");
       if (!set.profiles.some((entry) => entry.id === id))
         throw new ProfileError(`no profile "${id}"`);
@@ -154,7 +163,7 @@ export class ProfileStore {
   }
 
   setDefault(id: string): Promise<void> {
-    return this.#change((set) => {
+    return this.#edit((set) => {
       if (!set.profiles.some((entry) => entry.id === id))
         throw new ProfileError(`no profile "${id}"`);
       return { next: { ...set, defaultId: id }, result: undefined };
@@ -171,18 +180,6 @@ export class ProfileStore {
   }
 
   /**
-   * The speeds `main` offers, when it is a new main model for the profile `id` and that one has a
-   * speed to carry over. Read before the change, which must not wait: another machine's edit that
-   * arrived while it did would be written over.
-   */
-  async #offeredToNew(id: string, main: string | undefined): Promise<readonly Speed[]> {
-    const current = this.get(id);
-    if (!main || !current?.speed || main === current.main) return [];
-    this.#checkModel(main);
-    return (await this.#options.speeds?.(main)) ?? [];
-  }
-
-  /**
    * `profile` at the speed `asked` for, else the one it had. As in chats, a speed carries over to a
    * new main model that offers it, and goes back to Standard on one that doesn't.
    */
@@ -190,14 +187,17 @@ export class ProfileStore {
     profile: Profile,
     asked: string | undefined,
     current: Profile | undefined,
-    offered: readonly Speed[],
+    offered: readonly Speed[] | undefined,
   ): Profile {
     const { speed: _, ...rest } = profile;
     if (asked !== undefined && !isSpeed(asked)) {
       throw new ProfileError(`unknown speed "${asked}": ${SPEEDS.join(", ")}`);
     }
     let speed: Speed = asked ?? current?.speed ?? STANDARD_SPEED;
-    if (asked === undefined && rest.main !== current?.main && !offered.includes(speed)) speed = STANDARD_SPEED;
+    if (asked === undefined && speed !== STANDARD_SPEED && rest.main !== current?.main) {
+      if (rest.main && !offered) throw new SpeedsUnread(rest.main);
+      if (!offered?.includes(speed)) speed = STANDARD_SPEED;
+    }
     return speed === STANDARD_SPEED ? rest : { ...rest, speed };
   }
 
@@ -264,6 +264,27 @@ export class ProfileStore {
   /** The shared settings changed on another machine: take its profiles, without writing them back. */
   replace(set: ProfileSet): Promise<void> {
     return this.#change(() => ({ next: set, result: undefined }), false);
+  }
+
+  /**
+   * One edit made here, after those asked for before it. When it needs a model's speeds they are read
+   * outside the change, which then runs again on the profiles as they are by then: another machine's
+   * edit may have arrived meanwhile.
+   */
+  #edit<T>(
+    compute: (set: ProfileSet, offered?: readonly Speed[]) => { next: ProfileSet; result: T },
+  ): Promise<T> {
+    const run = this.#edits.then(async () => {
+      try {
+        return await this.#change((set) => compute(set));
+      } catch (error) {
+        if (!(error instanceof SpeedsUnread)) throw error;
+        const offered = (await this.#options.speeds?.(error.main)) ?? [];
+        return this.#change((set) => compute(set, offered));
+      }
+    });
+    this.#edits = run.catch(() => {});
+    return run;
   }
 
   /** Serialize changes: compute, persist, swap, notify. */
