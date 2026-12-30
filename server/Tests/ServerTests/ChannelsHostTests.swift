@@ -591,6 +591,40 @@ func eachViewerOfAConversationClosesWhatItOpened() async throws {
   #expect(ids("conversation.close") == ids("conversation.open"))
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aConversationTheRuntimeCannotFollowEndsForItsViewersOnly() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+
+  let request = json(#"{"type": "conversation.open", "channelId": "b1"}"#)
+  let everyone = try await client.subscribe(SubscribeChannels())
+  let ada = try await client.subscribe(SubscribeChannels(open: request))
+  let bo = try await client.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b2"}"#)))
+  runtime.push(json(#"{"type": "conversation.closed", "channelId": "b1", "conversationId": 1}"#))
+  // Its events end, so the app opens it again; there is nothing left to close.
+  for try await _ in ada.events {}
+  let again = try await client.subscribe(SubscribeChannels(open: request))
+  for (channel, viewer) in [("b1", again), ("b2", bo)] {
+    runtime.push(json(#"{"type": "event", "channelId": "\#(channel)", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+    for try await event in viewer.events {
+      guard case .message(let message) = event else { continue }
+      #expect(message["channelId"]?.string == channel)
+      break
+    }
+  }
+  #expect(!runtime.received.contains { $0["type"]?.string == "conversation.close" })
+  // It is between the runtime and the server.
+  runtime.push(json(#"{"type": "channels.changed"}"#))
+  for try await event in everyone.events {
+    guard case .message(let message) = event else { continue }
+    #expect(message["type"]?.string == "channels.changed")
+    break
+  }
+}
+
 /// Ada's first push: one main chat with a turn.
 private func adaPush(visualReply digest: String? = nil) -> JSONValue {
   let reply = digest.map { #", {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "visualReply", "visualReply": {"title": "Build times", "height": 320, "digest": "\#($0)", "size": 20}}"# } ?? ""

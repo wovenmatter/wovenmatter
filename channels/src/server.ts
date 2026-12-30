@@ -280,7 +280,7 @@ class Connection {
     }
   }
 
-  /** The move did not happen: each chat still open goes on from there, on its own. One that cannot is let go. */
+  /** The move did not happen: each chat still open goes on from there, on its own. One that cannot is opened again. */
   async resumeChannel(channelId: string): Promise<void> {
     for (const [key, open] of [...this.#subscriptions]) {
       if (!key.startsWith(`${channelId}:`) || open.stream) continue;
@@ -305,8 +305,7 @@ class Connection {
         this.#subscriptions.delete(key);
         await open.stream?.stop().catch(() => {});
         if (!(error instanceof NotFoundError)) {
-          const event: StreamEvent = { kind: "error", message: "Conversation updates temporarily unavailable" };
-          this.send({ type: "event", channelId, conversationId, event });
+          this.send({ type: "conversation.closed", channelId, conversationId });
         } else if (wasRunning) {
           // Deleted meanwhile, with its turn.
           this.send({ type: "event", channelId, conversationId, event: { kind: "run", state: "end" } });
@@ -397,8 +396,12 @@ class Connection {
         await manager.suspend(request.channelId);
         return { suspended: true };
       case "channels.resume":
-        await manager.resume(request.channelId);
-        for (const connection of this.#server.connections) await connection.resumeChannel(request.channelId);
+        try {
+          await manager.resume(request.channelId);
+        } finally {
+          // Its chats too when it did not open at once: they are opened again until it does.
+          for (const connection of this.#server.connections) await connection.resumeChannel(request.channelId);
+        }
         return { resumed: true };
       case "channels.export":
         if (!manager.isSuspended(request.channelId)) throw new Error("only a stopped channel can be written out");

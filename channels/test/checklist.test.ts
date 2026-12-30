@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { ChannelSummary, ConversationSnapshot, PlanItem, ThreadSummary } from "../src/protocol.ts";
 import { tempDir } from "./helpers.ts";
 import { startTestRuntime, testSettings } from "./runtime.ts";
@@ -246,6 +246,60 @@ it("picks up only what is still open after a move that did not happen, each chat
   } finally {
     for (const resolve of asked) resolve(fauxAssistantMessage([fauxText("done")]));
     await other.close();
+    await server.close();
+    await app.close();
+    await dir.cleanup();
+  }
+}, 20_000);
+
+it("ends only the chat it cannot follow after a move that did not happen, so it is opened again", async () => {
+  const dir = await tempDir();
+  const faux = fauxProvider({ tokensPerSecond: 100_000 });
+  faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage([fauxText("Yes.")])));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
+  const server = await FakeServer.open(app.socket);
+  const about = (conversationId: number) =>
+    server.messages.flatMap((message) =>
+      (message.type === "event" || message.type === "conversation.closed") && message.conversationId === conversationId
+        ? [message.type === "event" ? message.event.kind : message.type]
+        : [],
+    );
+  const answered = async (target: Record<string, unknown>, conversationId: number) => {
+    server.messages.length = 0;
+    await server.request("message.send", { ...target, conversationId, text: "Still there?" });
+    await server.until(() => about(conversationId).includes("run") && about(conversationId).at(-1) === "run");
+  };
+  try {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const target = { channelId: channel.id };
+    const main = (await server.request<ConversationSnapshot>("conversation.open", target)).conversationId;
+    await answered(target, main);
+    const entryId = (await server.request<ConversationSnapshot>("conversation.open", target)).entries[0]?.id ?? 0;
+    const thread = (await server.request<{ thread: ThreadSummary }>("thread.fork", { ...target, entryId })).thread.conversationId;
+    await server.request("conversation.open", { ...target, conversationId: thread });
+
+    // The first chat picked up again, the main one, fails for a passing reason.
+    const opened = Object.getPrototypeOf(await app.manager.get(channel.id));
+    await server.request("channels.suspend", target);
+    server.messages.length = 0;
+    const conversation = vi.spyOn(opened, "conversation").mockRejectedValueOnce(new Error("disk I/O error"));
+    await server.request("channels.resume", target);
+    conversation.mockRestore();
+    expect(about(main)).toEqual(["conversation.closed"]);
+    expect(about(thread)).toEqual([]);
+    await answered(target, thread);
+    await server.request("conversation.open", target);
+    await answered(target, main);
+
+    // The channel itself opens only at the second try: its chats are picked up all the same.
+    await server.request("channels.suspend", target);
+    const get = vi.spyOn(app.manager, "get").mockRejectedValueOnce(new Error("disk I/O error"));
+    await expect(server.request("channels.resume", target)).rejects.toThrow("disk I/O error");
+    get.mockRestore();
+    await answered(target, main);
+  } finally {
     await server.close();
     await app.close();
     await dir.cleanup();

@@ -533,6 +533,12 @@ actor ChannelsHost {
     switch message["type"]?.string {
     case "runtime.updating":
       restartRequested = true
+    case "conversation.closed":
+      guard let channel = message["channelId"]?.string, let conversation = message["conversationId"]?.int else { return }
+      // Whoever still shows it opens it again.
+      for id in opened.removeValue(forKey: "c:\(channel):\(conversation)") ?? [] {
+        openSubscribers.removeValue(forKey: id)?.continuation.finish()
+      }
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"
