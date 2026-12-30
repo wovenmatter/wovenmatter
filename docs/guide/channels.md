@@ -69,6 +69,10 @@ On Mac, **Settings → Channels** shows these options when connected.
   title setup in **Settings → General → Conversation titles**. Under
   **Available models**, **Subscriptions & API Keys** opens the sign-ins your
   channels use; a channel uses those of the machine it runs on.
+- **Speed**, in a profile's main model: Fast, and Ultrafast on models that offer
+  it, where your ChatGPT plan includes them. The main model and its fallbacks
+  run at the speed you pick. A fallback that doesn't offer it, or a channel on a
+  machine whose sign-in doesn't, runs at Standard.
 - **Channels**: each channel's name and profile, in the sidebar's order. This
   page also has each channel's memory, and deleted channels you can **Restore**.
 

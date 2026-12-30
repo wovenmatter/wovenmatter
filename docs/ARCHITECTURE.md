@@ -1567,7 +1567,11 @@ keeps it for all its channels.
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
-  start or a channel's next open; the sidebar's groups and order are
+  start or a channel's next open. A profile's speed is kept as the person set
+  it on every machine, and each runtime applies it where its own machine's
+  sign-in offers it, read as Pi Durable's chats read it: to the main model or
+  the fallback in its place, and Standard to everything else. The sidebar's
+  groups and order are
   `channels.layout`, which the app writes, and any server for the channel group
   tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
   `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
@@ -1632,6 +1636,10 @@ keeps it for all its channels.
   keeps only their references and reads an image by digest through the server
   (`content.file`) whenever a model is to see it. The library saves them as
   the message's attachments.
+- A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
+  which both run). The runtime sends the running turn's checklist as a `plan`,
+  apart from the entries, and reads it back from the transcript for whoever
+  opens the chat part-way. Its turn's end clears it.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the
@@ -1685,7 +1693,8 @@ keeps it for all its channels.
   library holds every chat of it; the target writes itself as the channel's
   machine; the old machine removes its copy. Any failure before the switch
   leaves the channel where it was: the target removes what it received and
-  the old machine starts it again. Each side records its step, and a channel
+  the old machine starts it again and ends its open chats, which the apps open
+  again as they are now. Each side records its step, and a channel
   a step holds is not opened when the runtime starts, so a restart ends in one
   of those two states and never runs it on both. One move runs at a time on a
   machine. Sign-ins that are per machine are made again on the new one.

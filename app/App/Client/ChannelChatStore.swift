@@ -68,6 +68,12 @@ final class ChannelChatStore {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
 
+    /// The running turn's checklist, for the composer's Tasks badge.
+    var taskProgress: ConversationTaskProgress? {
+        ConversationTaskProgress(runID: key.channelID, planID: "plan",
+                                 entries: state.plan.map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) })
+    }
+
     var turns: [ChannelTurn] {
         ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
     }
@@ -107,10 +113,15 @@ final class ChannelChatStore {
                     self?.opened(opened)
                 }, event: { [weak self] event in
                     self?.receive(event)
-                }, failure: { [weak self] failure in
+                }, stopOnNotFound: true, failure: { [weak self] failure in
                     guard let self else { return }
-                    error = failure.message
                     loading = false
+                    if failure.code == .notFound, viewedID != nil {
+                        // Its thread was deleted: nothing runs, and no error shows until the list closes the page.
+                        state.apply(.run(started: false))
+                    } else {
+                        error = failure.message
+                    }
                     // A thread deleted while the app was closed: the channel's list tells.
                     let channelID = key.channelID
                     if key.conversationID != nil { Task { [weak channels = self.channels] in await channels?.loadThreads(channelID: channelID) } }
@@ -339,10 +350,20 @@ final class ChannelDraftStore {
             images += new
         }
     }
-    private var drafts: [ChannelConversationKey: Draft] = [:]
+    /// Without the machine: a draft goes along when its channel moves to another.
+    private struct Place: Hashable {
+        let channelID: String
+        let conversationID: Int?
+
+        init(_ key: ChannelConversationKey) {
+            channelID = key.channelID
+            conversationID = key.conversationID
+        }
+    }
+    private var drafts: [Place: Draft] = [:]
 
     subscript(key: ChannelConversationKey) -> Draft {
-        get { drafts[key] ?? Draft() }
-        set { drafts[key] = newValue == Draft() ? nil : newValue }
+        get { drafts[Place(key)] ?? Draft() }
+        set { drafts[Place(key)] = newValue == Draft() ? nil : newValue }
     }
 }

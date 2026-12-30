@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type FileAttachment, messageAttachments } from "./attachments.ts";
-import { REASONING } from "./config.ts";
+import { REASONING, SPEEDS } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import { type DisplayEntry, type MessageSender, REPORT_OUTCOMES } from "./transcript.ts";
@@ -72,6 +72,11 @@ export const requestSchema = z.discriminatedUnion("type", [
       main: modelRefText,
       /** The main model's and fallbacks' reasoning level; omitted: unchanged (new: high). */
       reasoning: z.enum(REASONING).optional(),
+      /**
+       * The main model's and fallbacks' speed; omitted: unchanged, or standard when the main model
+       * changes to one that doesn't offer it (new: standard).
+       */
+      speed: z.enum(SPEEDS).optional(),
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
@@ -282,6 +287,8 @@ export type ProfileSummary = {
   main: string;
   /** The main model's and fallbacks' reasoning level. */
   reasoning: string;
+  /** The main model's and fallbacks' speed, on a machine whose sign-in offers it (absent: standard). */
+  speed?: string;
   /** Ordered main-model fallbacks for usage limits (absent: none). */
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
@@ -323,6 +330,9 @@ export type ThreadSummary = {
  */
 export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
+/** One item of the running reply's checklist: only its words and how far it is, never the tool call behind it. */
+export type PlanItem = { text: string; status: "pending" | "inProgress" | "completed" };
+
 export type ConversationHistory = {
   /** Oldest first, without inherited messages. */
   entries: DisplayEntry[];
@@ -340,6 +350,8 @@ export type ConversationSnapshot = ConversationHistory & {
   running: boolean;
   /** Text of an assistant message still being generated when the conversation was opened. */
   streaming?: string;
+  /** The running reply's checklist, when it has made one. */
+  plan?: PlanItem[];
 };
 
 export type StreamEvent =
@@ -347,14 +359,19 @@ export type StreamEvent =
   | { kind: "assistant_start"; text: string }
   | { kind: "delta"; text: string }
   | { kind: "entry"; entry: DisplayEntry }
+  /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
+  | { kind: "plan"; plan: PlanItem[] }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
 export type ServerMessage =
   | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
-  | { type: "error"; id?: string | number; message: string }
+  /** `notFound`: the thread asked for is gone, so asking again is no use. */
+  | { type: "error"; id?: string | number; message: string; code?: "notFound" }
   | { type: "event"; channelId: string; conversationId: number; event: StreamEvent }
+  /** An open conversation is no longer followed: the server ends it for its viewers, who open it again. */
+  | { type: "conversation.closed"; channelId: string; conversationId: number }
   /** The channel list changed (a channel created one): clients refetch `channels.list`. */
   | { type: "channels.changed" }
   /** A channel's thread list changed (a title was generated): clients refetch `threads.list`. */
@@ -413,6 +430,8 @@ export type ModelOption = {
   maxTokens?: number;
   input?: string[];
   unsupportedReasoning?: string[];
+  /** The speeds it offers this machine's sign-in, standard first, when there is a choice. */
+  speeds?: string[];
   pricing: ModelPricing;
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };

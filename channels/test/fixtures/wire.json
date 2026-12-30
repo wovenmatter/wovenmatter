@@ -139,7 +139,21 @@
       }
     ],
     "running": true,
-    "streaming": "Looking at the log"
+    "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ]
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -149,6 +163,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -198,6 +213,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",
@@ -353,6 +373,28 @@
           }
         ]
       }
+    }
+  },
+  "message.event.plan": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "plan",
+      "plan": [
+        {
+          "text": "Read the log",
+          "status": "completed"
+        },
+        {
+          "text": "Fix the test",
+          "status": "inProgress"
+        },
+        {
+          "text": "Run the build",
+          "status": "pending"
+        }
+      ]
     }
   },
   "message.event.error": {
@@ -568,6 +610,7 @@
       "name": "Default",
       "main": "openai-codex/gpt-6-sol",
       "reasoning": "high",
+      "speed": "fast",
       "fallbacks": [
         "anthropic/claude-opus-5"
       ],
@@ -591,6 +634,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -615,6 +659,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -639,6 +684,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -663,6 +709,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -797,6 +844,20 @@
     ],
     "running": true,
     "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ],
     "beforeEntryId": 13
   },
   "reply.conversation.history": {
@@ -920,6 +981,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",

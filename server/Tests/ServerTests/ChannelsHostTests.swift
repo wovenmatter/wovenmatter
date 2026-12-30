@@ -115,6 +115,12 @@ private final class StandInChannelsRuntime: Sendable {
           state.withLock { $0.received.append(message) }
           // Each request on its own: reading a channel in asks the server things meanwhile.
           Task {
+            let thread = message["conversationId"]?.int
+            if message["type"]?.string == "conversation.open", let thread, state.withLock({ $0.deletedThreads.contains(thread) }) {
+              self.push(.object(["type": .string("error"), "id": message["id"] ?? .null, "message": .string("no thread \(thread)"),
+                                 "code": .string("notFound")]))
+              return
+            }
             do {
               let data = try await self.answer(message, folder: folder)
               self.push(.object(["type": .string("result"), "id": message["id"] ?? .null, "data": data]))
@@ -575,6 +581,83 @@ func callsAndOpenedConversationsPassThroughToTheRuntime() async throws {
   #expect(close["subscriptionId"] == openID)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func eachViewerOfAConversationClosesWhatItOpened() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+
+  let request = json(#"{"type": "conversation.open", "channelId": "b1"}"#)
+  let first = try await client.subscribe(SubscribeChannels(open: request))
+  let second = try await client.subscribe(SubscribeChannels(open: request))
+  func ids(_ type: String) -> [JSONValue?] {
+    runtime.received.filter { $0["type"]?.string == type }.map { $0[type == "conversation.open" ? "id" : "subscriptionId"] }
+  }
+  try await client.unsubscribe(first.id)
+  while ids("conversation.close").count < 1 { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(ids("conversation.close") == [ids("conversation.open")[0]])
+
+  // The one still here goes on hearing it.
+  runtime.push(json(#"{"type": "event", "channelId": "b1", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+  for try await event in second.events {
+    guard case .message(let message) = event else { continue }
+    #expect(message["event"]?["text"]?.string == "yes")
+    break
+  }
+  try await client.unsubscribe(second.id)
+  while ids("conversation.close").count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(ids("conversation.close") == ids("conversation.open"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aConversationTheRuntimeCannotFollowEndsForItsViewersOnly() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+
+  let request = json(#"{"type": "conversation.open", "channelId": "b1"}"#)
+  let everyone = try await client.subscribe(SubscribeChannels())
+  let ada = try await client.subscribe(SubscribeChannels(open: request))
+  let bo = try await client.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b2"}"#)))
+  runtime.push(json(#"{"type": "conversation.closed", "channelId": "b1", "conversationId": 1}"#))
+  // Its events end, so the app opens it again.
+  for try await _ in ada.events {}
+  let again = try await client.subscribe(SubscribeChannels(open: request))
+  for (channel, viewer) in [("b1", again), ("b2", bo)] {
+    runtime.push(json(#"{"type": "event", "channelId": "\#(channel)", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+    for try await event in viewer.events {
+      guard case .message(let message) = event else { continue }
+      #expect(message["channelId"]?.string == channel)
+      break
+    }
+  }
+  // It is between the runtime and the server.
+  runtime.push(json(#"{"type": "channels.changed"}"#))
+  for try await event in everyone.events {
+    guard case .message(let message) = event else { continue }
+    #expect(message["type"]?.string == "channels.changed")
+    break
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func openingADeletedThreadSaysItIsGone() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  _ = try await client.call(ChannelsCall(request: json(#"{"type": "thread.delete", "channelId": "b1", "conversationId": 7}"#)))
+  let error = await #expect(throws: ProtocolError.self) {
+    _ = try await client.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b1", "conversationId": 7}"#)))
+  }
+  #expect(error?.code == .notFound)
+}
+
 /// Ada's first push: one main chat with a turn.
 private func adaPush(visualReply digest: String? = nil) -> JSONValue {
   let reply = digest.map { #", {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "visualReply", "visualReply": {"title": "Build times", "height": 320, "digest": "\#($0)", "size": 20}}"# } ?? ""
@@ -886,9 +969,30 @@ func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
                                              runtimeB: StandInChannelsRuntime(failImport: true))
   defer { machines.finishLater() }
   let (a, b) = (machines.a, machines.b)
+  let request = json(#"{"type": "conversation.open", "channelId": "b1"}"#)
+  let viewers = [try await machines.onA.subscribe(SubscribeChannels(open: request)),
+                 try await machines.onA.subscribe(SubscribeChannels(open: request))]
+  let other = try await machines.onA.subscribe(SubscribeChannels(open: json(#"{"type": "conversation.open", "channelId": "b2"}"#)))
 
   await #expect(throws: ProtocolError.self) { try await move(machines.onA, "b1", to: b) }
   #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
+  // Its open chats end only once it runs here again, so the app opens them as they are now.
+  for viewer in viewers { for try await _ in viewer.events {} }
+  func closes() -> [JSONValue] { machines.runtimeA.received.filter { $0["type"]?.string == "conversation.close" } }
+  while closes().count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+  let order = machines.runtimeA.received.compactMap { $0["type"]?.string }
+  #expect(try #require(order.firstIndex(of: "channels.resume")) < #require(order.firstIndex(of: "conversation.close")))
+  let again = try await machines.onA.subscribe(SubscribeChannels(open: request))
+  // Another channel's go on.
+  for (channel, viewer) in [("b1", again), ("b2", other)] {
+    machines.runtimeA.push(json(#"{"type": "event", "channelId": "\#(channel)", "conversationId": 1, "event": {"kind": "delta", "text": "yes"}}"#))
+    for try await event in viewer.events {
+      guard case .message(let message) = event else { continue }
+      #expect(message["channelId"]?.string == channel)
+      break
+    }
+  }
+  #expect(closes().allSatisfy { $0["channelId"]?.string == "b1" })
   #expect(machines.runtimeA.received.contains { $0["type"]?.string == "channels.resume" && $0["channelId"]?.string == "b1" })
   #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
   // The target removed what it received.

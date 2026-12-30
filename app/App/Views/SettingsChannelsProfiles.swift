@@ -39,7 +39,7 @@ struct ChannelSettingsProfiles: View {
             ForEach(profiles) { profile in
                 if editing == profile.id {
                     editor(profile, providers: providers, reasoningLevels: reasoningLevels)
-                } else { profileRow(profile) }
+                } else { profileRow(profile, providers: providers) }
             }
             if editing == "" { editor(nil, providers: providers, reasoningLevels: reasoningLevels) }
             else {
@@ -59,11 +59,14 @@ struct ChannelSettingsProfiles: View {
         }, onCancel: { editing = nil }).id(profile?.id ?? "new")
     }
 
-    private func profileRow(_ profile: ChannelProfile) -> some View {
+    private func profileRow(_ profile: ChannelProfile, providers: [ChannelProviderModels]) -> some View {
         let users = live.filter { $0.profileId == profile.id }.map(\.name)
         let fallbacks = profile.fallbacks
         return SettingsSummaryRow(profile.name, value: (profile.isDefault ? "Default · " : "") + (profile.main.isEmpty ? "No model yet" : profile.main)) {
             SettingsValueRow(label: "Reasoning", value: profile.reasoning.capitalized)
+            if ChannelModelCatalog.choices(providers, profile.main, chosen: profile.speed).count > 1 {
+                SettingsValueRow(label: "Speed", value: ChannelModelCatalog.speedName(providers, profile.main, profile.speed))
+            }
             SettingsValueRow(label: "Fallbacks", value: fallbacks.isEmpty ? "None" : fallbacks.joined(separator: " → "))
             SettingsValueRow(label: "Model pool", value: profile.pool.isEmpty ? "Main model only" : "Main model + " + profile.pool.map(\.model).joined(separator: ", "))
             SettingsValueRow(label: "Memory extraction", value: "\(profile.memoryModel ?? "Active main model") · \(profile.memoryReasoning.capitalized)")
