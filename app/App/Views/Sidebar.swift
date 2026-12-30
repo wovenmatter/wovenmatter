@@ -1590,6 +1590,7 @@ struct RailFilterButton<Content: View>: View {
             .frame(maxHeight: 440)
             .fixedSize(horizontal: false, vertical: true)
         }
+        .holdsHoverCards(while: presented)
         .accessibilityLabel("Filter")
         .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
         .help(help)

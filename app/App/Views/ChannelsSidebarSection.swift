@@ -94,6 +94,7 @@ struct ChannelsMenu: ViewModifier {
                     Task { await channels.createGroup(name: name) }
                 }
             }
+            .holdsHoverCards(while: creatingGroup)
     }
 }
 
@@ -118,13 +119,13 @@ struct ChannelsSidebarSection: View {
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
     @State private var deletingGroup: ChannelGroup?
-    @State private var hoverCardID: String?
+    /// The row whose hover card shows, by its details' id.
+    @State private var presentedCardID: String?
 
-    /// The row whose hover card shows, by its details' id; none while a row's own popover or question is open.
-    private var presentedCardID: Binding<String?> {
-        let asking = creatingChannel || renamingChannelID != nil || choosingIconChannelID != nil || deletingChannel != nil
+    /// A popover or question of the list is open.
+    private var isAsking: Bool {
+        creatingChannel || renamingChannelID != nil || choosingIconChannelID != nil || deletingChannel != nil
             || creatingGroupForChannelID != nil || renamingGroupID != nil || deletingGroup != nil
-        return Binding(get: { asking ? nil : hoverCardID }, set: { hoverCardID = asking ? nil : $0 })
     }
 
     private var layout: ChannelSidebarLayout { channels.layout }
@@ -134,6 +135,7 @@ struct ChannelsSidebarSection: View {
         VStack(alignment: .leading, spacing: 0) {
             content
         }
+        .holdsHoverCards(while: isAsking)
         .task(id: selectedTarget) {
             // A thread opened from chat must be visible in the sidebar.
             if let target = selectedTarget, target.conversationID != nil { setExpanded(target.channelID, true) }
@@ -349,7 +351,7 @@ struct ChannelsSidebarSection: View {
                 threadsExpanded: expanded,
                 onToggleThreads: { toggleThreads(channel.id) },
                 details: ChannelHoverDetails(target: main, title: channel.name, includesThreads: !expanded),
-                presentedCardID: presentedCardID
+                presentedCardID: $presentedCardID
             ) {
                 onSelect(main)
             }
@@ -418,7 +420,7 @@ struct ChannelsSidebarSection: View {
                         Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     },
                     details: .channel(ChannelHoverDetails(target: target, title: thread.label)),
-                    presentedDetailsID: presentedCardID
+                    presentedDetailsID: $presentedCardID
                 ) {
                     onSelect(target)
                 }
@@ -534,7 +536,7 @@ private struct ChannelListRow: View {
     let threadsExpanded: Bool
     let onToggleThreads: () -> Void
     let details: ChannelHoverDetails
-    let presentedCardID: Binding<String?>
+    @Binding var presentedCardID: String?
     let action: () -> Void
 
     private static let chevronWidth: CGFloat = 24
@@ -555,10 +557,9 @@ private struct ChannelListRow: View {
             .scrollAwareHover($hovered, token: hoverID)
             .onChange(of: hovered) { _, hovered in if !hovered { opened = false } }
             .modifier(ChannelHoverPreview(details: details, resting: hovered && !overChevron && !opened, isPresented: Binding(
-                get: { presentedCardID.wrappedValue == details.id },
+                get: { presentedCardID == details.id },
                 set: { shows in
-                    if shows { presentedCardID.wrappedValue = details.id }
-                    else if presentedCardID.wrappedValue == details.id { presentedCardID.wrappedValue = nil }
+                    if shows { presentedCardID = details.id } else if presentedCardID == details.id { presentedCardID = nil }
                 })))
     }
 

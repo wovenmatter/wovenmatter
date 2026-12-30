@@ -63,9 +63,31 @@ struct ChannelHoverCard: View {
     }
 }
 
-/// Whether a hover card may open now: no button is held, and no menu is open over the row.
+/// Whether a hover card may open now: no button is held, no menu is open over the row, and no
+/// sidebar popover or question holds cards back (`holdsHoverCards`).
 @MainActor enum HoverCardPointer {
-    static var isFree: Bool { NSEvent.pressedMouseButtons == 0 && RunLoop.main.currentMode != .eventTracking }
+    fileprivate static var holds: Set<UUID> = []
+    static var isFree: Bool {
+        NSEvent.pressedMouseButtons == 0 && RunLoop.main.currentMode != .eventTracking && holds.isEmpty
+    }
+}
+
+private struct HoverCardHold: ViewModifier {
+    let active: Bool
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: active, initial: true) { _, active in
+                if active { HoverCardPointer.holds.insert(id) } else { HoverCardPointer.holds.remove(id) }
+            }
+            .onDisappear { HoverCardPointer.holds.remove(id) }
+    }
+}
+
+extension View {
+    /// No hover card opens while `active`: a popover or question of this view is open.
+    func holdsHoverCards(while active: Bool) -> some View { modifier(HoverCardHold(active: active)) }
 }
 
 /// Shows a channel row's card once the pointer has rested on it, as a chat's row does.
