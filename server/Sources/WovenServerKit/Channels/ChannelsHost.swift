@@ -561,7 +561,7 @@ actor ChannelsHost {
       let params = message["params"] ?? .object([:])
       let interface = interface
       // Now, in the order of the runtime's messages: a turn that ends while the call is carried out opens no card.
-      let turn = method == "tools.call" ? cards.turn(asking: params) : nil
+      let turn = method == "tools.call" ? cards.turn(of: params) : nil
       if method == "turn.ended" { cards.endTurns(params) }
       Task {
         let reply: JSONValue

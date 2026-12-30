@@ -70,8 +70,8 @@ final class ChannelSecretCards: Sendable {
   /// A chat's turn that asked for a secret, until it is over.
   private struct Turn: Sendable {
     let id = UUID()
-    /// As the runtime names it. One that takes up a failed turn has the same
-    /// name, so `id` tells them apart.
+    /// As the runtime names it. A turn taken up again after the runtime stopped
+    /// keeps its name, so `id` tells the two apart.
     let name: Int
     let main: Bool
   }
@@ -161,18 +161,21 @@ final class ChannelSecretCards: Sendable {
 
   // MARK: Turns
 
-  /// The turn a `request_secret` call the runtime just sent came in, which
-  /// the call names; the chat's turn before it is over. Nil for any other
-  /// call, and in a chat being stopped.
-  func turn(asking call: JSONValue) -> UUID? {
-    guard call["name"]?.string == "request_secret", let channelID = call["channelId"]?.string, let name = call["turn"]?.int,
+  /// The turn a `request_secret` call the runtime just sent came in. Every
+  /// Woven call names its turn, by a number that grows from turn to turn: one
+  /// of a later turn ends the turn that asked before it, and one of an earlier
+  /// turn changes nothing. Nil for any other call, for an earlier turn, and in
+  /// a chat being stopped.
+  func turn(of call: JSONValue) -> UUID? {
+    guard let channelID = call["channelId"]?.string, let name = call["turn"]?.int,
           let conversation = try? call["conversation"]?.decode(ChannelConversation.self) else { return nil }
+    let asks = call["name"]?.string == "request_secret"
     let place = Place(channelID: channelID, conversationID: conversation.id)
     let (turn, before) = state.withLock { state -> (UUID?, ChannelSecrets?) in
       let last = state.turns[place]
-      if let last, last.name == name { return (last.id, nil) }
+      if let last, name <= last.name { return (asks && name == last.name ? last.id : nil, nil) }
       let held = state.holds.values.contains { $0.covers(place, main: conversation.isMain) }
-      let turn = held ? nil : Turn(name: name, main: conversation.isMain)
+      let turn = asks && !held ? Turn(name: name, main: conversation.isMain) : nil
       state.turns[place] = turn
       return (turn?.id, last == nil ? nil : state.keepers[place])
     }

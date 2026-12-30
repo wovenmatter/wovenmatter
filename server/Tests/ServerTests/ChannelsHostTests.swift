@@ -1698,7 +1698,7 @@ private func aChannelsCardClosesWithWhatAskedForIt(_ end: CardEnd) async throws 
   let tools = try #require(await channels.toolsForTests)
   let here = host.server.machineID
   @Sendable func ask(_ conversation: Int, _ arguments: [String: JSONValue]) async -> ToolResult {
-    let turn = channels.cards.turn(asking: try! toolCall("request_secret", arguments, in: conversation))
+    let turn = channels.cards.turn(of: try! toolCall("request_secret", arguments, in: conversation))
     return await tools.call("request_secret", arguments: .object(arguments),
                             caller: ToolCaller(machineID: here, channelID: "b1", channelConversation: chat(conversation)), channelTurn: turn)
   }
@@ -1747,7 +1747,7 @@ private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async 
   let tools = try #require(await channels.toolsForTests)
   let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: chat(7))
   let request = try toolCall("request_secret", fileRequest, in: 7)
-  let late = channels.cards.turn(asking: request)
+  let late = channels.cards.turn(of: request)
   #expect(late != nil)
 
   switch end {
@@ -1758,10 +1758,10 @@ private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async 
     _ = try await runtime.host("turn.ended", turnEnded(in: 7))
   case .runtimeStopped:
     await runtime.stopProcess()
-    while channels.cards.turn(asking: request) == late { try await Task.sleep(for: .milliseconds(10)) }
+    while channels.cards.turn(of: request) == late { try await Task.sleep(for: .milliseconds(10)) }
   }
   // The chat's next turn asks: its card is its own, and what comes late from the one before neither opens nor closes one.
-  let next = channels.cards.turn(asking: request)
+  let next = channels.cards.turn(of: request)
   #expect(next != nil && next != late)
   let asked = Task { await tools.call("request_secret", arguments: .object(fileRequest), caller: caller, channelTurn: next) }
   let card = try await openCard(channels, in: 7)
@@ -1833,6 +1833,36 @@ func aChatsNextTurnTakesNothingOfTheOneBefore(endIsSaid: Bool) async throws {
   let third = Task { try await callTool(runtime, "request_secret", request, turn: 18) }
   _ = try await client.call(cardAnswer(try await openCard(channels), nil))
   #expect(try await status(third.value) == "declined")
+}
+
+/// No `turn.ended` came for the turn that asked: any Woven call of a later one closes its card.
+@Test(.timeLimit(.minutes(1)))
+func anyCallOfALaterTurnClosesTheCardOfTheOneBefore() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaPush()])
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  let channels = host.server.channels
+  let first = Task { try await callTool(runtime, "request_secret", fileRequest, turn: 10) }
+  let card = try await openCard(channels)
+  // A call of the same turn, and a later turn of another chat, leave it.
+  _ = try await callTool(runtime, "list_places", [:], turn: 10)
+  _ = try await callTool(runtime, "list_places", [:], in: 7, turn: 14)
+  #expect(channels.cards.open.map(\.prompts) == [[card]])
+  _ = try await callTool(runtime, "list_places", [:], turn: 14)
+  #expect(try await status(first.value) == "cancelled")
+  await #expect(throws: ProtocolError.self) { _ = try await client.call(cardAnswer(card, madeUpSecret)) }
+  #expect(channels.cards.open.isEmpty)
+
+  // What comes late from an earlier turn, a request too, neither closes a later one's card nor opens its own.
+  let later = Task { try await callTool(runtime, "request_secret", fileRequest, turn: 14) }
+  let next = try await openCard(channels)
+  _ = try await callTool(runtime, "list_places", [:], turn: 10)
+  #expect(try await status(callTool(runtime, "request_secret", fileRequest, turn: 10)) == "cancelled")
+  #expect(channels.cards.open.map(\.prompts) == [[next]])
+  _ = try await client.call(cardAnswer(next, madeUpSecret))
+  #expect(try await later.value.structuredContent?["file"]?.string != nil)
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -602,7 +602,7 @@ export type HostMethods = {
       name: string;
       arguments: Record<string, unknown>;
       conversation?: ChannelConversation;
-      /** The turn of the chat it came in, as `turn.ended` names it: its first entry. */
+      /** The turn of the chat it came in, as `turn.ended` names it: its first entry, so a later turn's is higher. */
       turn?: number;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };

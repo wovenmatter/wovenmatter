@@ -1709,11 +1709,11 @@ keeps it for all its channels.
   asked; the first answer closes it for all.
 - A channel's card belongs to the turn that asked, which the runtime names on
   each Woven tool call. The runtime says each turn's end itself
-  (`turn.ended`), apart from which chats are running, so two turns in a row
-  are never taken for one. The server marks a turn over as it hears of a Stop,
-  its end, a call of the chat's next turn or the runtime stopping, in the
-  order of the runtime's messages, so a request still on its way then opens
-  nothing. An app drops a card with the connection it came over, and answers
+  (`turn.ended`), apart from which chats are running, as those can show two
+  turns in a row as one. The server marks a turn over as it hears of a Stop,
+  its end, any Woven call of a later turn of the chat or the runtime
+  stopping, in the order of the runtime's messages, so a request still on its
+  way then opens nothing. A call of an earlier turn ends nothing. An app drops a card with the connection it came over, and answers
   only over that connection.
 - By default the owner keeps a value in memory for at most 24 hours.
   Only that session, or that one channel chat, can call `use_secret` with the
