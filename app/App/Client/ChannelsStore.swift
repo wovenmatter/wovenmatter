@@ -291,16 +291,25 @@ final class ChannelsStore {
     /// found as the library holds them.
     func search(_ query: String) -> ChannelSearchResults? {
         guard let words = ChannelSearchResults.words(query) else { return nil }
-        let previews = Dictionary((workspace?.workspaceOverview?.channelChats ?? []).map { ($0.id, $0.lastMessagePreview) },
-                                  uniquingKeysWith: { first, _ in first })
-        let saved = Dictionary(grouping: savedChats, by: \.channelID)
+        let records = Dictionary((workspace?.workspaceOverview?.channelChats ?? []).map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        var saved: [String: [ChannelThread]] = [:]
+        // By channel, then by conversation: nil is the main chat.
+        var previews: [String: [Int?: String]] = [:]
+        for chat in savedChats {
+            let record = records[chat.session.id]
+            let isThread = chat.kind == .thread
+            if isThread { saved[chat.channelID, default: []].append(ChannelThread(saved: chat, record: record)) }
+            if let preview = record?.lastMessagePreview {
+                previews[chat.channelID, default: [:]][isThread ? chat.conversationID : nil] = preview
+            }
+        }
         return ChannelSearchResults(words, channels: channels, groups: groups) { channelID in
             // Until they are read there, the list may be what was saved before its machine answered.
-            if threadsByChannel[channelID] != nil, loadedThreads.contains(channelID) { return threads(for: channelID) }
-            return ChannelThread.sorted((saved[channelID] ?? []).filter { $0.kind == .thread }.map(ChannelThread.init(saved:)))
+            if let live = threadsByChannel[channelID], loadedThreads.contains(channelID), isLive(channelID) { return live }
+            return saved[channelID] ?? []
         } lastMessage: { channelID, conversationID in
-            let chat = saved[channelID]?.first { chat in conversationID.map { chat.conversationID == $0 } ?? (chat.kind == .main) }
-            return chat.flatMap { previews[$0.session.id] ?? nil }
+            previews[channelID]?[conversationID]
         }
     }
 
@@ -458,7 +467,7 @@ final class ChannelsStore {
         if chats != savedChats { savedChats = chats }
         savedLoaded = true
         for channel in saved.channels where !channel.trashed && !isReady(channel.hostMachineID) {
-            threadsByChannel[channel.id] = chats.filter { $0.kind == .thread && $0.channelID == channel.id }.map(ChannelThread.init(saved:))
+            threadsByChannel[channel.id] = chats.filter { $0.kind == .thread && $0.channelID == channel.id }.map { ChannelThread(saved: $0) }
         }
     }
 
@@ -471,10 +480,10 @@ final class ChannelsStore {
         return target.conversationID.map { run.threads.contains($0) } ?? run.main
     }
 
-    /// One of the channel's own threads is running a turn.
-    func isAnyThreadRunning(channelID: String) -> Bool {
-        guard isLive(channelID) else { return false }
-        return runs[channelID]?.threads.isEmpty == false
+    /// One of the channel's own threads, besides those that show, is running a turn.
+    func isAnyThreadRunning(channelID: String, besides shown: [ChannelThread] = []) -> Bool {
+        guard isLive(channelID), let threads = runs[channelID]?.threads else { return false }
+        return !threads.subtracting(shown.map(\.conversationId)).isEmpty
     }
 
     /// A channel's main chat or own thread has a reply the person has not seen.
@@ -483,9 +492,9 @@ final class ChannelsStore {
         return target.conversationID.map { unread.threads[target.channelID]?.contains($0) == true } ?? unread.main.contains(target.channelID)
     }
 
-    /// One of the channel's own threads has a reply the person has not seen.
-    func isAnyThreadUnread(channelID: String) -> Bool {
-        chatIndex.threads[channelID]?.isEmpty == false
+    /// One of the channel's own threads, besides those that show, has a reply the person has not seen.
+    func isAnyThreadUnread(channelID: String, besides shown: [ChannelThread] = []) -> Bool {
+        chatIndex.threads[channelID]?.subtracting(shown.map(\.conversationId)).isEmpty == false
     }
 
     /// The last message sent or received in a channel's main chat, on one line; with `includingThreads`, in any of its threads too.
@@ -735,14 +744,13 @@ final class ChannelsStore {
 
     func moveGroup(id: String, by offset: Int) { editLayout(.stepGroup(id: id, by: offset)) }
 
-    func canMoveGroup(id: String, to targetID: String, _ placement: DropPlacement) -> Bool {
-        groups.map(\.id).moving(id, to: targetID, placement) != nil
-    }
-
     /// Puts a dragged group on the other side of the one it was dropped on, at once.
     func moveGroup(id: String, to targetID: String, _ placement: DropPlacement) {
         editLayout(.placeGroup(id: id, beside: targetID, placement))
     }
+
+    /// Makes one change to the sidebar's groups or order, at once.
+    func change(_ edit: ChannelsLayoutEdit) { editLayout(edit) }
 
     /// Moves a channel one place up (-1) or down (1) in its list in the sidebar, at once.
     func moveChannel(id: String, by offset: Int) { editLayout(.stepChannel(id: id, by: offset)) }

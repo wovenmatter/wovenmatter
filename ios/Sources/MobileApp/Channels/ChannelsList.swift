@@ -103,8 +103,8 @@ struct ChannelsList: View {
         return VStack(alignment: .leading, spacing: 2) {
             ChannelsListRow(glyph: .bot, title: channel.name,
                         trailing: Self.statusLabel(channel, channels: channels),
-                        running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id)),
-                        unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id)),
+                        running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? [])),
+                        unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? [])),
                         expanded: search == nil ? isOpen : nil, selected: selected?.channelID == channel.id && selected?.conversationID == nil,
                         onOpen: { onOpen(target) }, onToggle: { toggle(channel.id) })
                 .accessibilityIdentifier("channels-channel-\(channel.id)")

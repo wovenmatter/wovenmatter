@@ -186,6 +186,28 @@ struct ChannelSidebarLayout: Equatable, Sendable {
         return .some(tl == 0 ? nil : groups[tl - 1].group)
     }
 
+    /// Dropping `channelID` beside `targetID` changes these rows. A search leaves some out, and
+    /// passing only those would look like nothing happened.
+    func moves(_ channelID: String, beside targetID: String, _ placement: DropPlacement) -> Bool {
+        order(moving: channelID, to: targetID, placement) != nil || dropGroup(moving: channelID, beside: targetID) != nil
+    }
+
+    func movesGroup(_ groupID: String, beside targetID: String, _ placement: DropPlacement) -> Bool {
+        groups.map(\.id).moving(groupID, to: targetID, placement) != nil
+    }
+
+    /// Move up (-1) or down (1) past the next channel these rows show, which may not be the next
+    /// one there is. It never changes the channel's group, even when the other's changed meanwhile.
+    func step(_ channelID: String, by offset: Int) -> ChannelsLayoutEdit? {
+        guard let (l, i) = Self.locate(channelID, in: idLists), idLists[l].indices.contains(i + offset) else { return nil }
+        return .placeChannel(id: channelID, beside: idLists[l][i + offset], offset < 0 ? .before : .after)
+    }
+
+    func stepGroup(_ groupID: String, by offset: Int) -> ChannelsLayoutEdit? {
+        guard let i = groups.firstIndex(where: { $0.id == groupID }), groups.indices.contains(i + offset) else { return nil }
+        return .placeGroup(id: groupID, beside: groups[i + offset].id, offset < 0 ? .before : .after)
+    }
+
     /// Each list's channel ids: the ungrouped channels, then each group's.
     private var idLists: [[String]] {
         ([ungrouped] + groups.map(\.rows)).map { $0.map(\.channel.id) }
@@ -203,7 +225,7 @@ struct ChannelSidebarLayout: Equatable, Sendable {
 /// brings its channel with it, and a group shows only with a channel in it.
 struct ChannelSearchResults: Equatable, Sendable {
     let layout: ChannelSidebarLayout
-    /// The threads that match, by channel, in the order given.
+    /// The threads that match, by channel, in the order the list has them.
     let threads: [String: [ChannelThread]]
 
     var isEmpty: Bool { layout.rows.isEmpty }
@@ -214,7 +236,7 @@ struct ChannelSearchResults: Equatable, Sendable {
         return words.isEmpty ? nil : words
     }
 
-    /// `lastMessage` is that of a channel's main chat (nil) or of its thread.
+    /// `threads` gives a channel's in any order; `lastMessage` is that of its main chat (nil) or a thread.
     init(_ words: String, channels: [ChannelSummary], groups: [ChannelGroup], threads: (String) -> [ChannelThread],
          lastMessage: (_ channelID: String, _ conversationID: Int?) -> String?) {
         func matches(_ fields: String?...) -> Bool {
@@ -223,7 +245,7 @@ struct ChannelSearchResults: Equatable, Sendable {
         var found: [String: [ChannelThread]] = [:]
         let shown = channels.filter { channel in
             let matching = threads(channel.id).filter { matches($0.label, lastMessage(channel.id, $0.conversationId)) }
-            if !matching.isEmpty { found[channel.id] = matching }
+            if !matching.isEmpty { found[channel.id] = ChannelThread.sorted(matching) }
             return !matching.isEmpty || matches(channel.name, lastMessage(channel.id, nil))
         }
         let held = Set(shown.compactMap(\.groupId))

@@ -289,7 +289,7 @@ struct ChannelsSidebarSection: View {
         DropTarget { dropped in
             if case .channelGroup(let id) = dropped, id != group.id { .reorder } else { nil }
         } resolve: { dropped, placement in
-            guard case .channelGroup(let id) = dropped, channels.canMoveGroup(id: id, to: group.id, placement) else { return nil }
+            guard case .channelGroup(let id) = dropped, shown.movesGroup(id, beside: group.id, placement) else { return nil }
             return { channels.moveGroup(id: id, to: group.id, placement); return nil }
         }
     }
@@ -309,14 +309,12 @@ struct ChannelsSidebarSection: View {
 
     /// Another channel reorders around it, moving to its list first when it can.
     private func channelTarget(_ target: ChannelSummary) -> DropTarget {
-        func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
-            layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
-        }
+        func moves(_ id: String, _ placement: DropPlacement) -> Bool { shown.moves(id, beside: target.id, placement) }
         return DropTarget { dropped in
-            guard case .channel(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
+            guard case .channel(let id) = dropped, id != target.id, moves(id, .before) || moves(id, .after) else { return nil }
             return .reorder
         } resolve: { dropped, placement in
-            guard case .channel(let id) = dropped, reorders(id, placement) else { return nil }
+            guard case .channel(let id) = dropped, moves(id, placement) else { return nil }
             return { channels.moveChannel(id: id, to: target.id, placement); return nil }
         }
     }
@@ -342,9 +340,10 @@ struct ChannelsSidebarSection: View {
         let expanded = search == nil && expandedThreads.contains(channel.id)
         let onMain = isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == nil
         let main = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
-        // While its threads are hidden, the channel's row also shows theirs.
-        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id))
-        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
+        let found = search?.threads[channel.id]
+        // While its threads are hidden, or some are in a search, the channel's row also shows theirs.
+        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? []))
+        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? []))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
                 icon: ChannelIcon.glyph(channels.icon(of: channel.id)),
@@ -397,7 +396,7 @@ struct ChannelsSidebarSection: View {
             } message: {
                 Text("You can restore it from Settings → Channels.")
             }
-            if let found = search?.threads[channel.id] {
+            if let found {
                 threadRows(channel, found)
             } else if expanded {
                 threadRows(channel, channels.threads(for: channel.id))
@@ -452,25 +451,15 @@ struct ChannelsSidebarSection: View {
         Button("Delete…", role: .destructive) { deletingChannel = channel }
     }
 
-    /// One place up (-1) or down (1) among the rows that show, past any the search leaves out.
+    /// One place up (-1) or down (1), while searching among the rows that show.
     private func move(_ channel: ChannelSummary, by offset: Int) {
         guard let search else { return channels.moveChannel(id: channel.id, by: offset) }
-        let rows = search.layout.groups.first { $0.id == channel.groupId }?.rows ?? search.layout.ungrouped
-        if let beside = neighbor(of: channel.id, in: rows.map(\.id), by: offset) {
-            channels.moveChannel(id: channel.id, to: beside, offset < 0 ? .before : .after)
-        }
+        if let edit = search.layout.step(channel.id, by: offset) { channels.change(edit) }
     }
 
     private func move(_ group: ChannelGroup, by offset: Int) {
         guard let search else { return channels.moveGroup(id: group.id, by: offset) }
-        if let beside = neighbor(of: group.id, in: search.layout.groups.map(\.id), by: offset) {
-            channels.moveGroup(id: group.id, to: beside, offset < 0 ? .before : .after)
-        }
-    }
-
-    private func neighbor(of id: String, in ids: [String], by offset: Int) -> String? {
-        let neighbors = PinnedNeighbors(id, in: ids)
-        return offset < 0 ? neighbors.above : neighbors.below
+        if let edit = search.layout.stepGroup(group.id, by: offset) { channels.change(edit) }
     }
 
     @ViewBuilder private func moveToGroupMenu(_ channel: ChannelSummary) -> some View {
