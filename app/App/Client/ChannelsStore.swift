@@ -68,6 +68,7 @@ final class ChannelsStore {
             let task = Task { [weak self] in
                 await connection.follow(SubscribeChannels(), reply: { [weak self] opened in
                     self?.machineOfConnection[id] = opened.status.machineID
+                    self?.prompts[opened.status.machineID] = opened.prompts ?? []
                     self?.apply(opened.status, reload: true)
                 }, event: { [weak self] event in
                     self?.receive(event, from: id)
@@ -341,6 +342,7 @@ final class ChannelsStore {
     private func forget(_ machine: String) {
         statuses[machine] = nil
         liveChannels[machine] = nil
+        prompts[machine] = nil
         refreshLiveness()
     }
 
@@ -365,7 +367,13 @@ final class ChannelsStore {
             machineOfConnection[connection] = status.machineID
             apply(status)
         case .message(let value):
-            guard let message = try? value.decode(ChannelsWire.Message.self), let machine = machineOfConnection[connection] else { return }
+            guard let machine = machineOfConnection[connection] else { return }
+            if let chat = ChannelPrompts(message: value) {
+                prompts[machine, default: []].removeAll { $0.channelID == chat.channelID && $0.conversationID == chat.conversationID }
+                if !chat.prompts.isEmpty { prompts[machine, default: []].append(chat) }
+                return
+            }
+            guard let message = try? value.decode(ChannelsWire.Message.self) else { return }
             receive(message, from: machine)
         }
     }
@@ -457,6 +465,48 @@ final class ChannelsStore {
     func isAnyThreadRunning(channelID: String) -> Bool {
         guard isLive(channelID) else { return false }
         return runs[channelID]?.threads.isEmpty == false
+    }
+
+    /// The chats that wait on the person, as each machine's server last reported them.
+    private var prompts: [String: [ChannelPrompts]] = [:]
+
+    /// What a channel's main chat (nil) or thread waits on, from the machine it runs on.
+    private func prompts(channelID: String, conversationID: Int?) -> ChannelPrompts? {
+        machineID(of: channelID).flatMap { prompts[$0] }?.first { chat in
+            chat.channelID == channelID && (conversationID.map { chat.conversationID == $0 } ?? chat.main)
+        }
+    }
+
+    /// A channel's main chat or own thread waits on the person.
+    func isWaiting(_ target: ChannelTarget) -> Bool {
+        isLive(target.channelID) && prompts(channelID: target.channelID, conversationID: target.conversationID) != nil
+    }
+
+    /// One of the channel's own threads waits on the person.
+    func isAnyThreadWaiting(channelID: String) -> Bool {
+        guard isLive(channelID), let machine = machineID(of: channelID) else { return false }
+        return prompts[machine]?.contains { $0.channelID == channelID && !$0.main } == true
+    }
+
+    /// The private card a chat shows above its composer.
+    func interaction(for key: ChannelConversationKey) -> SessionInteraction? {
+        guard let prompt = prompts(channelID: key.channelID, conversationID: key.conversationID)?.prompts.first,
+              let card = prompt.secret else { return nil }
+        var isLocal = false
+        if case .unix = server(for: key.channelID)?.endpoint { isLocal = true }
+        return SessionInteraction(id: prompt.id, sessionID: "", request: .secret(card, canSubmit: isLocal || !card.localOnly))
+    }
+
+    /// Answers a chat's private card, straight to the server of the channel's machine; no `values` declines it.
+    func answerSecret(_ promptID: String, in key: ChannelConversationKey, values: [String: String]?) async throws {
+        guard let chat = prompts(channelID: key.channelID, conversationID: key.conversationID),
+              let server = server(for: key.channelID), server.isConnected else { throw ChannelsCallError.notConnected }
+        do {
+            _ = try await server.call(AnswerChannelSecret(channelID: chat.channelID, conversationID: chat.conversationID,
+                                                          promptID: promptID, values: values))
+        } catch let error as ProtocolError {
+            throw ChannelsCallError(message: error.message)
+        }
     }
 
     /// A channel's main chat or own thread has a reply the person has not seen.

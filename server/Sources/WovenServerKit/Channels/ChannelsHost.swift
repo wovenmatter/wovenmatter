@@ -59,6 +59,8 @@ actor ChannelsHost {
   let tenure: ChannelsTenure
   /// The channels a move brings here, before the switch.
   let receiving = ChannelsReceiving()
+  /// The private cards the channels here have open.
+  nonisolated let cards = ChannelSecretCards()
   let hosting: ChannelsHosting
   let dataFolder: URL
   /// Where each channel's own folder is made.
@@ -188,6 +190,7 @@ actor ChannelsHost {
       guard let self else { throw ProtocolError(.failed, "The server is stopping.") }
       return try await self.call(request, relayed: false)
     }
+    cards.whenChanged { [weak self] place in Task { await self?.cardsChanged(place) } }
     if let unconverted {
       setStatus(localStatus(.failed, message: unconverted))
       converting = Task { await self.convertAgain() }
@@ -510,6 +513,8 @@ actor ChannelsHost {
     waitingOpens.removeAll()
     opened.removeAll()
     for continuation in ending { continuation.finish() }
+    // The turns that asked stopped with it.
+    Task { [cards] in await cards.turnsEnded() }
   }
 
   func localStatus(_ state: ChannelsState, message: String? = nil) -> ChannelsStatus {
@@ -575,6 +580,7 @@ actor ChannelsHost {
       ? message["channelId"]?.string.flatMap { channel in message["conversationId"]?.int.map { "c:\(channel):\($0)" } }
       : nil
     let event = ChannelsEvent.message(message)
+    if message["type"]?.string == "runs.changed" { Task { [cards] in await cards.turnsEnded(besides: message) } }
     guard let key else {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return
@@ -582,6 +588,12 @@ actor ChannelsHost {
     for id in opened[key]?.subscribers ?? [] {
       if let subscriber = openSubscribers[id] { deliver(event, to: subscriber.continuation) }
     }
+  }
+
+  /// A chat opened or closed a private card: what it has open now goes to everyone.
+  private func cardsChanged(_ place: ChannelSecretCards.Place) {
+    guard let message = try? cards.open(in: place).message() else { return }
+    for continuation in everyone.values { deliver(.message(message), to: continuation) }
   }
 
   /// Hands an event over without waiting; a subscriber too far behind is ended.
@@ -662,7 +674,10 @@ actor ChannelsHost {
 
   /// One request to this machine's runtime.
   func runtimeCall(_ request: JSONValue) async throws -> JSONValue {
-    try await withCheckedThrowingContinuation { continuation in
+    // What stops a chat's turn closes its cards first, and no new one opens meanwhile.
+    let hold = await cards.hold(for: request)
+    defer { if let hold { cards.release(hold) } }
+    return try await withCheckedThrowingContinuation { continuation in
       do { try send(request, .call(continuation)) } catch { continuation.resume(throwing: error) }
     }
   }
@@ -722,7 +737,7 @@ actor ChannelsHost {
     guard let open else {
       let (events, continuation) = makeStream()
       everyone[continuation.id] = continuation.continuation
-      return (ChannelsOpened(status: status), events)
+      return (ChannelsOpened(status: status, prompts: cards.open), events)
     }
     if let host = try await elsewhere(open["channelId"]?.string) {
       throw ProtocolError(.notOwner, "Another machine runs this channel.", machineID: host)
@@ -765,6 +780,12 @@ actor ChannelsHost {
 func registerChannels(_ router: inout Router, channels: ChannelsHost, library: Library, sessions: SessionManager) {
   router.on(ChannelsCall.self) { request, caller in
     try await channels.call(request.request, caller: caller)
+  }
+  router.on(AnswerChannelSecret.self) { request, caller in
+    guard caller.hello.role != .server else { throw ProtocolError(.refused, "Only the person's own app answers a private card.") }
+    let local = if case .local = caller.origin { true } else { false }
+    try await channels.cards.answer(request, local: local)
+    return Done()
   }
   router.subscription(SubscribeChannels.self) { request, caller in
     try await channels.subscribe(open: request.open, caller: caller)

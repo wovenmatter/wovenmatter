@@ -152,6 +152,7 @@ struct ChannelChatView: View {
                              error: channels.isLive(channel.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
+            ChannelSecretCard(channels: channels, controller: controller)
             ChannelComposer(draft: draftBinding, server: channels.server(for: channel.id), identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,

@@ -77,6 +77,11 @@ or the most recently used open window. For unattended browsing, enable
 machine and the channel. Computer Use requires permission and the app
 open on the Mac running the channel.
 
+When a channel needs a password or key, it opens a private card above
+the message box. What you enter goes straight to the channel’s machine,
+never into the chat or to the model. The channel shows **Needs approval**
+in the sidebar and Inbox until you answer.
+
 A channel can start sessions on your machines, check progress, send more
 work and stop sessions it started. Specify the harness, model, reasoning
 level and permission mode or use the destination’s new chat defaults.

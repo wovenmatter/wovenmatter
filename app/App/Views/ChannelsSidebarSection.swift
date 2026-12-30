@@ -327,6 +327,7 @@ struct ChannelsSidebarSection: View {
         let main = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
         // While its threads are hidden, the channel's row also shows theirs.
         let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id))
+        let waiting = channels.isWaiting(main) || (!expanded && channels.isAnyThreadWaiting(channelID: channel.id))
         let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
@@ -338,6 +339,7 @@ struct ChannelsSidebarSection: View {
                 selected: onMain,
                 isRunning: running,
                 isUnread: unread,
+                isWaiting: waiting,
                 threadsExpanded: expanded,
                 onToggleThreads: { toggleThreads(channel.id) }
             ) {
@@ -403,6 +405,7 @@ struct ChannelsSidebarSection: View {
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
                     isUnread: channels.isUnread(target),
+                    isWaiting: channels.isWaiting(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
@@ -517,6 +520,7 @@ private struct ChannelListRow: View {
     let selected: Bool
     let isRunning: Bool
     let isUnread: Bool
+    let isWaiting: Bool
     let threadsExpanded: Bool
     let onToggleThreads: () -> Void
     let action: () -> Void
@@ -529,7 +533,7 @@ private struct ChannelListRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(name)
-            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+            .accessibilityValue([isWaiting ? "Needs approval" : nil, isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) { chevron }
             .scrollAwareHover($hovered, token: hoverID)
@@ -559,10 +563,16 @@ private struct ChannelListRow: View {
                         .fixedSize()
                 }
             }
-            if let lastMessage {
-                Text(lastMessage.text)
-                    .font(.system(size: 11.5))
-                    .lineLimit(1)
+            if lastMessage != nil || isWaiting {
+                HStack(spacing: 6) {
+                    if let lastMessage {
+                        Text(lastMessage.text)
+                            .font(.system(size: 11.5))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if isWaiting { WaitingLabel().fixedSize() }
+                }
             }
         }
         .foregroundStyle(WovenPalette.foreground)

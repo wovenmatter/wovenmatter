@@ -181,7 +181,8 @@ when an intentional design change is accepted.
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
-  sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
+  sweep and unread dot chat rows show, and "Needs approval" in warning's ink while a private card
+  waits there (on the channel's row, at the end of its second line), as its Inbox row does; while its threads are hidden, the channel's row shows
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
   the list's only row, and the channel it makes greets the person.

@@ -46,6 +46,32 @@ struct SessionInteractionCard: View {
     }
 }
 
+/// The private card a channel's chat asks with, above its composer.
+struct ChannelSecretCard: View {
+    let channels: ChannelsStore
+    let controller: ChannelChatStore
+
+    var body: some View {
+        if let interaction = channels.interaction(for: controller.key) {
+            SessionInteractionCard(interaction: interaction, submit: { await answer(interaction.id, $0) }) { _ in
+                Task { await answer(interaction.id, nil) }
+            }
+            .disabled(!channels.isLive(controller.key.channelID))
+            .id(interaction.id)
+        }
+    }
+
+    private func answer(_ id: String, _ values: [String: String]?) async -> Bool {
+        do {
+            try await channels.answerSecret(id, in: controller.key, values: values)
+            return true
+        } catch {
+            controller.error = error.localizedDescription
+            return false
+        }
+    }
+}
+
 private struct SecretRequestCard: View {
     @Environment(\.wovenTheme) private var theme
     let title: String

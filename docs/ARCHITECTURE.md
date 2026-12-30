@@ -1694,13 +1694,23 @@ keeps it for all its channels.
 
 ## Sign-ins and secrets
 
-- A running chat can call `request_secret`. Only the card description is
-  live prompt state. The UI submits values directly to the session owner
-  with `SubmitSecret`. They never travel as a prompt answer, a chat message,
-  a runtime event or an argument to an agent tool. Stop, timeout, decline
-  and turn end close the prompt. A retry key lasts for that turn.
+- A running chat can call `request_secret`, a channel's main chat or thread
+  too. Only the card description is live prompt state. The UI submits values
+  directly to the session owner with `SubmitSecret`, or to the server of the
+  channel's machine with `AnswerChannelSecret`. They never travel as a prompt
+  answer, a chat message, a runtime event or an argument to an agent tool.
+  Stop, timeout, decline and turn end close the prompt. A retry key lasts for
+  that turn.
+- A channel's cards stay in its machine's server. The channels runtime
+  never hears of a card or its value, only the tool's result, and `ChannelsCall`
+  cannot answer one. The server refuses an answer from another machine's
+  server, which acts for its agents. Every app that follows the channels shows the
+  card in the chat that asked; the first answer closes it for all. The
+  runtime stopping closes it as well.
 - By default the owner keeps a value in memory for at most 24 hours.
-  Only that session can call `use_secret` with the returned reference.
+  Only that session, or that one channel chat, can call `use_secret` with the
+  returned reference. Moving or deleting the channel, or deleting the
+  thread, closes its cards and drops its references.
   The owner removes it before trying the approved operation, even on
   failure. The operation is fixed before asking. A Mac can import the
   selected PKCS#12 bytes into Keychain. A local UI can approve saving a

@@ -74,6 +74,7 @@ struct ChannelsList: View {
             ChannelsListRow(glyph: .bot, title: channel.name,
                         trailing: Self.statusLabel(channel, channels: channels),
                         running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id)),
+                        waiting: channels.isWaiting(target) || (!isOpen && channels.isAnyThreadWaiting(channelID: channel.id)),
                         unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id)),
                         expanded: isOpen, selected: selected?.channelID == channel.id && selected?.conversationID == nil,
                         onOpen: { onOpen(target) }, onToggle: { toggle(channel.id) })
@@ -86,7 +87,7 @@ struct ChannelsList: View {
                 ForEach(threads) { thread in
                     let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
                     ChannelsThreadRow(title: thread.label, isPinned: thread.isPinned, running: channels.isRunning(target),
-                                  unread: channels.isUnread(target),
+                                  waiting: channels.isWaiting(target), unread: channels.isUnread(target),
                                   selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
                                   canPin: channels.isLive(channel.id), onOpen: { onOpen(target) }) {
                         Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
@@ -161,6 +162,7 @@ private struct ChannelsListRow: View {
     let title: String
     let trailing: String?
     let running: Bool
+    let waiting: Bool
     let unread: Bool
     let expanded: Bool
     let selected: Bool
@@ -185,7 +187,7 @@ private struct ChannelsListRow: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                             .lineLimit(1)
                     }
-                    ChannelsRowMarks(running: running, unread: unread)
+                    ChannelsRowMarks(running: running, waiting: waiting, unread: unread)
                 }
                 .padding(.leading, 8)
                 .frame(minHeight: 52)
@@ -193,7 +195,7 @@ private struct ChannelsListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailing.map { "\(title), \($0)" } ?? title)
-            .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
+            .accessibilityValue(ChannelsRowMarks.words(running: running, waiting: waiting, unread: unread))
             .accessibilityAddTraits(selected ? .isSelected : [])
             Button(action: onToggle) {
                 LucideIcon(glyph: .chevronDown, size: 13)
@@ -217,6 +219,7 @@ private struct ChannelsThreadRow: View {
     let title: String
     let isPinned: Bool
     let running: Bool
+    let waiting: Bool
     let unread: Bool
     let selected: Bool
     let canPin: Bool
@@ -233,7 +236,7 @@ private struct ChannelsThreadRow: View {
                     .font(.subheadline.weight(unread ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                ChannelsRowMarks(running: running, unread: unread)
+                ChannelsRowMarks(running: running, waiting: waiting, unread: unread)
                 if isPinned {
                     LucideIcon(glyph: .pin, size: 13)
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -254,24 +257,29 @@ private struct ChannelsThreadRow: View {
             Button(isPinned ? "Unpin thread" : "Pin thread", action: onTogglePin).disabled(!canPin)
         }
         .accessibilityLabel(isPinned ? "\(title), pinned" : title)
-        .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
+        .accessibilityValue(ChannelsRowMarks.words(running: running, waiting: waiting, unread: unread))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// A row's marks: a turn running, and something the person has not seen.
+/// A row's marks: a turn running or waiting on the person, and something the person has not seen.
 private struct ChannelsRowMarks: View {
     let running: Bool
+    let waiting: Bool
     let unread: Bool
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
-        if running { ConversationRunningDots() }
+        if waiting {
+            LucideIcon(glyph: .alertCircle, size: 13).foregroundStyle(theme.palette.themeAccent)
+        } else if running {
+            ConversationRunningDots()
+        }
         if unread { Circle().fill(theme.palette.themeAccent).frame(width: 8, height: 8) }
     }
 
-    static func words(running: Bool, unread: Bool) -> String {
-        [running ? "Running" : nil, unread ? "Unread" : nil].compactMap { $0 }.joined(separator: ", ")
+    static func words(running: Bool, waiting: Bool, unread: Bool) -> String {
+        [waiting ? "Waiting for you" : running ? "Running" : nil, unread ? "Unread" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

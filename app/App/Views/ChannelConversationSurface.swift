@@ -690,6 +690,8 @@ private struct ChannelConversationPane: View {
                 ChannelDismissibleError(text: error) { controller.error = nil }
                     .frame(maxWidth: ConversationMetrics.column)
             }
+            ChannelSecretCard(channels: channels, controller: controller)
+                .conversationCoverSnapshot()
             composer
                 .frame(maxWidth: ConversationMetrics.column)
         }

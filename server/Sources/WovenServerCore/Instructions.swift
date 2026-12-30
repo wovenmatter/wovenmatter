@@ -12,7 +12,6 @@ public enum WovenInstructions {
     If the thread was deleted or the channel has never messaged the session, it reaches the channel's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
     When your reply goes to a channel automatically, do not message it the result.
     """, subagents: """
-    - For passwords and credentials open `request_secret`, never ask in chat. Prefer one-use references with `use_secret`. Never display secret values.
     - Within a project always start subagents unless the person explicitly requests an independent session. \
     Across projects sessions are always independent. Use `start_session` rather than your own subagent tool when the work needs another \
     harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \
@@ -209,6 +208,7 @@ public enum WovenInstructions {
     - The sidebar can show channels in groups. When the person asks to organize them, take the ids from \
     `list_channel_groups` and use `set_channel_group`, `create_channel_group`, `rename_channel_group` or \
     `remove_channel_group`, not `computer`: they reach every machine's channels and need no screen or open app.
+    - For passwords and credentials open `request_secret`, never ask in chat. Prefer one-use references with `use_secret`. Never display secret values.
     \(subagents)- `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
     machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
     of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \
