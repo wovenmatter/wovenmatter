@@ -1084,7 +1084,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: echo.path)
   defer { try? FileManager.default.removeItem(at: echo) }
   let linked = NoteDocument(kind: .html, html: "<p>Echo</p>", dataLink: AppDataLink(machineID: server.machineID, script: echo.path))
-  let app = try await ui.call(CreateArtifact(kind: .html, title: "Echo", body: linked.encoded()))
+  let app = try await server.library.createArtifact(kind: .html, title: "Echo", projectID: nil, body: linked.encoded())
 
   // This Mac's UI, answering as the app does: JSON text, and an image for a preview.
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
