@@ -1266,7 +1266,9 @@ in `settled_at`, like `read_at`, and the settle action's clock stamp in
 `settled_order`. The Settled shelf lists the latest settle first. A newer
 shown item brings the session back. Starting a turn clears both fields even
 when the turn starts without a message, so the chat leaves Working for the
-main Inbox when the turn ends. A subagent's chat is left out while
+main Inbox when the turn ends. While a subagent of it, however deep, runs a
+turn, a chat or channel chat is under Working too, its own turn ended or
+not. One pinned in the Inbox stays under Pinned. A subagent's chat is left out while
 its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its channel's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
@@ -1621,7 +1623,7 @@ keeps it for all its channels.
   stops as notices. Their usage is read from the store of its machine.
 - Channel chats use the session’s synced read state. Running turns are
   live state. Only the channel’s own turn counts, excluding subagents
-  and background work. The runtime broadcasts `runs.changed` per channel
+  and background work; the Inbox adds its subagents’ turns itself. The runtime broadcasts `runs.changed` per channel
   and returns its active turns with `runs.list`. On connection the UI
   requests the list and keeps updates received while waiting. It clears
   that machine’s running indicators when the runtime disconnects.
