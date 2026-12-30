@@ -7,8 +7,8 @@ import WovenProtocol
 
 /// The whole catalog on a machine, in catalog order.
 func wovenToolCatalog() -> [WovenTool] {
-  secretTools + coreTools + databaseTools + placeTools + channelTools + simulatorTools + uiTools + scheduleTools + goalTools
-    + pullRequestTools
+  secretTools + coreTools + databaseTools + placeTools + channelTools + channelGroupTools + simulatorTools + uiTools + scheduleTools
+    + goalTools + pullRequestTools
 }
 
 // MARK: Private credentials

@@ -1015,6 +1015,11 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("search_library", .object([:]), true),
     ("list_channels", .object([:]), true),
     ("message_channel", .object(["channelID": .string("missing"), "text": .string("Hi")]), false),
+    ("list_channel_groups", .object([:]), true),
+    ("set_channel_group", .object(["channelID": .string("missing"), "ungroup": .bool(true)]), false),
+    ("create_channel_group", .object(["name": .string("Work")]), true),
+    ("rename_channel_group", .object(["groupID": .string("missing"), "name": .string("Team")]), false),
+    ("remove_channel_group", .object(["groupID": .string("missing")]), false),
     ("simulator", .object([:]), false),
     ("browser", .object(["action": .string("tabs")]), false),
     ("computer", .object(["action": .string("status")]), false),
@@ -1069,6 +1074,9 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<!doctype html><title>Plan</title><p>From a file</p>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
+  try await server.library.saveChannelMirror(ChannelMirror(
+    channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()), chats: [], items: [],
+    checkpoint: "channel:b1", upTo: 0))
   let stored = try await ui.call(PutContent(data: Data("Read this".utf8)))
   let saved = SaveToVault(attachment: Attachment(name: "Readme.txt", mimeType: "text/plain", digest: stored.digest, size: stored.size))
   _ = try await ui.call(saved)
@@ -1134,6 +1142,11 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("search_library", { .object([:]) }),
     ("list_channels", { .object([:]) }),
     ("message_channel", { .object(["channelID": .string("missing"), "text": .string("Hi")]) }),
+    ("create_channel_group", { .object(["name": .string("Work"), "channelIDs": .array([.string("b1")])]) }),
+    ("set_channel_group", { .object(["channelID": .string("b1"), "groupID": value("create_channel_group", "groupID")]) }),
+    ("rename_channel_group", { .object(["groupID": value("create_channel_group", "groupID"), "name": .string("Team")]) }),
+    ("list_channel_groups", { .object([:]) }),
+    ("remove_channel_group", { .object(["groupID": value("create_channel_group", "groupID")]) }),
     ("simulator", { .object([:]) }),
     ("browser", { .object(["action": .string("tabs")]) }),
     ("computer", { .object(["action": .string("status")]) }),
@@ -1184,6 +1197,7 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   #expect(value("computer", "engine").string == "cua")
   #expect(value("preview_html", "contentHeight").int == 120 && value("preview_html", "missingImages") == .array([]))
   #expect(value("list_schedules", "schedules").array?.contains { $0["title"]?.string == "Weekly" } == true)
+  #expect(value("list_channel_groups", "groups").array?.first?["channels"]?.array?.first?["id"]?.string == "b1")
   #expect(value("goal_met", "cleared") == .bool(true))
   // A failure is its text alone.
   let failed = try #require(await socket.result("read_artifact", .object(["artifactID": .string("missing")]), session: "ses_planner"))

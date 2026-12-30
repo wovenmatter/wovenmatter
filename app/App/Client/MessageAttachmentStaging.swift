@@ -43,3 +43,23 @@ enum MessageAttachmentStaging {
                                         sizeBytes: stored.size, contentHash: stored.digest, localURL: local)
     }
 }
+
+extension ChannelAttachmentDraft {
+    /// Files dropped, pasted or chosen in a channel's composer:
+    /// images go into the content store of the channel's machine, to reach the model as images;
+    /// text files become message text.
+    @MainActor
+    static func stage(_ urls: [URL], server: ServerConnection?) async throws
+        -> (text: [ChannelAttachmentDraft], images: [AgentFileAttachmentDraft]) {
+        var text: [ChannelAttachmentDraft] = []
+        var images: [AgentFileAttachmentDraft] = []
+        for url in urls {
+            if MessageAttachmentStaging.isImage(url) {
+                images.append(try await MessageAttachmentStaging.stage(url, server: server))
+            } else {
+                text.append(try read(url))
+            }
+        }
+        return (text, images)
+    }
+}

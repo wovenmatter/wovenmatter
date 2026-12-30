@@ -1382,7 +1382,8 @@ in a hidden web view and returns a screenshot without saving it.
   `preview_html`, `browser`, `computer` and `simulator` put their images
   beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
-  use. A tool in no group (goals, places, `render_html`, `preview_html`,
+  use. A tool in no group (goals, places, `list_channels`,
+  `list_channel_groups`, `render_html`, `preview_html`,
   `send_file`, `simulator`, `request_secret`, `use_secret`, `watch_pull_request` and `unwatch_pull_request`) is
   always offered to sessions. Channels can call only tools intended for them.
   The synced setting `channels.wovenTools` stores **Give channels Woven MCP**,
@@ -1548,7 +1549,18 @@ keeps it for all its channels.
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open; the sidebar's groups and order are
-  `channels.layout`, which the app writes. A runtime that kept them on its own
+  `channels.layout`, which the app writes, and any server for the channel group
+  tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
+  `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
+  server, for every machine's channels, whether or not the app is open or the
+  channel's machine is online. A server reads, checks and writes the layout in
+  one transaction, and changes nothing while part of what is stored cannot be
+  read. The app saves what the person did, not the layout it shows
+  (`ChannelsLayoutEdit`), with the value it was made on (`replacing` of
+  `settings.set`): when the layout changed meanwhile the server writes nothing
+  and answers with the stored one, and the app does the same again on that.
+  It is one synced setting, so of two changes made on machines that have not
+  synced, the later one stays. A runtime that kept them on its own
   machine in an earlier release saves them there once. The icon the person
   gave a channel, a Lucide icon's name, is a setting of its own,
   `channels.icon.<channel>`, which the app writes: it is the same on every
