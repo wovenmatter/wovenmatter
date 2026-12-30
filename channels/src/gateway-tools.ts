@@ -35,8 +35,10 @@ export function gatewayTools(host: HostLink, install: (extension: Extension) => 
   let retry: NodeJS.Timeout | undefined;
   const ask = async (attempt = 0): Promise<void> => {
     clearTimeout(retry);
+    retry = undefined;
     if (closed || !host.connected) return;
     const asked = ++asks;
+    host.loading(ask);
     const again = () => {
       const delay = RETRY_MS[attempt];
       if (delay === undefined) return;
@@ -55,14 +57,18 @@ export function gatewayTools(host: HostLink, install: (extension: Extension) => 
     } catch {
       if (closed || asked !== asks) return;
       again();
+    } finally {
+      // A later ask or a retry still has the list to come.
+      if (asked === asks && !retry) host.loaded(ask);
     }
   };
-  const stopConnected = host.onConnected(() => ask());
+  const stopConnected = host.onConnected(() => void ask());
   const stopChanged = host.onToolsChanged(() => void ask());
   void ask();
   return () => {
     closed = true;
     clearTimeout(retry);
+    host.loaded(ask);
     stopConnected();
     stopChanged();
   };

@@ -541,8 +541,8 @@ export type ChannelManagerOptions = {
   readonly db: SqliteDatabase;
   /** Harness options for one channel (models, registry, default agent). */
   readonly harnessOptions: (channel: ChannelRecord, manager: ChannelManager) => ChannelHarnessOptions;
-  /** Work a restart interrupted goes on after this; at once without it. */
-  readonly resuming?: Promise<void>;
+  /** Work a restart or a move interrupted goes on after this; at once without it. */
+  readonly ready?: () => Promise<void>;
   readonly onChannelClosed?: (channel: ChannelRecord, reason: string) => void;
   /** A channel's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onChannelOpened?: (channel: Channel) => void;
@@ -992,7 +992,7 @@ export class ChannelManager {
 
   /**
    * After a restart or crash: reconcile the thread registry with the stored forks, inspect live
-   * work, then (once `resuming` says so) resume scheduling so interrupted runs and queued input continue. Pi Durable's open
+   * work, then (once `ready`) resume scheduling so interrupted runs and queued input continue. Pi Durable's open
    * already reconciled interrupted invocations; `resume()` lets them run again.
    */
   async #recover(channel: Channel): Promise<RecoveryReport> {
@@ -1019,7 +1019,7 @@ export class ChannelManager {
       for (const [conversationId, first] of untitled) this.titles?.request(channel.id, conversationId, first);
     };
     // The channel may close while it waits: a closed harness does not resume.
-    if (this.#options.resuming) void this.#options.resuming.then(go).catch(() => {});
+    if (this.#options.ready) void this.#options.ready().then(go).catch(() => {});
     else go();
     return { ...threads, resumedConversations: [...resumed], retitledThreads: [...untitled.keys()] };
   }

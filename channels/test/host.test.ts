@@ -555,6 +555,7 @@ describe("the host interface", () => {
         toolsListed = true;
         return { allowed: false, tools: [], instructions: "" };
       },
+      "gateway.list": () => ({ servers: [] }),
       "mirror.checkpoints": () => ({ channels: {} }),
       "mirror.channel": () => ({}),
     });
@@ -657,23 +658,27 @@ describe("the host interface", () => {
   type Listing = HostMethods["tools.list"]["data"];
   const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 
+  type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
+  /** The tools a model request offered: its system messages, replayed. */
+  const offeredTools = (context: unknown): string[] => {
+    const tools = new Set<string>();
+    for (const message of (context as { messages: System[] }).messages) {
+      if (message.role !== "system") continue;
+      for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+      for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
+    }
+    return [...tools];
+  };
+
   /**
    * A runtime whose server lists Woven tools with `list`, and one channel, Ada: how often the channel has
    * asked, and a check that its next turn offers the Woven tools expected.
    */
   const withWovenTools = async (list: () => Listing, extra: HostHandlers = {}) => {
-    // The tools each model request offered: its system messages, replayed.
     const offered: string[][] = [];
     const faux = fauxProvider({ tokensPerSecond: 5000 });
-    type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
     const step = (context: unknown) => {
-      const tools = new Set<string>();
-      for (const message of (context as { messages: System[] }).messages) {
-        if (message.role !== "system") continue;
-        for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-        for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
-      }
-      offered.push([...tools]);
+      offered.push(offeredTools(context));
       return fauxAssistantMessage([fauxText("ok")]);
     };
     faux.setResponses(Array.from({ length: 40 }, () => step));
@@ -771,6 +776,98 @@ describe("the host interface", () => {
     } finally {
       await server.close();
     }
+  });
+
+  describe("a reply cut off by a restart or a move", () => {
+    const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const lookup = { servers: [{ server: "probe", tools: [tool("lookup")] }] };
+    type Gateway = NonNullable<HostHandlers["gateway.list"]>;
+    /** A runtime whose model calls the gateway's tool, then replies; or, `held`, never answers. */
+    const running = async (dir: string, gateway: Gateway, held = false) => {
+      const asked: string[] = [];
+      const faux = fauxProvider({ tokensPerSecond: 2000 });
+      faux.setResponses(Array.from({ length: 10 }, () => async (context, options) => {
+        asked.push(JSON.stringify(context.messages));
+        const { signal } = options ?? {};
+        if (held) await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+        return context.messages.at(-1)?.role === "toolResult"
+          ? fauxAssistantMessage([fauxText("Found it.")])
+          : fauxAssistantMessage([fauxToolCall("probe__lookup", {})], { stopReason: "toolUse" });
+      }));
+      const models = createModels();
+      models.setProvider(faux.provider);
+      const runtime = await startTestRuntime(dir, { models });
+      const server = await FakeServer.open(runtime.socket, {
+        "tools.list": () => ({ allowed: false }),
+        "gateway.list": gateway,
+        "gateway.call": () => ({ content: [{ type: "text", text: "the answer" }] }),
+        "mirror.checkpoints": () => ({ channels: {} }),
+        "mirror.channel": () => ({}),
+        "mirror.purge": () => ({}),
+      });
+      return { runtime, server, asked };
+    };
+    const cutOff = async (dir: string) => {
+      const { runtime, server, asked } = await running(dir, () => lookup, true);
+      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      await runtime.host.ready();
+      await server.request("message.send", { channelId: channel.id, text: "Look it up" });
+      await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
+      return { runtime, server, channel };
+    };
+    const goesOn = async (asked: string[]) => {
+      await vi.waitFor(() => expect(asked.length).toBeGreaterThan(1), { timeout: 5000 });
+      expect(asked[1]).not.toContain("Tool probe__lookup is not available");
+      expect(asked[1]).toContain("the answer");
+    };
+
+    it("waits for the tools a refresh asks for again meanwhile", async () => {
+      const first = await cutOff(dir.path);
+      await first.server.close();
+      await first.runtime.close();
+      let asks = 0;
+      const { runtime, server, asked } = await running(dir.path, async () => {
+        const ask = ++asks;
+        await later(ask === 1 ? 100 : 400);
+        return ask === 1 ? { servers: [] } : lookup;
+      });
+      app = runtime;
+      await vi.waitFor(() => expect(asks).toBe(1));
+      await server.request("tools.refresh");
+      await goesOn(asked);
+      expect(asks).toBe(2);
+      await server.close();
+    });
+
+    it("waits for the tools a gateway server was too slow to list at first", async () => {
+      const first = await cutOff(dir.path);
+      await first.server.close();
+      await first.runtime.close();
+      let asks = 0;
+      const { runtime, server, asked } = await running(dir.path, () => (++asks === 1 ? { servers: [], incomplete: true } : lookup));
+      app = runtime;
+      await goesOn(asked);
+      expect(asks).toBe(2);
+      await server.close();
+    });
+
+    it("waits for a moved channel's tools on a machine that was already running", async () => {
+      const here = await cutOff(join(dir.path, "a"));
+      const there = await running(join(dir.path, "b"), async () => {
+        await later(200);
+        return lookup;
+      });
+      app = there.runtime;
+      const out = join(dir.path, "move");
+      await mkdir(out);
+      await here.server.request("channels.suspend", { channelId: here.channel.id });
+      await here.server.request("channels.export", { channelId: here.channel.id, dir: out });
+      await here.server.close();
+      await here.runtime.close();
+      await there.server.request("channels.import", { dir: out });
+      await goesOn(there.asked);
+      await there.server.close();
+    });
   });
 
   it("fails a request the server refuses, with the server's message", async () => {

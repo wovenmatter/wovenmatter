@@ -159,13 +159,16 @@ export async function startRuntime(
     const localServers = live ? channelLocalServers(live) : undefined;
     loadLocalServers = async () => {
       if (!live || !localServers || !host.connected) return;
+      const load = {};
+      host.loading(load);
       await localServers
         .load(() => host.call("localServers", {}))
-        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`));
+        .catch((error: unknown) => log(`local model servers: could not read them: ${String(error)}`))
+        .finally(() => host.loaded(load));
       for (const provider of live.getProviders()) if (isLocalServer(provider.id)) credentials.invalidate(provider.id);
     };
     stopLocalServers.push(
-      host.onConnected(() => loadLocalServers()),
+      host.onConnected(() => void loadLocalServers()),
       host.onLocalServersChanged(() => void loadLocalServers()),
     );
     /** Load Pi's live catalog; a provider that can't be refreshed keeps the list it had. */
@@ -245,10 +248,10 @@ export async function startRuntime(
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
     // Interrupted work needs the server for its files, credentials, tools and local models.
-    const resuming = Promise.withResolvers<void>();
+    const listening = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
-      resuming: resuming.promise,
+      ready: () => listening.promise.then(() => host.ready()),
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -415,7 +418,7 @@ export async function startRuntime(
       moves,
       log,
     });
-    void host.ready().then(resuming.resolve);
+    listening.resolve();
     memory?.start();
     // What an earlier release kept on this machine alone moves to the library once: its settings,
     // and its sidebar groups and order.

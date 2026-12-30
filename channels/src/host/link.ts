@@ -29,8 +29,9 @@ export type HostCall = <M extends HostMethod>(
 export class HostLink {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
-  readonly #connected = new Set<() => unknown>();
-  readonly #ready = Promise.withResolvers<void>();
+  readonly #connected = new Set<() => void>();
+  readonly #loading = new Set<unknown>();
+  readonly #waiting = new Set<() => void>();
   readonly #toolsChanged = new Set<() => void>();
   readonly #localServersChanged = new Set<() => void>();
   #send: ((request: HostRequest) => void) | undefined;
@@ -53,10 +54,8 @@ export class HostLink {
    */
   attach(send: (request: HostRequest) => void): () => void {
     this.#send = send;
-    const asked = [...this.#connected].map((listener) => listener());
-    void Promise.allSettled(asked).then(() => {
-      if (this.#send === send) this.#ready.resolve();
-    });
+    for (const listener of this.#connected) listener();
+    this.#checkReady();
     return () => {
       if (this.#send !== send) return;
       this.#send = undefined;
@@ -68,22 +67,44 @@ export class HostLink {
     };
   }
 
-  /**
-   * Resolves once the server has connected and what its listeners return has settled, or after `limitMs`: a
-   * call made before then fails, which must not pass for the server's answer.
-   */
-  async ready(limitMs = this.#timeoutMs): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const limit = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, limitMs);
-      timer.unref?.();
-    });
-    await Promise.race([this.#ready.promise, limit]);
-    clearTimeout(timer);
+  /** `what` (tools, local models) is being asked for, until `loaded`: it is here, or given up on. */
+  loading(what: unknown): void {
+    this.#loading.add(what);
   }
 
-  /** Called on every server connection (the mirror asks for its checkpoints again). `ready` waits for a promise it returns. */
-  onConnected(listener: () => unknown): () => void {
+  loaded(what: unknown): void {
+    this.#loading.delete(what);
+    this.#checkReady();
+  }
+
+  get #isReady(): boolean {
+    return this.connected && this.#loading.size === 0;
+  }
+
+  #checkReady(): void {
+    if (this.#isReady) for (const done of [...this.#waiting]) done();
+  }
+
+  /**
+   * Resolves once the server is connected and nothing is `loading`, or after `limitMs`: a call made
+   * before then fails, which must not pass for the server's answer.
+   */
+  async ready(limitMs = this.#timeoutMs): Promise<void> {
+    if (this.#isReady) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.#waiting.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, limitMs);
+      timer.unref?.();
+      this.#waiting.add(done);
+    });
+  }
+
+  /** Called on every server connection (the mirror asks for its checkpoints again). */
+  onConnected(listener: () => void): () => void {
     this.#connected.add(listener);
     return () => this.#connected.delete(listener);
   }
