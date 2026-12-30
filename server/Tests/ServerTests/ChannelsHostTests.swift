@@ -192,12 +192,13 @@ private final class StandInChannelsRuntime: Sendable {
     try? transport?.send(String(decoding: try! Wire.encoder.encode(message), as: UTF8.self))
   }
 
-  /// One request of the host interface, as the runtime makes it.
-  func host(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  /// One request of the host interface, as the runtime makes it, and what it pushes right after.
+  func host(_ method: String, _ params: JSONValue, then next: JSONValue? = nil) async throws -> JSONValue {
     let id = UUID().uuidString
     return try await withCheckedThrowingContinuation { continuation in
       state.withLock { $0.hostReplies[id] = continuation }
       push(.object(["type": .string("host"), "id": .string(id), "method": .string(method), "params": params]))
+      if let next { push(next) }
     }
   }
 }
@@ -1480,12 +1481,18 @@ func aSettingChangeIsMadeAgainOnWhatOthersLeft() async throws {
 /// Made up: no test uses a real one.
 private let madeUpSecret = "made-up-credential-7f3a"
 
+/// A channel's chat as its runtime names it: 1 is the main chat, any other a thread.
+private func chat(_ id: Int) -> ChannelConversation { ChannelConversation(id: id, threadTitle: id == 1 ? nil : "Untitled thread") }
+
+private func toolCall(_ name: String, _ arguments: [String: JSONValue], channel: String = "b1", in conversation: Int = 1) throws -> JSONValue {
+  .object(["channelId": .string(channel), "name": .string(name), "arguments": .object(arguments),
+           "conversation": try JSONValue(encoding: chat(conversation))])
+}
+
 /// A tool call of a channel's chat, as its runtime asks for it.
 private func callTool(_ runtime: StandInChannelsRuntime, _ name: String, _ arguments: [String: JSONValue], channel: String = "b1",
                       in conversation: Int = 1) async throws -> ToolResult {
-  try await runtime.host("tools.call", .object([
-    "channelId": .string(channel), "name": .string(name), "arguments": .object(arguments),
-    "conversation": .object(["id": .integer(Int64(conversation))])])).decode(ToolResult.self)
+  try await runtime.host("tools.call", toolCall(name, arguments, channel: channel, in: conversation)).decode(ToolResult.self)
 }
 
 private let fileRequest: [String: JSONValue] = ["label": .string("Password"), "reason": .string("Test"), "delivery": .string("file")]
@@ -1608,7 +1615,7 @@ func onlyTheChannelChatThatAskedUsesItsReference() async throws {
   let here = host.server.machineID
   for caller in [ToolCaller(machineID: here, sessionID: session.id), ToolCaller(machineID: here),
                  ToolCaller(machineID: here, channelID: "b1"),
-                 ToolCaller(machineID: "elsewhere", channelID: "b1", channelConversation: ChannelConversation(id: 7))] {
+                 ToolCaller(machineID: "elsewhere", channelID: "b1", channelConversation: chat(7))] {
     #expect(await tools.call("use_secret", arguments: .object(reference), caller: caller).isError)
   }
   // None of those spent it; the thread uses it once.
@@ -1684,8 +1691,9 @@ private func aChannelsCardClosesWithWhatAskedForIt(_ end: CardEnd) async throws 
   let tools = try #require(await channels.toolsForTests)
   let here = host.server.machineID
   @Sendable func ask(_ conversation: Int, _ arguments: [String: JSONValue]) async -> ToolResult {
-    await tools.call("request_secret", arguments: .object(arguments),
-                     caller: ToolCaller(machineID: here, channelID: "b1", channelConversation: ChannelConversation(id: conversation)))
+    let turn = channels.cards.turn(asking: try! toolCall("request_secret", arguments, in: conversation))
+    return await tools.call("request_secret", arguments: .object(arguments),
+                            caller: ToolCaller(machineID: here, channelID: "b1", channelConversation: chat(conversation)), channelTurn: turn)
   }
   let inThread = Task { await ask(7, end == .timeout ? fileRequest.merging(["timeoutMs": .integer(1000)]) { _, new in new } : fileRequest) }
   let inMain = Task { await ask(1, fileRequest) }
@@ -1705,7 +1713,7 @@ private func aChannelsCardClosesWithWhatAskedForIt(_ end: CardEnd) async throws 
   }
   #expect(await status(inThread.value) == (end == .timeout ? "timed_out" : "cancelled"))
   await #expect(throws: ProtocolError.self) { _ = try await client.call(cardAnswer(card, madeUpSecret, in: 7)) }
-  let caller = ToolCaller(machineID: here, channelID: "b1", channelConversation: ChannelConversation(id: 7))
+  let caller = ToolCaller(machineID: here, channelID: "b1", channelConversation: chat(7))
   #expect(await tools.call("use_secret", arguments: .object(reference), caller: caller).isError == !end.keepsReferences)
   // The main chat's own card is its own.
   if !end.closesMain {
@@ -1714,6 +1722,83 @@ private func aChannelsCardClosesWithWhatAskedForIt(_ end: CardEnd) async throws 
   }
   #expect(await status(inMain.value) == (end.closesMain ? "cancelled" : "declined"))
   #expect(channels.cards.open.isEmpty)
+}
+
+private enum TurnEnd: CaseIterable { case stop, turnEnd, runtimeStopped }
+
+/// The request is on its way as its turn ends: it reached the server, and is carried out only after.
+@Test(.timeLimit(.minutes(1)), arguments: TurnEnd.allCases)
+private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaPush()])
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  while !runtime.connected { try await Task.sleep(for: .milliseconds(10)) }
+  let channels = host.server.channels
+  while await channels.toolsForTests == nil { try await Task.sleep(for: .milliseconds(10)) }
+  let tools = try #require(await channels.toolsForTests)
+  let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: chat(7))
+  let request = try toolCall("request_secret", fileRequest, in: 7)
+  let late = channels.cards.turn(asking: request)
+  #expect(late != nil)
+
+  switch end {
+  case .stop:
+    _ = try await client.call(ChannelsCall(request: .object(["type": .string("conversation.abort"), "channelId": .string("b1"),
+                                                              "conversationId": .integer(7)])))
+  case .turnEnd:
+    runtime.push(json(#"{"type": "runs.changed", "channelId": "b1", "main": true, "threads": [8]}"#))
+    while channels.cards.turn(asking: request) == late { try await Task.sleep(for: .milliseconds(10)) }
+  case .runtimeStopped:
+    await runtime.stopProcess()
+    while channels.cards.turn(asking: request) == late { try await Task.sleep(for: .milliseconds(10)) }
+  }
+  // The chat's next turn asks: its card is its own, and what comes late from the one before neither opens nor closes one.
+  let next = channels.cards.turn(asking: request)
+  #expect(next != nil && next != late)
+  let asked = Task { await tools.call("request_secret", arguments: .object(fileRequest), caller: caller, channelTurn: next) }
+  let card = try await openCard(channels, in: 7)
+  #expect(await status(tools.call("request_secret", arguments: .object(fileRequest), caller: caller, channelTurn: late)) == "cancelled")
+  #expect(await status(tools.call("request_secret", arguments: .object(fileRequest), caller: caller)) == "cancelled")
+  #expect(channels.cards.open.map(\.prompts) == [[card]])
+  _ = try await client.call(cardAnswer(card, nil, in: 7))
+  #expect(await status(asked.value) == "declined")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRequestSentJustBeforeItsTurnEndsLeavesNoCard() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaPush()])
+  defer { host.finishLater() }
+  try await host.startChannels(try await host.connect(), runtime)
+  for _ in 0..<20 {
+    let asked = try await runtime.host("tools.call", toolCall("request_secret", fileRequest, in: 7),
+                                       then: json(#"{"type": "runs.changed", "channelId": "b1", "main": false, "threads": []}"#))
+    #expect(try status(asked.decode(ToolResult.self)) == "cancelled")
+    #expect(host.server.channels.cards.open.isEmpty)
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aThreadsCardIsItsOwnBeforeTheLibraryHasTheChannel() async throws {
+  let runtime = StandInChannelsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, channels: [adaPush()])
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.startChannels(client, runtime)
+  // The library holds nothing of this channel yet.
+  let inThread = Task { try await callTool(runtime, "request_secret", fileRequest, channel: "new", in: 7) }
+  let inMain = Task { try await callTool(runtime, "request_secret", fileRequest, channel: "new") }
+  let card = try await openCard(host.server.channels, channel: "new", in: 7)
+  let mainCard = try await openCard(host.server.channels, channel: "new")
+  #expect(Dictionary(uniqueKeysWithValues: host.server.channels.cards.open.map { ($0.conversationID, $0.main) }) == [1: true, 7: false])
+  // Each follows its own turn.
+  runtime.push(json(#"{"type": "runs.changed", "channelId": "new", "main": false, "threads": [7]}"#))
+  #expect(try await status(inMain.value) == "cancelled")
+  #expect(host.server.channels.cards.open.map(\.prompts) == [[card]])
+  await #expect(throws: ProtocolError.self) { _ = try await client.call(cardAnswer(mainCard, nil, channel: "new")) }
+  _ = try await client.call(cardAnswer(card, nil, channel: "new", in: 7))
+  #expect(try await status(inThread.value) == "declined")
 }
 
 @Test(.timeLimit(.minutes(1)))

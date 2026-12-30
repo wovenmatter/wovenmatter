@@ -588,3 +588,64 @@ struct ChannelOnboardingStatus: Equatable, Sendable {
     let needed: Bool
 }
 
+/// A connection to one machine's server, as the cards that came over it know it.
+@MainActor
+protocol ChannelCardLink: AnyObject {
+    var isConnected: Bool { get }
+    /// Counts the connections made; a card holds only for the one it came over.
+    var generation: Int { get }
+    /// The machine that answers there.
+    var connectedMachineID: String? { get }
+}
+
+/// The chats that wait on the person, as each machine's server says, each
+/// known only for as long as the connection it came over lasts. An answer
+/// goes back over that same connection or nowhere.
+@MainActor
+struct ChannelCards<Link: ChannelCardLink> {
+    private struct Source {
+        let link: Link
+        let generation: Int
+        var chats: [ChannelPrompts]
+    }
+
+    private var sources: [String: Source] = [:]
+
+    /// Everything open on a machine, over a connection just made or subscribed again.
+    mutating func opened(_ chats: [ChannelPrompts], on machineID: String, over link: Link) {
+        sources[machineID] = Source(link: link, generation: link.generation, chats: chats)
+    }
+
+    /// What one chat has open now.
+    mutating func changed(_ chat: ChannelPrompts, on machineID: String) {
+        sources[machineID]?.chats.removeAll { $0.channelID == chat.channelID && $0.conversationID == chat.conversationID }
+        if !chat.prompts.isEmpty { sources[machineID]?.chats.append(chat) }
+    }
+
+    mutating func forget(_ machineID: String) { sources[machineID] = nil }
+
+    /// The machine's connection, while it is still the one its cards came over.
+    private func current(_ machineID: String?) -> Source? {
+        guard let machineID, let source = sources[machineID], source.link.isConnected,
+              source.link.generation == source.generation, source.link.connectedMachineID == machineID else { return nil }
+        return source
+    }
+
+    /// The channel's chats that wait on the person, on the machine it runs on.
+    func chats(of channelID: String, on machineID: String?) -> [ChannelPrompts] {
+        current(machineID)?.chats.filter { $0.channelID == channelID } ?? []
+    }
+
+    /// What a channel's main chat (nil) or thread waits on.
+    func chat(channelID: String, conversationID: Int?, on machineID: String?) -> ChannelPrompts? {
+        chats(of: channelID, on: machineID).first { chat in conversationID.map { chat.conversationID == $0 } ?? chat.main }
+    }
+
+    /// Where the answer to a card a chat still has open goes; nil when it is
+    /// closed, its machine is away, or the channel runs elsewhere by now.
+    func link(answering promptID: String, channelID: String, conversationID: Int?, on machineID: String?) -> (link: Link, chat: ChannelPrompts)? {
+        guard let source = current(machineID), let chat = chat(channelID: channelID, conversationID: conversationID, on: machineID),
+              chat.prompts.contains(where: { $0.id == promptID }) else { return nil }
+        return (source.link, chat)
+    }
+}

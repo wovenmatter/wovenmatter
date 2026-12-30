@@ -455,6 +455,9 @@ public struct ChannelConversation: Codable, Sendable, Hashable {
   public var id: Int
   public var threadTitle: String?
 
+  /// The channel's main chat: the runtime gives every thread a title, if only "Untitled thread".
+  public var isMain: Bool { threadTitle == nil }
+
   public init(id: Int, threadTitle: String? = nil) {
     self.id = id
     self.threadTitle = threadTitle

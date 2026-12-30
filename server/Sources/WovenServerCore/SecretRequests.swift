@@ -43,6 +43,8 @@ struct SecretWaiter {
   let destination: any SecretDelivery
   let timer: Task<Void, Never>
   let retryKey: String
+  /// The channel turn that asked.
+  let turn: UUID?
   var calls: [UUID: SecretCall] = [:]
 }
 
@@ -51,7 +53,7 @@ struct SecretWaiter {
 package struct SecretDesk {
   fileprivate var waiters: [String: SecretWaiter] = [:]
   fileprivate var tickets: [String: SecretTicket] = [:]
-  fileprivate var results: [String: (identity: SecretIdentity, result: [String: JSONValue])] = [:]
+  fileprivate var results: [String: (identity: SecretIdentity, turn: UUID?, result: [String: JSONValue])] = [:]
 
   package init() {}
 
@@ -66,8 +68,8 @@ package struct SecretDesk {
 /// one-use references work the same in both.
 package protocol SecretKeeper: Actor {
   var secrets: SecretDesk { get set }
-  /// A turn runs that a card may open in.
-  var takesSecrets: Bool { get }
+  /// A card may open: in `turn`, for a channel's chat, else in the running turn.
+  func takesSecrets(in turn: UUID?) -> Bool
   /// The chat is still there to use a reference it holds.
   var usesSecrets: Bool { get }
   /// The lane every entry point takes, one at a time.
@@ -82,20 +84,20 @@ extension SecretKeeper {
   /// Each tool invocation waits less than the transport timeout. The card
   /// survives a pending result so a retry joins it without asking twice.
   package func requestSecret(card: SecretCard, destination: any SecretDelivery, timeout: Int,
-                     retryKey: String?, wait: Duration = .seconds(40)) async throws -> [String: JSONValue] {
+                     retryKey: String?, turn: UUID? = nil, wait: Duration = .seconds(40)) async throws -> [String: JSONValue] {
     await enter()
-    guard takesSecrets, !Task.isCancelled else {
+    guard takesSecrets(in: turn), !Task.isCancelled else {
       leave()
       return ["status": .string("cancelled")]
     }
     let key = retryKey ?? UUID().uuidString
     let identity = SecretIdentity(card: card, target: destination.target)
     let id: String
-    if let previous = secrets.results[key] {
+    if let previous = secrets.results[key], previous.turn == turn {
       leave()
       guard previous.identity == identity else { throw ToolFailure("Retry with the original request.") }
       return previous.result
-    } else if let pending = secrets.waiters.first(where: { $0.value.retryKey == key }) {
+    } else if let pending = secrets.waiters.first(where: { $0.value.retryKey == key && $0.value.turn == turn }) {
       guard pending.value.identity == identity else {
         leave()
         throw ToolFailure("A different request already uses that retry key.")
@@ -110,7 +112,7 @@ extension SecretKeeper {
         do { try await Task.sleep(for: .milliseconds(timeout)) } catch { return }
         await self?.cancelSecret(id, status: "timed_out")
       }
-      secrets.waiters[id] = SecretWaiter(identity: identity, destination: destination, timer: timer, retryKey: key)
+      secrets.waiters[id] = SecretWaiter(identity: identity, destination: destination, timer: timer, retryKey: key, turn: turn)
       secretAsked(prompt)
     }
     let callID = UUID()
@@ -149,7 +151,7 @@ extension SecretKeeper {
     guard let waiter = secrets.waiters.removeValue(forKey: id) else { return }
     waiter.timer.cancel()
     secretSettled(id)
-    secrets.results[waiter.retryKey] = (waiter.identity, result)
+    secrets.results[waiter.retryKey] = (waiter.identity, waiter.turn, result)
     for call in waiter.calls.values { call.finish(result) }
   }
 
@@ -198,9 +200,9 @@ extension SecretKeeper {
     try await ticket.destination.apply(ticket.value)
   }
 
-  /// Closes every card, as when the turn that asked ends.
-  package func clearSecrets() {
-    for id in Array(secrets.waiters.keys) { finishSecret(id, ["status": .string("cancelled")]) }
-    secrets.results.removeAll()
+  /// Closes every card, or those of the turns that `ended`, as when the turn that asked ends.
+  package func clearSecrets(where ended: (UUID?) -> Bool = { _ in true }) {
+    for (id, waiter) in secrets.waiters where ended(waiter.turn) { finishSecret(id, ["status": .string("cancelled")]) }
+    secrets.results = secrets.results.filter { !ended($0.value.turn) }
   }
 }

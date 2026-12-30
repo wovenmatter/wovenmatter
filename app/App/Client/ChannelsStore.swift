@@ -10,6 +10,10 @@ struct ChannelsCallError: LocalizedError, Equatable {
     static let notConnected = ChannelsCallError(message: "Channels are not connected.")
 }
 
+extension ServerConnection: ChannelCardLink {
+    var connectedMachineID: String? { remote?.machine.id }
+}
+
 /// The channels on every machine: each machine's server runs its own channels, and the
 /// UI follows each one directly. A channel on a machine that is away shows what this Mac's
 /// library holds. Groups and order are the synced setting `channels.layout`; what every channel
@@ -68,7 +72,7 @@ final class ChannelsStore {
             let task = Task { [weak self] in
                 await connection.follow(SubscribeChannels(), reply: { [weak self] opened in
                     self?.machineOfConnection[id] = opened.status.machineID
-                    self?.prompts[opened.status.machineID] = opened.prompts ?? []
+                    self?.cards.opened(opened.prompts ?? [], on: opened.status.machineID, over: connection)
                     self?.apply(opened.status, reload: true)
                 }, event: { [weak self] event in
                     self?.receive(event, from: id)
@@ -342,7 +346,7 @@ final class ChannelsStore {
     private func forget(_ machine: String) {
         statuses[machine] = nil
         liveChannels[machine] = nil
-        prompts[machine] = nil
+        cards.forget(machine)
         refreshLiveness()
     }
 
@@ -368,11 +372,7 @@ final class ChannelsStore {
             apply(status)
         case .message(let value):
             guard let machine = machineOfConnection[connection] else { return }
-            if let chat = ChannelPrompts(message: value) {
-                prompts[machine, default: []].removeAll { $0.channelID == chat.channelID && $0.conversationID == chat.conversationID }
-                if !chat.prompts.isEmpty { prompts[machine, default: []].append(chat) }
-                return
-            }
+            if let chat = ChannelPrompts(message: value) { return cards.changed(chat, on: machine) }
             guard let message = try? value.decode(ChannelsWire.Message.self) else { return }
             receive(message, from: machine)
         }
@@ -467,45 +467,46 @@ final class ChannelsStore {
         return runs[channelID]?.threads.isEmpty == false
     }
 
-    /// The chats that wait on the person, as each machine's server last reported them.
-    private var prompts: [String: [ChannelPrompts]] = [:]
-
-    /// What a channel's main chat (nil) or thread waits on, from the machine it runs on.
-    private func prompts(channelID: String, conversationID: Int?) -> ChannelPrompts? {
-        machineID(of: channelID).flatMap { prompts[$0] }?.first { chat in
-            chat.channelID == channelID && (conversationID.map { chat.conversationID == $0 } ?? chat.main)
-        }
-    }
+    /// The chats that wait on the person, on every machine.
+    private var cards = ChannelCards<ServerConnection>()
 
     /// A channel's main chat or own thread waits on the person.
     func isWaiting(_ target: ChannelTarget) -> Bool {
-        isLive(target.channelID) && prompts(channelID: target.channelID, conversationID: target.conversationID) != nil
+        isLive(target.channelID) && cards.chat(channelID: target.channelID, conversationID: target.conversationID,
+                                               on: machineID(of: target.channelID)) != nil
     }
 
     /// One of the channel's own threads waits on the person.
     func isAnyThreadWaiting(channelID: String) -> Bool {
-        guard isLive(channelID), let machine = machineID(of: channelID) else { return false }
-        return prompts[machine]?.contains { $0.channelID == channelID && !$0.main } == true
+        isLive(channelID) && cards.chats(of: channelID, on: machineID(of: channelID)).contains { !$0.main }
     }
 
     /// The private card a chat shows above its composer.
     func interaction(for key: ChannelConversationKey) -> SessionInteraction? {
-        guard let prompt = prompts(channelID: key.channelID, conversationID: key.conversationID)?.prompts.first,
-              let card = prompt.secret else { return nil }
-        var isLocal = false
-        if case .unix = server(for: key.channelID)?.endpoint { isLocal = true }
+        let machine = machineID(of: key.channelID)
+        guard let prompt = cards.chat(channelID: key.channelID, conversationID: key.conversationID, on: machine)?.prompts.first,
+              let card = prompt.secret,
+              let link = cards.link(answering: prompt.id, channelID: key.channelID, conversationID: key.conversationID, on: machine)?.link
+        else { return nil }
+        let isLocal = if case .unix = link.endpoint { true } else { false }
         return SessionInteraction(id: prompt.id, sessionID: "", request: .secret(card, canSubmit: isLocal || !card.localOnly))
     }
 
-    /// Answers a chat's private card, straight to the server of the channel's machine; no `values` declines it.
+    /// Answers a chat's private card, over the connection it came by and no
+    /// other; no `values` declines it.
     func answerSecret(_ promptID: String, in key: ChannelConversationKey, values: [String: String]?) async throws {
-        guard let chat = prompts(channelID: key.channelID, conversationID: key.conversationID),
-              let server = server(for: key.channelID), server.isConnected else { throw ChannelsCallError.notConnected }
+        // Nothing is awaited between this and the call, which takes the connection as it is now.
+        guard let (link, chat) = cards.link(answering: promptID, channelID: key.channelID, conversationID: key.conversationID,
+                                            on: machineID(of: key.channelID)) else {
+            throw ChannelsCallError(message: "Not sent. This request has closed, or the channel's machine is not connected.")
+        }
         do {
-            _ = try await server.call(AnswerChannelSecret(channelID: chat.channelID, conversationID: chat.conversationID,
-                                                          promptID: promptID, values: values))
+            _ = try await link.call(AnswerChannelSecret(channelID: chat.channelID, conversationID: chat.conversationID,
+                                                        promptID: promptID, values: values))
         } catch let error as ProtocolError {
-            throw ChannelsCallError(message: error.message)
+            throw ChannelsCallError(message: "Not saved. \(error.message)")
+        } catch {
+            throw ChannelsCallError(message: "The connection was lost before the channel's machine confirmed this. It may not have been saved.")
         }
     }
 

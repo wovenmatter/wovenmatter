@@ -1702,11 +1702,16 @@ keeps it for all its channels.
   Stop, timeout, decline and turn end close the prompt. A retry key lasts for
   that turn.
 - A channel's cards stay in its machine's server. The channels runtime
-  never hears of a card or its value, only the tool's result, and `ChannelsCall`
-  cannot answer one. The server refuses an answer from another machine's
-  server, which acts for its agents. Every app that follows the channels shows the
-  card in the chat that asked; the first answer closes it for all. The
-  runtime stopping closes it as well.
+  never hears of a card or its value, only the tool's result, and neither
+  `ChannelsCall` nor a Woven tool can answer one. As with a chat's card, the
+  server takes the word of a program running as the person that it is their
+  app. Every app that follows the channels shows the card in the chat that
+  asked; the first answer closes it for all.
+- A channel's card belongs to the turn that asked. The server marks the turn
+  over as it hears of a Stop, the turn's end or the runtime stopping, in the
+  order of the runtime's messages, so a request still on its way then opens
+  nothing. An app drops a card with the connection it came over, and answers
+  only over that connection.
 - By default the owner keeps a value in memory for at most 24 hours.
   Only that session, or that one channel chat, can call `use_secret` with the
   returned reference. Moving or deleting the channel, or deleting the

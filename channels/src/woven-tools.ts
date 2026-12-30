@@ -155,6 +155,8 @@ function extension(
             // The file is read from the channel's environment and goes with the call.
             const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
+            // A turn stopped meanwhile asks the server for nothing more.
+            ctx.abortSignal?.throwIfAborted();
             const result = await host.call("tools.call", {
               channelId,
               name: tool.name,

@@ -514,7 +514,7 @@ actor ChannelsHost {
     opened.removeAll()
     for continuation in ending { continuation.finish() }
     // The turns that asked stopped with it.
-    Task { [cards] in await cards.turnsEnded() }
+    cards.endTurns()
   }
 
   func localStatus(_ state: ChannelsState, message: String? = nil) -> ChannelsStatus {
@@ -560,10 +560,12 @@ actor ChannelsHost {
       guard let id = message["id"], let method = message["method"]?.string, let transport = connection?.transport else { return }
       let params = message["params"] ?? .object([:])
       let interface = interface
+      // Now, in the order of the runtime's messages: a turn that ends while the call is carried out opens no card.
+      let turn = method == "tools.call" ? cards.turn(asking: params) : nil
       Task {
         let reply: JSONValue
         do {
-          reply = .object(["type": .string("host.result"), "id": id, "data": try await interface.handle(method, params)])
+          reply = .object(["type": .string("host.result"), "id": id, "data": try await interface.handle(method, params, turn: turn)])
         } catch {
           reply = .object(["type": .string("host.error"), "id": id, "message": .string(ProtocolError(error).message)])
         }
@@ -580,7 +582,7 @@ actor ChannelsHost {
       ? message["channelId"]?.string.flatMap { channel in message["conversationId"]?.int.map { "c:\(channel):\($0)" } }
       : nil
     let event = ChannelsEvent.message(message)
-    if message["type"]?.string == "runs.changed" { Task { [cards] in await cards.turnsEnded(besides: message) } }
+    if message["type"]?.string == "runs.changed" { cards.endTurns(besides: message) }
     guard let key else {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return

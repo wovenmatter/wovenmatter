@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import type {
   Replies,
 } from "../src/protocol.ts";
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
+import { wovenTools } from "../src/woven-tools.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -364,6 +365,44 @@ describe("the host interface", () => {
       expect(asked()).toBe(before + 1);
     } finally {
       await server.close();
+    }
+  });
+
+  it("sends the server no Woven call of a turn stopped meanwhile", async () => {
+    const link = new HostLink();
+    const sent: HostRequest[] = [];
+    const extensions: Parameters<Parameters<typeof wovenTools>[2]>[0][] = [];
+    link.attach((request) => {
+      sent.push(request);
+      const data =
+        request.method === "tools.list"
+          ? { allowed: true, instructions: "", tools: [tool("request_secret")] }
+          : { content: [{ type: "text", text: "asked" }], isError: false };
+      queueMicrotask(() => link.deliver({ type: "host.result", id: request.id, data }));
+    });
+    const stopped = new AbortController();
+    let stops = false;
+    const close = wovenTools("ada", link, (extension) => void extensions.push(extension), {
+      chat: async (id) => ({ id }),
+      sendingMachine: async () => {
+        if (stops) stopped.abort();
+        return undefined;
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(extensions.at(-1)?.tools?.length).toBe(1));
+      const registration = extensions.at(-1)!.tools![0] as unknown as {
+        execute(args: object, api: object, ctx: Context): Promise<{ isError?: boolean }>;
+      };
+      const run = () => registration.execute({}, { conversationId: 1 }, withAbortSignal(stopped.signal, BACKGROUND_CONTEXT));
+      const calls = () => sent.filter((request) => request.method === "tools.call").length;
+      expect((await run()).isError).toBe(false);
+      expect(calls()).toBe(1);
+      stops = true;
+      expect((await run()).isError).toBe(true);
+      expect(calls()).toBe(1);
+    } finally {
+      close();
     }
   });
 

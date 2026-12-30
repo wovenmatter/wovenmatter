@@ -2174,7 +2174,7 @@ package actor SessionHost: SecretKeeper {
 
   // MARK: Private cards (`SecretKeeper`)
 
-  package var takesSecrets: Bool { run == .running && !stopAsked && !closed }
+  package func takesSecrets(in turn: UUID?) -> Bool { run == .running && !stopAsked && !closed }
   package var usesSecrets: Bool { !closed }
 
   package func secretAsked(_ prompt: Prompt) {

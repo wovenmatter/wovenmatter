@@ -24,10 +24,7 @@ private extension ToolRequest {
     if caller.isChatSession, let id = caller.sessionID { return try await tools.sessions.host(for: id) }
     guard caller.sessionID == nil, caller.machineID == tools.machineID, let channelID = caller.channelID,
           let conversation = caller.channelConversation else { return nil }
-    // A channel's first turn can come before its main chat is saved; a thread cannot.
-    let main = try await tools.library.savedChannels().chats.first { $0.channelID == channelID && $0.kind == .main }
-    return try machine.channels.cards.keeper(channelID: channelID, conversationID: conversation.id,
-                                             main: main.map { $0.conversationID == conversation.id } ?? true)
+    return try machine.channels.cards.keeper(channelID: channelID, conversation: conversation)
   }
 }
 
@@ -81,7 +78,7 @@ private let secretTools: [WovenTool] = [
       let card = SecretCard(label: label, localOnly: destination.localOnly, machine: machine,
                             reason: reason, url: url, fields: fields, disclosure: "On \(machine) · \(destination.disclosure)")
       let result = try await host.requestSecret(card: card, destination: destination, timeout: timeout,
-                                            retryKey: input.optionalString("clientRequestId"))
+                                            retryKey: input.optionalString("clientRequestId"), turn: call.channelTurn)
       return secretResult.result(result)
     }),
   WovenTool(

@@ -26,7 +26,8 @@ struct ChannelsHostInterface: Sendable {
   /// This machine.
   private var host: String { library.machineID }
 
-  func handle(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  /// `turn`: for a `request_secret` call, the channel turn it came in (`ChannelSecretCards.turn`).
+  func handle(_ method: String, _ params: JSONValue, turn: UUID? = nil) async throws -> JSONValue {
     switch method {
     case "credentials":
       guard let provider = params["provider"]?.string else { throw RuntimeError.failed("credentials needs a provider.") }
@@ -61,7 +62,7 @@ struct ChannelsHostInterface: Sendable {
         file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { ChannelFile(path: path, data: $0) } }
       }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
-                                                      channelGroups: access.groups(for: channelID), channelFile: file))
+                                                      channelGroups: access.groups(for: channelID), channelFile: file, channelTurn: turn))
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()
