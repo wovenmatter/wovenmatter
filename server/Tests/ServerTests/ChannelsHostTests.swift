@@ -1972,6 +1972,7 @@ private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async 
   let client = try await host.connect()
   while !runtime.connected { try await Task.sleep(for: .milliseconds(10)) }
   let channels = host.server.channels
+  while await !channels.isReady { try await Task.sleep(for: .milliseconds(10)) }
   while await channels.toolsForTests == nil { try await Task.sleep(for: .milliseconds(10)) }
   let tools = try #require(await channels.toolsForTests)
   let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: chat(7))
