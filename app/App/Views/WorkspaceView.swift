@@ -121,6 +121,7 @@ struct WorkspaceView: View {
     /// One for the window's life.
     @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
+    @State private var threadAction: ChannelThreadAction?
     /// A move waiting for the person's answer to the server's question.
     @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
@@ -467,6 +468,14 @@ struct WorkspaceView: View {
                 try await model.workspace.mutateConversation(id: conversation.id, mutation: .rename(title))
             }
         }
+        .modifier(ChannelThreadPrompts(channels: model.channels, action: $threadAction, onError: showNotice))
+        // A thread deleted here or on another machine: its panel goes back to the main chat.
+        .onChange(of: chatPanels.panels.filter { $0.channelTarget.map(model.channels.isDeleted) == true }) { _, panels in
+            for panel in panels {
+                guard let target = panel.channelTarget else { continue }
+                _ = chatPanels.setChannel(ChannelTarget(machineID: target.machineID, channelID: target.channelID), in: panel.id)
+            }
+        }
         .sheet(item: $noteToRename) { note in
             RenameSheet(heading: "Rename \(note.kind.displayName.lowercased())", placeholder: "\(note.kind.displayName) name", initialTitle: note.title) { title in
                 try await model.workspace.mutateNote(id: note.id, mutation: .rename(title))
@@ -655,6 +664,7 @@ struct WorkspaceView: View {
                 onUnavailableMutation: showUnavailableMutation,
                 onShowPage: showPage,
                 onSelectChannel: selectChannel,
+                onThreadAction: { threadAction = $0 },
                 onOpenChannelSettings: openChannelSettings
             ))
         )
@@ -912,9 +922,9 @@ struct WorkspaceView: View {
             return .handled
         }
 
-        // A chat's link opens on the chat's machine, so its localhost is that
-        // machine's own, which only the in-app browser reaches.
-        let machine = panel.flatMap { panel in panel.channelTarget == nil ? chatMachine(panel.conversationID) : nil }
+        // A chat's or channel's link opens on the machine it runs on, so its
+        // localhost is that machine's own, which only the in-app browser reaches.
+        let machine = panel.flatMap { $0.machineID(ofChannel: model.channels.machineID(of:), ofChat: chatMachine) }
         let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
             && url.host.map(isLoopbackHost) == true
         guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
@@ -937,7 +947,7 @@ struct WorkspaceView: View {
     }
 
     /// The machine a chat runs on.
-    private func chatMachine(_ id: String?) -> String? {
+    private func chatMachine(_ id: String) -> String? {
         overview?.conversations.first { $0.id == id }?.machineID
     }
 
@@ -1820,23 +1830,12 @@ struct WorkspaceSurface: View {
         )
     }
 
-    private var workspaceContextLabel: String? {
-        _ = assets.pageRevision
-        var labels: [String] = []
-        let count = assets.tabs.noteIDs.count
-        if count > 0 { labels.append("\(count) open \(count == 1 ? "note or app" : "notes and apps")") }
-        let pageCount = assets.tabs.browserIDs.compactMap { assets.pages[$0] }
-            .filter { $0.url.hasPrefix("https://") || $0.url.hasPrefix("http://") }.count
-        if pageCount > 0 { labels.append("\(pageCount) browser URL\(pageCount == 1 ? "" : "s")") }
-        return labels.isEmpty ? nil : labels.joined(separator: " · ")
-    }
-
-    /// Open artifacts and browser tabs at send time, from the same snapshot regular chats use.
-    private func channelContext(for panelID: ChatPanelID) -> String? {
+    /// The open artifacts and browser tabs a message sent from the panel now
+    /// shares: a chat's composer says so, and a channel's also sends them.
+    private func sharedWorkspace(for panelID: ChatPanelID) -> WorkspaceVisibleContext? {
         guard panelID == .primary else { return nil }
         _ = assets.pageRevision
-        let notes = model.workspace.workspaceOverview?.notes ?? []
-        return assets.snapshot(notes: notes) { $0.title }?.promptContext
+        return assets.snapshot(notes: model.workspace.workspaceOverview?.notes ?? [], title: \.title)
     }
 
     private func chatPanel(
@@ -1876,7 +1875,7 @@ struct WorkspaceSurface: View {
             panelID: panelID,
             target: target,
             isActive: chatPanels.activePanelID == panelID,
-            context: channelContext(for: panelID),
+            context: sharedWorkspace(for: panelID),
             headerInsets: channelHeaderInsets(for: panelID, showNoteButton: showNoteButton),
             focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
             startsComposerCollapsed: panelID != .primary,
@@ -2032,6 +2031,10 @@ struct WorkspaceSurface: View {
     private func panelInputs(_ panelID: ChatPanelID, conversation: WorkspaceConversationRecord?,
                              starting: StartingChat?, focusRequestGeneration: Int?) -> ConversationPanelInputs {
         let draftKey = conversation?.id ?? NewChatDraft.draftKey(panelID)
+        // `/goal` only sets the chat's goal: no message goes, and nothing is shared.
+        let setsGoal = AgentMessageInput(
+            text: ConversationCitation.message(draftsByConversationID[draftKey, default: ""], citing: citationsByConversation[draftKey] ?? []),
+            attachments: attachmentDraftsByConversation[draftKey] ?? []).goal != nil
         return ConversationPanelInputs(
             panelID: panelID,
             agent: agent(for: conversation) ?? starting?.agent,
@@ -2039,7 +2042,7 @@ struct WorkspaceSurface: View {
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
             newChat: conversation == nil && starting == nil ? newChat(panelID) : nil,
-            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
+            attachedNoteTitle: setsGoal ? nil : sharedWorkspace(for: panelID)?.sharedLabel,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
             citations: citationsByConversation[draftKey] ?? [],

@@ -48,7 +48,10 @@ struct ChannelChatView: View {
             ChannelTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
                 if let startingMessage {
                     ChannelThreadOrigin {
-                        ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        if let sender = startingMessage.sender { ChannelSenderHeader(sender: sender) }
+                        if !startingMessage.text.isEmpty {
+                            ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        }
                     }
                 }
                 transcript(proxy)

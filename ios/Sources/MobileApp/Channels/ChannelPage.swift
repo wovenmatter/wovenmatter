@@ -35,6 +35,10 @@ struct ChannelPage: View {
                 }
             }
         }
+        // A thread deleted here or on another machine: back to where it was opened from.
+        .onChange(of: channels.isDeleted(target), initial: true) { _, deleted in
+            if deleted, !embedded { model.removeChannelChat(target) }
+        }
         // A provider connected on the Mac ends first-run setup here.
         .task(id: target.channelID) { await channels.refreshOnboarding() }
     }

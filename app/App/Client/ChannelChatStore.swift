@@ -117,11 +117,14 @@ final class ChannelChatStore {
                     guard let self else { return }
                     loading = false
                     if failure.code == .notFound, viewedID != nil {
-                        // Its thread was deleted: the page keeps what it showed, with nothing running.
+                        // Its thread was deleted: nothing runs, and no error shows until the list closes the page.
                         state.apply(.run(started: false))
                     } else {
                         error = failure.message
                     }
+                    // A thread deleted while the app was closed: the channel's list tells.
+                    let channelID = key.channelID
+                    if key.conversationID != nil { Task { [weak channels = self.channels] in await channels?.loadThreads(channelID: channelID) } }
                 })
             }
         } else if channels.isReadingSaved(key.channelID) {

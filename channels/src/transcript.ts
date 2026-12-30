@@ -7,13 +7,34 @@ import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
 import type { VisualReply } from "./protocol.ts";
 
+/** What a session's report says its turn came to, or that it needs input: the server's `SubagentMark.Outcome`. */
+export const REPORT_OUTCOMES = ["finished", "failed", "stopped", "interrupted", "question", "unreachable"] as const;
+export type ReportOutcome = (typeof REPORT_OUTCOMES)[number];
+
+/** Who sent a user message, when not the person. With neither id, an agent outside Woven Matter. */
+export type MessageSender = {
+  readonly name: string;
+  /** An agent session. */
+  readonly sessionId?: string;
+  /** Another channel, and its chat the message came from. */
+  readonly channelId?: string;
+  readonly conversationId?: number;
+  /** What made the server send it on the sender's behalf (`ItemSource`): "subagent" is a session's report. */
+  readonly source?: "subagent";
+  /** With "subagent": what the report says. */
+  readonly outcome?: ReportOutcome;
+};
+
 /** What clients render for one durable entry. */
 export type DisplayEntry = {
   readonly id: number;
   /** The conversation that owns the entry; differs from the viewed one for inherited entries. */
   readonly conversationId: number;
   readonly role: "user" | "assistant";
+  /** As the channel reads it: a channel's message starts with a line that says so. */
   readonly text: string;
+  /** user: who sent it, when not the person. */
+  readonly from?: MessageSender;
   /** The saved message timestamp, in epoch milliseconds. */
   readonly createdAt: number;
   /** Words in a tool round, not the answer that ends a turn. Never the call itself. */
@@ -92,6 +113,28 @@ export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
   return attachmentsOf(data.attachments);
 }
 
+/** Who sent a chat message, as its entry records them (`Channel.send`). */
+export function messageSender(entry: EntryRecord): MessageSender | undefined {
+  const data = entry.data;
+  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const { from, fromChannel } = data as {
+    from?: MessageSender;
+    fromChannel?: { channelId?: unknown; conversationId?: unknown };
+  };
+  if (typeof from?.name === "string") return from;
+  if (typeof fromChannel?.channelId !== "string") return undefined;
+  const { channelId, conversationId } = fromChannel;
+  // The entry names a channel by id only. Its name is in the line `message_channel` starts with (tools.ts).
+  const input = entry.model?.find((message) => message.role === "user");
+  const line = input ? messageText(input) : "";
+  const end = line.indexOf(`" (id ${channelId})`);
+  return {
+    name: (end < 0 ? "" : line.slice(line.indexOf('"') + 1, end)) || "another channel",
+    channelId,
+    ...(typeof conversationId === "number" ? { conversationId } : {}),
+  };
+}
+
 // Pi appends an idle input at submission, but a queued steer is appended by the
 // running task at a round boundary. Task IDs themselves change between rounds.
 export function isSteering(entry: EntryRecord): boolean {
@@ -135,6 +178,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
     const commentary = message.role === "assistant" && message.stopReason === "toolUse" &&
       message.content.some((block) => block.type === "toolCall");
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
+    const from = message.role === "user" ? messageSender(entry) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
@@ -144,6 +188,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...(message.role === "user" && isSteering(entry) ? { steering: true as const } : {}),
       // A caption stands in for words the reply does not have.
       text: text || (message.role === "assistant" ? captions : ""),
+      ...(from ? { from } : {}),
       ...(error ? { error } : {}),
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
