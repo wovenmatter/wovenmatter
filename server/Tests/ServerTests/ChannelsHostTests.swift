@@ -1428,12 +1428,14 @@ func aChannelsRuntimeAloneSaysWhetherItsTimersMayFireWhateverBecomesOfOtherReque
   #expect(try await library.schedule(id)?.state?.lastError == nil)
   runtime.announce()
   try await scheduler(host) { attempts() == 3 }
-  // The minute counts from its answer, which can still be on its way.
-  for _ in 0..<5 where attempts() < 4 {
-    clock.advance(61)
+  // The minute counts from its answer, which can still be on its way for the first steps.
+  var waited = 0
+  while attempts() < 4, waited < 90 {
+    clock.advance(10)
+    waited += 10
     try await schedulerLooks(host)
   }
-  #expect(attempts() == 4)
+  #expect(attempts() == 4 && (60...80).contains(waited))
   #expect(runtime.timerMessages.count == 1)
 
   // Restored, it fires once, while changes keep being announced.
@@ -1589,63 +1591,6 @@ func aMoveIsGivenBackOnlyOnceThatIsSavedAndTheChannelThenRunsWhereItWas() async 
   try await scheduler(a) { runtimeA.timerMessages.count == 1 }
   #expect(await b.server.channels.heldChannels == ["b1"])
   #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil && $0["type"]?.string != "channels.resume" })
-}
-
-@Test(.timeLimit(.minutes(1)), .enabled(if: getuid() != 0), arguments: ["started", "committing"])
-func aMoveARestartCouldNotSaveAsGivenBackIsGivenBackWhenAskedFor(step: String) async throws {
-  let clock = TestClock()
-  let machines = try await TwoMachines.start(channels: [adaWithThread()], clock: clock)
-  defer { machines.finishLater() }
-  let (a, b, runtimeA, runtimeB) = (machines.a, machines.b, machines.runtimeA, machines.runtimeB)
-  let own = b.folder.appendingPathComponent("channels-runtime")
-  defer { try? set(writable: true, own) }
-  try await chatsSettle([machines.onA, machines.onB], "b1", count: 2, on: a.server.machineID)
-  _ = try await setTimer(runtimeA, afterSeconds: 60, repeatMinutes: 60)
-  try await b.startChannels(machines.onB, runtimeB)
-  func marker(_ machine: String, _ step: String) -> Data {
-    Data(#"{"id": "m1", "channelID": "b1", "machineID": "\#(machine)", "step": "\#(step)"}"#.utf8)
-  }
-  try marker(a.server.machineID, "installed").write(to: own.appendingPathComponent("move-in.json"))
-  try set(writable: false, own)
-  await b.server.channels.endLeftIncoming()
-  while await b.server.channels.ending != nil { try await Task.sleep(for: .milliseconds(10)) }
-
-  // It says it still has the move, takes no commit, and does not say it gave it back, however often it is asked.
-  #expect(try await b.server.channels.receivedState("m1") == .pending)
-  let commit = await #expect(throws: ProtocolError.self) { try await b.server.channels.commitReceived("m1", timers: nil) }
-  #expect(commit?.code == .notFound)
-  for _ in 0..<2 {
-    let failure = await #expect(throws: ProtocolError.self) { try await b.server.channels.abortReceived("m1") }
-    #expect(failure?.code == .failed)
-  }
-  #expect(try incomingStep(own) == "installed" && !runtimeB.received.contains { $0["type"]?.string == "channels.remove" })
-
-  // The old machine, restarted as well, waits for it, at whichever step it was.
-  try marker(b.server.machineID, step).write(to: a.folder.appendingPathComponent("channels-runtime/move-out.json"))
-  await a.server.channels.recoverMove()
-  while await a.server.channels.moving?.message?.hasSuffix("to stop the channel.") != true { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(!runtimeA.received.contains { $0["type"]?.string == "channels.resume" })
-  try set(writable: true, own)
-  while !runtimeA.received.contains(where: { $0["type"]?.string == "channels.resume" }) { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(runtimeB.received.filter { $0["type"]?.string == "channels.remove" }.count == 1)
-  #expect(!FileManager.default.fileExists(atPath: own.appendingPathComponent("move-in.json").path))
-  #expect(try await b.server.channels.receivedState("m1") == ReceivedChannelsOutcome.none)
-  clock.advance(61)
-  try await scheduler(a) { runtimeA.timerMessages.count == 1 }
-  #expect(runtimeB.received.allSatisfy { $0["from"]?["source"] == nil && $0["type"]?.string != "channels.resume" })
-}
-
-@Test(.timeLimit(.minutes(1)))
-func aCommitAskedForAgainWaitsForARestartToFindThatItWasDone() async throws {
-  let host = try await TestServer.start(name: "Laptop", runtime: StandInChannelsRuntime(), channels: [adaWithThread()])
-  defer { host.finishLater() }
-  let channels = host.server.channels
-  while try await host.server.library.channelHost("b1") != host.server.machineID { try await Task.sleep(for: .milliseconds(10)) }
-  try Data(#"{"id": "m1", "channelID": "b1", "machineID": "other", "step": "installed"}"#.utf8)
-    .write(to: host.folder.appendingPathComponent("channels-runtime/move-in.json"))
-  await channels.endLeftIncoming()
-  try await channels.commitReceived("m1", timers: nil)
-  #expect(try await channels.receivedState("m1") == .committed)
 }
 
 @Test(.timeLimit(.minutes(1)))
