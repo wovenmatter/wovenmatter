@@ -118,3 +118,69 @@ it("shows a running reply's checklist, to whoever opens the chat, until the repl
     await dir.cleanup();
   }
 }, 20_000);
+
+it("keeps the open chats of a channel whose move did not happen", async () => {
+  const dir = await tempDir();
+  const asked: ((message: AssistantMessage) => void)[] = [];
+  const faux = fauxProvider({ tokensPerSecond: 100_000 });
+  faux.setResponses(Array.from({ length: 20 }, () => (_context, options) =>
+    new Promise<AssistantMessage>((resolve, reject) => {
+      asked.push(resolve);
+      options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    })));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const app = await startTestRuntime(dir.path, { models, settings: testSettings("faux/faux-1") });
+  const server = await FakeServer.open(app.socket);
+  const events = () => server.messages.flatMap((message) => (message.type === "event" ? [message.event] : []));
+  // Suspended while the model is asked: the request made after the move failed is the one to answer.
+  const failMove = async (channelId: string) => {
+    await expect.poll(() => asked.length).toBe(1);
+    asked.length = 0;
+    await server.request("channels.suspend", { channelId });
+    server.messages.length = 0;
+    await server.request("channels.resume", { channelId });
+    await expect.poll(() => asked.length).toBe(1);
+  };
+  try {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    const target = { channelId: channel.id };
+    const { conversationId, subscriptionId } = await server.request<ConversationSnapshot>("conversation.open", target);
+    await server.request("message.send", { ...target, text: "Move the site" });
+    await expect.poll(() => asked.length).toBe(1);
+    asked.shift()?.(checklist("in_progress", "pending"));
+    await server.until(() => events().some((event) => event.kind === "plan"));
+
+    // The reply goes on, and so does what the open chat gets: progress, the answer and the end.
+    await failMove(channel.id);
+    asked.shift()?.(checklist("completed", "in_progress"));
+    await server.until(() => events().some((event) => event.kind === "plan"));
+    expect(events().filter((event) => event.kind === "plan")).toEqual([{ kind: "plan", plan: plan("completed", "inProgress") }]);
+    // Again, in the same reply.
+    await failMove(channel.id);
+    asked.shift()?.(fauxAssistantMessage([fauxText("Moved.")]));
+    await server.until(() => events().some((event) => event.kind === "run" && event.state === "end"));
+    const said = events().flatMap((event) => (event.kind === "entry" ? [event.entry.text] : []));
+    expect(said).toEqual(["Moved."]);
+
+    // A chat closed while its channel is stopped stays closed.
+    await server.request("message.send", { ...target, text: "And the blog" });
+    await expect.poll(() => asked.length).toBe(1);
+    asked.length = 0;
+    await server.request("channels.suspend", target);
+    expect(await server.request("conversation.close", { ...target, conversationId, subscriptionId })).toEqual({ closed: true });
+    server.messages.length = 0;
+    await server.request("channels.resume", target);
+    await expect.poll(() => asked.length).toBe(1);
+    asked.shift()?.(fauxAssistantMessage([fauxText("Moved too.")]));
+    const other = await FakeServer.open(app.socket);
+    await expect.poll(async () => (await other.request<ConversationSnapshot>("conversation.open", target)).running).toBe(false);
+    await other.close();
+    expect(events()).toEqual([]);
+  } finally {
+    for (const resolve of asked) resolve(fauxAssistantMessage([fauxText("done")]));
+    await server.close();
+    await app.close();
+    await dir.cleanup();
+  }
+}, 20_000);

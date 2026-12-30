@@ -219,6 +219,9 @@ export function streamEvents(
 
 type SubscriptionId = string | number;
 
+/** An open conversation: its watch, none while its channel is stopped for a move, and the last revision sent. */
+type OpenConversation = { stream: ConversationWatch | undefined; previous: ConversationView; readonly ids: Set<SubscriptionId> };
+
 /**
  * One server connection. The server multiplexes its clients onto it, so a conversation may be
  * open for several subscriptions at once: it stays open until the last one closes.
@@ -227,7 +230,7 @@ class Connection {
   readonly #socket: WebSocket;
   readonly #server: Server;
   /** `<channelId>:<conversationId>` → its watch and the subscriptions that have it open. */
-  readonly #subscriptions = new Map<string, { stream: ConversationWatch; ids: Set<SubscriptionId> }>();
+  readonly #subscriptions = new Map<string, OpenConversation>();
   readonly #detachHost: () => void;
 
   constructor(socket: WebSocket, server: Server) {
@@ -253,14 +256,50 @@ class Connection {
     const streams = [...this.#subscriptions.values()];
     this.#subscriptions.clear();
     this.#server.connections.delete(this);
-    await Promise.all(streams.map(({ stream }) => stream.stop().catch(() => {})));
+    await Promise.all(streams.map(({ stream }) => stream?.stop().catch(() => {})));
   }
 
   async unsubscribeChannel(channelId: string): Promise<void> {
     for (const [key, { stream }] of this.#subscriptions) {
       if (!key.startsWith(`${channelId}:`)) continue;
       this.#subscriptions.delete(key);
-      await stream.stop().catch(() => {});
+      await stream?.stop().catch(() => {});
+    }
+  }
+
+  /** The channel stops for a move: its open conversations wait for `resumeChannel`, or for the channel to go. */
+  async suspendChannel(channelId: string): Promise<void> {
+    for (const [key, open] of this.#subscriptions) {
+      if (!key.startsWith(`${channelId}:`)) continue;
+      const { stream } = open;
+      open.stream = undefined;
+      await stream?.stop().catch(() => {});
+    }
+  }
+
+  /** The move did not happen: the conversations still open go on from what they were last sent. */
+  async resumeChannel(channelId: string): Promise<void> {
+    for (const [key, open] of this.#subscriptions) {
+      if (!key.startsWith(`${channelId}:`) || open.stream) continue;
+      try {
+        const target = await this.#server.manager.get(channelId);
+        const conversation = await target.conversation(Number(key.slice(channelId.length + 1)));
+        const stream = await conversation.watch(ctx, { min: HISTORY_LIMIT, max: HISTORY_LIMIT * 2 });
+        // Closed, or opened again, meanwhile.
+        if (this.#subscriptions.get(key) !== open || open.stream) {
+          await stream.stop();
+          continue;
+        }
+        open.stream = stream;
+        this.#endWith(key, open, stream);
+        await this.#deliver(channelId, conversation, open, stream.value);
+        this.#follow(key, channelId, conversation, open, stream);
+      } catch (error) {
+        this.#server.log(`conversation ${key} after a move that did not happen: ${String(error)}`);
+        // As after a failed watch: reconnecting opens the chats again.
+        this.#socket.close(1012, "Conversation subscription ended");
+        return;
+      }
     }
   }
 
@@ -342,11 +381,12 @@ class Connection {
       case "channels.create":
         return { channel: channel(await manager.create(request.name, { first: request.first === true })) };
       case "channels.suspend":
-        for (const connection of this.#server.connections) await connection.unsubscribeChannel(request.channelId);
+        for (const connection of this.#server.connections) await connection.suspendChannel(request.channelId);
         await manager.suspend(request.channelId);
         return { suspended: true };
       case "channels.resume":
         await manager.resume(request.channelId);
+        for (const connection of this.#server.connections) await connection.resumeChannel(request.channelId);
         return { resumed: true };
       case "channels.export":
         if (!manager.isSuspended(request.channelId)) throw new Error("only a stopped channel can be written out");
@@ -580,7 +620,7 @@ class Connection {
           if (open.ids.size) return { closed: true };
         }
         this.#subscriptions.delete(key);
-        await open.stream.stop();
+        await open.stream?.stop();
         return { closed: true };
       }
       case "conversation.open":
@@ -616,9 +656,9 @@ class Connection {
     const prior = this.#subscriptions.get(key);
     const ids = prior?.ids ?? new Set<SubscriptionId>();
     ids.add(subscriptionId);
-    const open = { stream, ids };
+    const open: OpenConversation = { stream, previous: stream.value, ids };
     this.#subscriptions.set(key, open);
-    await prior?.stream.stop();
+    await prior?.stream?.stop();
     const live = stream.value.docs["pi.live"] as LiveState | undefined;
     const { page, origin, plan } = await Promise.all([
       conversation.entries({}, HISTORY_LIMIT, undefined, ctx),
@@ -650,55 +690,8 @@ class Connection {
         throw error;
       });
     const conversationId = conversation.id;
-    let previous = stream.value;
-    afterReply.push(() => {
-      if (this.#subscriptions.get(key) !== open) return;
-      stream.start(async (call) => {
-        if (this.#subscriptions.get(key) !== open) return;
-        if (call.kind === "failed") {
-          this.send({
-            type: "event",
-            channelId,
-            conversationId,
-            event: { kind: "error", message: "Conversation updates temporarily unavailable" },
-          });
-          return;
-        }
-        let current = call.value;
-        const last = previous.entries.at(-1)?.id;
-        // Recover entries skipped when a slow listener falls behind the window.
-        if (current.before !== undefined && (last === undefined || current.before > last)) {
-          const recovered = [];
-          let cursor: import("@earendil-works/pi-durable").Cursor | undefined;
-          do {
-            const page = await conversation.entries(
-              {
-                ...(last === undefined ? {} : { minEntryId: last }),
-                maxEntryId: current.before,
-                order: "ascending",
-              },
-              HISTORY_LIMIT,
-              cursor,
-              ctx,
-            );
-            recovered.push(...page.items);
-            cursor = page.next;
-          } while (cursor !== undefined);
-          current = { ...current, entries: [...recovered, ...current.entries] };
-        }
-        for (const event of streamEvents(previous, current)) {
-          this.send({ type: "event", channelId, conversationId, event });
-        }
-        previous = call.value;
-      });
-    });
-    void stream.closed.then((end) => {
-      if (this.#subscriptions.get(key) !== open) return;
-      this.#subscriptions.delete(key);
-      // Reconnect reloads both the snapshot and its subscription after a failed watch.
-      if (end.kind !== "stopped" && this.#socket.readyState === WebSocket.OPEN)
-        this.#socket.close(1012, "Conversation subscription ended");
-    });
+    afterReply.push(() => this.#follow(key, channelId, conversation, open, stream));
+    this.#endWith(key, open, stream);
 
     const streaming = assistantText(live?.generation?.message);
     return {
@@ -712,6 +705,66 @@ class Connection {
       ...(streaming ? { streaming } : {}),
       ...(plan?.length ? { plan } : {}),
     };
+  }
+
+  /** Sends each revision of an open conversation, until it closes or its channel stops for a move. */
+  #follow(key: string, channelId: string, conversation: Conversation, open: OpenConversation, stream: ConversationWatch): void {
+    const isOpen = () => this.#subscriptions.get(key) === open && open.stream === stream;
+    if (!isOpen()) return;
+    stream.start(async (call) => {
+      if (!isOpen()) return;
+      if (call.kind === "failed") {
+        this.send({
+          type: "event",
+          channelId,
+          conversationId: conversation.id,
+          event: { kind: "error", message: "Conversation updates temporarily unavailable" },
+        });
+        return;
+      }
+      await this.#deliver(channelId, conversation, open, call.value);
+    });
+  }
+
+  /** Sends what changed since the last revision sent. */
+  async #deliver(channelId: string, conversation: Conversation, open: OpenConversation, value: ConversationView): Promise<void> {
+    const { previous } = open;
+    let current = value;
+    const last = previous.entries.at(-1)?.id;
+    // Recover entries skipped when a slow listener falls behind the window.
+    if (current.before !== undefined && (last === undefined || current.before > last)) {
+      const recovered = [];
+      let cursor: import("@earendil-works/pi-durable").Cursor | undefined;
+      do {
+        const page = await conversation.entries(
+          {
+            ...(last === undefined ? {} : { minEntryId: last }),
+            maxEntryId: current.before,
+            order: "ascending",
+          },
+          HISTORY_LIMIT,
+          cursor,
+          ctx,
+        );
+        recovered.push(...page.items);
+        cursor = page.next;
+      } while (cursor !== undefined);
+      current = { ...current, entries: [...recovered, ...current.entries] };
+    }
+    for (const event of streamEvents(previous, current)) {
+      this.send({ type: "event", channelId, conversationId: conversation.id, event });
+    }
+    open.previous = value;
+  }
+
+  #endWith(key: string, open: OpenConversation, stream: ConversationWatch): void {
+    void stream.closed.then((end) => {
+      if (this.#subscriptions.get(key) !== open || open.stream !== stream) return;
+      this.#subscriptions.delete(key);
+      // Reconnect reloads both the snapshot and its subscription after a failed watch.
+      if (end.kind !== "stopped" && this.#socket.readyState === WebSocket.OPEN)
+        this.#socket.close(1012, "Conversation subscription ended");
+    });
   }
 }
 

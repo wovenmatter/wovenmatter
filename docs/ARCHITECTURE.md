@@ -1678,7 +1678,8 @@ keeps it for all its channels.
   library holds every chat of it; the target writes itself as the channel's
   machine; the old machine removes its copy. Any failure before the switch
   leaves the channel where it was: the target removes what it received and
-  the old machine starts it again. Each side records its step, and a channel
+  the old machine starts it again, and the chats open on it go on from what
+  they last showed. Each side records its step, and a channel
   a step holds is not opened when the runtime starts, so a restart ends in one
   of those two states and never runs it on both. One move runs at a time on a
   machine. Sign-ins that are per machine are made again on the new one.

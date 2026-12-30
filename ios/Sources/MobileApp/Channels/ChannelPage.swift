@@ -20,6 +20,8 @@ struct ChannelPage: View {
                     }
                 } else {
                     ChannelChatView(model: model, channel: channel, conversationID: target.conversationID, embedded: embedded)
+                        // Another machine's channel has another chat to follow, as on the Mac.
+                        .id(ChannelConversationKey(machineID: channel.machineID, channelID: channel.id, conversationID: target.conversationID))
                 }
             } else {
                 ChannelPageFrame(title: "Channels", embedded: embedded) {
