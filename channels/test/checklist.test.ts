@@ -191,9 +191,33 @@ it("ends a chat for those who have it open when opening it once more fails, and 
     await server.until(() =>
       server.messages.some((message) => message.type === "event" && message.event.kind === "entry" && message.event.entry.text === "Yes."));
 
+    // Two open it at once. When the second fails, the first one's snapshot comes too late to be followed.
+    const openTogether = async (second: "opens" | "fails") => {
+      const prototype = Object.getPrototypeOf(chat);
+      const read = prototype.entries;
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const entries = vi.spyOn(prototype, "entries").mockImplementationOnce(async function (this: unknown, ...args: unknown[]) {
+        await held;
+        return read.apply(this, args);
+      });
+      if (second === "fails") entries.mockRejectedValueOnce(new Error("disk I/O error"));
+      server.messages.length = 0;
+      const first = server.request<ConversationSnapshot>("conversation.open", target).then(() => "opened", (error: Error) => error.message);
+      await expect.poll(() => entries.mock.calls.length).toBe(1);
+      const other = await server.request("conversation.open", target).then(() => "opened", (error: Error) => error.message);
+      release();
+      const outcome = [await first, other];
+      entries.mockRestore();
+      return outcome;
+    };
+    expect(await openTogether("fails")).toEqual(["Conversation updates temporarily unavailable", "disk I/O error"]);
+    expect(server.messages.map((message) => message.type)).toEqual(["conversation.closed", "error", "error"]);
+    expect(await openTogether("opens")).toEqual(["opened", "opened"]);
+
     // A thread that is gone is told apart from an open that failed.
     await expect(server.request("conversation.open", { ...target, conversationId: 999 })).rejects.toThrow("no thread 999");
-    expect(server.messages.flatMap((message) => (message.type === "error" ? [message.code] : []))).toEqual([undefined, undefined, "notFound"]);
+    expect(server.messages.flatMap((message) => (message.type === "error" ? [message.code] : []))).toEqual(["notFound"]);
   } finally {
     await server.close();
     await app.close();

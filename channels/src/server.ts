@@ -283,6 +283,12 @@ class Connection {
       }
       const afterReply: (() => void)[] = [];
       const result = await this.#handle(parsed.data, afterReply);
+      if (parsed.data.type === "conversation.open") {
+        // Another open of it that failed meanwhile ended its watch: refused, so it is opened again.
+        const { channelId, conversationId } = result as ConversationSnapshot;
+        if (!this.#subscriptions.get(`${channelId}:${conversationId}`)?.ids.has(parsed.data.id))
+          throw new Error("Conversation updates temporarily unavailable");
+      }
       this.send({ type: "result", id: parsed.data.id, data: result });
       for (const start of afterReply) start();
     } catch (error) {
