@@ -38,7 +38,6 @@ public final class SocketTransport: MessageTransport, Sendable {
         var closeWaiters: [CheckedContinuation<Void, Never>] = []
     }
 
-    private static let maximumMessageSize = 64 << 20
     private let connection: NWConnection
     private let queue: DispatchQueue
     private let received: AsyncThrowingStream<String, any Error>.Continuation
@@ -211,7 +210,7 @@ public final class SocketTransport: MessageTransport, Sendable {
                     defer { state.fragments = Data() }
                     return state.fragments
                 }
-                if state.withLock({ $0.fragments.count }) > Self.maximumMessageSize { return fail() }
+                if state.withLock({ $0.fragments.count }) > Message.maximumSize { return fail() }
                 if let message { received.yield(String(decoding: message, as: UTF8.self)) }
             case 0x8:
                 connection.cancel()

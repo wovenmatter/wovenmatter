@@ -3297,7 +3297,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Have this session prompted again after a delay, with an instruction to yourself; returns its `scheduleID`.\nRepeats when `repeatMinutes` is given. Cancel it with `delete_schedule`.",
+    "description" : "Have this chat prompted again after a delay, with an instruction to yourself; returns its `scheduleID`.\nRepeats when `repeatMinutes` is given. Cancel it with `delete_schedule`.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -3343,7 +3343,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Have this session woken at a time with a message to yourself, e.g. to check on something later; returns its `scheduleID`.\nCancel it with `delete_schedule`.",
+    "description" : "Have this chat woken at a time with a message to yourself, e.g. to check on something later; returns its `scheduleID`.\nCancel it with `delete_schedule`.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

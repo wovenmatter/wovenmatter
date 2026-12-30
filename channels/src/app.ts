@@ -5,6 +5,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { createChannelHarnessOptions } from "./agent.ts";
+import { fileLocator } from "./attachments.ts";
 import { ChannelManager } from "./channels.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
 import {
@@ -28,6 +29,7 @@ import { channelLocalServers, checkModelRoles, createChannelModels, refreshChann
 import { wovenTools } from "./woven-tools.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ChannelRuns } from "./runs.ts";
+import { ChannelSpeeds, type ChannelSpeedsOptions } from "./speeds.ts";
 import { type ChannelServer, type ChannelMoves, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
@@ -61,6 +63,8 @@ export type StartOptions = {
   readonly settings?: SettingsStore;
   /** Pi's model catalog service (tests point it at a fake). */
   readonly catalog?: { readonly fetch?: typeof fetch; readonly baseUrl?: string; readonly now?: () => number };
+  /** Where the account's speeds are read from (tests reach no provider). */
+  readonly speeds?: Pick<ChannelSpeedsOptions, "fetch" | "codexRelease">;
   /** How long a host request waits for the server (tests shorten it). */
   readonly hostTimeoutMs?: number;
   /** Library copy timing (tests shorten it). */
@@ -105,6 +109,9 @@ export async function startRuntime(
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
   });
+  // Sent at once, so in order with the turns' tool calls. A lost connection ends every turn by itself.
+  const turnEnded = (channelId: string, turn?: { conversationId: number; id: number }) =>
+    void host.call("turn.ended", { channelId, ...(turn ? { turn } : {}) }).catch(() => {});
   // A new key or sign-in ends what the old one's usage limits said.
   let limits: ModelAvailability | undefined;
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
@@ -153,6 +160,12 @@ export async function startRuntime(
           onLocalServersChanged: (ids) => log(`local model servers: ${ids.join(", ")} changed`),
         });
     const models = options.models ?? (live as NonNullable<typeof live>);
+    const speeds = new ChannelSpeeds({
+      directory: config.paths.dataDir,
+      models,
+      signIn: () => credentials.held("openai-codex"),
+      ...options.speeds,
+    });
     // This machine's local model servers, from the server: on every connection, when it says they
     // changed, and when someone opens a model list. Their keys are asked for again each time.
     const localServers = live ? channelLocalServers(live) : undefined;
@@ -206,6 +219,7 @@ export async function startRuntime(
     const profiles = new ProfileStore(profileSet, {
       persist: (set) => settings.update((current) => ({ ...current, ...profilesToRaw(set) })).then(() => {}),
       checkModel: (ref) => settingsService?.checkModel(ref),
+      speeds: (ref) => speeds.known(ref),
     });
     const availability = new ModelAvailability({
       store: registry,
@@ -222,6 +236,7 @@ export async function startRuntime(
       async (text) => (await host.call("titles.generate", { text }, { timeoutMs: 120_000 })).title,
     );
     const images = await createNodePiImages();
+    const locateFile = fileLocator(host.call);
     if (env && config.earlierEngine) {
       const channels = [...(await registry.list()), ...(await registry.listDeleted())];
       const emptied = await carryEngineFiles({
@@ -242,8 +257,11 @@ export async function startRuntime(
       // The server removes a Mac's earlier VM once this is here.
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
+    // Interrupted work needs the server for its files and credentials.
+    const resuming = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
+      resuming: resuming.promise,
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -272,6 +290,7 @@ export async function startRuntime(
           chat: async (conversationId) => (await self.get(channel.id)).chat(conversationId),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
+          atSpeed: (model, speed, body) => speeds.payload(model, speed, body),
           onSubagent: (event) =>
             log(
               `channel ${channel.id}: subagent ${event.phase} on ${event.model}${event.self ? " (self)" : ""}${event.reasoning ? ` (${event.reasoning})` : ""}${event.detail ? `: ${event.detail}` : ""}`,
@@ -287,6 +306,8 @@ export async function startRuntime(
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(channel.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
+          locateFile,
+          onTurnEnd: (conversationId, id) => turnEnded(channel.id, { conversationId, id }),
           memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
@@ -300,6 +321,7 @@ export async function startRuntime(
       },
       onChannelClosed: (channel, reason) => {
         runs.forget(channel.id);
+        turnEnded(channel.id);
         if (reason !== "closed") log(`channel ${channel.id} harness ${reason}`);
       },
       onChannelDeleted: async (channel) => {
@@ -392,11 +414,12 @@ export async function startRuntime(
       store: settings,
       searchProvider,
       modelLimit: (ref) => availability.limit(ref),
+      speeds,
       // Whoever opens a model list sees Pi's current one (fetched when the stored one is over
-      // four hours old) and this machine's local model servers; a slow catalog never holds the
-      // list up long.
+      // four hours old), this machine's local model servers and the speeds its sign-in offers; a
+      // slow catalog never holds the list up long.
       refreshModels: async () => {
-        await Promise.all([refreshModels(), loadLocalServers()]);
+        await Promise.all([refreshModels(), loadLocalServers(), speeds.refresh()]);
       },
     });
     server = await startServer({
@@ -413,6 +436,7 @@ export async function startRuntime(
       moves,
       log,
     });
+    void host.ready().then(resuming.resolve);
     memory?.start();
     // What an earlier release kept on this machine alone moves to the library once: its settings,
     // and its sidebar groups and order.

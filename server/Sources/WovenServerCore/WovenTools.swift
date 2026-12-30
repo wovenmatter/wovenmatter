@@ -49,6 +49,8 @@ package struct ToolRequest: Sendable {
   package let forwarded: Bool
   /// The file a channel's `send_file` names, as the channels runtime read it from the channel's files.
   package var channelFile: ChannelFile? = nil
+  /// The channel turn a `request_secret` call came in, which its card closes with.
+  package var channelTurn: UUID? = nil
 
   /// Sends this same call to `machineID`'s server when it is not this
   /// machine, and returns its result; nil means carry it out here. A call
@@ -158,7 +160,8 @@ package final class WovenTools: Sendable {
   /// Carries out one call. Every failure comes back as an error result. `channelGroups` are the
   /// groups a channel caller may use, as the read that let it call found them; nil reads them here.
   package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
-                    channelGroups: Set<ToolGroup>? = nil, channelFile: ChannelFile? = nil) async -> ToolResult {
+                    channelGroups: Set<ToolGroup>? = nil, channelFile: ChannelFile? = nil,
+                    channelTurn: UUID? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forChannels || caller.channelID == nil else { return .error("Channels cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
@@ -198,7 +201,7 @@ package final class WovenTools: Sendable {
       }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
-                           channelFile: channelFile)
+                           channelFile: channelFile, channelTurn: channelTurn)
     do {
       return Self.structured(try await tool.run(call))
     } catch let failure as ToolFailure {

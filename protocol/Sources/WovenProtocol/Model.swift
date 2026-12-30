@@ -455,6 +455,9 @@ public struct ChannelConversation: Codable, Sendable, Hashable {
   public var id: Int
   public var threadTitle: String?
 
+  /// The channel's main chat: the runtime gives every thread a title, if only "Untitled thread".
+  public var isMain: Bool { threadTitle == nil }
+
   public init(id: Int, threadTitle: String? = nil) {
     self.id = id
     self.threadTitle = threadTitle
@@ -485,6 +488,17 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
     self.source = source
     self.channelConversation = channelConversation
     self.outcome = outcome
+  }
+
+  /// What a channel said to another, without the line that names it to the model
+  /// (`channels/src/tools.ts`). Only for a message to a channel whose author has a
+  /// `channelID`: anyone may write the same words. It matches the whole line, as a name may
+  /// hold any part of it.
+  public static func withoutChannelLine(_ text: String) -> String {
+    guard text.hasPrefix("[Message from channel ") else { return text }
+    let line = #/\[Message from channel "[\s\S]*?" \(id [^\s()]+\) in its (?:main chat|thread “[\s\S]*?”) \(conversation \d+\)\]\n/#
+    guard let match = text.prefixMatch(of: line.matchingSemantics(.unicodeScalar)) else { return text }
+    return String(text[match.range.upperBound...])
   }
 }
 
