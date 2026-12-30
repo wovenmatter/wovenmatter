@@ -229,12 +229,11 @@ struct ConversationComposer: View {
                 }
             }
             if let attachedNoteTitle {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "doc.text")
-                    Text(attachedNoteTitle)
-                        .lineLimit(1)
-                    Text("shared on send")
-                        .foregroundStyle(WovenPalette.mutedForeground)
+                    // One text, so a narrow panel wraps it and hides none of what is shared.
+                    Text("\(attachedNoteTitle)\u{2002}\(Text("shared on send").foregroundStyle(WovenPalette.mutedForeground))")
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 11.5, weight: .medium))

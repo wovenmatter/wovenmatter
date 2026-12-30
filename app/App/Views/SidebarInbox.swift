@@ -341,7 +341,10 @@ struct SidebarInboxPage: View {
                 isRunning: activity(item) != .idle,
                 inboxAction: inboxAction(item, order: order),
                 inboxPin: pin(item, neighbors: pinnedNeighbors),
-                onExport: { ConversationExport.saveMessages(of: chat.target, in: channels) }
+                threadMenu: chat.kind == .thread
+                    ? ChannelThreadMenuButtons(channels: channels, target: chat.target, title: chat.title, onAction: actions.onThreadAction)
+                    : nil,
+                onExport: chat.kind == .main ? { ConversationExport.saveMessages(of: chat.target, in: channels) } : nil
             ) {
                 actions.onSelectChannel(chat.target)
             }

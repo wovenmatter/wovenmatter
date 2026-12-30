@@ -90,18 +90,51 @@ enum ChannelReplyIssue: Equatable, Sendable {
 
 // MARK: - Conversations
 
+/// Who sent a channel a message, when not the person: an agent session, a chat of
+/// another channel, or, with neither id, an agent outside Woven Matter.
+struct ChannelMessageSender: Equatable, Sendable {
+    /// Its name when it sent the message.
+    let name: String
+    var sessionID: String?
+    var channelID: String?
+    /// The chat of the other channel it was sent from.
+    var conversationID: Int?
+    /// What made the server send it on the sender's behalf.
+    var source: ItemSource?
+    var outcome: SubagentMark.Outcome?
+
+    /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
+    var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+}
+
+extension SubagentMark.Outcome {
+    /// What it says after the session's name.
+    var words: String {
+        switch self {
+        case .finished: "finished"
+        case .failed: "failed"
+        case .stopped: "stopped"
+        case .interrupted: "was cut off"
+        case .question: "needs input"
+        case .unreachable: "could not be reached"
+        }
+    }
+}
+
 struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     let id: Int
     /// The conversation that owns the entry; differs from the viewed one for inherited entries.
     let conversationId: Int
     let isUser: Bool
-    let text: String
+    /// Empty for a session's report, which shows as its outcome.
+    var text: String
     let createdAt: Date
     var error: String?
     let issue: ChannelReplyIssue?
     var isStopped: Bool
     var isCommentary = false
     var isSteering = false
+    var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
     /// Images the person attached to their message, or the files the channel handed back with `send_file`.
@@ -150,6 +183,22 @@ extension ChannelDisplayEntry {
                                                       digest: reply.digest)
                   },
                   attachments: entry.attachments ?? [])
+        if let from = entry.from {
+            attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
+                                               conversationID: from.conversationId,
+                                               source: from.source.flatMap(ItemSource.init(rawValue:)),
+                                               outcome: from.outcome.flatMap(SubagentMark.Outcome.init(rawValue:))))
+        }
+    }
+
+    /// Says who sent it. A report shows as its outcome, and a channel's message without the line that names it to the model.
+    private mutating func attribute(to from: ChannelMessageSender) {
+        if from.report != nil {
+            text = ""
+        } else if from.channelID != nil, text.hasPrefix("[Message from "), let line = text.range(of: "]\n") {
+            text = String(text[line.upperBound...])
+        }
+        sender = from
     }
 
     /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
@@ -184,6 +233,11 @@ extension ChannelDisplayEntry {
                 var shown = entry(item, isUser: true, text: text)
                 shown.isSteering = steering
                 shown.attachments = attachments
+                if let author = item.author {
+                    shown.attribute(to: ChannelMessageSender(name: author.name, sessionID: author.sessionID, channelID: author.channelID,
+                                                             conversationID: author.channelConversation?.id,
+                                                             source: author.source, outcome: author.outcome))
+                }
                 entries.append(shown)
             case .assistantMessage(let text, let attachments):
                 var shown = entry(item, isUser: false, text: text)
@@ -241,7 +295,7 @@ extension ChannelConversationState {
         running = snapshot.running
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
-        let recorded = Set(entries.filter(\.isUser).map(\.text))
+        let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
         self.pending = pending.filter { !recorded.contains($0.text) }
     }
 
@@ -257,7 +311,7 @@ extension ChannelConversationState {
             streaming = (streaming ?? "") + text
         case .entry(let wire):
             let entry = ChannelDisplayEntry(wire)
-            if entry.isUser, let index = pending.firstIndex(where: { $0.text == entry.text }) {
+            if entry.isUser, entry.sender == nil, let index = pending.firstIndex(where: { $0.text == entry.text }) {
                 pending.remove(at: index)
             }
             entries = Self.merge(entries, [entry])
@@ -289,29 +343,13 @@ struct ExportedMessage {
 }
 
 extension ChannelDisplayEntry {
-    /// What an export has of it: its words and files, without what the server and the runtime write
-    /// into a message for the model. Nil when it has neither, as for a stop or a visual reply.
+    /// What an export has of it: its words and files, and of a session's report what it came to.
+    /// Nil when it has none of them, as for a stop or a visual reply.
     var exported: ExportedMessage? {
+        let outcome = sender?.report?.words
+        let text = outcome.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? text
         guard !text.isEmpty || !attachments.isEmpty else { return nil }
-        var sender = isUser ? "User" : "Assistant"
-        var text = text
-        // The line `message_channel` starts another channel's message with (`channels/src/tools.ts`).
-        if isUser, let line = text.prefixMatch(of: #/\[Message from channel "([^\n]*?)" \(id [0-9a-fA-F-]{36}\)[^\n]*\]\n/#) {
-            sender = "From \(line.1)"
-            text = String(text[line.range.upperBound...])
-        // A session's report to the channel that started it (`Subagents.report`): what it came to, never its text.
-        } else if isUser, let report = text.prefixMatch(of:
-            #/This message is from Woven Matter, not the person: the sessions you started report\.\n\nSession “([^\n]*)” \(session [^\s,]+, \w+\)(?: \[(\w+)\])?/#) {
-            sender = "From \(report.1)"
-            text = switch report.2 {
-            case "finished": "Finished"
-            case "failed": "Failed"
-            case "stopped": "Stopped"
-            case "interrupted": "Was cut off"
-            case "unreachable": "Could not be reached"
-            default: "Needs input"
-            }
-        }
-        return ExportedMessage(sender: sender, createdAt: createdAt, text: text, attachments: attachments)
+        return ExportedMessage(sender: sender.map { "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
+                               createdAt: createdAt, text: text, attachments: attachments)
     }
 }

@@ -138,51 +138,6 @@ struct ChannelTurnTests {
         let end = rows()[1].messages.last!
         precondition(end.error == nil && !end.isStopped && end.createdAt.timeIntervalSince1970 == 8)
 
-        // An export keeps the words and files a chat shows, and nothing the server or runtime wrote for the model.
-        let plan = Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: "d", size: 12)
-        let started = "This message is from Woven Matter, not the person: the sessions you started report.\n\n"
-        let transcript = [
-            item(1, "1", .userMessage(text: "Go", attachments: [plan])),
-            item(2, "2", .toolCall(ToolCall(name: "bash", input: "hidden", output: "hidden"))),
-            item(8, "2.1", .toolCall(ToolCall(name: "thinking", input: "hidden", output: "hidden", kind: .thinking))),
-            item(9, "2.2", .toolCall(ToolCall(name: "todo", input: "hidden", plan: [PlanEntry(text: "hidden", status: .pending)]))),
-            item(3, "3", .assistantMessage(text: "Done")),
-            item(4, "4", .userMessage(text: "[Message from channel \"Ada\" (id 0b5f8f0e-6c1c-4f43-9a55-0d3a6f0f2c11) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease")),
-            item(5, "5", .userMessage(text: started + "Session “Tests” (session s-1, codex) [failed]:\nraw text")),
-            item(6, "6", .userMessage(text: started + "Session “Build” (session s-2, codex) is blocked on a question (promptID p): raw text")),
-            item(7, "7", .notice(Notice(kind: .interrupted, text: "stopped"))),
-        ]
-        boundary = nil
-        let exported = String(decoding: ExportedMessage.markdown(
-            title: "Eli", ChannelDisplayEntry.saved(transcript, conversationID: 4, continuing: &boundary).compactMap(\.exported)), as: UTF8.self)
-        precondition(exported == """
-            # Eli
-
-            ## User · 1970-01-01T00:00:01Z
-
-            Go
-
-            Attachment: plan.pdf (application/pdf, 12 bytes)
-
-            ## Assistant · 1970-01-01T00:00:03Z
-
-            Done
-
-            ## From Ada · 1970-01-01T00:00:04Z
-
-            Look [here]
-            please
-
-            ## From Tests · 1970-01-01T00:00:05Z
-
-            Failed
-
-            ## From Build · 1970-01-01T00:00:06Z
-
-            Needs input
-
-            """, exported)
-
         // A chat attached to a message is refused, in the words files have, only when one message cannot carry it.
         let limit = PutContent.maximumSize
         precondition(limit > AgentMessageAttachmentLimits.maximumFileBytes)
@@ -206,6 +161,118 @@ struct ChannelTurnTests {
             precondition(rows().last?.commentary.map(\.text) == (steering ? ["One"] : []))
             precondition(rows().last?.startedAt == Date(timeIntervalSince1970: steering ? 1 : 7))
         }
+        // A message the person did not send says who did, without the words that tell the channel so,
+        // on the live stream and in the library's copy.
+        func sent(_ text: String, from: ChannelsWire.MessageSender?) throws -> [ChannelDisplayEntry] {
+            var wire = try JSONDecoder().decode(ChannelsWire.DisplayEntry.self, from: Data(input.utf8))
+            wire.text = text
+            wire.from = from
+            var saved = item(1, "1", .userMessage(text: text))
+            saved.author = from.map { ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
+                                                 source: $0.source.flatMap(ItemSource.init(rawValue:)),
+                                                 channelConversation: $0.conversationId.map { ChannelConversation(id: $0) },
+                                                 outcome: $0.outcome.flatMap(SubagentMark.Outcome.init(rawValue:))) }
+            boundary = nil
+            return [ChannelDisplayEntry(wire)] + ChannelDisplayEntry.saved([saved], conversationID: 4, continuing: &boundary)
+        }
+        func sender(_ json: String) throws -> ChannelsWire.MessageSender {
+            try JSONDecoder().decode(ChannelsWire.MessageSender.self, from: Data(json.utf8))
+        }
+        let report = "This message is from Woven Matter, not the person: the sessions you started report.\n\nSession “Tests” (session s-1, codex) [finished]:\nOK"
+        // What a session says stays whole, even the words of a report; so do reports saved before they were marked.
+        for text in ["Done?", report] {
+            for entry in try sent(text, from: sender(#"{"name":"Tests","sessionId":"s-1"}"#)) {
+                precondition(entry.isUser && entry.text == text && entry.sender?.sessionID == "s-1" && entry.sender?.report == nil)
+            }
+        }
+        for outcome in [SubagentMark.Outcome.failed, .question] {
+            for entry in try sent(report, from: sender(#"{"name":"Tests","sessionId":"s-1","source":"subagent","outcome":"\#(outcome.rawValue)"}"#)) {
+                precondition(entry.text.isEmpty && entry.sender?.report == outcome)
+            }
+        }
+        // An agent known by name alone is still not the person.
+        for entry in try sent("Hello", from: sender(#"{"name":"an agent outside Woven Matter"}"#)) {
+            precondition(entry.text == "Hello" && entry.sender?.name == "an agent outside Woven Matter")
+        }
+        let other = try sender(#"{"name":"Ada","channelId":"a-1","conversationId":4}"#)
+        for entry in try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other) {
+            precondition(entry.text == "Look [here]\nplease" && entry.sender?.channelID == "a-1" && entry.sender?.conversationID == 4)
+        }
+        for entry in try sent(report, from: nil) { precondition(entry.sender == nil && entry.text == report) }
+
+        // An export keeps the words and files a chat shows, and nothing written for the model: the same from
+        // the live chat and from the library's copy.
+        let plan = Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: "d", size: 12)
+        let own = [
+            item(1, "1", .userMessage(text: "Go", attachments: [plan])),
+            item(2, "2", .toolCall(ToolCall(name: "bash", input: "hidden", output: "hidden"))),
+            item(3, "2.1", .toolCall(ToolCall(name: "thinking", input: "hidden", output: "hidden", kind: .thinking))),
+            item(4, "2.2", .toolCall(ToolCall(name: "todo", input: "hidden", plan: [PlanEntry(text: "hidden", status: .pending)]))),
+            item(5, "3", .assistantMessage(text: "Done")),
+            item(6, "4", .notice(Notice(kind: .interrupted, text: "stopped"))),
+        ]
+        boundary = nil
+        let before = ChannelDisplayEntry.saved(own, conversationID: 4, continuing: &boundary)
+        func from(_ source: String, _ outcome: String? = nil) throws -> ChannelsWire.MessageSender {
+            try sender(#"{"name":"Tests","sessionId":"s-1""# + source + (outcome.map { #","outcome":"\#($0)""# } ?? "") + "}")
+        }
+        let received = [
+            try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other),
+            // What a session says is its own words, even the words of a report.
+            try sent(report, from: from("")),
+            try sent(report, from: from(#","source":"subagent""#, "failed")),
+            try sent(report, from: from(#","source":"subagent""#, "question")),
+            try sent(report, from: from(#","source":"subagent""#)),
+            // The person's words stay whole, whatever they look like.
+            try sent("[Message from channel \"Ada\" (id a-1)]\nHi", from: nil),
+        ]
+        for copy in 0...1 {
+            let exported = String(decoding: ExportedMessage.markdown(
+                title: "Eli", (before + received.map { $0[copy] }).compactMap(\.exported)), as: UTF8.self)
+            // The live message is stamped at one second, as the saved one is.
+            let at = "1970-01-01T00:00:01Z"
+            precondition(exported == """
+                # Eli
+
+                ## User · \(at)
+
+                Go
+
+                Attachment: plan.pdf (application/pdf, 12 bytes)
+
+                ## Assistant · 1970-01-01T00:00:05Z
+
+                Done
+
+                ## From Ada · \(at)
+
+                Look [here]
+                please
+
+                ## From Tests · \(at)
+
+                \(report)
+
+                ## From Tests · \(at)
+
+                Failed
+
+                ## From Tests · \(at)
+
+                Needs input
+
+                ## From Tests · \(at)
+
+                Finished
+
+                ## User · \(at)
+
+                [Message from channel "Ada" (id a-1)]
+                Hi
+
+                """, exported)
+        }
+
         print("Channel turn checks passed")
     }
 }

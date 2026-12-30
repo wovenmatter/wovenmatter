@@ -203,20 +203,23 @@ struct MirrorChannel: Decodable, Sendable {
     var tool: Tool?
     /// A visual reply the channel published with `render_html`.
     var visualReply: VisualReply?
-    /// A message an agent session sent (`message_channel`).
-    var from: From?
+    /// Who sent a user message, when not the person.
+    var from: ChannelsWire.MessageSender?
     var steering: Bool?
     /// The images the person attached to their message, or the file the channel handed back (`send_file`).
     var attachments: [Attachment]?
-
-    struct From: Decodable, Sendable {
-      var name: String
-      var sessionId: String
-    }
   }
 
   var channel: Channel
   var conversations: [Conversation]
+  struct DeletedThread: Decodable, Sendable {
+    var conversationId: Int
+    /// Unix milliseconds.
+    var deletedAt: Double
+  }
+
+  /// Every thread deleted so far; left out while this connection has had the same list.
+  var deletedThreads: [DeletedThread]?
   var items: [Item]
   var upTo: Int64
 }
@@ -339,12 +342,22 @@ enum ChannelsMirrorMapping {
     let items = push.items.map { item in
       let session = channelSession(host: host, channelID: channel.id, conversationID: item.conversationId)
       return ChannelMirror.Item(id: "\(session):\(item.key)", sessionID: session, content: content(item),
-                            author: item.from.map { ItemAuthor(channelID: nil, name: $0.name, sessionID: $0.sessionId) },
+                            author: item.from.map {
+                              ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
+                                         source: $0.source.flatMap(ItemSource.init(rawValue:)),
+                                         channelConversation: $0.conversationId.map { ChannelConversation(id: $0) },
+                                         outcome: $0.outcome.flatMap(SubagentMark.Outcome.init(rawValue:)))
+                            },
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return ChannelMirror(
       channel: ChannelMirror.Channel(id: channel.id, name: channel.name, trashed: channel.deleted, createdAt: date(channel.createdAt)),
-      chats: chats, items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
+      chats: chats,
+      deletedThreads: (push.deletedThreads ?? []).map { thread in
+        ChannelMirror.DeletedThread(channelID: channel.id, conversationID: thread.conversationId,
+                                    deletedAt: Date(timeIntervalSince1970: thread.deletedAt / 1000))
+      },
+      items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
   }
 
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {

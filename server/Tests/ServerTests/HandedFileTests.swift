@@ -137,7 +137,7 @@ func aChannelsHandedFileComesBackWithTheResultAndACallerInNoChatIsRefused() asyn
   #expect(offered.contains("send_file"))
 
   let csv = Data("month,total\nOct,12\n".utf8)
-  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1")
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   let result = await tools.call("send_file", arguments: .object(["path": .string("/workspace/sales.csv"), "caption": .string("Sales")]),
                                 caller: channel, channelFile: ChannelFile(path: "/workspace/sales.csv", data: csv))
   #expect(!result.isError)

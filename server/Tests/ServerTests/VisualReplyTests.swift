@@ -103,7 +103,7 @@ func aChannelIsOfferedTheHostsToolsButNothingOnTheHostIsReadForItsVisualReply() 
   let tools = try #require(await machine.server.channels.toolsForTests)
   let offered = tools.listing(forChannels: true).compactMap { $0["name"]?.string }
   #expect(["render_html", "preview_html", "browser", "computer"].allSatisfy(offered.contains))
-  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1")
+  let channel = ToolCaller(machineID: machine.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1))
   #expect(await tools.call("list_channels", arguments: .object([:]), caller: channel) == .error("Channels cannot use list_channels."))
 
   let image = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).png")

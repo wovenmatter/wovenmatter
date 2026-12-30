@@ -20,6 +20,8 @@ struct RowMenuIdentity: Hashable {
     let title: String
     let isPinned: Bool
     let actionsRestricted: Bool
+    /// The channel's machine is away, so its thread cannot change.
+    var isReadOnly = false
     var settles: String? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
     var moveTargets: [ConversationMoveTarget] = []

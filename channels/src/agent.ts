@@ -114,6 +114,8 @@ export type ChannelAgentOptions = {
   readonly wovenTools?: (install: (extension: Extension) => void) => () => void;
   /** The MCP gateway's tools, which every channel gets (`gateway-tools.ts`); returns what stops them. */
   readonly gatewayTools?: (install: (extension: Extension) => void) => () => void;
+  /** Throws when `conversationId` is no chat of the channel any more (`Channel.chat`): its tool calls are refused. */
+  readonly chat?: (conversationId: number) => Promise<unknown>;
   readonly onReport?: (error: unknown, info: unknown) => void;
   readonly compaction?: CompactionConfig;
   readonly contextWindows?: RawSettings["contextWindows"];
@@ -266,8 +268,28 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     typeof options.profile === "function" ? options.profile() : options.profile;
   // The channel's identity, standing instructions and memory; subagents run without them.
   const memory = options.memory;
+  const chat = options.chat;
   const identity = defineExtension({
     name: "channel-preamble",
+    ...(chat
+      ? {
+          hooks: [
+            {
+              task: "pi.tool" as const,
+              handlers: {
+                beforeTool: async (_call: unknown, api: HookApi) => {
+                  try {
+                    await chat(Number(api.conversationId));
+                    return undefined;
+                  } catch (error) {
+                    return { block: error instanceof Error ? error.message : String(error) };
+                  }
+                },
+              },
+            },
+          ],
+        }
+      : {}),
     sections: [
       section("preamble", () => preamble(options), { tag: false }),
       ...(memory ? [section("memory", () => memory())] : []),

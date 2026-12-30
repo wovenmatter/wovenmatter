@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalChannelEnvironment } from "../src/env.ts";
 import { HostLink } from "../src/host/link.ts";
 import { fallbackNote } from "../src/limits.ts";
 import { contextNote } from "../src/message-context.ts";
+import { mirrorItems } from "../src/mirror.ts";
 import type {
   AccountsSummary,
   ChannelSummary,
@@ -109,6 +111,14 @@ describe("the host interface", () => {
       `in its thread “Build changes” (conversation ${thread.conversationId})`,
     );
     expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+    // The chat and the library copy say which channel's chat it came from.
+    const received: EntryRecord[] = [];
+    for await (const entry of grace.ownEntries(graceThread.conversationId)) {
+      if (entry.kind === "channel.input") received.push(entry);
+    }
+    const from = { name: "Ada", channelId: ada.id, conversationId: thread.conversationId };
+    expect(received.map((entry) => displayEntry(entry)?.from)).toEqual([from]);
+    expect(mirrorItems(received).items.map(({ item }) => item.from)).toEqual([from]);
     const adaMain = await ada.main();
     expect(await inputs(ada, adaMain.id)).toEqual(["Start here."]);
 
@@ -121,6 +131,10 @@ describe("the host interface", () => {
     const server = await FakeServer.open(app.socket);
     try {
       await server.request("thread.delete", { channelId: ada.id, conversationId: thread.conversationId });
+      // Nothing is left to read or export.
+      await expect(server.request("conversation.history", {
+        channelId: ada.id, conversationId: thread.conversationId, beforeEntryId: Number.MAX_SAFE_INTEGER,
+      })).rejects.toThrow(/no thread/);
       const request = { channelId: ada.id, conversationId: thread.conversationId, text: "Session report." };
       await expect(server.request("message.send", { ...request, routing: "thread" })).rejects.toThrow(/no thread/);
       await expect(server.request<Replies["message.send"]>("message.send", { ...request, routing: "reply" }))
@@ -208,6 +222,7 @@ describe("the host interface", () => {
       "mirror.channel": () => ({}),
       "mirror.purge": () => ({}),
     };
+    const arrivals: MirrorChannel[] = [];
     const folders = { a: join(dir.path, "a-folders"), b: join(dir.path, "b-folders") };
     app = await startTestRuntime(join(dir.path, "a"), { models: echoModels().models, env: new LocalChannelEnvironment(folders.a) });
     const there = await startTestRuntime(join(dir.path, "b"), {
@@ -215,7 +230,13 @@ describe("the host interface", () => {
       env: new LocalChannelEnvironment(folders.b),
     });
     const here = await FakeServer.open(app.socket, handlers);
-    const away = await FakeServer.open(there.socket, handlers);
+    const away = await FakeServer.open(there.socket, {
+      ...handlers,
+      "mirror.channel": (push) => {
+        arrivals.push(push);
+        return {};
+      },
+    });
     type Channel = { channel: ChannelSummary };
     const names = async (server: FakeServer) =>
       (await server.request<{ channels: ChannelSummary[] }>("channels.list")).channels.map((channel) => channel.name);
@@ -228,6 +249,13 @@ describe("the host interface", () => {
       await writeFile(join(folder, "notes.md"), "kept");
       const sent = await (await app.manager.get(ada.id)).send("remember me");
       await expect(sent.submission.wait(BACKGROUND_CONTEXT)).resolves.toMatchObject({ status: "done" });
+
+      // Its newest entries are in a thread deleted before the move.
+      const source = await app.manager.get(ada.id);
+      const thread = await source.fork({ entryId: await source.latestEntryId() });
+      await (await source.send("in the thread", thread.conversationId)).submission.wait(BACKGROUND_CONTEXT);
+      const saved = await source.latestEntryId();
+      await here.request("thread.delete", { channelId: ada.id, conversationId: thread.conversationId });
 
       // Stopped here while it moves: listed as moving, never opened.
       await here.request("channels.suspend", { channelId: ada.id });
@@ -243,6 +271,10 @@ describe("the host interface", () => {
 
       expect(await names(here)).toEqual(["Bo"]);
       expect(await names(away)).toEqual(["Ada"]);
+      // The new machine's copy reaches as far as the old one's had, and names the deleted thread.
+      await vi.waitFor(() => expect(arrivals.at(-1)?.upTo).toBeGreaterThanOrEqual(saved), { timeout: 5000 });
+      expect(arrivals.flatMap((push) => push.deletedThreads ?? [])[0]?.conversationId).toBe(thread.conversationId);
+      expect(arrivals.at(-1)?.conversations.map((chat) => chat.kind)).toEqual(["main"]);
       // Its folder went with it.
       expect(existsSync(folder)).toBe(false);
       const arrived = join(folders.b, "Ada");
@@ -261,6 +293,136 @@ describe("the host interface", () => {
       await here.close();
       await away.close();
       await there.close();
+    }
+  });
+
+  /** Two runtimes, and a channel that moves between them by `move`. */
+  const twoRuntimes = async (tokensPerSecond?: number) => {
+    const pushes: MirrorChannel[] = [];
+    const handlers: HostHandlers = {
+      "mirror.checkpoints": () => ({ channels: {} }),
+      "mirror.channel": (push) => {
+        pushes.push(push);
+        return {};
+      },
+      "mirror.purge": () => ({}),
+    };
+    const here = (app = await startTestRuntime(join(dir.path, "a"), { models: echoModels(tokensPerSecond).models }));
+    const other = await startTestRuntime(join(dir.path, "b"), { models: echoModels().models });
+    const servers = [await FakeServer.open(here.socket, handlers), await FakeServer.open(other.socket, handlers)] as const;
+    let moves = 0;
+    const move = async (channelId: string, from: FakeServer, to: FakeServer) => {
+      const out = join(dir.path, `move-${++moves}`);
+      await mkdir(out);
+      await from.request("channels.suspend", { channelId });
+      await from.request("channels.export", { channelId, dir: out });
+      await to.request("channels.import", { dir: out });
+      await from.request("channels.remove", { channelId });
+    };
+    const close = async () => {
+      for (const server of servers) await server.close();
+      await other.close();
+    };
+    return { a: servers[0], b: servers[1], here, there: other, pushes, move, close };
+  };
+
+  it("deletes a thread at once while its work is slow or fails to stop, and stops it where the channel moves", async () => {
+    const { a, b, here, there, pushes, move, close } = await twoRuntimes(2);
+    try {
+      const { channel } = await a.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const source = await here.manager.get(channel.id);
+      await source.send("hello");
+      await source.abort();
+      const entryId = await source.latestEntryId();
+      const threads = [await source.fork({ entryId }), await source.fork({ entryId })].map((thread) => thread.conversationId);
+      for (const id of threads) await source.send("side note", id);
+      // One never finishes stopping and one fails to.
+      const find = source.harness.conversation.bind(source.harness);
+      vi.spyOn(source.harness, "conversation").mockImplementation(async (id, context) => {
+        const found = await find(id, context);
+        const at = threads.indexOf(Number(id));
+        if (found && at === 0) vi.spyOn(found, "abort").mockImplementation(() => new Promise(() => {}));
+        if (found && at === 1) vi.spyOn(found, "abort").mockRejectedValue(new Error("not now"));
+        return found;
+      });
+      for (const conversationId of threads) {
+        expect(await a.request("thread.delete", { channelId: channel.id, conversationId })).toEqual({ deleted: true });
+      }
+      await a.until(() => pushes.some((push) => push.deletedThreads?.length === 2));
+      await expect(a.request("message.send", { channelId: channel.id, conversationId: threads[0], text: "hi" })).rejects.toThrow(/no thread/);
+
+      await move(channel.id, a, b);
+      const moved = await there.manager.get(channel.id);
+      await vi.waitFor(async () => {
+        const live = await moved.harness.inspect(BACKGROUND_CONTEXT);
+        expect([...live.tasks, ...live.submissions]).toEqual([]);
+      }, { timeout: 5000 });
+      expect(await moved.threads()).toEqual([]);
+      for (const id of threads) {
+        for await (const entry of moved.ownEntries(id)) expect(displayEntry(entry)?.text ?? "").not.toContain("echo: side note");
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("never loses a deletion asked for as the channel moves", async () => {
+    const { a, here, close } = await twoRuntimes();
+    try {
+      const { channel } = await a.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const source = await here.manager.get(channel.id);
+      await (await source.send("hello")).submission.wait(BACKGROUND_CONTEXT);
+      const entryId = await source.latestEntryId();
+      const [first, second] = [await source.fork({ entryId }), await source.fork({ entryId })];
+      // Either recorded before the channel is copied, however slowly, or refused.
+      const steps: string[] = [];
+      const record = here.manager.registry.deleteThread.bind(here.manager.registry);
+      vi.spyOn(here.manager.registry, "deleteThread").mockImplementationOnce(async (...thread) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const recorded = await record(...thread);
+        steps.push("recorded");
+        return recorded;
+      });
+      const before = source.deleteThread(first.conversationId).then(({ stopped }) => stopped.catch(() => {}));
+      await here.manager.suspend(channel.id);
+      steps.push("suspended");
+      expect(steps).toEqual(["recorded", "suspended"]);
+      const after = source.deleteThread(second.conversationId);
+      await before;
+      await expect(after).rejects.toThrow();
+      expect([...(await here.manager.registry.deletedThreads(channel.id)).keys()]).toEqual([first.conversationId]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("carries deletions, their times and the reports it has had through two moves, and nothing else goes", async () => {
+    const { a, b, here, pushes, move, close } = await twoRuntimes();
+    try {
+      const { channel } = await a.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+      const source = await here.manager.get(channel.id);
+      await (await source.send("hello")).submission.wait(BACKGROUND_CONTEXT);
+      const entryId = await source.latestEntryId();
+      const [gone, kept] = [await source.fork({ entryId }), await source.fork({ entryId })];
+      const report = { channelId: channel.id, text: "Done.", deliveryId: "report:1", conversationId: gone.conversationId, routing: "reply" };
+      await a.request("message.send", report);
+      await a.request("thread.delete", { channelId: channel.id, conversationId: gone.conversationId });
+      const deleted = await here.manager.registry.deletedThreads(channel.id);
+
+      await move(channel.id, a, b);
+      expect(await b.request("message.send", report)).toEqual({ duplicate: true });
+      await move(channel.id, b, a);
+      expect(await a.request("message.send", report)).toEqual({ duplicate: true });
+      const back = await here.manager.get(channel.id);
+      expect((await back.threads()).map((thread) => thread.conversationId)).toEqual([kept.conversationId]);
+      expect(await here.manager.registry.deletedThreads(channel.id)).toEqual(deleted);
+      const begun = await back.fork({ entryId });
+      expect(deleted.has(begun.conversationId)).toBe(false);
+      await a.until(() => pushes.at(-1)?.conversations.length === 3);
+      const told = new Set(pushes.flatMap((push) => push.deletedThreads ?? []).map((thread) => JSON.stringify(thread)));
+      expect([...told]).toEqual([JSON.stringify({ conversationId: gone.conversationId, deletedAt: deleted.get(gone.conversationId) })]);
+    } finally {
+      await close();
     }
   });
 

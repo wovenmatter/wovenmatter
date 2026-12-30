@@ -28,6 +28,7 @@ struct SidebarChannelsPage: View {
     let onBack: (() -> Void)?
     let actions: SidebarActions
 
+    @State private var query = ""
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
 
     var body: some View {
@@ -36,6 +37,9 @@ struct SidebarChannelsPage: View {
                 SidebarPageTitle(title: "Channels", subtitle: subtitle)
                     .modifier(ChannelsMenu(channels: channels, onOpenSettings: actions.onOpenChannelSettings))
             }
+            WovenSearchField(text: $query, prompt: "Search channels")
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     list
@@ -54,10 +58,12 @@ struct SidebarChannelsPage: View {
     private var list: some View {
         ChannelsSidebarSection(
             channels: channels,
+            search: channels.search(query),
             selectedTarget: selectedTarget,
             isWorkspaceDestination: isWorkspaceDestination,
             disclosureRaw: $disclosureRaw,
             onSelect: actions.onSelectChannel,
+            onThreadAction: actions.onThreadAction,
             onOpenSettings: actions.onOpenChannelSettings)
     }
 
@@ -97,12 +103,79 @@ struct ChannelsMenu: ViewModifier {
     }
 }
 
+/// What a thread's menu asks the window to do.
+struct ChannelThreadAction: Identifiable {
+    enum Kind { case rename, delete }
+    let kind: Kind
+    let target: ChannelTarget
+    let title: String
+    let id = UUID()
+}
+
+/// A thread's Rename, Export messages and Delete… in its row's menu. A thread has no Trash,
+/// so Delete asks first. While the channel's machine is away only the export works, from the copy here.
+struct ChannelThreadMenuButtons: View {
+    let channels: ChannelsStore
+    let target: ChannelTarget
+    let title: String
+    let onAction: (ChannelThreadAction) -> Void
+
+    var body: some View {
+        let isLive = channels.isLive(target.channelID)
+        let isRunning = channels.isRunning(target)
+        Button("Rename") { onAction(ChannelThreadAction(kind: .rename, target: target, title: title)) }
+            .disabled(!isLive)
+        Button("Export messages") { ConversationExport.saveMessages(of: target, in: channels) }
+            .disabled(channels.isDeleted(target))
+        Divider()
+        Button("Delete…", role: .destructive) { onAction(ChannelThreadAction(kind: .delete, target: target, title: title)) }
+            .disabled(!isLive || isRunning)
+            .help(isRunning ? "Stop this thread before deleting it." : "Delete this thread")
+    }
+}
+
+/// The window's rename sheet and delete question for the thread whose menu asked.
+struct ChannelThreadPrompts: ViewModifier {
+    let channels: ChannelsStore
+    @Binding var action: ChannelThreadAction?
+    let onError: (String) -> Void
+
+    private func shows(_ kind: ChannelThreadAction.Kind) -> Binding<ChannelThreadAction?> {
+        Binding(get: { action?.kind == kind ? action : nil }, set: { if $0 == nil, action?.kind == kind { action = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        let deleting = shows(.delete)
+        content
+            .sheet(item: shows(.rename)) { thread in
+                RenameSheet(heading: "Rename thread", placeholder: "Thread name", initialTitle: thread.title) { title in
+                    try await channels.renameThread(thread.target, title: title)
+                }
+            }
+            .confirmationDialog("Delete \(deleting.wrappedValue?.title ?? "thread")?", isPresented: Binding(
+                get: { deleting.wrappedValue != nil }, set: { if !$0 { deleting.wrappedValue = nil } }
+            ), titleVisibility: .visible, presenting: deleting.wrappedValue) { thread in
+                Button("Delete thread", role: .destructive) {
+                    Task {
+                        do { try await channels.deleteThread(thread.target) } catch { onError(error.localizedDescription) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Its messages are deleted from every device. This can't be undone.")
+            }
+    }
+}
+
 struct ChannelsSidebarSection: View {
     @Bindable var channels: ChannelsStore
+    /// What the page's search found; nil while there is none.
+    let search: ChannelSearchResults?
     let selectedTarget: ChannelTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
     let onSelect: (ChannelTarget) -> Void
+    let onThreadAction: (ChannelThreadAction) -> Void
     let onOpenSettings: () -> Void
 
     @AppStorage(ChannelThreadDisclosure.storageKey) private var expandedThreadsRaw = "[]"
@@ -120,6 +193,8 @@ struct ChannelsSidebarSection: View {
     @State private var deletingGroup: ChannelGroup?
 
     private var layout: ChannelSidebarLayout { channels.layout }
+    /// The rows that show: every one, or those the search found.
+    private var shown: ChannelSidebarLayout { search?.layout ?? layout }
     private var expandedThreads: Set<String> { ChannelThreadDisclosure.decode(expandedThreadsRaw) }
 
     var body: some View {
@@ -128,19 +203,25 @@ struct ChannelsSidebarSection: View {
         }
         .task(id: selectedTarget) {
             // A thread opened from chat must be visible in the sidebar.
-            if let target = selectedTarget, target.conversationID != nil { setExpanded(target.channelID, true) }
+            guard let target = selectedTarget, let thread = target.conversationID else { return }
+            setExpanded(target.channelID, true)
+            // One the search found may be in a channel whose threads were never read.
+            if !channels.threads(for: target.channelID).contains(where: { $0.conversationId == thread }) {
+                await channels.loadThreads(channelID: target.channelID)
+            }
         }
         .task(id: channels.channels.filter { channels.isLive($0.id) }.map(\.id)) { await loadExpandedThreads() }
     }
 
     @ViewBuilder private var content: some View {
-        newChannelRow
+        if search == nil { newChannelRow }
         statusRow
-        ForEach(layout.ungrouped) { row in channelItem(row) }
+        if search?.isEmpty == true { EmptyListRow(text: "No channels match") }
+        ForEach(shown.ungrouped) { row in channelItem(row) }
         // Groups come last: no space between groups, and 8 points between them and the rows above.
-        if !layout.groups.isEmpty {
+        if !shown.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(layout.groups) { group in groupSection(group) }
+                ForEach(shown.groups) { group in groupSection(group) }
             }
             .padding(.top, 8)
         }
@@ -221,7 +302,8 @@ struct ChannelsSidebarSection: View {
     /// A group moves as its heading and its channels together.
     private func groupSection(_ item: ChannelSidebarLayout.Group) -> some View {
         let key = AgentDisclosureKey.channelGroupPrefix + item.group.id
-        let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+        // A search shows what it found in a folded group and leaves the group as the person left it.
+        let expanded = search != nil || AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
         return VStack(alignment: .leading, spacing: 0) {
             groupHeading(item, key: key, expanded: expanded)
             if expanded {
@@ -240,8 +322,8 @@ struct ChannelsSidebarSection: View {
     }
 
     @ViewBuilder private func groupHeading(_ item: ChannelSidebarLayout.Group, key: String, expanded: Bool) -> some View {
-        DisclosureHeading(title: item.group.name, expanded: expanded) {
-            AgentDisclosureStore.toggle(key, in: &disclosureRaw)
+        DisclosureHeading(title: item.group.name, expanded: search == nil ? expanded : nil) {
+            if search == nil { AgentDisclosureStore.toggle(key, in: &disclosureRaw) }
         }
         .dragHandle(.channelGroup(item.group.id))
         .dropTarget(groupHeadingTarget(item.group))
@@ -273,7 +355,7 @@ struct ChannelsSidebarSection: View {
         DropTarget { dropped in
             if case .channelGroup(let id) = dropped, id != group.id { .reorder } else { nil }
         } resolve: { dropped, placement in
-            guard case .channelGroup(let id) = dropped, channels.canMoveGroup(id: id, to: group.id, placement) else { return nil }
+            guard case .channelGroup(let id) = dropped, shown.movesGroup(id, beside: group.id, placement) else { return nil }
             return { channels.moveGroup(id: id, to: group.id, placement); return nil }
         }
     }
@@ -293,14 +375,12 @@ struct ChannelsSidebarSection: View {
 
     /// Another channel reorders around it, moving to its list first when it can.
     private func channelTarget(_ target: ChannelSummary) -> DropTarget {
-        func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
-            layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
-        }
+        func moves(_ id: String, _ placement: DropPlacement) -> Bool { shown.moves(id, beside: target.id, placement) }
         return DropTarget { dropped in
-            guard case .channel(let id) = dropped, id != target.id, reorders(id, .before) || reorders(id, .after) else { return nil }
+            guard case .channel(let id) = dropped, id != target.id, moves(id, .before) || moves(id, .after) else { return nil }
             return .reorder
         } resolve: { dropped, placement in
-            guard case .channel(let id) = dropped, reorders(id, placement) else { return nil }
+            guard case .channel(let id) = dropped, moves(id, placement) else { return nil }
             return { channels.moveChannel(id: id, to: target.id, placement); return nil }
         }
     }
@@ -314,31 +394,33 @@ struct ChannelsSidebarSection: View {
             renamedGroupName = group.name
             renamingGroupID = group.id
         }
-        Button("Move up") { channels.moveGroup(id: group.id, by: -1) }
-        Button("Move down") { channels.moveGroup(id: group.id, by: 1) }
+        Button("Move up") { move(group, by: -1) }
+        Button("Move down") { move(group, by: 1) }
         Divider()
         Button("Remove group…", role: .destructive) { deletingGroup = group }
     }
 
     private func channelRow(_ row: ChannelSidebarLayout.Row) -> AnyView {
         let channel = row.channel
-        let expanded = expandedThreads.contains(channel.id)
+        // A search shows the threads it found in place of the channel's own list.
+        let expanded = search == nil && expandedThreads.contains(channel.id)
         let onMain = isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == nil
         let main = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
-        // While its threads are hidden, the channel's row also shows theirs.
-        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id))
-        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id))
+        let found = search?.threads[channel.id]
+        // While its threads are hidden, or some are in a search, the channel's row also shows theirs.
+        let running = channels.isRunning(main) || (!expanded && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? []))
+        let unread = channels.isUnread(main) || (!expanded && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? []))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             ChannelListRow(
                 icon: ChannelIcon.glyph(channels.icon(of: channel.id)),
                 name: channel.name,
                 hoverID: "channel:" + channel.id,
-                lastMessage: channels.lastMessage(channelID: channel.id, includingThreads: !expanded),
+                lastMessage: channels.lastMessage(channelID: channel.id, includingThreads: search == nil && !expanded),
                 status: statusLabel(channel),
                 selected: onMain,
                 isRunning: running,
                 isUnread: unread,
-                threadsExpanded: expanded,
+                threadsExpanded: search == nil ? expanded : nil,
                 onToggleThreads: { toggleThreads(channel.id) }
             ) {
                 onSelect(main)
@@ -380,12 +462,15 @@ struct ChannelsSidebarSection: View {
             } message: {
                 Text("You can restore it from Settings → Channels.")
             }
-            if expanded { threadRows(channel) }
+            if let found {
+                threadRows(channel, found)
+            } else if expanded {
+                threadRows(channel, channels.threads(for: channel.id))
+            }
         })
     }
 
-    @ViewBuilder private func threadRows(_ channel: ChannelSummary) -> some View {
-        let threads = channels.threads(for: channel.id)
+    private func threadRows(_ channel: ChannelSummary, _ threads: [ChannelThread]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if threads.isEmpty {
                 Text(channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
@@ -402,16 +487,18 @@ struct ChannelsSidebarSection: View {
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.channelID == channel.id && selectedTarget?.conversationID == thread.conversationId,
                     isRunningConversation: channels.isRunning(target),
-                    isUnread: channels.isUnread(target),
-                    pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
-                    onTogglePin: {
-                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                    },
-                    exportMenuTitle: "Export messages",
-                    onExport: { ConversationExport.saveMessages(of: target, in: channels) }
+                    isUnread: channels.isUnread(target)
                 ) {
                     onSelect(target)
                 }
+                .contextMenu {
+                    Button(thread.isPinned ? "Unpin thread" : "Pin thread") {
+                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                    }
+                    ChannelThreadMenuButtons(channels: channels, target: target, title: thread.label, onAction: onThreadAction)
+                }
+                .id(RowMenuIdentity(id: "\(channel.id):\(thread.conversationId)", title: thread.label, isPinned: thread.isPinned,
+                                    actionsRestricted: channels.isRunning(target), isReadOnly: !channels.isLive(channel.id)))
             }
         }
         .padding(.leading, 8)
@@ -423,10 +510,10 @@ struct ChannelsSidebarSection: View {
             renamingChannelID = channel.id
         }
         Button("Change icon") { choosingIconChannelID = channel.id }
-        Button("Move up") { channels.moveChannel(id: channel.id, by: -1) }
-            .disabled(layout.order(moving: channel.id, by: -1) == nil)
-        Button("Move down") { channels.moveChannel(id: channel.id, by: 1) }
-            .disabled(layout.order(moving: channel.id, by: 1) == nil)
+        Button("Move up") { move(channel, by: -1) }
+            .disabled(shown.order(moving: channel.id, by: -1) == nil)
+        Button("Move down") { move(channel, by: 1) }
+            .disabled(shown.order(moving: channel.id, by: 1) == nil)
         Divider()
         moveToGroupMenu(channel)
         moveToMachineMenu(channel)
@@ -436,6 +523,17 @@ struct ChannelsSidebarSection: View {
         }
         Divider()
         Button("Delete…", role: .destructive) { deletingChannel = channel }
+    }
+
+    /// One place up (-1) or down (1), while searching among the rows that show.
+    private func move(_ channel: ChannelSummary, by offset: Int) {
+        guard let search else { return channels.moveChannel(id: channel.id, by: offset) }
+        if let edit = search.layout.step(channel.id, by: offset) { channels.change(edit) }
+    }
+
+    private func move(_ group: ChannelGroup, by offset: Int) {
+        guard let search else { return channels.moveGroup(id: group.id, by: offset) }
+        if let edit = search.layout.stepGroup(group.id, by: offset) { channels.change(edit) }
     }
 
     @ViewBuilder private func moveToGroupMenu(_ channel: ChannelSummary) -> some View {
@@ -523,7 +621,8 @@ private struct ChannelListRow: View {
     let selected: Bool
     let isRunning: Bool
     let isUnread: Bool
-    let threadsExpanded: Bool
+    /// Nil while a search shows only the threads it found: there is no chevron.
+    let threadsExpanded: Bool?
     let onToggleThreads: () -> Void
     let action: () -> Void
 
@@ -537,7 +636,9 @@ private struct ChannelListRow: View {
             .accessibilityLabel(name)
             .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
-            .overlay(alignment: .trailing) { chevron }
+            .overlay(alignment: .trailing) {
+                if let threadsExpanded { chevron(threadsExpanded) }
+            }
             .scrollAwareHover($hovered, token: hoverID)
     }
 
@@ -572,7 +673,7 @@ private struct ChannelListRow: View {
             }
         }
         .foregroundStyle(WovenPalette.foreground)
-        .padding(.trailing, Self.chevronWidth - 4)
+        .padding(.trailing, threadsExpanded == nil ? 0 : Self.chevronWidth - 4)
         .conversationRowFrame(
             selected: selected,
             hovered: hovered,
@@ -580,7 +681,7 @@ private struct ChannelListRow: View {
         )
     }
 
-    private var chevron: some View {
+    private func chevron(_ threadsExpanded: Bool) -> some View {
         Button(action: onToggleThreads) {
             LucideIcon(glyph: .chevronDown, size: 12)
                 .rotationEffect(.degrees(threadsExpanded ? 0 : -90))
