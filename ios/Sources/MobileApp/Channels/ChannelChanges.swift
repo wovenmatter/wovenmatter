@@ -48,6 +48,12 @@ extension ChannelsCall {
     }
 }
 
+/// `ListSavedChannels`, without the chats: a machine of another release can send theirs in another shape.
+private struct ListSavedHosts: Request {
+    static let method = ListSavedChannels.method
+    struct Reply: Codable, Sendable { var channels: [SavedChannel] }
+}
+
 extension ApplicationModel {
     /// How long a machine has to answer before a change is refused.
     private static let answerTime = Duration.seconds(5)
@@ -55,32 +61,27 @@ extension ApplicationModel {
     /// Whether neither a machine's list nor the library has the channel. Between two machines' lists, as one
     /// arrives, only the library has it.
     func isGone(channelID: String) async -> Bool {
-        guard let saved = await savedHosts() else { return false }
-        return saved[channelID] == nil && listed(channelID) == nil
-    }
-
-    /// Each channel's machine as this device's library names it now, without those in the Trash.
-    private func savedHosts() async -> [String: String]? {
-        guard let saved = try? await machineConnections?.local.call(ListSavedChannels(), timeout: Self.answerTime) else { return nil }
-        return Dictionary(saved.channels.filter { !$0.trashed }.map { ($0.id, $0.hostMachineID) }, uniquingKeysWith: { first, _ in first })
+        guard let local = machineConnections?.local, let saved = await savedChannels(on: local) else { return false }
+        return !saved.contains { $0.id == channelID && !$0.trashed } && listed(channelID) == nil
     }
 
     /// Asks the channel's machine whether the change can be made now, and sends it straight after on the
     /// same connection. `done` is the change in the past tense, as in “renamed”.
     func change<R: Request>(_ change: ChannelChange, to target: ChannelTarget, named name: String, done: String,
                             _ request: R) async -> ChannelFailure? {
-        let hosts = await savedHosts()
         var answers = ChannelAnswers()
-        answers.host = hosts?[target.channelID]
-        answers.isGone = channels.isDeleted(target) || (hosts != nil && answers.host == nil && listed(target.channelID) == nil)
+        answers.isGone = channels.isDeleted(target)
         answers.machineID = machineID(of: target.channelID)
         let connection = answers.machineID.flatMap { machineConnections?.remotes[$0] }
-        if let connection, connection.isConnected, answers.host == answers.machineID {
+        if let connection, connection.isConnected {
             answers.wasConnected = true
             let generation = connection.generation
+            // At once, so within one limit.
             async let channels = ask(connection, "channels.list", as: ChannelsWire.ChannelsList.self)
             async let runs = change == .delete ? ask(connection, "runs.list", as: ChannelsWire.RunsList.self) : nil
+            async let saved = savedChannels(on: connection)
             answers.channels = await channels?.channels
+            answers.saved = await saved
             answers.runs = await runs?.runs
             answers.isSameConnection = connection.isConnected && connection.generation == generation
         }
@@ -102,6 +103,10 @@ extension ApplicationModel {
         if target.conversationID != nil { await channels.loadThreads(channelID: target.channelID) }
         if case .move = change { await channels.loadSavedChats() }
         return failure
+    }
+
+    private func savedChannels(on connection: ServerConnection) async -> [SavedChannel]? {
+        try? await connection.call(ListSavedHosts(), timeout: Self.answerTime).channels
     }
 
     private func ask<T: Decodable & Sendable>(_ connection: ServerConnection, _ type: String, as: T.Type) async -> T? {

@@ -12,8 +12,9 @@ enum ChannelChange: Equatable {
 /// Why a channel or thread cannot be changed now.
 enum ChannelRefusal: Equatable {
     case deleted, away, moving, working
-    /// The channel's machine was asked just before the change, and said nothing in time or has no such channel.
-    case noAnswer, notThere
+    /// The channel's machine was asked just before the change, and said nothing in time, has no such channel
+    /// or has not saved whose it is.
+    case noAnswer, notThere, notSaved
     case destinationAway, cannotSync, alreadyThere
     /// A machine has just connected and has not said yet whether it syncs.
     case notKnown
@@ -26,6 +27,7 @@ enum ChannelRefusal: Equatable {
         case .working: "It is working. Try again once it has finished."
         case .noAnswer: "Its machine didn’t answer. Try again."
         case .notThere: "Its machine no longer has it. Try again in a moment."
+        case .notSaved: "Its machine hasn’t saved it yet. Try again in a moment."
         case .destinationAway: "That machine is not connected."
         case .cannotSync: "One of your devices runs another release and can’t sync. Update the one that’s behind, then try again."
         case .alreadyThere: "It is already there."
@@ -53,16 +55,17 @@ protocol ChannelConditions {
 
 /// What was asked as the person confirmed a change, just before it is sent.
 struct ChannelAnswers {
-    /// Neither a machine's list nor the library has the channel, or its thread was deleted.
+    /// The thread was deleted, as this device has heard.
     var isGone = false
-    /// The channel's machine as the library names it, and the one the change would go to.
-    var host: String?
+    /// The machine the change would go to; none when no machine is known to have the channel.
     var machineID: String?
     /// That machine was connected; then whether what it answered came on the connection open now.
     var wasConnected = false
     var isSameConnection = false
     /// What it answered; nil when it did not in time. The runs are asked for only to delete.
     var channels: [ChannelsWire.ChannelSummary]?
+    /// The channels in its own library, which it saves whatever release this device runs.
+    var saved: [SavedChannel]?
     var runs: [ChannelsWire.Run]?
 }
 
@@ -83,13 +86,16 @@ extension ChannelConditions {
     /// Why the change is not made, by what was just asked; nil when it is sent.
     func refusal(of change: ChannelChange, for target: ChannelTarget, by answers: ChannelAnswers) -> ChannelRefusal? {
         if answers.isGone { return .deleted }
-        // The machine a channel moves to lists it like any other before the move is certain, and only the
-        // library says which of the two it is on.
-        guard let machineID = answers.machineID, answers.host == machineID else { return .moving }
-        guard answers.wasConnected else { return .away }
-        guard answers.isSameConnection, let channels = answers.channels else { return .noAnswer }
-        guard let channel = channels.first(where: { $0.id == target.channelID }) else { return .notThere }
+        guard let machineID = answers.machineID, answers.wasConnected else { return .away }
+        guard answers.isSameConnection, let channels = answers.channels, let saved = answers.saved else { return .noAnswer }
+        let row = saved.first { $0.id == target.channelID }
+        // The machine a channel moves to lists it like any other before the move is certain, but names itself
+        // as its machine only once it is.
+        if let row, row.hostMachineID != machineID { return .moving }
+        guard let channel = channels.first(where: { $0.id == target.channelID }) else { return row?.trashed == true ? .deleted : .notThere }
         if channel.moving == true { return .moving }
+        // One made a moment ago, or one that moves here from a machine this one has not synced with since.
+        if row == nil { return .notSaved }
         switch change {
         case .edit: return nil
         case .delete:

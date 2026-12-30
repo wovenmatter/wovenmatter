@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// A menu goes by what the device last heard. Whether a change is made goes by what the library and the
-/// channel's machine answer as the person confirms it.
+/// A menu goes by what the device last heard. Whether a change is made goes by what the channel's machine
+/// answers as the person confirms it.
 @main
 @MainActor
 struct ChannelPermissionTests {
@@ -42,10 +42,16 @@ struct ChannelPermissionTests {
             .decode(ChannelsWire.Run.self)
     }
 
-    /// The library names the machine the change goes to; it lists the channel, and nothing runs.
+    /// The channel in a machine's own library, on `host`.
+    static func saved(on host: String, trashed: Bool = false) -> [SavedChannel] {
+        [SavedChannel(id: "other", hostMachineID: "elsewhere", name: "other", trashed: true, createdAt: .now),
+         SavedChannel(id: "c", hostMachineID: host, name: "c", trashed: trashed, createdAt: .now)]
+    }
+
+    /// The machine the change goes to lists the channel and names itself as its machine, and nothing runs.
     static func answers(_ change: (inout ChannelAnswers) -> Void = { _ in }) -> ChannelAnswers {
-        var answers = ChannelAnswers(host: "mac", machineID: "mac", wasConnected: true, isSameConnection: true,
-                                     channels: [listed("other", moving: true), listed("c")], runs: [])
+        var answers = ChannelAnswers(machineID: "mac", wasConnected: true, isSameConnection: true,
+                                     channels: [listed("other", moving: true), listed("c")], saved: saved(on: "mac"), runs: [])
         change(&answers)
         return answers
     }
@@ -66,20 +72,32 @@ struct ChannelPermissionTests {
                 check(refusal { _ in } == nil)
                 // A move under way: the machine it leaves says so.
                 check(refusal { $0.channels = [listed("c", moving: true)] } == .moving)
-                // The machine it goes to lists it like any other, while the library names the one it leaves.
+                // The machine it goes to lists it like any other. It names the one it leaves until the move is
+                // certain, or none before that one's row has come.
                 check(refusal { $0.machineID = "linux" } == .moving)
-                check(refusal { $0.host = "linux" } == .moving && refusal { $0.host = nil } == .moving)
-                // Once the move is made both name the new machine.
-                check(refusal { $0.host = "linux"; $0.machineID = "linux" } == (change == move ? .alreadyThere : nil))
+                check(refusal { $0.machineID = "linux"; $0.saved = [] } == .notSaved)
+                check(refusal { $0.machineID = "linux"; $0.saved = saved(on: "linux") } == (change == move ? .alreadyThere : nil))
+                // It moves back to a machine it was on: that one too names the one it leaves, then itself.
+                check(refusal { $0.saved = saved(on: "linux") } == .moving && refusal { $0.saved = saved(on: "mac") } == nil)
+                // The machine it left lists it no more.
+                check(refusal { $0.channels = []; $0.saved = saved(on: "linux") } == .moving)
+                // One of another release answers for itself; only a move needs it to sync.
+                let other = Channels()
+                other.syncs["mac"] = false
+                check(other.refusal(of: change, for: target, by: answers()) == (change == move ? .cannotSync : nil))
+                check(other.refusal(of: change, for: target) == (change == move ? .cannotSync : nil))
                 // Nothing connected, nothing said in time, or said on a connection that is gone.
-                check(refusal { $0.wasConnected = false; $0.isSameConnection = false; $0.channels = nil; $0.runs = nil } == .away)
-                check(refusal { $0.channels = nil } == .noAnswer)
+                check(refusal { $0.wasConnected = false; $0.isSameConnection = false; $0.channels = nil; $0.saved = nil; $0.runs = nil } == .away)
+                check(refusal { $0 = ChannelAnswers() } == .away)
+                check(refusal { $0.channels = nil } == .noAnswer && refusal { $0.saved = nil } == .noAnswer)
                 check(refusal { $0.isSameConnection = false } == .noAnswer)
                 // Only a deletion asks what runs.
                 check(refusal { $0.runs = nil } == (change == .delete ? .noAnswer : nil))
-                // Gone, or only on neither machine's list for now.
-                check(refusal { $0 = ChannelAnswers(isGone: true) } == .deleted)
+                // Deleted, or only not listed for now. One just restored is listed before that is saved.
+                check(refusal { $0.isGone = true } == .deleted)
+                check(refusal { $0.channels = [listed("other")]; $0.saved = saved(on: "mac", trashed: true) } == .deleted)
                 check(refusal { $0.channels = [listed("other")] } == .notThere)
+                check(refusal { $0.saved = saved(on: "mac", trashed: true) } == nil)
                 // The answers decide, whatever the device last heard.
                 let old = Channels()
                 old.moving = ["mac"]
