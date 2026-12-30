@@ -45,10 +45,15 @@ struct ConversationCitation: Identifiable, Equatable, Sendable {
 /// each pass of the chat.
 struct ConversationCiteAction: Equatable {
     private let owner: AnyObject
+    /// Asks for the comment from the conversation, given the text and where
+    /// its Cite button is; nil where the reply asks for it itself.
+    let ask: (@MainActor (String, CGRect) -> Void)?
     let perform: @MainActor (ConversationCitation) -> Void
 
-    init(owner: AnyObject, perform: @escaping @MainActor (ConversationCitation) -> Void) {
+    init(owner: AnyObject, ask: (@MainActor (String, CGRect) -> Void)? = nil,
+         perform: @escaping @MainActor (ConversationCitation) -> Void) {
         self.owner = owner
+        self.ask = ask
         self.perform = perform
     }
 
@@ -60,6 +65,42 @@ struct ConversationCiteAction: Equatable {
 extension EnvironmentValues {
     /// Set where a reply's selected text can be cited in the next message.
     @Entry var conversationCite: ConversationCiteAction?
+}
+
+extension View {
+    /// Lets the reader cite text from the replies in a conversation whose
+    /// replies are placed anew when they finish. The comment popover opens
+    /// from the conversation, so a reply finishing does not close it.
+    func conversationCiting(owner: AnyObject, perform: @escaping @MainActor (ConversationCitation) -> Void) -> some View {
+        modifier(ConversationCiting(owner: owner, perform: perform))
+    }
+}
+
+private struct ConversationCiting: ViewModifier {
+    static let space = "conversation-citing"
+
+    let owner: AnyObject
+    let perform: @MainActor (ConversationCitation) -> Void
+    @State private var text: String?
+    @State private var button = CGRect.zero
+    @State private var comment = ""
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.conversationCite, ConversationCiteAction(owner: owner, ask: { cited, rect in
+                comment = ""
+                button = rect
+                text = cited
+            }, perform: perform))
+            .coordinateSpace(.named(Self.space))
+            .popover(isPresented: Binding(get: { text != nil }, set: { if !$0 { text = nil } }),
+                     attachmentAnchor: .rect(.rect(button)), arrowEdge: .top) {
+                ConversationCitePopover(quote: nil, comment: $comment, onCancel: { text = nil }) {
+                    if let text { perform(ConversationCitation(text: text, comment: comment)) }
+                    text = nil
+                }
+            }
+    }
 }
 
 /// The reader's selection in a reply: its text, and the rect of its last
@@ -79,7 +120,7 @@ struct ConversationCiteControl: View {
     @State private var citing: ConversationCiteSelection?
     @State private var comment = ""
 
-    private static let buttonHeight: CGFloat = 24
+    private static let buttonSize = CGSize(width: 64, height: 24)
 
     var body: some View {
         let shown = citing ?? selection
@@ -87,13 +128,18 @@ struct ConversationCiteControl: View {
             if let shown {
                 let anchor = anchor(for: shown, width: geometry.size.width)
                 Button {
-                    comment = ""
-                    citing = shown
+                    if let ask = cite.ask {
+                        let reply = geometry.frame(in: .named(ConversationCiting.space)).origin
+                        ask(shown.text, CGRect(origin: CGPoint(x: reply.x + anchor.x, y: reply.y + anchor.y), size: Self.buttonSize))
+                    } else {
+                        comment = ""
+                        citing = shown
+                    }
                 } label: {
                     Label("Cite", systemImage: "text.quote")
                         .font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 8)
-                        .frame(height: Self.buttonHeight)
+                        .frame(height: Self.buttonSize.height)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -122,7 +168,7 @@ struct ConversationCiteControl: View {
     /// Under the selection's last line, starting where it ends, kept inside the reply.
     private func anchor(for selection: ConversationCiteSelection, width: CGFloat) -> CGPoint {
         let line = selection.lastLine
-        let x = min(max(0, line.maxX - 24), max(0, width - 64))
+        let x = min(max(0, line.maxX - 24), max(0, width - Self.buttonSize.width))
         return CGPoint(x: x, y: line.maxY + 4)
     }
 }

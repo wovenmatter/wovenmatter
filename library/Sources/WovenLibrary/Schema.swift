@@ -152,6 +152,7 @@ public enum Schema {
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),
+      // The name the chat started with. Later names sync independently.
       .text("title", ""),
       .text("folder_id"),
       // Where the runtime works on the owning machine.
@@ -191,6 +192,18 @@ public enum Schema {
       // The scheduled task that started it.
       .text("schedule_id"),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
+    // One row per source and chat (SessionTitle), so a rename and a title
+    // the owner generates while the person is offline both reach every copy.
+    Table("session_titles", .newestWins, [
+      .text("session_id", ""),
+      .text("title", ""),
+    ], parents: [Parent(column: "session_id", table: "sessions")]),
+    // A channel's thread the person deleted; `id` is `<channel>:<conversation>`. Its machine saves
+    // it. Not the thread's session, which is another on each machine the channel moves to. It stays
+    // when the channel is purged, so a copy a machine that was away still has does not return.
+    Table("deleted_channel_threads", .newestWins, [
+      .integer("deleted_at", 0),
+    ]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),
@@ -404,8 +417,6 @@ public enum Schema {
       .integer("quiet_wakes", 0),
       // The chat's agent merged or closed it, so no news of that wakes it.
       .integer("closed_by_agent", 0),
-      // The chat settles once the turn its news started ends.
-      .integer("settles", 0),
     ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
 
     // Newest write wins, loser kept: notes and apps.
@@ -686,7 +697,8 @@ public enum Schema {
   /// Brings the file up to the declaration: creates missing tables, adds
   /// missing columns and indexes. Changes only what
   /// `ChannelsConversion.convertLibrary`, `convertFolders` and
-  /// `convertPagesAndSheets` find.
+  /// `convertPagesAndSheets` find, and drops the mark by which earlier
+  /// releases settled a chat for its pull request.
   static func apply(to connection: Connection) throws {
     try ChannelsConversion.convertLibrary(connection)
     for table in tables {
@@ -704,6 +716,9 @@ public enum Schema {
         let name = ([table.name] + columns).joined(separator: "_")
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
+    }
+    if try !connection.query("SELECT 1 FROM pragma_table_info('pull_requests') WHERE name = 'settles'").isEmpty {
+      try connection.execute("ALTER TABLE pull_requests DROP COLUMN settles")
     }
     try convertFolders(connection)
     try convertPagesAndSheets(connection)

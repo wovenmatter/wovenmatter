@@ -44,7 +44,7 @@ struct ChannelConversationSurface: View {
     let target: ChannelTarget
     /// The window's active panel, whose chats are read as they show.
     let isActive: Bool
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
@@ -204,7 +204,7 @@ private struct ChannelConversationWorkspace: View {
     let channel: ChannelSummary
     let target: ChannelTarget
     let isActive: Bool
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
@@ -297,7 +297,7 @@ private struct ChannelConversationPane: View {
     @Bindable var channels: ChannelsStore
     let channel: ChannelSummary
     let controller: ChannelChatStore
-    let context: String?
+    let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let headerActions: [ChannelPaneAction]
     let focusGeneration: Int?
@@ -325,6 +325,9 @@ private struct ChannelConversationPane: View {
     @State private var heldID: ChannelTurn.ID?
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
+    /// Counts this pane's citations: each puts the typing focus in its own
+    /// composer, not in that of the chat beside it in the same panel.
+    @State private var citeFocusRequest = 0
     @State private var dismissedStatus: String?
     /// The message the Library asked to show, marked for a moment.
     @State private var highlightedID: Int?
@@ -463,6 +466,7 @@ private struct ChannelConversationPane: View {
             }
             .coordinateSpace(.named("channel-content"))
             .frame(minHeight: height, alignment: .top)
+            .conversationCiting(owner: controller, perform: cite)
         }
         .scrollIndicators(.never)
         // Opening or selecting something is the reader taking over: the
@@ -738,8 +742,10 @@ private struct ChannelConversationPane: View {
         return ConversationComposer(
             placeholder: placeholder,
             draft: draftBinding,
-            attachedNoteTitle: nil,
+            attachedNoteTitle: context?.sharedLabel,
             attachments: composerAttachments,
+            citations: channels.drafts[key].citations,
+            onChangeCitation: changeCitation,
             agentTools: nil,
             sessionID: nil,
             supportsGoals: false,
@@ -752,6 +758,7 @@ private struct ChannelConversationPane: View {
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
             focusRequestGeneration: focusGeneration,
+            ownFocusRequest: citeFocusRequest,
             onActivate: onActivate,
             onSelectModel: nil,
             onSelectThinking: nil,
@@ -769,6 +776,24 @@ private struct ChannelConversationPane: View {
             directAttachmentLabel: "Attach images, text or code files",
             onEscapeKey: escapeAction
         )
+    }
+
+    /// Adds text cited from a reply to this conversation's next message, and
+    /// puts the typing focus in its composer for anything to say with it.
+    private func cite(_ citation: ConversationCitation) {
+        onActivate()
+        channels.drafts[key].citations.append(citation)
+        citeFocusRequest += 1
+    }
+
+    /// Puts an edited citation in the place of the one with its id, or with none removes it.
+    private func changeCitation(_ id: String, to edited: ConversationCitation?) {
+        guard let index = channels.drafts[key].citations.firstIndex(where: { $0.id == id }) else { return }
+        if let edited {
+            channels.drafts[key].citations[index] = edited
+        } else {
+            channels.drafts[key].citations.remove(at: index)
+        }
     }
 
     private func chooseFiles() {
@@ -803,7 +828,8 @@ private struct ChannelConversationPane: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
+        let text = ChannelAttachmentDraft.message(draft: ConversationCitation.message(draft.text, citing: draft.citations),
+                                                  attachments: draft.attachments)
         guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
@@ -811,12 +837,13 @@ private struct ChannelConversationPane: View {
         let drafts = channels.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
+            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context?.promptContext)
             if !sent {
                 var restored = drafts[key]
-                restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
+                restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
                 restored.attachments = draft.attachments + restored.attachments
                 restored.images = draft.images + restored.images
+                restored.citations = draft.citations + restored.citations
                 drafts[key] = restored
             }
         }
@@ -909,8 +936,11 @@ private struct ChannelMessageRow: View {
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
     var body: some View {
-        ConversationMessageRowLayout(trailing: entry.isUser) {
-            VStack(alignment: entry.isUser ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
+        // A session's report is a line of its own, not a bubble.
+        let trailing = entry.isUser && entry.sender?.report == nil
+        ConversationMessageRowLayout(trailing: trailing) {
+            VStack(alignment: trailing ? .trailing : .leading, spacing: ConversationMetrics.labelGap) {
+                if let sender = entry.sender { ChannelSenderHeader(sender: sender) }
                 if entry.isUser, !entry.attachments.isEmpty {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
                         ConversationAttachmentImages(images: entry.attachments)
@@ -921,6 +951,8 @@ private struct ChannelMessageRow: View {
                     } else {
                         ConversationResponse(content: entry.text, isStreaming: false, isCut: entry.isStopped || entry.error != nil,
                                              showsCopyButton: false, style: entry.isCommentary ? .commentary : .reply)
+                            // Its Cite button reaches over what follows, and takes the press there.
+                            .zIndex(1)
                     }
                 }
                 // The files the channel handed back with `send_file`.
@@ -939,13 +971,13 @@ private struct ChannelMessageRow: View {
                     ChannelThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
                 ConversationMessageActions(
-                    text: visualReplyOnly ? nil : entry.text,
+                    text: visualReplyOnly ? nil : entry.copyText,
                     createdAt: entry.createdAt,
                     startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
                 )
                 .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
             }
-            .frame(maxWidth: entry.isUser ? nil : .infinity, alignment: entry.isUser ? .trailing : .leading)
+            .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
         .conversationMessageHover()
@@ -991,10 +1023,13 @@ private struct ChannelThreadOrigin: View {
             Text("Started from")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(WovenPalette.mutedForeground)
+            if let sender = entry.sender { ChannelSenderHeader(sender: sender) }
             if entry.isUser {
-                Text(entry.text)
-                    .font(.system(size: 13))
-                    .textSelection(.enabled)
+                if !entry.text.isEmpty {
+                    Text(entry.text)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                }
             } else {
                 ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
             }

@@ -16,6 +16,8 @@ Changing either menu after the first message moves the chat. See
 A chat starts with the first words of your message. With **Generate titles**
 enabled in **Settings → General → Conversation titles**, Codex on the chat’s
 machine suggests a shorter title. If unavailable, the first words stay.
+If you rename a chat, your title takes priority even when another device
+is still generating one.
 
 ## Models, thinking and permissions
 
@@ -56,7 +58,7 @@ the reply stays.
 ## Woven tools
 
 Woven MCP lets agents work with notes, apps, databases and Library, manage
-sessions, message channels and schedule tasks and timers. Choose tools in
+sessions, message and group channels, and schedule tasks and timers. Choose tools in
 **Settings → MCP → Woven MCP**.
 
 Browser Use lets agents and channels use your connection and sign-ins in

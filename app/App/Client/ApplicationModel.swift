@@ -7,11 +7,14 @@ enum ClientError: LocalizedError, Equatable {
     case notConnected
     /// The command concerns another machine, whose server the UI is not connected to.
     case machineNotConnected(String)
+    /// Something else kept changing the setting while it was being saved.
+    case keptChanging
 
     var errorDescription: String? {
         switch self {
         case .notConnected: "Not connected to the Woven server."
         case .machineNotConnected(let name): "\(name) is not connected."
+        case .keptChanging: "This kept changing while it was being saved. Try again."
         }
     }
 }
@@ -223,7 +226,7 @@ final class ApplicationModel {
         // The machines and the projects and chats under them are read together.
         let readsMachines = any("machines")
         let readsWorkspace = any("machines", "sessions", "projects", "project_joins", "folders", "folder_references",
-                                 "session_items", "artifacts", "pull_requests")
+                                 "session_titles", "session_items", "artifacts", "pull_requests")
         let readsOnlyChats = !any("machines", "projects", "project_joins", "folders", "folder_references", "artifacts")
             && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.
@@ -235,7 +238,9 @@ final class ApplicationModel {
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
         if any("sessions", "session_items") { await self.sessions.synced(sessions) }
-        if any("channels", "channel_chats") { await channels.loadSavedChats() }
+        // Skip a full channel list read for an ordinary chat's new title.
+        let channelTitle = any("session_titles") && (sessions?.contains { workspace.conversation(id: $0) == nil } ?? true)
+        if any("channels", "channel_chats") || channelTitle { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
@@ -250,7 +255,9 @@ final class ApplicationModel {
         // After the settings, which say whether sign-ins are shared.
         if any("browser_cookies", "settings") { await workspaceAssets.reloadSignIns() }
         #endif
-        if any("sessions", "session_items", "projects", "project_joins", "folders", "channel_chats") { library.libraryChanged() }
+        if any("sessions", "session_titles", "session_items", "projects", "project_joins", "folders", "channel_chats") {
+            library.libraryChanged()
+        }
     }
 
     #if os(macOS)

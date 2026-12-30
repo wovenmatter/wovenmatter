@@ -414,19 +414,22 @@ actor ACPState {
   /// or a form's fields.
   private enum Waiting {
     case permission(id: JSONValue, options: [PromptOption])
-    case form(id: JSONValue, fields: [PromptField])
+    /// `answer` is the reply's key for what the person did: ACP's `action`,
+    /// or Grok's `outcome`. `call` is Grok's name for the question.
+    case form(id: JSONValue, fields: [PromptField], answer: String = "action", call: String? = nil)
     case appAccess(id: JSONValue, options: [PromptOption])
 
     var requestID: JSONValue {
       switch self {
-      case .permission(let id, _), .form(let id, _), .appAccess(let id, _): id
+      case .permission(let id, _), .form(let id, _, _, _), .appAccess(let id, _): id
       }
     }
 
     var cancellation: JSONValue {
       switch self {
       case .permission: .object(["outcome": .object(["outcome": .string("cancelled")])])
-      case .form, .appAccess: .object(["action": .string("cancel")])
+      case .form(_, _, let answer, _): .object([answer: .string("cancel")])
+      case .appAccess: .object(["action": .string("cancel")])
       }
     }
   }
@@ -600,14 +603,16 @@ actor ACPState {
       var response: [String: JSONValue] = ["action": .string("accept"), "content": .object(["approval": .string(scope)])]
       if scope == "session" || scope == "always" { response["_meta"] = .object(["persist": .string(scope)]) }
       result = .object(response)
-    case (.form(_, let fields), .values(let values)):
+    case (.form(_, let fields, let key, _), .values(let values)):
       try PromptForms.check(values, against: fields)
-      result = .object(["action": .string("accept"), "content": .object(values)])
-    case (.form(_, let fields), .option(let value)) where fields.count == 1,
-         (.form(_, let fields), .text(let value)) where fields.count == 1:
+      result = .object([key: .string("accept"), "content": .object(values)])
+    case (.form(_, let fields, let key, _), .option(let value)) where fields.count == 1,
+         (.form(_, let fields, let key, _), .text(let value)) where fields.count == 1:
       try PromptForms.check([fields[0].id: .string(value)], against: fields)
-      result = .object(["action": .string("accept"), "content": .object([fields[0].id: .string(value)])])
-    case (.form, .declined), (.appAccess, .declined):
+      result = .object([key: .string("accept"), "content": .object([fields[0].id: .string(value)])])
+    case (.form(_, _, let key, _), .declined):
+      result = .object([key: .string("decline")])
+    case (.appAccess, .declined):
       result = .object(["action": .string("decline")])
     default:
       throw RuntimeError.failed("That answer does not fit what was asked.")
@@ -862,6 +867,14 @@ actor ACPState {
       waiting[promptID] = nil
       await connection.respond(requestID, result: request.cancellation)
       emit.yield(.promptResolved(id: promptID))
+    case .notification("_x.ai/session_notification", let params):
+      // Grok stopped waiting for a form: its MCP server withdrew it.
+      guard let update = params["update"], update["sessionUpdate"]?.string == "interaction_resolved",
+            let call = update["tool_call_id"]?.string,
+            let (promptID, request) = waiting.first(where: { if case .form(_, _, _, call) = $0.value { true } else { false } }) else { return }
+      waiting[promptID] = nil
+      await connection.respond(request.requestID, result: request.cancellation)
+      emit.yield(.promptResolved(id: promptID))
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
     case .notification("_auth/status_update", let params):
@@ -876,6 +889,9 @@ actor ACPState {
       permissionRequest(id: id, params)
     case .request(let id, "elicitation/create", let params):
       await elicitation(id: id, params)
+    case .request(let id, "_x.ai/mcp/elicit", let params):
+      // Grok's own form of the same request.
+      await elicitation(id: id, params, answer: "outcome")
     case .request(let id, let method, let params):
       if let handle = profile.handleRequest {
         do {
@@ -1100,10 +1116,10 @@ actor ACPState {
 
   /// A form the agent asks the person to fill in (MCP-style elicitation).
   /// One the chat cannot show is declined.
-  private func elicitation(id: JSONValue, _ params: JSONValue) async {
+  private func elicitation(id: JSONValue, _ params: JSONValue, answer: String = "action") async {
     guard params["mode"]?.string ?? "form" == "form", let schema = params["requestedSchema"],
           let fields = PromptForms.fields(schema), !fields.isEmpty else {
-      await connection.respond(id, result: .object(["action": .string("decline")]))
+      await connection.respond(id, result: .object([answer: .string("decline")]))
       return
     }
     let promptID = UUID().uuidString.lowercased()
@@ -1136,7 +1152,7 @@ actor ACPState {
       emit.yield(.prompt(Prompt(id: promptID, kind: .approval, text: title, options: options)))
       return
     }
-    waiting[promptID] = .form(id: id, fields: fields)
+    waiting[promptID] = .form(id: id, fields: fields, answer: answer, call: params["toolCallId"]?.string)
     emit.yield(.prompt(PromptForms.prompt(id: promptID, message: message, fields: fields)))
   }
 

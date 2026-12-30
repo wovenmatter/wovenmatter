@@ -146,21 +146,23 @@ struct InboxFilter: Equatable, RawRepresentable {
 /// The Inbox's rows, worked out from what the UI already reads: every chat
 /// and channel chat that passes the search and filter, newest first, split as the
 /// Mac's Inbox is: those pinned in the Inbox, the threads to settle, those
-/// with a turn running, and the Settled shelf.
+/// with a turn running, their own or a subagent's, and the Settled shelf.
 struct InboxContent {
     /// Threads pinned in the Inbox, in the order the person gave them; they
     /// stay here while they work.
     private(set) var pinned: [InboxItem] = []
-    /// Threads to settle. No turn is running in them.
+    /// Threads to settle. No turn is running in them or their subagents.
     private(set) var threads: [InboxItem] = []
-    /// Threads with a turn running, those waiting on the person first.
+    /// Threads with a turn running, their own or a subagent's, those waiting
+    /// on the person first.
     private(set) var working: [InboxItem] = []
     /// Settled threads.
     private(set) var settled: [InboxItem] = []
     /// There is no chat or channel chat at all, whatever the search and filter.
     let isEmpty: Bool
 
-    /// `activity` is a thread's running turn, waiting on the person or not.
+    /// `activity` is a thread's running turn, or its subagents', waiting on
+    /// the person or not.
     init(
         conversations: [WorkspaceConversationRecord],
         channelChats: [ChannelChatSummary],
@@ -234,14 +236,14 @@ struct InboxContent {
 
     @MainActor
     static func activity(_ item: InboxItem, model: MobileModel) -> InboxRowActivity {
-        switch item {
-        case .chat(let chat):
-            switch chat.activity {
-            case .working: .running
-            case .blocked: .waiting
-            default: .idle
-            }
-        case .channel(let chat): model.app.channels.isRunning(chat.target) ? .running : .idle
+        let own: SessionActivity = switch item {
+        case .chat(let chat): chat.activity
+        case .channel(let chat): model.app.channels.isRunning(chat.target) ? .working : .idle
+        }
+        return switch model.app.workspace.inboxActivity(of: item.sessionID, own: own) {
+        case .working: .running
+        case .blocked: .waiting
+        case .idle, .failed: .idle
         }
     }
 

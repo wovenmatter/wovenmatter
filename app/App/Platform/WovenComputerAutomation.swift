@@ -97,8 +97,9 @@ final class WovenComputerAutomation {
                 allowed.insert("key")
                 let key = try string(args["key"], "key", 100).string!
                 let keys = key.split(whereSeparator: { $0 == "+" || $0 == "," }).map(String.init)
-                if keys.count > 1 { tool = "hotkey"; input["keys"] = .array(keys.map(JSONValue.string)) }
-                else { tool = "press_key"; input["key"] = .string(key) }
+                tool = "press_key"
+                input["key"] = .string(keys.last ?? key)
+                if keys.count > 1 { input["modifiers"] = .array(keys.dropLast().map(JSONValue.string)) }
             case "scroll":
                 tool = "scroll"; allowed.formUnion(["x", "y", "direction", "amount"])
                 input["x"] = try coordinate(args["x"], "x"); input["y"] = try coordinate(args["y"], "y")
@@ -109,7 +110,7 @@ final class WovenComputerAutomation {
                 tool = "drag"; allowed.formUnion(["x", "y", "toX", "toY"])
                 for (key, native) in [("x", "from_x"), ("y", "from_y"), ("toX", "to_x"), ("toY", "to_y")] { input[native] = try coordinate(args[key], key) }
             default:
-                tool = "move_cursor"; allowed.formUnion(["x", "y"])
+                tool = "hover"; allowed.formUnion(["x", "y"])
                 input["x"] = try coordinate(args["x"], "x"); input["y"] = try coordinate(args["y"], "y")
             }
         default: throw invalid("Unknown computer action.")
