@@ -115,16 +115,17 @@ extension Library {
   }
 
   private static func saveChat(_ chat: ChannelMirror.Chat, machineID: String, _ writer: Writer) throws {
-    if let row = try writer.row("sessions", chat.sessionID), row.bool("deleted") { return }
     let title = chat.title
     let parent = chat.parentConversationID
-    if try writer.row("sessions", chat.sessionID) == nil {
+    if let row = try writer.row("sessions", chat.sessionID) {
+      guard !row.bool("deleted") else { return }
+      try SessionTitle.automatic.save(title, for: chat.sessionID, initial: row.text("title"), writer)
+      try putChanged("sessions", id: chat.sessionID, ["pinned": .integer(chat.pinned ? 1 : 0)], writer)
+    } else {
       try writer.put("sessions", id: chat.sessionID, [
         "machine_id": .text(machineID), "runtime": .text(RuntimeKind.channels.rawValue), "title": .text(title),
         "pinned": .integer(chat.pinned ? 1 : 0), "created_at": .integer(millis(chat.createdAt)),
       ])
-    } else {
-      try putChanged("sessions", id: chat.sessionID, ["title": .text(title), "pinned": .integer(chat.pinned ? 1 : 0)], writer)
     }
     try putChanged("channel_chats", id: chat.sessionID, [
       "session_id": .text(chat.sessionID), "channel_id": .text(chat.channelID),
@@ -207,7 +208,8 @@ extension Library {
     let machineID = machineID
     return try await read { db in
       let chats = try db.query("""
-        SELECT c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
+        SELECT c.conversation_id, \(SessionTitle.selection) AS title, s.archived, s.archived_at, s.folder_id,
+          s.pinned, s.read_at, s.settled_at,
           s.settled_order, s.inbox_pinned, s.created_at
         FROM channel_chats c JOIN sessions s ON s.id = c.session_id
         WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0 AND c.channel_id = ? AND c.kind IN ('main', 'thread')

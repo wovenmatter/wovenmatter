@@ -51,6 +51,22 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
   #expect(try await titles(other).isEmpty)
 }
 
+@Test func librarySearchAndResultsUseTheTitleShownInTheChatList() async throws {
+  let library = try await makeLibrary("mac")
+  let chat = try await library.createSession(runtime: .codex, title: "Original")
+  _ = try await library.appendItem(sessionID: chat.id, content: .userMessage(text: "", attachments: [photo]))
+  func matches(_ search: String) async throws -> [String] {
+    try await library.libraryItems(ListLibraryItems(search: search)).items.map(\.sessionTitle)
+  }
+  #expect(try await matches("original") == ["Original"])
+  try await library.setAutomaticTitle("Team outing", for: chat.id)
+  #expect(try await matches("outing") == ["Team outing"])
+  #expect(try await matches("original").isEmpty)
+  _ = try await library.updateSession(chat.id, title: "Picnic")
+  #expect(try await matches("picnic") == ["Picnic"])
+  #expect(try await matches("outing").isEmpty)
+}
+
 @Test func filesAnAgentHandsBackAreSentToThePersonByKind() async throws {
   let owner = try await makeLibrary("owner"), other = try await makeLibrary("other")
   let session = try await owner.createSession(runtime: .codex, title: "Report")

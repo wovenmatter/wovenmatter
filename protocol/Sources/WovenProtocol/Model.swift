@@ -1440,7 +1440,7 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
   /// The synced tables written since the previous event; every table in the
   /// subscription's first reply.
   public var tables: [String]
-  /// The sessions whose rows or items were written since the previous
+  /// The sessions whose rows, titles, items or links were written since the previous
   /// event, when they are few (`fewSessions`), so a list reads only those
   /// again; nil when they are many, and in the subscription's first reply.
   public var sessions: [String]?

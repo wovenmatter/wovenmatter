@@ -339,7 +339,8 @@ fetched by digest when needed.
 
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), projects,
+- **Newest write wins**: machines, sessions (initial title, folder, archived),
+  session titles, projects,
   project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
   catalogs and token limits, database descriptions, usage hours, pull request
@@ -358,6 +359,14 @@ fetched by digest when needed.
   session handles' process state, provider sign-ins, how far the harness
   histories have been read, the responses read from them, and the Library's
   index (below), which each library works out from the transcript it holds.
+
+The name a chat started with stays on its session. Its first words and then
+its generated title share one automatic row in `session_titles`. The name
+the person gives it has its own row and always takes precedence, even when
+they rename it offline. Neither title changes when another machine marks
+the chat read or pins it. For a channel chat the runtime handles renames
+and supplies the current title in the automatic row. Both kinds of row
+belong to the session and go with it when it is deleted.
 
 Rows that belong to a machine or an Apple device (sessions, folders, databases,
 timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a

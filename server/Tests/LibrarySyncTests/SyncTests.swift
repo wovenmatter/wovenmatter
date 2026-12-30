@@ -398,6 +398,67 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await fresh.cursor(for: a.machineID) == 0)
 }
 
+@Test func openingALibraryWithoutTitleRowsKeepsItsChatNames() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-titles-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let initial = try await makeLibrary("mac", folder: folder)
+  let chat = try await initial.createSession(runtime: .codex, title: "Original")
+  await initial.close()
+  try Connection(path: initial.fileURL.path, readOnly: false).execute("DROP TABLE session_titles")
+
+  let reopened = try await makeLibrary("mac", folder: folder)
+  #expect(try await reopened.session(chat.id)?.title == "Original")
+  await #expect(throws: LibraryError.self) { _ = try await reopened.updateSession(chat.id, title: " \n") }
+  try await reopened.setAutomaticTitle("Generated", for: chat.id)
+  #expect(try await reopened.session(chat.id)?.title == "Generated")
+  #expect(try await reopened.updateSession(chat.id, title: "Renamed").title == "Renamed")
+  await reopened.close()
+}
+
+@Test(arguments: [false, true])
+func aRelayKeepsTheTitleAndInboxChangesInEitherOrder(viewerFirst: Bool) async throws {
+  let owner = try await makeLibrary("owner"), viewer = try await makeLibrary("viewer"), relay = try await makeLibrary("relay")
+  let chat = try await owner.createSession(runtime: .codex, title: ConversationTitles.untitled)
+  try await sync(viewer, from: owner)
+  let before = owner.changed
+  try await owner.setAutomaticTitle("Can we plan the next team…", for: chat.id)
+  try await owner.setAutomaticTitle("Team outing", for: chat.id)
+  #expect(try await owner.tablesChanged(after: before) == ["session_titles"])
+  #expect(try await owner.sessionsChanged(after: before, limit: 1) == [chat.id])
+  // The viewer still has New Chat. Its changes must survive too.
+  _ = try await viewer.updateSession(chat.id, archived: true, settled: true)
+  try await sync(relay, from: viewerFirst ? viewer : owner)
+  try await sync(relay, from: viewerFirst ? owner : viewer)
+  try await sync(owner, from: relay)
+  try await sync(viewer, from: relay)
+  for library in [owner, viewer, relay] {
+    let saved = try #require(try await library.sessions(ids: [chat.id]).first)
+    #expect(saved.title == "Team outing" && saved.archived && saved.settled)
+    #expect(try await contents(library) == contents(relay))
+  }
+}
+
+@Test func aRenameWinsEvenWhenItMatchesTheFirstWordsAndLaterRenamesSyncNormally() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  let chat = try await a.createSession(runtime: .codex, title: ConversationTitles.untitled)
+  try await a.setAutomaticTitle("Team plans", for: chat.id)
+  _ = try await a.updateSession(chat.id, title: "Team plans")
+  try await a.setAutomaticTitle("Planning an outing", for: chat.id)
+  #expect(try await a.session(chat.id)?.title == "Team plans")
+  try await sync(b, from: a)
+  let beforeA = a.changed, beforeB = b.changed
+  _ = try await a.updateSession(chat.id, title: "Picnic")
+  _ = try await b.updateSession(chat.id, title: "Lunch")
+  let first = try #require(try await a.pull(after: beforeA).rows.first)
+  let second = try #require(try await b.pull(after: beforeB).rows.first)
+  let expected = first.stamp > second.stamp ? "Picnic" : "Lunch"
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(try await library.session(chat.id)?.title == expected)
+  }
+}
+
 @Test func deletionSpreadsAndIsNotResurrectedByALateEdit() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b")
   let session = try await a.createSession(runtime: .codex, title: "Doomed")
@@ -416,7 +477,11 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
     #expect(try await library.session(session.id) == nil)
     #expect(try await library.items(sessionID: session.id).isEmpty)
     #expect(try await library.row("sessions", id: session.id)?.deleted == true)
+    #expect(try await library.rows("session_titles").isEmpty)
   }
+  // A alone had the rename when it learned of the deletion. Its deletion
+  // marker for that row reaches B on the next pull.
+  try await sync(b, from: a)
   #expect(try await contents(a) == contents(b))
 }
 
@@ -604,6 +669,34 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
     #expect(try await library.setting(channelIconSetting("b1"))?.value.string == nil)
     #expect(try await library.setting(channelIconSetting("b2"))?.value == .string("dog"))
   }
+}
+
+@Test func aThreadTitleSurvivesAnInboxChangeAndTravelsWithTheChannel() async throws {
+  let owner = try await makeLibrary("a"), viewer = try await makeLibrary("b")
+  let chat = ChannelMirror.Chat(sessionID: "channel:a:c:2", channelID: "c", conversationID: 2, kind: .thread,
+                                parentConversationID: 1, title: "", pinned: false, createdAt: Date())
+  var mirror = ChannelMirror(channel: nil, chats: [chat], items: [], checkpoint: "channel:c", upTo: 1)
+  try await owner.saveChannelMirror(mirror)
+  try await sync(viewer, from: owner)
+  mirror.chats[0].title = "Menu"
+  try await owner.saveChannelMirror(mirror)
+  let before = owner.changed
+  try await owner.saveChannelMirror(mirror)
+  #expect(owner.changed == before)
+  _ = try await viewer.updateSession(chat.sessionID, inboxPinned: true)
+  try await sync(owner, from: viewer)
+  try await sync(viewer, from: owner)
+  for library in [owner, viewer] {
+    let thread = try #require(try await library.savedChannels().chats.first)
+    #expect(thread.session.title == "Menu" && thread.session.inboxPinOrder > 0)
+  }
+  let move = try await owner.channelsTransferExpected("c")
+  try await viewer.carryChannelChats(move, sessions: "b")
+  #expect(try await viewer.session("channel:b:c:2")?.title == "Menu")
+  // The runtime can also clear a title.
+  mirror.chats[0].title = ""
+  try await owner.saveChannelMirror(mirror)
+  #expect(try await owner.session(chat.sessionID)?.title == "")
 }
 
 /// A channel moving here is not ready until this library holds it, its chats

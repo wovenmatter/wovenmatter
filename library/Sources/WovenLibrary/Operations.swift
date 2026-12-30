@@ -197,7 +197,8 @@ extension Library {
   /// newest message. A channel chat, whose turns save no end, is active at its
   /// newest shown item.
   private static let sessionSelect = """
-    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
+    SELECT s.*, \(SessionTitle.selection) AS shown_title,
+      CASE WHEN s.runtime = '\(RuntimeKind.channels.rawValue)' THEN COALESCE(last.created_at, s.created_at)
       ELSE COALESCE((
         SELECT created_at FROM session_items WHERE session_id = s.id AND deleted = 0 AND (kind = 'userMessage'
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
@@ -247,7 +248,6 @@ extension Library {
     if let tools {
       values["tools"] = .text(String(decoding: try Wire.encoder.encode(tools.map(\.rawValue).sorted()), as: UTF8.self))
     }
-    if let title { values["title"] = .text(title) }
     if let archived { values["archived"] = .integer(archived ? 1 : 0) }
     if pinned == false { values["pinned"] = .integer(0) }
     if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
@@ -259,6 +259,14 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
+      if let title {
+        // Channel renames come through the runtime along with its other title changes.
+        let source: SessionTitle = row.text("runtime") == RuntimeKind.channels.rawValue ? .automatic : .person
+        if source == .person, title.allSatisfy(\.isWhitespace) {
+          throw LibraryError(.invalid, "Give the chat a name.")
+        }
+        try source.save(title, for: id, writer)
+      }
       if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
       if inboxPinned == false {
         changes["inbox_pinned"] = .integer(0)
@@ -1127,7 +1135,7 @@ extension Library {
   /// Sessions this machine owns whose synced row names another harness than
   /// their native session here, with that native session's harness. A row
   /// is replaced whole by a newer one, so one another machine wrote (a
-  /// rename, a read) before a switch reached it names the harness the chat
+  /// pin, a read) before a switch reached it names the harness the chat
   /// left. The native session is the harness it runs on (`restoreRuntime`).
   public func sessionsOffTheirHarness(_ sessionID: String? = nil) async throws -> [(sessionID: String, runtime: RuntimeKind)] {
     let machineID = machineID
@@ -1191,7 +1199,7 @@ extension Library {
       settledOrder = stamp.isEmpty ? Stamp(time: settledThrough, count: 0, machine: "").text : stamp
     }
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
-                   runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
+                   runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("shown_title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), speed: row.text("speed"),
                    archived: row.bool("archived"),

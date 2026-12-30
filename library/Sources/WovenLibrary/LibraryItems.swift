@@ -131,14 +131,14 @@ extension Library {
         for word in search.split(whereSeparator: \.isWhitespace) {
           let pattern = "%" + word.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
-          conditions.append("(li.title LIKE ? ESCAPE '\\' OR li.url LIKE ? ESCAPE '\\' OR s.title LIKE ? ESCAPE '\\')")
+          conditions.append("(li.title LIKE ? ESCAPE '\\' OR li.url LIKE ? ESCAPE '\\' OR \(SessionTitle.selection) LIKE ? ESCAPE '\\')")
           values += [.text(pattern), .text(pattern), .text(pattern)]
         }
       }
       let order = request.oldestFirst ? "ASC" : "DESC"
       let limit = min(max(1, request.limit), 500), offset = max(0, request.offset)
       let rows = try db.query("""
-        SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, f.project_id,
+        SELECT li.*, \(SessionTitle.selection) AS session_title, s.machine_id, s.runtime, f.project_id,
           b.channel_id, b.conversation_id, b.kind AS chat_kind
         FROM library_items li
         JOIN sessions s ON s.id = li.session_id AND s.deleted = 0
