@@ -71,10 +71,11 @@ export class ChannelSpeeds {
   /** The speeds `ref` offers, read first when nothing is known yet. */
   async offeredFor(ref: string): Promise<readonly Speed[]> {
     const { provider, modelId } = parseModelRef(ref);
-    const model = { provider, id: modelId };
     if (provider !== codexProvider) return [standard];
-    await this.#speeds.ready(model);
-    return this.#speeds.offered(model);
+    await this.#speeds.ready({ provider, id: modelId });
+    // A read under way for the account signed in before brings that one's list: read this one's.
+    if (!this.known(ref)) await this.refresh();
+    return this.known(ref) ?? [standard];
   }
 
   /**
@@ -85,7 +86,8 @@ export class ChannelSpeeds {
     // Another provider's request never waits on the ChatGPT sign-in.
     if (speed === standard || model.provider !== codexProvider) return undefined;
     await this.#speeds.ready(model);
-    this.#check();
+    // The list may be another account's still: this request then runs at Standard.
+    if (!this.known(`${model.provider}/${model.id}`)) return undefined;
     const none: { onPayload?: (body: unknown, requested: never) => unknown } = {};
     return this.#speeds.apply(model, speed, none)?.onPayload?.(body, model as never);
   }

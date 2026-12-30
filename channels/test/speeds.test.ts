@@ -340,6 +340,37 @@ describe("profile speeds", () => {
     }
   });
 
+  it("uses no list that was being read for the account signed in before", async () => {
+    // The first account has Fast for Sol alone, the second for Astra alone.
+    let account = "one";
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const credentials = new ServerCredentials((async () => ({ credential: signedIn(tokenOf(account)) })) as never);
+    const speeds = new ChannelSpeeds({
+      directory: dir.path,
+      models: createChannelModels(credentials),
+      signIn: () => credentials.held(CODEX),
+      codexRelease: async () => "1.2.3",
+      fetch: (async (_url: unknown, init: RequestInit) => {
+        const first = (init.headers as Record<string, string>)["chatgpt-account-id"] === "one";
+        if (first) await released;
+        return new Response(JSON.stringify({ models: [{ slug: first ? "sol" : "astra", service_tiers: [{ id: "priority" }] }] }));
+      }) as unknown as typeof fetch,
+    });
+    const reading = speeds.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    account = "two";
+    credentials.invalidate(CODEX);
+    const request = (id: string) => speeds.payload({ provider: CODEX, id }, "fast", {});
+    const overlapping = Promise.all([request("sol"), speeds.offeredFor(`${CODEX}/sol`), speeds.offeredFor(`${CODEX}/astra`)]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await reading;
+    expect(await overlapping).toEqual([undefined, ["standard"], ["standard", "fast"]]);
+    expect(await request("sol")).toBeUndefined();
+    expect(await request("astra")).toEqual({ service_tier: "priority" });
+  });
+
   it.each(["save", "setDefaultMain"])("gives overlapping edits the result they have one after the other (%s)", async (how) => {
     const settle = () => new Promise((resolve) => setImmediate(resolve));
     let persisted = (): void => {};
