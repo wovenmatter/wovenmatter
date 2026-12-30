@@ -541,8 +541,8 @@ export type ChannelManagerOptions = {
   readonly db: SqliteDatabase;
   /** Harness options for one channel (models, registry, default agent). */
   readonly harnessOptions: (channel: ChannelRecord, manager: ChannelManager) => ChannelHarnessOptions;
-  /** Work a restart or a move interrupted goes on after this; at once without it. */
-  readonly ready?: (channelId: string) => Promise<void>;
+  /** Work a restart interrupted goes on after this; at once without it. */
+  readonly resuming?: Promise<void>;
   readonly onChannelClosed?: (channel: ChannelRecord, reason: string) => void;
   /** A channel's harness opened (at startup, on creation, after a restore or a reopen). */
   readonly onChannelOpened?: (channel: Channel) => void;
@@ -992,7 +992,7 @@ export class ChannelManager {
 
   /**
    * After a restart or crash: reconcile the thread registry with the stored forks, inspect live
-   * work, then (once `ready`) resume scheduling so interrupted runs and queued input continue. Pi Durable's open
+   * work, then (after `resuming`) resume scheduling so interrupted runs and queued input continue. Pi Durable's open
    * already reconciled interrupted invocations; `resume()` lets them run again.
    */
   async #recover(channel: Channel): Promise<RecoveryReport> {
@@ -1005,23 +1005,20 @@ export class ChannelManager {
     for (const task of live.tasks) resumed.add(task.record.conversationId);
     // Reconciled threads must run the current profile from their first recovered request.
     await this.#applyProfile(channel);
-    const untitled = new Map<number, string>();
+    // The channel may close while it waits: a closed harness does not resume.
+    if (this.#options.resuming) void this.#options.resuming.then(() => harness.resume()).catch(() => {});
+    else harness.resume();
+    const retitledThreads: number[] = [];
     if (this.titles) {
       for (const thread of await this.registry.listThreads(channel.id)) {
         if (thread.title || threads.missingThreads.includes(thread.conversationId)) continue;
         const first = await channel.firstUserText(thread.conversationId);
         if (!first) continue;
-        untitled.set(thread.conversationId, first);
+        this.titles.request(channel.id, thread.conversationId, first);
+        retitledThreads.push(thread.conversationId);
       }
     }
-    const go = () => {
-      harness.resume();
-      for (const [conversationId, first] of untitled) this.titles?.request(channel.id, conversationId, first);
-    };
-    // The channel may close while it waits: a closed harness does not resume.
-    if (this.#options.ready) void this.#options.ready(channel.id).then(go).catch(() => {});
-    else go();
-    return { ...threads, resumedConversations: [...resumed], retitledThreads: [...untitled.keys()] };
+    return { ...threads, resumedConversations: [...resumed], retitledThreads };
   }
 
   /**

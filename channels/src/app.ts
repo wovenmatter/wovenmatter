@@ -17,7 +17,7 @@ import {
 } from "./config.ts";
 import { type ChannelEnvironmentAdapter, LocalChannelEnvironment } from "./env.ts";
 import { gatewayTools } from "./gateway-tools.ts";
-import { HOST_TIMEOUT_MS, HostLink } from "./host/link.ts";
+import { HostLink } from "./host/link.ts";
 import { ServerCredentials } from "./host/credentials.ts";
 import { ModelAvailability } from "./limits.ts";
 import { MemoryExtractor, memorySection } from "./memory.ts";
@@ -244,14 +244,11 @@ export async function startRuntime(
       // The server removes a Mac's earlier VM once this is here.
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
-    // Interrupted work needs the server for its files, credentials, tools and local models.
-    const listening = Promise.withResolvers<void>();
+    // Interrupted work needs the server for its files and credentials.
+    const resuming = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
-      ready: async (channelId) => {
-        await listening.promise;
-        await Promise.all([host.ready(channelId), localServers?.ready(options.hostTimeoutMs ?? HOST_TIMEOUT_MS)]);
-      },
+      resuming: resuming.promise,
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -276,7 +273,7 @@ export async function startRuntime(
               sendingMachine: async (conversationId) =>
                 (await self.get(channel.id)).sendingMachine(conversationId),
             }),
-          gatewayTools: (install) => gatewayTools(channel.id, host, install),
+          gatewayTools: (install) => gatewayTools(host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(channel.id)),
           onSubagent: (event) =>
@@ -418,7 +415,7 @@ export async function startRuntime(
       moves,
       log,
     });
-    listening.resolve();
+    void host.ready().then(resuming.resolve);
     memory?.start();
     // What an earlier release kept on this machine alone moves to the library once: its settings,
     // and its sidebar groups and order.

@@ -148,31 +148,6 @@ describe("local model servers in the channels runtime", () => {
     expect(models.getModel("openrouter", "no-such-model")).toBeUndefined();
   });
 
-  it("keeps a newer answer when an older one comes after it, and waits for the newest at first", async () => {
-    const local = channelLocalServers(models)!;
-    const [older, newer] = [Promise.withResolvers<{ servers: unknown[] }>(), Promise.withResolvers<{ servers: unknown[] }>()];
-    const reads = [local.load(() => older.promise), local.load(() => newer.promise)];
-    newer.resolve({ servers: [described("http://127.0.0.1:1/v1")] });
-    await reads[1];
-    await local.ready();
-    older.resolve({ servers: [] });
-    await reads[0];
-    expect(models.getProvider(SERVER)).toBeDefined();
-
-    // In the order they were asked, the first answer is not the one to wait for.
-    const other = channelLocalServers(createChannelModels(keys(SERVER)))!;
-    const last = Promise.withResolvers<{ servers: unknown[] }>();
-    const early = other.load(async () => ({ servers: [] }));
-    const late = other.load(() => last.promise);
-    await early;
-    let ready = false;
-    const waiting = other.ready().then(() => (ready = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ready).toBe(false);
-    last.resolve({ servers: [] });
-    await Promise.all([late, waiting]);
-  });
-
   it("holds a request on a local model until the server has said which servers this machine has", async () => {
     const server = await standIn();
     try {

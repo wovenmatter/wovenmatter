@@ -90,10 +90,8 @@ export function wovenTools(
   let retry: NodeJS.Timeout | undefined;
   const ask = async (attempt = 0): Promise<void> => {
     clearTimeout(retry);
-    retry = undefined;
     if (closed || !host.connected) return;
     const asked = ++asks;
-    host.loading(ask, channelId);
     try {
       const reply = await host.call("tools.list", { channelId });
       if (closed || asked !== asks) return;
@@ -112,9 +110,6 @@ export function wovenTools(
       if (delay === undefined) return;
       retry = setTimeout(() => void ask(attempt + 1), delay);
       retry.unref?.();
-    } finally {
-      // A later ask or a retry still has the list to come.
-      if (asked === asks && !retry) host.loaded(ask);
     }
   };
   const stopConnected = host.onConnected(() => void ask());
@@ -123,7 +118,6 @@ export function wovenTools(
   return () => {
     closed = true;
     clearTimeout(retry);
-    host.loaded(ask);
     stopConnected();
     stopChanged();
   };

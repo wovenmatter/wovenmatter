@@ -30,8 +30,6 @@ export class HostLink {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
   readonly #connected = new Set<() => void>();
-  readonly #loading = new Map<unknown, string>();
-  readonly #waiting = new Set<() => void>();
   readonly #toolsChanged = new Set<() => void>();
   readonly #localServersChanged = new Set<() => void>();
   #send: ((request: HostRequest) => void) | undefined;
@@ -55,7 +53,6 @@ export class HostLink {
   attach(send: (request: HostRequest) => void): () => void {
     this.#send = send;
     for (const listener of this.#connected) listener();
-    this.#checkReady();
     return () => {
       if (this.#send !== send) return;
       this.#send = undefined;
@@ -67,45 +64,28 @@ export class HostLink {
     };
   }
 
-  /** The channel's tools `what` are being asked for, until `loaded`: they are here, or given up on. */
-  loading(what: unknown, channelId: string): void {
-    this.#loading.set(what, channelId);
-  }
-
-  loaded(what: unknown): void {
-    this.#loading.delete(what);
-    this.#checkReady();
-  }
-
-  #checkReady(): void {
-    for (const check of [...this.#waiting]) check();
-  }
-
-  /**
-   * Resolves once the server is connected and none of the channel's tools are `loading`, or when a call
-   * would time out: a call made before then fails, which must not pass for the server's answer.
-   */
-  ready(channelId: string): Promise<void> {
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.#waiting.delete(check);
-        resolve();
-      };
-      const check = () => {
-        if (this.connected && ![...this.#loading.values()].includes(channelId)) done();
-      };
-      const timer = setTimeout(done, this.#timeoutMs);
-      timer.unref?.();
-      this.#waiting.add(check);
-      check();
-    });
-  }
-
   /** Called on every server connection (the mirror asks for its checkpoints again). */
   onConnected(listener: () => void): () => void {
     this.#connected.add(listener);
     return () => this.#connected.delete(listener);
+  }
+
+  /**
+   * Resolves once the server is connected, or when a call would time out: a call made before then
+   * fails, which must not pass for the server's answer.
+   */
+  ready(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const timer = setTimeout(done, this.#timeoutMs);
+      timer.unref?.();
+      const stop = this.onConnected(done);
+      if (this.connected) done();
+    });
   }
 
   /** Called when the server says which Woven tools channels may use changed (`tools.refresh`). */

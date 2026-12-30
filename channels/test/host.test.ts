@@ -530,19 +530,17 @@ describe("the host interface", () => {
     const file = attached("site.zip", "application/zip", zip);
     const store = await contentStore(dir.path, [zip]);
     let hold = false;
-    let toolsListed = false;
-    const asked: { request: string; toolsListed: boolean }[] = [];
+    const asked: string[] = [];
     const start = async (hostTimeoutMs = 5000) => {
       const faux = fauxProvider({ tokensPerSecond: 2000 });
       faux.setResponses(Array.from({ length: 10 }, () => async (context, options) => {
-        asked.push({ request: JSON.stringify(context.messages), toolsListed });
+        asked.push(JSON.stringify(context.messages));
         const { signal } = options ?? {};
         if (hold) await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
         return fauxAssistantMessage([fauxText("They sent a site.")]);
       }));
       const models = createModels();
       models.setProvider(faux.provider);
-      toolsListed = false;
       app = await startTestRuntime(dir.path, {
         models, hostTimeoutMs, settings: testSettings(undefined, { compaction: { keep_recent_tokens: 1 } }),
       });
@@ -550,17 +548,11 @@ describe("the host interface", () => {
     };
     const connect = (runtime: TestRuntime) => FakeServer.open(runtime.socket, {
       "content.file": store.handler,
-      "tools.list": async () => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        toolsListed = true;
-        return { allowed: false, tools: [], instructions: "" };
-      },
-      "gateway.list": () => ({ servers: [] }),
       "mirror.checkpoints": () => ({ channels: {} }),
       "mirror.channel": () => ({}),
     });
     const summaries = (count: number) =>
-      vi.waitFor(() => expect(asked.filter(({ request }) => request.includes("<conversation>"))).toHaveLength(count), { timeout: 5000 });
+      vi.waitFor(() => expect(asked.filter((request) => request.includes("<conversation>"))).toHaveLength(count), { timeout: 5000 });
 
     const first = await start();
     let server = await connect(first);
@@ -576,21 +568,20 @@ describe("the host interface", () => {
     await server.close();
     await first.close();
 
-    // The server connects a while after the runtime started, and is slow to say which tools there are.
+    // The server connects a while after the runtime started.
     const second = await start();
     await new Promise((resolve) => setTimeout(resolve, 200));
     await summaries(1);
     server = await connect(second);
     await summaries(2);
-    expect(asked.at(-1)!.request).toContain(`- site.zip: ${store.path(file.digest)}`);
-    expect(asked.at(-1)!.toolsListed).toBe(true);
+    expect(asked.at(-1)).toContain(`- site.zip: ${store.path(file.digest)}`);
     await server.close();
     await second.close();
 
     // No server ever connects.
     await start(200);
     await summaries(3);
-    expect(asked.at(-1)!.request).toContain("- site.zip: not available on this machine yet");
+    expect(asked.at(-1)).toContain("- site.zip: not available on this machine yet");
   });
 
   it("moves one channel to another machine's runtime and leaves the others", async () => {
@@ -658,27 +649,23 @@ describe("the host interface", () => {
   type Listing = HostMethods["tools.list"]["data"];
   const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 
-  type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
-  /** The tools a model request offered: its system messages, replayed. */
-  const offeredTools = (context: unknown): string[] => {
-    const tools = new Set<string>();
-    for (const message of (context as { messages: System[] }).messages) {
-      if (message.role !== "system") continue;
-      for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-      for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
-    }
-    return [...tools];
-  };
-
   /**
    * A runtime whose server lists Woven tools with `list`, and one channel, Ada: how often the channel has
    * asked, and a check that its next turn offers the Woven tools expected.
    */
   const withWovenTools = async (list: () => Listing, extra: HostHandlers = {}) => {
+    // The tools each model request offered: its system messages, replayed.
     const offered: string[][] = [];
     const faux = fauxProvider({ tokensPerSecond: 5000 });
+    type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
     const step = (context: unknown) => {
-      offered.push(offeredTools(context));
+      const tools = new Set<string>();
+      for (const message of (context as { messages: System[] }).messages) {
+        if (message.role !== "system") continue;
+        for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+        for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
+      }
+      offered.push([...tools]);
       return fauxAssistantMessage([fauxText("ok")]);
     };
     faux.setResponses(Array.from({ length: 40 }, () => step));
@@ -776,114 +763,6 @@ describe("the host interface", () => {
     } finally {
       await server.close();
     }
-  });
-
-  describe("a reply cut off by a restart or a move", () => {
-    const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const lookup = { servers: [{ server: "probe", tools: [tool("lookup")] }] };
-    type Gateway = NonNullable<HostHandlers["gateway.list"]>;
-    /** A runtime whose model calls the gateway's tool, then replies; or, `held`, never answers. */
-    const running = async (dir: string, gateway: Gateway, held = false, list: HostHandlers["tools.list"] = () => ({ allowed: false })) => {
-      const asked: string[] = [];
-      const faux = fauxProvider({ tokensPerSecond: 2000 });
-      faux.setResponses(Array.from({ length: 10 }, () => async (context, options) => {
-        asked.push(JSON.stringify(context.messages));
-        const { signal } = options ?? {};
-        if (held) await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
-        return context.messages.at(-1)?.role === "toolResult"
-          ? fauxAssistantMessage([fauxText("Found it.")])
-          : fauxAssistantMessage([fauxToolCall("probe__lookup", {})], { stopReason: "toolUse" });
-      }));
-      const models = createModels();
-      models.setProvider(faux.provider);
-      const runtime = await startTestRuntime(dir, { models });
-      const server = await FakeServer.open(runtime.socket, {
-        "tools.list": list,
-        "gateway.list": gateway,
-        "gateway.call": () => ({ content: [{ type: "text", text: "the answer" }] }),
-        "mirror.checkpoints": () => ({ channels: {} }),
-        "mirror.channel": () => ({}),
-        "mirror.purge": () => ({}),
-      });
-      return { runtime, server, asked };
-    };
-    const cutOff = async (dir: string) => {
-      const { runtime, server, asked } = await running(dir, () => lookup, true);
-      const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
-      await runtime.host.ready(channel.id);
-      await server.request("message.send", { channelId: channel.id, text: "Look it up" });
-      await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
-      return { runtime, server, channel, asked };
-    };
-    const goesOn = async (asked: string[]) => {
-      await vi.waitFor(() => expect(asked.length).toBeGreaterThan(1), { timeout: 5000 });
-      expect(asked[1]).not.toContain("Tool probe__lookup is not available");
-      expect(asked[1]).toContain("the answer");
-    };
-
-    it("waits for the tools a refresh asks for again meanwhile", async () => {
-      const first = await cutOff(dir.path);
-      await first.server.close();
-      await first.runtime.close();
-      let asks = 0;
-      const { runtime, server, asked } = await running(dir.path, async () => {
-        const ask = ++asks;
-        await later(ask === 1 ? 100 : 400);
-        return ask === 1 ? { servers: [] } : lookup;
-      });
-      app = runtime;
-      await vi.waitFor(() => expect(asks).toBe(1));
-      await server.request("tools.refresh");
-      await goesOn(asked);
-      expect(asks).toBe(2);
-      await server.close();
-    });
-
-    it("waits for the tools a gateway server was too slow to list at first", async () => {
-      const first = await cutOff(dir.path);
-      await first.server.close();
-      await first.runtime.close();
-      let asks = 0;
-      const { runtime, server, asked } = await running(dir.path, () => (++asks === 1 ? { servers: [], incomplete: true } : lookup));
-      app = runtime;
-      await goesOn(asked);
-      expect(asks).toBe(2);
-      await server.close();
-    });
-
-    it("does not wait for another channel's tools", async () => {
-      const first = await cutOff(dir.path);
-      const { channel: bo } = await first.server.request<{ channel: ChannelSummary }>("channels.create", { name: "Bo" });
-      await first.server.request("message.send", { channelId: bo.id, text: "Look it up" });
-      await vi.waitFor(() => expect(first.asked).toHaveLength(2), { timeout: 5000 });
-      await first.server.close();
-      await first.runtime.close();
-      // Ada's Woven tools never come; Bo's do.
-      const { runtime, server, asked } = await running(dir.path, () => lookup, false, ({ channelId }) =>
-        channelId === bo.id ? { allowed: false } : new Promise(() => {}));
-      app = runtime;
-      await goesOn(asked);
-      for (const request of asked) expect(request).toContain("You are Bo");
-      await server.close();
-    });
-
-    it("waits for a moved channel's tools on a machine that was already running", async () => {
-      const here = await cutOff(join(dir.path, "a"));
-      const there = await running(join(dir.path, "b"), async () => {
-        await later(200);
-        return lookup;
-      });
-      app = there.runtime;
-      const out = join(dir.path, "move");
-      await mkdir(out);
-      await here.server.request("channels.suspend", { channelId: here.channel.id });
-      await here.server.request("channels.export", { channelId: here.channel.id, dir: out });
-      await here.server.close();
-      await here.runtime.close();
-      await there.server.request("channels.import", { dir: out });
-      await goesOn(there.asked);
-      await there.server.close();
-    });
   });
 
   it("fails a request the server refuses, with the server's message", async () => {

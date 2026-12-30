@@ -76,8 +76,6 @@ export class LocalServers {
   readonly #models: MutableModels;
   readonly #changed: ((ids: readonly string[]) => void) | undefined;
   #applied = "[]";
-  #reads = 0;
-  #newest = 0;
   #first: Promise<void>;
   #settleFirst!: () => void;
 
@@ -102,16 +100,12 @@ export class LocalServers {
     ]).finally(() => clearTimeout(timer));
   }
 
-  /** Read the servers with `read`; a failure keeps those there were and is thrown. An answer older than theirs is dropped. */
+  /** Read the servers with `read`; a failure keeps those there were and is thrown. */
   async load(read: () => Promise<{ servers: readonly unknown[] }>): Promise<void> {
-    const asked = ++this.#reads;
     try {
-      const { servers } = await read();
-      if (asked < this.#newest) return;
-      this.#newest = asked;
-      this.apply(servers);
+      this.apply((await read()).servers);
     } finally {
-      if (asked === this.#reads) this.#settleFirst();
+      this.#settleFirst();
     }
   }
 
