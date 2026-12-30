@@ -82,8 +82,8 @@ struct ChannelsPage: View {
     /// How many channels there are, as the Mac's page says it.
     private var subtitle: String {
         // Until the channels load, a count of none would be wrong.
-        guard channels.hasLoadedChannels else { return "" }
         let count = channels.channels.count
+        guard count > 0 || channels.hasLoadedChannels else { return "" }
         return "\(count) \(count == 1 ? "channel" : "channels")"
     }
 

@@ -4,7 +4,7 @@ Match the existing app and reuse its shared components. Keep this guide current
 when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
-  menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
+  menu. File contains New Chat, New Channel (⌥⌘N), New Note, New Browser Tab, Start/Stop Dictation,
   and Refresh. Route creation through the selected project's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
@@ -181,10 +181,12 @@ when an intentional design change is accepted.
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
-  sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
+  sweep, unread dot and active timer icon chat rows show, and "Needs approval" in warning's ink while a private card
+  waits there (on the channel's row, at the end of its second line), as its Inbox row does; while its threads are hidden, the channel's row shows
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
-  the list's only row, and the channel it makes greets the person.
+  the list's only row, and the channel it makes greets the person. File > New Channel asks
+  the same in a sheet, whatever the sidebar shows.
   The search field sits under the header as in a project. It finds channels by name and
   threads by title, and either by its last message, on every machine, one that is away too.
   A thread it finds shows under its channel, even where the threads or the group are folded,
@@ -194,12 +196,12 @@ when an intentional design change is accepted.
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
   machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
-  (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
+  (the other machines; offline ones disabled), Export messages and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
-  A thread's menu, here and in the Inbox, has Rename and Delete… after its pin. Delete asks
-  first, since a thread has no Trash, and is disabled while the thread runs; both are disabled
-  while the channel's machine is away.
+  A thread's menu, here, in Recents and in the Inbox, has Rename, Export messages and Delete…
+  after its pin. Delete asks first, since a thread has no Trash, and is disabled while the thread runs; it and
+  Rename are disabled while the channel's machine is away.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -464,7 +466,10 @@ when an intentional design change is accepted.
   chat. In a Git repository, Local or New worktree follows the device. It starts
   as Settings → GitHub says for the project, and changing it changes only that chat. Recents
   remains global and leaves out quiet subagents. A subagent waiting for approval
-  still appears. Recents rows show the unread dot chat rows show. Never add an
+  still appears. Recents lists main chats and threads among the chats, once they have a
+  message: a main chat with its channel's icon and menu, a thread with its channel's name at
+  the right and a thread's menu. Recents rows show the unread dot chat rows show,
+  and a main chat's or thread's row the active timer icon and the hover card it has in the channel list. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
@@ -639,6 +644,8 @@ when an intentional design change is accepted.
   the earlier notes go into the fold. Opened, the note shows in its place in
   the work. Channel chats use that same elapsed header, latest note and dots,
   but only the channel's progress messages unfold, never thinking or tool calls.
+  A running channel reply's checklist shows as Tasks on the composer, as in chats,
+  and hides while a private card is open; the tool call behind it stays hidden.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
@@ -692,7 +699,7 @@ when an intentional design change is accepted.
   stop notices and reports from independently managed chats. Channel chats, on
   iPhone and iPad too, use that row for reports and questions of the sessions they
   started, and put "From ‹name›" above the bubble of any other message the person did
-  not send. The name opens the sender while it can be opened. A subagent's chat opens with
+  not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -918,7 +925,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
-  level; then Recents, the newest chats and notes, in a 760-point column.
+  level; then Recents, the newest chats, channel chats and notes, in a 760-point column.
   Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under

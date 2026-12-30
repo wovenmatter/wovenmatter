@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type EntryRecord, type Extension } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { ChannelManager } from "./channels.ts";
 import { ACCOUNT_NOTES_CHARS, REASONING, SPEEDS } from "./config.ts";
@@ -6,7 +6,7 @@ import { describeProfile, type ProfileStore } from "./profiles.ts";
 import type { ChannelListing } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
-import { displayEntry } from "./transcript.ts";
+import { displayEntry, timerSource } from "./transcript.ts";
 
 /**
  * What channel tools reach: the channel manager and settings. Late-bound, because the app opens the
@@ -219,6 +219,9 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
 const MAX_SHOWN_CHARS = 2000;
 const SNIPPET_CHARS = 80;
 
+/** Who a transcript line is by: a timer or wake-up the channel set is not the user. */
+const speaker = (entry: EntryRecord, role: string) => ({ timer: "timer", wakeUp: "wake-up", none: role })[timerSource(entry) ?? "none"];
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** A snippet of `text` around the first `needle` (lowercase), on one line. */
@@ -257,7 +260,7 @@ function historyTools(channelId: string, platform: ChannelPlatform) {
             const shown = displayEntry(entry);
             if (!shown || (!shown.text.trim() && !shown.error)) continue;
             const body = shown.text.trim() || `(error: ${shown.error})`;
-            lines.push(`[${shown.id}] ${shown.role}: ${clip(body, MAX_SHOWN_CHARS)}`);
+            lines.push(`[${shown.id}] ${speaker(entry, shown.role)}: ${clip(body, MAX_SHOWN_CHARS)}`);
             if (lines.length >= limit) break;
           }
           const main = (await channel.main()).id === conversation.id;
@@ -300,7 +303,7 @@ function historyTools(channelId: string, platform: ChannelPlatform) {
                 conversationId,
                 title,
                 entryId: shown.id,
-                role: shown.role,
+                role: speaker(entry, shown.role),
                 snippet: snippet(shown.text, needle),
               });
               if (++found >= limit) break;

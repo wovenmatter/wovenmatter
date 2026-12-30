@@ -251,6 +251,7 @@ struct SidebarRail: View, Equatable {
             runningConversationIDs: runningConversationIDs,
             selectedProjectID: selectedProjectID,
             selection: selection,
+            selectedChannelTarget: destination == .workspace ? selectedChannelTarget : nil,
             workspaceContent: workspaceContent,
             shownPage: shownPage,
             destination: destination,
@@ -366,6 +367,8 @@ struct SidebarNavigationPage: View {
     let runningConversationIDs: Set<String>
     let selectedProjectID: String?
     let selection: SidebarSelection
+    /// The channel chat the window shows.
+    let selectedChannelTarget: ChannelTarget?
     let workspaceContent: SidebarWorkspaceContent
     let shownPage: SidebarWorkspaceContent?
     let destination: WindowDestination
@@ -731,6 +734,7 @@ struct SidebarNavigationPage: View {
                     let agentsByID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     let machinesByID = Dictionary(machines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let channelsByID = Dictionary(model.channels.channels.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     let timeContext = ListTimeContext.current
                     ForEach(items) { item in
                         switch item {
@@ -763,6 +767,8 @@ struct SidebarNavigationPage: View {
                                 ))
                             }
                             .movable(.conversation(conversation.id), draggable: conversation.runtimeKind != nil)
+                        case .channel(let chat):
+                            recentChannelRow(chat, channel: channelsByID[chat.target.channelID])
                         case .note(let note):
                             RailRow(
                                 icon: .fileText,
@@ -788,6 +794,50 @@ struct SidebarNavigationPage: View {
         }
     }
 
+    /// A channel's main chat, with the channel's icon and menu, or a thread, with its
+    /// channel's name beside it and a thread's menu.
+    @ViewBuilder
+    private func recentChannelRow(_ chat: ChannelChatSummary, channel: ChannelSummary?) -> some View {
+        let channels = model.channels
+        let target = chat.target
+        let hasTimer = model.hasActiveTimer(channelID: target.channelID, conversationID: target.conversationID)
+        if target.conversationID != nil {
+            let title = chat.title.isEmpty ? "Untitled thread" : chat.title
+            RailRow(
+                icon: .messageSquare,
+                title: title,
+                hoverID: "recent-channel:\(chat.sessionID)",
+                trailing: chat.channelName,
+                showsTimer: hasTimer,
+                selected: selectedChannelTarget?.isSameChat(as: target) == true,
+                isRunningConversation: channels.isRunning(target),
+                isUnread: chat.unread,
+                details: .channel(ChannelHoverDetails(target: target, title: title)),
+                presentedDetailsID: $presentedDetailsID
+            ) {
+                actions.onSelectChannel(target)
+            }
+            .modifier(ChannelThreadRowMenu(channels: channels, target: target, title: title, isPinned: chat.isPinned,
+                                           onAction: actions.onThreadAction))
+        } else {
+            let title = chat.title.isEmpty ? "Channel" : chat.title
+            let row = RailRow(
+                icon: ChannelIcon.glyph(channels.icon(of: target.channelID)),
+                title: title,
+                hoverID: "recent-channel:\(chat.sessionID)",
+                showsTimer: hasTimer,
+                selected: selectedChannelTarget?.isSameChat(as: target) == true,
+                isRunningConversation: channels.isRunning(target),
+                isUnread: chat.unread,
+                details: .channel(ChannelHoverDetails(target: target, title: title)),
+                presentedDetailsID: $presentedDetailsID
+            ) {
+                actions.onSelectChannel(target)
+            }
+            if let channel { row.modifier(ChannelRowMenu(channels: channels, channel: channel)) } else { row }
+        }
+    }
+
     /// The chats, notes and apps in each project, by the project's id. A chat counts
     /// whichever device's folder it is in.
     private var projectContentCounts: [String: ProjectContentCounts] {
@@ -807,37 +857,8 @@ struct SidebarNavigationPage: View {
         return counts
     }
 
-    /// The newest chats and notes.
     private var recentItems: [RecentItem] {
-        let items = conversations.filter { !$0.isQuiet }.map(RecentItem.conversation) + notes.map(RecentItem.note)
-        return Array(items.sorted { $0.ranksBefore($1) }.prefix(50))
-    }
-}
-
-enum RecentItem: Identifiable {
-    case conversation(WorkspaceConversationRecord)
-    case note(WorkspaceNoteRecord)
-
-    var id: String {
-        switch self {
-        case .conversation(let value): "conversation:\(value.id)"
-        case .note(let value): "note:\(value.id)"
-        }
-    }
-
-    var activityTimestamp: Date {
-        let timestamp: Date? = switch self {
-        case .conversation(let conversation): conversation.lastMessageAt
-        case .note(let note): note.updatedAt ?? note.createdAt
-        }
-        return timestamp ?? .distantPast
-    }
-
-    func ranksBefore(_ other: RecentItem) -> Bool {
-        if activityTimestamp != other.activityTimestamp {
-            return activityTimestamp > other.activityTimestamp
-        }
-        return id > other.id
+        RecentItem.newest(conversations: conversations, channelChats: model.channels.chatSummaries, notes: notes)
     }
 }
 
@@ -1592,6 +1613,7 @@ struct RailFilterButton<Content: View>: View {
             .frame(maxHeight: 440)
             .fixedSize(horizontal: false, vertical: true)
         }
+        .holdsHoverCards(while: presented)
         .accessibilityLabel("Filter")
         .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
         .help(help)

@@ -104,7 +104,8 @@ run_swift_tests() (
       local products
       products="$(swift build "${args[@]}" --show-bin-path)"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/ChannelTurnTests.swift \
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
@@ -115,6 +116,19 @@ run_swift_tests() (
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelsLayoutEditTests.swift \
         -o "$products/check-channel-layout-edits"
       "$products/check-channel-layout-edits"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChannelChatList,ChannelLists,Channels,ChatPanelLayout,DeletedChannelThreads,DropPlacement,Machine,Workspace}.swift \
+        app/App/Client/ChannelsWireMapping.swift app/App/Views/RecentItem.swift \
+        scripts/test-support/RecentItemTests.swift -o "$products/check-recents"
+      "$products/check-recents"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift \
+        scripts/test-support/MessageAttachmentTests.swift -o "$products/check-message-attachments"
+      "$products/check-message-attachments"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelCardsTests.swift \
+        -o "$products/check-channel-cards"
+      "$products/check-channel-cards"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/ChannelsWireMapping.swift \
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \

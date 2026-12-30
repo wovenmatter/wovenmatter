@@ -13,6 +13,11 @@ const machineId = z.string().min(1).max(200);
 /** A channel's main chat or one of its threads. */
 export type ChannelConversation = { readonly id: number; readonly threadTitle?: string };
 
+/** Who sent a message the server passes on: an agent session, or a timer or wake-up the channel set. */
+const messageFrom = z.union([
+  z.strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) }),
+  z.strictObject({ name: z.string().trim().min(1).max(200), source: z.enum(["timer", "wakeUp"]) }),
+]);
 const messageRouting = z.enum(["thread", "reply"]);
 export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
@@ -133,7 +138,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     id: requestId,
     type: z.literal("conversation.history"),
     channelId,
-    conversationId,
+    /** The main chat when omitted. */
+    conversationId: conversationId.optional(),
     beforeEntryId: z.number().int().positive(),
   }),
   z.object({
@@ -158,17 +164,15 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId: conversationId.optional(),
     /** An explicit thread must exist; a reply falls back to the main chat. */
     routing: messageRouting.optional(),
-    /** May be empty when the message is images alone. */
+    /** May be empty when the message is files alone. */
     text: z.string().max(100_000),
-    /** Images the person attached, in the content store of the channel's machine. */
+    /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
     fromMachine: machineId.optional(),
-    /** Set by the server: an agent session sent this (`message_channel`), saved as from it. */
-    from: z
-      .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
-      .optional(),
+    /** Set by the server: who sent this, when not the person. Saved with the message. */
+    from: messageFrom.optional(),
     /**
      * Set by the server: the message is the report of the session `from` names, and what its turn came
      * to. Beside `from`, not in it, so a runtime of another release still takes the message.
@@ -176,8 +180,12 @@ export const requestSchema = z.discriminatedUnion("type", [
     report: z.enum(REPORT_OUTCOMES).optional(),
     /** Set by the server: an agent outside Woven Matter sent this, by what it is called. */
     outsideAgent: z.string().trim().min(1).max(200).optional(),
+    /** Set by the server for a timer: a message that finds a turn running is not sent (`busy`), instead of steering it. */
+    whenBusy: z.literal("reject").optional(),
     /** Set by the server: a retry with the same id is accepted without submitting again. */
     deliveryId: z.string().min(1).max(128).optional(),
+    /** Set by the server for a timer: after this time, in epoch milliseconds, the message is not sent (`expired`). */
+    expiresAt: z.number().int().optional(),
   }),
   // A channel on another machine messaged this one (`message_channel`), passed on by the servers.
   z.strictObject({
@@ -330,6 +338,9 @@ export type ThreadSummary = {
  */
 export type ChannelRun = { channelId: string; main: boolean; threads: number[] };
 
+/** One item of the running reply's checklist: only its words and how far it is, never the tool call behind it. */
+export type PlanItem = { text: string; status: "pending" | "inProgress" | "completed" };
+
 export type ConversationHistory = {
   /** Oldest first, without inherited messages. */
   entries: DisplayEntry[];
@@ -347,6 +358,8 @@ export type ConversationSnapshot = ConversationHistory & {
   running: boolean;
   /** Text of an assistant message still being generated when the conversation was opened. */
   streaming?: string;
+  /** The running reply's checklist, when it has made one. */
+  plan?: PlanItem[];
 };
 
 export type StreamEvent =
@@ -354,14 +367,19 @@ export type StreamEvent =
   | { kind: "assistant_start"; text: string }
   | { kind: "delta"; text: string }
   | { kind: "entry"; entry: DisplayEntry }
+  /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
+  | { kind: "plan"; plan: PlanItem[] }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
 export type ServerMessage =
   | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
-  | { type: "error"; id?: string | number; message: string }
+  /** `notFound`: the thread asked for is gone, so asking again is no use. */
+  | { type: "error"; id?: string | number; message: string; code?: "notFound" }
   | { type: "event"; channelId: string; conversationId: number; event: StreamEvent }
+  /** An open conversation is no longer followed: the server ends it for its viewers, who open it again. */
+  | { type: "conversation.closed"; channelId: string; conversationId: number }
   /** The channel list changed (a channel created one): clients refetch `channels.list`. */
   | { type: "channels.changed" }
   /** A channel's thread list changed (a title was generated): clients refetch `threads.list`. */
@@ -466,8 +484,19 @@ export type Replies = {
   "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
-  /** `duplicate`: a retry of a delivery id already accepted. */
-  "message.send": { conversationId: number; submissionId: number } | { duplicate: true };
+  /**
+   * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
+   * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
+   * timer's message is refused, as the channel does not run here now: it is stopped for a move, in the Trash or not
+   * on this machine. `pending`: a timer's message sent before with the same id still waits.
+   */
+  "message.send":
+    | { conversationId: number; submissionId: number; acceptedAt?: number }
+    | { duplicate: true; acceptedAt?: number }
+    | { busy: true }
+    | { expired: true }
+    | { notRunning: "moving" | "deleted" | "unknown" }
+    | { pending: true };
   "message.fromChannel": { conversationId: number; name: string };
   "thread.fork": { thread: ThreadSummary };
   "thread.setTitle": { thread: ThreadSummary };
@@ -545,7 +574,7 @@ export type MirrorItem = {
   /** user: who sent it, when not the person. */
   from?: MessageSender;
   /**
-   * user: images the person attached; assistant: the file the channel handed back with `send_file`. In
+   * user: files the person attached; assistant: the file the channel handed back with `send_file`. In
    * the server's content store.
    */
   attachments?: FileAttachment[];
@@ -624,6 +653,8 @@ export type HostMethods = {
       arguments: Record<string, unknown>;
       /** The chat the call is made from. */
       conversation: ChannelConversation;
+      /** The turn of the chat it came in, as `turn.ended` names it: its first entry, so a later turn's is higher. */
+      turn?: number;
       /** `send_file`: the file at `path` in the channel's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
       /** The machine whose app the person sent the message this turn answers from. */
@@ -641,6 +672,14 @@ export type HostMethods = {
        */
       _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
+  };
+  /**
+   * A chat's turn is over: said once for each turn, however it ended, before the chat's next turn can
+   * call a tool. Without `turn`, the channel's harness closed, and every turn it ran with it.
+   */
+  "turn.ended": {
+    params: { channelId: string; turn?: { conversationId: number; id: number } };
+    data: Empty;
   };
   /**
    * The MCP gateway's servers every channel gets, each with its tools as the server lists them (MCP's
@@ -663,7 +702,7 @@ export type HostMethods = {
     };
   };
   /**
-   * The file the server keeps content in, by its digest (an image attached to a message),
+   * The file the server keeps content in, by its digest (a file attached to a message),
    * fetched from another machine first when this one lacks it.
    */
   "content.file": { params: { digest: string }; data: { path: string } };

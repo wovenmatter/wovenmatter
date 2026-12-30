@@ -112,6 +112,25 @@ struct ChannelTurnTests {
         chat.apply(.run(started: false))
         precondition(rows()[1].messages.map(\.id) == [3, 5, 6] && rows()[1].messages.last?.isStopped == true)
 
+        // The checklist follows the running turn, a reopened chat has it at once, and it
+        // goes when the turn ends or another begins, whatever is left open.
+        let plan = [PlanEntry(text: "Read", status: .completed), PlanEntry(text: "Fix", status: .inProgress)]
+        let opened = try JSONDecoder().decode(ChannelsWire.ConversationSnapshot.self, from: Data(#"""
+            {"channelId":"a","conversationId":4,"mainConversationId":1,"entries":[],"running":true,
+             "plan":[{"text":"Read","status":"completed"},{"text":"Fix","status":"inProgress"}]}
+            """#.utf8))
+        chat = ChannelConversationState(snapshot: opened, pending: [])
+        precondition(chat.plan == plan)
+        try receive(first)
+        precondition(chat.plan == plan)
+        chat.apply(.run(started: false))
+        precondition(chat.plan.isEmpty)
+        chat.apply(.run(started: true))
+        chat.apply(.plan(plan))
+        precondition(chat.plan == plan)
+        chat.apply(.plan([]))
+        precondition(chat.plan.isEmpty)
+
         // The library can split a tool round across pages. Thinking on its own isn't a call.
         func item(_ n: Int, _ key: String, _ content: ItemContent) -> SessionItem {
             SessionItem(id: "channel:studio:4:\(key)", sessionID: "channel:studio:4", sequence: n,
@@ -137,6 +156,17 @@ struct ChannelTurnTests {
         precondition(rows().count == 2 && rows()[1].commentary.map(\.text) == ["One"])
         let end = rows()[1].messages.last!
         precondition(end.error == nil && !end.isStopped && end.createdAt.timeIntervalSince1970 == 8)
+
+        // A chat attached to a message is refused, in the words files have, only when one message cannot carry it.
+        let limit = PutContent.maximumSize
+        precondition(limit > AgentMessageAttachmentLimits.maximumFileBytes)
+        try AgentMessageAttachmentLimits.check("Chat.md", size: limit, maximumBytes: limit)
+        do {
+            try AgentMessageAttachmentLimits.check("Chat.md", size: limit + 1, maximumBytes: limit)
+            preconditionFailure("A chat over the limit was not refused")
+        } catch let error as AgentMessageAttachmentError {
+            precondition(error == .fileTooLarge(name: "Chat.md", maximumBytes: limit))
+        }
 
         // A user message at the top of a saved page joins older work only if it steered it.
         for steering in [true, false] {
@@ -179,6 +209,11 @@ struct ChannelTurnTests {
                 precondition(entry.text.isEmpty && entry.sender?.report == outcome)
             }
         }
+        for source in [ItemSource.timer, .wakeUp] {
+            for entry in try sent("Check the build.", from: sender(#"{"name":"Build check","source":"\#(source.rawValue)"}"#)) {
+                precondition(entry.text == "Check the build." && entry.sender?.source == source && entry.sender?.report == nil)
+            }
+        }
         // An agent known by name alone is still not the person.
         for entry in try sent("Hello", from: sender(#"{"name":"an agent outside Woven Matter"}"#)) {
             precondition(entry.text == "Hello" && entry.sender?.name == "an agent outside Woven Matter")
@@ -187,7 +222,102 @@ struct ChannelTurnTests {
         for entry in try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other) {
             precondition(entry.text == "Look [here]\nplease" && entry.sender?.channelID == "a-1" && entry.sender?.conversationID == 4)
         }
+        // A name may hold the end of the line.
+        for line in ["[Message from channel \"Ops]\nTeam\" (id a-1) in its main chat (conversation 1)]\n",
+                     "[Message from channel \"Ada\" (id a-1) in its thread “a]\nb” (conversation 4)]\n"] {
+            for entry in try sent(line + "Hello]\nthere", from: other) { precondition(entry.text == "Hello]\nthere") }
+        }
+        for entry in try sent("[Message from support]\nHello", from: other) { precondition(entry.text == "[Message from support]\nHello") }
         for entry in try sent(report, from: nil) { precondition(entry.sender == nil && entry.text == report) }
+
+        // An export keeps the words and files a chat shows, and nothing written for the model: the same from
+        // the live chat and from the library's copy.
+        let files = [Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: "hidden", size: 12),
+                     Attachment(name: "rows.csv", mimeType: "text/csv", digest: "hidden", size: 7)]
+        let own = [
+            item(1, "1", .userMessage(text: "Go", attachments: files)),
+            item(2, "2", .toolCall(ToolCall(name: "bash", input: "hidden", output: "hidden"))),
+            item(3, "2.1", .toolCall(ToolCall(name: "thinking", input: "hidden", output: "hidden", kind: .thinking))),
+            item(4, "2.2", .toolCall(ToolCall(name: "todo", input: "hidden", plan: [PlanEntry(text: "hidden", status: .pending)]))),
+            // A password card is a tool call: neither it, its answer nor its use is a message.
+            item(5, "2.3", .toolCall(ToolCall(name: "woven_request_secret", input: "hidden", output: "made-up-credential"))),
+            item(6, "2.4", .toolCall(ToolCall(name: "woven_use_secret", input: "hidden", output: "made-up-credential"))),
+            item(7, "3", .assistantMessage(text: "Done")),
+            item(8, "4", .notice(Notice(kind: .interrupted, text: "stopped"))),
+        ]
+        boundary = nil
+        let before = ChannelDisplayEntry.saved(own, conversationID: 4, continuing: &boundary)
+        func from(_ source: String, _ outcome: String? = nil) throws -> ChannelsWire.MessageSender {
+            try sender(#"{"name":"Tests","sessionId":"s-1""# + source + (outcome.map { #","outcome":"\#($0)""# } ?? "") + "}")
+        }
+        let received = [
+            try sent("[Message from channel \"Ada\" (id a-1) in its thread “[x] y” (conversation 4)]\nLook [here]\nplease", from: other),
+            // What a session says is its own words, even the words of a report.
+            try sent(report, from: from("")),
+            try sent(report, from: from(#","source":"subagent""#, "failed")),
+            try sent(report, from: from(#","source":"subagent""#, "question")),
+            try sent(report, from: from(#","source":"subagent""#)),
+            try sent("Check the build.", from: sender(#"{"name":"Build check","source":"timer"}"#)),
+            try sent("Go on.", from: sender(#"{"name":"Wake-up","source":"wakeUp"}"#)),
+            // The person's words stay whole, whatever they look like.
+            try sent("[Message from channel \"Ada\" (id a-1)]\nHi", from: nil),
+        ]
+        for copy in 0...1 {
+            let exported = String(decoding: ExportedMessage.markdown(
+                title: "Eli", (before + received.map { $0[copy] }).compactMap(\.exported)), as: UTF8.self)
+            // The live message is stamped at one second, as the saved one is.
+            let at = "1970-01-01T00:00:01Z"
+            precondition(exported == """
+                # Eli
+
+                ## User · \(at)
+
+                Go
+
+                Attachment: plan.pdf (application/pdf, 12 bytes)
+
+                Attachment: rows.csv (text/csv, 7 bytes)
+
+                ## Assistant · 1970-01-01T00:00:07Z
+
+                Done
+
+                ## From Ada · \(at)
+
+                Look [here]
+                please
+
+                ## From Tests · \(at)
+
+                \(report)
+
+                ## From Tests · \(at)
+
+                Failed
+
+                ## From Tests · \(at)
+
+                Needs input
+
+                ## From Tests · \(at)
+
+                Finished
+
+                ## Timer · \(at)
+
+                Check the build.
+
+                ## Timer · \(at)
+
+                Go on.
+
+                ## User · \(at)
+
+                [Message from channel "Ada" (id a-1)]
+                Hi
+
+                """, exported)
+        }
 
         print("Channel turn checks passed")
     }

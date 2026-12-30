@@ -5,6 +5,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { createChannelHarnessOptions } from "./agent.ts";
+import { fileLocator } from "./attachments.ts";
 import { ChannelManager } from "./channels.ts";
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
 import {
@@ -108,6 +109,9 @@ export async function startRuntime(
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
   });
+  // Sent at once, so in order with the turns' tool calls. A lost connection ends every turn by itself.
+  const turnEnded = (channelId: string, turn?: { conversationId: number; id: number }) =>
+    void host.call("turn.ended", { channelId, ...(turn ? { turn } : {}) }).catch(() => {});
   // A new key or sign-in ends what the old one's usage limits said.
   let limits: ModelAvailability | undefined;
   const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
@@ -232,6 +236,7 @@ export async function startRuntime(
       async (text) => (await host.call("titles.generate", { text }, { timeoutMs: 120_000 })).title,
     );
     const images = await createNodePiImages();
+    const locateFile = fileLocator(host.call);
     if (env && config.earlierEngine) {
       const channels = [...(await registry.list()), ...(await registry.listDeleted())];
       const emptied = await carryEngineFiles({
@@ -252,8 +257,11 @@ export async function startRuntime(
       // The server removes a Mac's earlier VM once this is here.
       if (emptied) await writeFile(join(config.dataDir, EARLIER_ENGINE_EMPTIED), "");
     }
+    // Interrupted work needs the server for its files and credentials.
+    const resuming = Promise.withResolvers<void>();
     const opened = await ChannelManager.open({
       db,
+      resuming: resuming.promise,
       suspended: config.suspended,
       onChannelsChanged: () => {
         server?.channelsChanged();
@@ -298,6 +306,8 @@ export async function startRuntime(
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(channel.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
+          locateFile,
+          onTurnEnd: (conversationId, id) => turnEnded(channel.id, { conversationId, id }),
           memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>
             void self.registry
@@ -311,6 +321,7 @@ export async function startRuntime(
       },
       onChannelClosed: (channel, reason) => {
         runs.forget(channel.id);
+        turnEnded(channel.id);
         if (reason !== "closed") log(`channel ${channel.id} harness ${reason}`);
       },
       onChannelDeleted: async (channel) => {
@@ -425,6 +436,7 @@ export async function startRuntime(
       moves,
       log,
     });
+    void host.ready().then(resuming.resolve);
     memory?.start();
     // What an earlier release kept on this machine alone moves to the library once: its settings,
     // and its sidebar groups and order.

@@ -136,14 +136,23 @@ struct WorkspaceSubagentBadge: View {
         let working = children.filter { $0.activity == .working }.count
         if !waiting.isEmpty {
             let approval = waiting.contains { $0.awaiting == .approval }
-            Text(approval ? "Needs approval" : "Needs input")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(WovenPalette.warning)
-                .lineLimit(1)
+            WaitingLabel(text: approval ? "Needs approval" : "Needs input")
                 .help(approval ? "A subagent waits for your approval" : "A subagent waits for an answer")
         } else if showsWorking && working > 0 {
             SubagentCount(count: working)
         }
+    }
+}
+
+/// On a row whose chat waits on the person.
+struct WaitingLabel: View {
+    var text = "Needs approval"
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(WovenPalette.warning)
+            .lineLimit(1)
     }
 }
 

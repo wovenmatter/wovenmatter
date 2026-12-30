@@ -136,10 +136,35 @@
           "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
           "conversationId": 1
         }
+      },
+      {
+        "id": 17,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check the build again.",
+        "createdAt": 1795080605000,
+        "from": {
+          "name": "Build check",
+          "source": "timer"
+        }
       }
     ],
     "running": true,
-    "streaming": "Looking at the log"
+    "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ]
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -359,6 +384,28 @@
           }
         ]
       }
+    }
+  },
+  "message.event.plan": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "plan",
+      "plan": [
+        {
+          "text": "Read the log",
+          "status": "completed"
+        },
+        {
+          "text": "Fix the test",
+          "status": "inProgress"
+        },
+        {
+          "text": "Run the build",
+          "status": "pending"
+        }
+      ]
     }
   },
   "message.event.error": {
@@ -804,10 +851,35 @@
           "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
           "conversationId": 1
         }
+      },
+      {
+        "id": 17,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check the build again.",
+        "createdAt": 1795080605000,
+        "from": {
+          "name": "Build check",
+          "source": "timer"
+        }
       }
     ],
     "running": true,
     "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ],
     "beforeEntryId": 13
   },
   "reply.conversation.history": {

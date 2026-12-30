@@ -79,9 +79,10 @@ struct HomePlaces {
         return counts
     }
 
-    /// The newest chats and notes across every project, as the Mac's Recents shows them.
+    /// The newest chats, channel chats and notes across every project, as the Mac's Recents shows them.
     var recents: [HomeRecentItem] {
         let items = overview.conversations.filter { !$0.isArchived && $0.hasMessages }.map(HomeRecentItem.chat)
+            + app.channels.chatSummaries.filter(\.hasMessages).map(HomeRecentItem.channel)
             + overview.notes.filter { $0.kind == .note }.map(HomeRecentItem.artifact)
         return Array(items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(14))
     }
@@ -89,11 +90,14 @@ struct HomePlaces {
 
 enum HomeRecentItem: Identifiable {
     case chat(WorkspaceConversationRecord)
+    /// A channel's main chat or one of its threads.
+    case channel(ChannelChatSummary)
     case artifact(WorkspaceNoteRecord)
 
     var id: String {
         switch self {
         case .chat(let chat): "chat:" + chat.id
+        case .channel(let chat): "channel:" + chat.sessionID
         case .artifact(let note): "artifact:" + note.id
         }
     }
@@ -101,6 +105,7 @@ enum HomeRecentItem: Identifiable {
     var date: Date {
         switch self {
         case .chat(let chat): chat.lastMessageAt ?? .distantPast
+        case .channel(let chat): chat.lastActivityAt
         case .artifact(let note): note.updatedAt ?? note.createdAt ?? .distantPast
         }
     }

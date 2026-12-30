@@ -105,6 +105,22 @@ struct ChannelMessageSender: Equatable, Sendable {
 
     /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
     var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+    /// A timer or wake-up of the channel's own sent it.
+    var isTimer: Bool { source == .timer || source == .wakeUp }
+}
+
+extension SubagentMark.Outcome {
+    /// What it says after the session's name.
+    var words: String {
+        switch self {
+        case .finished: "finished"
+        case .failed: "failed"
+        case .stopped: "stopped"
+        case .interrupted: "was cut off"
+        case .question: "needs input"
+        case .unreachable: "could not be reached"
+        }
+    }
 }
 
 struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
@@ -123,7 +139,7 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
-    /// Images the person attached to their message, or the files the channel handed back with `send_file`.
+    /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
     var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
@@ -144,6 +160,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var running = false
     /// Fallback for a hidden greeting or a turn that began outside the snapshot.
     var startedAt: Date?
+    /// The running turn's checklist; it goes when the turn ends, finished or not, as a chat's does.
+    var plan: [PlanEntry] = []
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
 }
@@ -181,8 +199,8 @@ extension ChannelDisplayEntry {
     private mutating func attribute(to from: ChannelMessageSender) {
         if from.report != nil {
             text = ""
-        } else if from.channelID != nil, text.hasPrefix("[Message from "), let line = text.range(of: "]\n") {
-            text = String(text[line.upperBound...])
+        } else if from.channelID != nil {
+            text = ItemAuthor.withoutChannelLine(text)
         }
         sender = from
     }
@@ -281,6 +299,7 @@ extension ChannelConversationState {
         running = snapshot.running
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
+        plan = snapshot.plan ?? []
         let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
         self.pending = pending.filter { !recorded.contains($0.text) }
     }
@@ -290,6 +309,7 @@ extension ChannelConversationState {
         case .run(let started):
             if started != running { startedAt = started ? Date() : nil }
             running = started
+            plan = []
             if !started { streaming = nil }
         case .assistantStart(let text):
             streaming = text
@@ -302,8 +322,42 @@ extension ChannelConversationState {
             }
             entries = Self.merge(entries, [entry])
             if !entry.isUser { streaming = nil }
+        case .plan(let entries):
+            plan = entries
         case .error:
             break
         }
+    }
+}
+
+// MARK: - Export
+
+/// One message of a chat or channel as "Export messages" saves it.
+struct ExportedMessage {
+    let sender: String
+    let createdAt: Date
+    let text: String
+    let attachments: [Attachment]
+
+    static func markdown(title: String, _ messages: [ExportedMessage]) -> Data {
+        let dates = ISO8601DateFormatter()
+        let sections = ["# " + title] + messages.map { message in
+            (["## \(message.sender) · \(dates.string(from: message.createdAt))", message.text]
+                + message.attachments.map { "Attachment: \($0.name) (\($0.mimeType), \($0.size) bytes)" })
+                .joined(separator: "\n\n")
+        }
+        return Data((sections.joined(separator: "\n\n") + "\n").utf8)
+    }
+}
+
+extension ChannelDisplayEntry {
+    /// What an export has of it: its words and files, and of a session's report what it came to.
+    /// Nil when it has none of them, as for a stop or a visual reply.
+    var exported: ExportedMessage? {
+        let outcome = sender?.report?.words
+        let text = outcome.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? text
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
+        return ExportedMessage(sender: sender.map { $0.isTimer ? "Timer" : "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
+                               createdAt: createdAt, text: text, attachments: attachments)
     }
 }

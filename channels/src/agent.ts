@@ -16,10 +16,13 @@ import {
   type Harness,
   type HarnessOptions,
   type HookApi,
+  type RunEnd,
+  type RunEndApi,
   section,
 } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { Checklist } from "./checklist.ts";
 import { createCompactionRegistry, NativeCompaction } from "./compaction/context.ts";
 import {
   type ModelRef,
@@ -29,6 +32,7 @@ import {
   type Reasoning,
   STANDARD_SPEED,
 } from "./config.ts";
+import { type FileLocator, forRequest, withLocalFiles } from "./attachments.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
 import {
   classifyLimit,
@@ -145,6 +149,10 @@ export type ChannelAgentOptions = {
    * (`Channel.send`); this covers the turn that was switched mid-way.
    */
   readonly fallbackNote?: (conversationId: number) => Promise<string | undefined>;
+  /** Where a file attached to a message is on this machine: the channel may have moved since. */
+  readonly locateFile?: FileLocator;
+  /** A turn that called a tool is over, however it ended; `turn` as its Woven tool calls name it. */
+  readonly onTurnEnd?: (conversationId: number, turn: number) => void;
 };
 
 const LIMIT_TEXT: Record<Limit["kind"], string> = {
@@ -288,6 +296,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
       ? { onUsage: (conversationId: number, usage: ModelCallUsage) => options.recordUsage?.(conversationId, "compaction", usage) }
       : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.locateFile ? { locateFile: options.locateFile } : {}),
     ...(options.onReport ? { onReport: options.onReport } : {}),
   });
   const profile = () =>
@@ -322,16 +331,20 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     ],
   });
   const fallbackNote = options.fallbackNote;
-  const beforeRequest: typeof native.beforeRequest = fallbackNote
+  const locateFile = options.locateFile;
+  const beforeRequest: typeof native.beforeRequest = fallbackNote || locateFile
     ? async (request, api: HookApi, ctx) => {
+        const local = locateFile ? await withLocalFiles(request.messages, forRequest(locateFile, ctx.abortSignal)) : undefined;
         const noted = withFallbackNote(
-          request.messages,
-          await fallbackNote(Number(api.conversationId)),
+          local ?? request.messages,
+          await fallbackNote?.(Number(api.conversationId)),
         );
-        const next = noted ? { messages: noted } : request;
-        return (await native.beforeRequest(next, api, ctx)) ?? (noted ? next : undefined);
+        const messages = noted ?? local;
+        const next = messages ? { messages } : request;
+        return (await native.beforeRequest(next, api, ctx)) ?? (messages ? next : undefined);
       }
     : native.beforeRequest;
+  const onTurnEnd = options.onTurnEnd;
   const extension = defineExtension({
     name: "channel",
     // One implementation for the main chat and every thread.
@@ -341,6 +354,13 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
         handlers: {
           beforeRequest,
           ...(options.onLimit ? { afterResponse: limitHook(options.onLimit) } : {}),
+          ...(onTurnEnd
+            ? {
+                onRunEnd: (end: RunEnd, api: RunEndApi) => {
+                  if (end.first !== undefined) onTurnEnd(Number(api.conversationId), Number(end.first));
+                },
+              }
+            : {}),
         },
       },
       { task: "pi.compaction", handlers: { beforeCompact: native.beforeCompact } },
@@ -362,9 +382,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     models: typeof source === "function" ? source : () => source,
     ...(options.modelLimit ? { limit: options.modelLimit } : {}),
     channelMessaging: tools !== undefined,
-    // Subagents never get the channel's tools (channel-to-channel messaging, setup) or its preamble.
+    // Subagents never get the channel's tools (channel-to-channel messaging, setup), its checklist or its preamble.
     removeFromChild: [
       identity,
+      Checklist,
       ...(tools ? [tools] : []),
       ...(woven ? [woven] : []),
       ...(gateway ? [gateway] : []),
@@ -376,6 +397,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const extensions = [
     identity,
     extension,
+    Checklist,
     speed,
     ...(options.env ? [coding] : []),
     ...(tools ? [tools] : []),

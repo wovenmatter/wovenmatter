@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { attachmentsOf, type FileAttachment, filesOf, type MessageAttachment } from "./attachments.ts";
+import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -11,7 +11,7 @@ import type { VisualReply } from "./protocol.ts";
 export const REPORT_OUTCOMES = ["finished", "failed", "stopped", "interrupted", "question", "unreachable"] as const;
 export type ReportOutcome = (typeof REPORT_OUTCOMES)[number];
 
-/** Who sent a user message, when not the person. With neither id, an agent outside Woven Matter. */
+/** Who sent a user message, when not the person. With neither id nor source, an agent outside Woven Matter. */
 export type MessageSender = {
   readonly name: string;
   /** An agent session. */
@@ -19,8 +19,11 @@ export type MessageSender = {
   /** Another channel, and its chat the message came from. */
   readonly channelId?: string;
   readonly conversationId?: number;
-  /** What made the server send it on the sender's behalf (`ItemSource`): "subagent" is a session's report. */
-  readonly source?: "subagent";
+  /**
+   * What made the server send it (`ItemSource`): "subagent" is a session's report; "timer" and "wakeUp"
+   * are the channel's own, by their title.
+   */
+  readonly source?: "subagent" | "timer" | "wakeUp";
   /** With "subagent": what the report says. */
   readonly outcome?: ReportOutcome;
 };
@@ -48,7 +51,7 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
-  /** Images the person attached to their message, or the files the channel handed back with `send_file`. */
+  /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
 };
 
@@ -70,13 +73,14 @@ export function handedFile(
   return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
-/** The chat text of a user or assistant message (notes for the model removed). */
+/** The chat text of a user or assistant message (notes and files for the model removed). */
 export function messageText(message: Message): string {
   if (message.role === "user") {
+    const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
     return stripContextNote(
       stripFallbackNote(
-        typeof message.content === "string" ? message.content : contentText(message.content),
+        typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
       ),
     );
   }
@@ -106,11 +110,11 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
-/** The images the person attached to a chat message, as its entry records them (`Channel.send`). */
-export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
+/** The files the person attached to a chat message, as its entry records them (`Channel.send`). */
+export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   const data = entry.data;
   if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
-  return attachmentsOf(data.attachments);
+  return filesOf(data.attachments);
 }
 
 /** Who sent a chat message, as its entry records them (`Channel.send`). */
@@ -139,6 +143,12 @@ export function messageSender(entry: EntryRecord): MessageSender | undefined {
 // running task at a round boundary. Task IDs themselves change between rounds.
 export function isSteering(entry: EntryRecord): boolean {
   return entry.kind === "channel.input" && entry.byTaskId !== undefined;
+}
+
+/** The timer or wake-up of the channel's own that sent a message, when one did (`Channel.send`). */
+export function timerSource(entry: EntryRecord): "timer" | "wakeUp" | undefined {
+  const source = messageSender(entry)?.source;
+  return source === "timer" || source === "wakeUp" ? source : undefined;
 }
 
 /** A clean finish with no words (for example after publishing a file) still ends the clock. */
