@@ -185,7 +185,8 @@ describe("the host interface", () => {
         expect(messageText({ role: "user", content, timestamp: 0 })).toBe("");
       }
       await vi.waitFor(() =>
-        expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
+        expect(channels.flatMap((push) => push.items).find((item) => item.kind === "user"))
+          .toMatchObject({ text: "", attachments: [attachment] }),
       { timeout: 5000 });
 
       await expect(server.request("message.send", { channelId: channel.id, text: " " })).rejects.toThrow(/text or an image/);

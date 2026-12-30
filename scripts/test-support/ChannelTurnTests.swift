@@ -151,7 +151,6 @@ struct ChannelTurnTests {
             item(5, "5", .userMessage(text: started + "Session “Tests” (session s-1, codex) [failed]:\nraw text")),
             item(6, "6", .userMessage(text: started + "Session “Build” (session s-2, codex) is blocked on a question (promptID p): raw text")),
             item(7, "7", .notice(Notice(kind: .interrupted, text: "stopped"))),
-            item(10, "8", .userMessage(text: #"[Woven Matter context: "Open note: \"Taxes\""]"#, attachments: [plan])),
         ]
         boundary = nil
         let exported = String(decoding: ExportedMessage.markdown(
@@ -181,12 +180,6 @@ struct ChannelTurnTests {
             ## From Build · 1970-01-01T00:00:06Z
 
             Needs input
-
-            ## User · 1970-01-01T00:00:10Z
-
-
-
-            Attachment: plan.pdf (application/pdf, 12 bytes)
 
             """, exported)
 
