@@ -1,0 +1,97 @@
+import AppKit
+import SwiftUI
+import WovenProtocol
+
+/// Which channel chat a row's hover card is about: a channel's main chat or one of its threads.
+struct ChannelHoverDetails {
+    let target: ChannelTarget
+    /// The name on the row, in full.
+    let title: String
+    /// The row stands for the channel's hidden threads too, so the last message can be theirs.
+    var includesThreads = false
+
+    var id: String { "channel:\(target.channelID):\(target.conversationID.map(String.init) ?? "main")" }
+}
+
+/// Hover pop-out for a channel's or thread's row, as `ConversationHoverCard` is for a chat's.
+/// It reads the rest when it shows, so a list draws its rows without it.
+struct ChannelHoverCard: View {
+    @Environment(\.workspaceApplicationModel) private var model
+    let details: ChannelHoverDetails
+
+    var body: some View {
+        let target = details.target
+        let channels = model?.channels
+        let channel = channels?.channels.first { $0.id == target.channelID }
+        let group = channel?.groupId.flatMap { id in channels?.groups.first { $0.id == id } }
+        let machine = channels?.machine(target.machineID)
+        let chat = model?.workspace.channelChat(id: channels?.sessionID(for: target))
+        let last = details.includesThreads ? channels?.lastMessage(channelID: target.channelID, includingThreads: true) : nil
+        let preview = last?.text ?? ConversationMarkdownDocument.preview(chat?.lastMessagePreview ?? "", limit: 160)
+        let time = shortTime(last?.at ?? chat?.lastMessageAt)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(details.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(WovenPalette.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 7) {
+                if let group { HoverCardRow(icon: .folder, text: group.name) }
+                HoverCardRow(icon: ChannelIcon.glyph(channels?.icon(of: target.channelID)),
+                             text: target.conversationID == nil ? "Channel" : "Thread in \(channel?.name ?? "a channel")")
+                HoverCardRow(icon: (machine?.isThisMachine == false ? ConversationLocationKind.otherMachine : .thisMachine).glyph,
+                             text: machine?.name ?? "Unknown")
+            }
+
+            if !preview.isEmpty {
+                Divider().opacity(0.35)
+                Text(preview)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !time.isEmpty {
+                Text(time)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(WovenPalette.mutedForeground.opacity(0.9))
+            }
+        }
+        .padding(14)
+        .frame(width: 260, alignment: .leading)
+    }
+}
+
+/// Shows a channel row's card once the pointer has rested on it, as a chat's row does.
+struct ChannelHoverPreview: ViewModifier {
+    let details: ChannelHoverDetails
+    /// The pointer is on the row, off its chevron, and has not opened it since it came.
+    let resting: Bool
+    @Binding var isPresented: Bool
+    @State private var delay: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: resting) { _, resting in
+                dismiss()
+                guard resting else { return }
+                delay = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(440))
+                    guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
+                    isPresented = true
+                }
+            }
+            .background {
+                ConversationPopover(isPresented: $isPresented) { ChannelHoverCard(details: details) }
+            }
+            .onDisappear(perform: dismiss)
+            .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in dismiss() }
+    }
+
+    private func dismiss() {
+        delay?.cancel()
+        delay = nil
+        if isPresented { isPresented = false }
+    }
+}

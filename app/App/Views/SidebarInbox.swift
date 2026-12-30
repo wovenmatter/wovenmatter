@@ -340,7 +340,10 @@ struct SidebarInboxPage: View {
                 selected: isSelected(item),
                 isRunning: activity(item) != .idle,
                 inboxAction: inboxAction(item, order: order),
-                inboxPin: pin(item, neighbors: pinnedNeighbors)
+                inboxPin: pin(item, neighbors: pinnedNeighbors),
+                showsCard: Binding(
+                    get: { conversationDetailCardState.presentedConversationID == chat.sessionID },
+                    set: { conversationDetailCardState.setHovered($0, conversationID: chat.sessionID) })
             ) {
                 actions.onSelectChannel(chat.target)
             }

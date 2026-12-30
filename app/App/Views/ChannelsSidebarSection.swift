@@ -118,6 +118,14 @@ struct ChannelsSidebarSection: View {
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
     @State private var deletingGroup: ChannelGroup?
+    @State private var hoverCardID: String?
+
+    /// The row whose hover card shows, by its details' id; none while a row's own popover or question is open.
+    private var presentedCardID: Binding<String?> {
+        let asking = creatingChannel || renamingChannelID != nil || choosingIconChannelID != nil || deletingChannel != nil
+            || creatingGroupForChannelID != nil || renamingGroupID != nil || deletingGroup != nil
+        return Binding(get: { asking ? nil : hoverCardID }, set: { hoverCardID = asking ? nil : $0 })
+    }
 
     private var layout: ChannelSidebarLayout { channels.layout }
     private var expandedThreads: Set<String> { ChannelThreadDisclosure.decode(expandedThreadsRaw) }
@@ -339,7 +347,9 @@ struct ChannelsSidebarSection: View {
                 isRunning: running,
                 isUnread: unread,
                 threadsExpanded: expanded,
-                onToggleThreads: { toggleThreads(channel.id) }
+                onToggleThreads: { toggleThreads(channel.id) },
+                details: ChannelHoverDetails(target: main, title: channel.name, includesThreads: !expanded),
+                presentedCardID: presentedCardID
             ) {
                 onSelect(main)
             }
@@ -406,7 +416,9 @@ struct ChannelsSidebarSection: View {
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                    }
+                    },
+                    details: .channel(ChannelHoverDetails(target: target, title: thread.label)),
+                    presentedDetailsID: presentedCardID
                 ) {
                     onSelect(target)
                 }
@@ -508,6 +520,8 @@ struct ChannelsSidebarSection: View {
 private struct ChannelListRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+    @State private var overChevron = false
+    @State private var opened = false
     let icon: LucideGlyph
     let name: String
     let hoverID: String
@@ -519,12 +533,18 @@ private struct ChannelListRow: View {
     let isUnread: Bool
     let threadsExpanded: Bool
     let onToggleThreads: () -> Void
+    let details: ChannelHoverDetails
+    let presentedCardID: Binding<String?>
     let action: () -> Void
 
     private static let chevronWidth: CGFloat = 24
 
     var body: some View {
-        Button(action: action) { label }
+        Button {
+            // As on a chat's row, the card waits for the pointer to come back.
+            opened = hovered
+            action()
+        } label: { label }
             .buttonStyle(RailButtonStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
@@ -533,6 +553,13 @@ private struct ChannelListRow: View {
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) { chevron }
             .scrollAwareHover($hovered, token: hoverID)
+            .onChange(of: hovered) { _, hovered in if !hovered { opened = false } }
+            .modifier(ChannelHoverPreview(details: details, resting: hovered && !overChevron && !opened, isPresented: Binding(
+                get: { presentedCardID.wrappedValue == details.id },
+                set: { shows in
+                    if shows { presentedCardID.wrappedValue = details.id }
+                    else if presentedCardID.wrappedValue == details.id { presentedCardID.wrappedValue = nil }
+                })))
     }
 
     private var label: some View {
@@ -582,6 +609,7 @@ private struct ChannelListRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
+        .onHover { overChevron = $0 }
         .padding(.trailing, 4)
         .help(threadsExpanded ? "Hide threads" : "Show threads")
         .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")

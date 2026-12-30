@@ -254,6 +254,7 @@ struct RailRow: View {
                     case .project(let project): ProjectHoverCard(details: project)
                     case .conversation(let presentation): ConversationHoverCard(presentation: presentation)
                     case .document(let document): DocumentHoverCard(details: document)
+                    case .channel(let channel): ChannelHoverCard(details: channel)
                     }
                 }
             }
@@ -314,24 +315,26 @@ struct RailRow: View {
     }
 }
 
-/// What a rail row's hover pop-out shows: a project, or a chat, note or app as their rows show it.
+/// What a rail row's hover pop-out shows: a project, or a chat, note, app or channel thread as their rows show it.
 enum RailRowDetails {
     case project(ProjectHoverDetails)
     case conversation(ConversationRowPresentation)
     case document(DocumentHoverDetails)
+    case channel(ChannelHoverDetails)
 
     var id: String {
         switch self {
         case .project(let details): "project:\(details.id)"
         case .conversation(let presentation): "conversation:\(presentation.id)"
         case .document(let details): "document:\(details.id)"
+        case .channel(let details): details.id
         }
     }
 
     var accessibilityValue: String {
         switch self {
         case .project(let details): details.accessibilityValue
-        case .conversation: ""
+        case .conversation, .channel: ""
         case .document(let details): details.accessibilityValue
         }
     }
@@ -676,6 +679,7 @@ extension View {
 struct ChannelChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+    @State private var opened = false
     let chat: ChannelChatSummary
     let device: String
     let selected: Bool
@@ -684,6 +688,7 @@ struct ChannelChatRow: View {
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
+    @Binding var showsCard: Bool
     let action: () -> Void
 
     var body: some View {
@@ -694,7 +699,11 @@ struct ChannelChatRow: View {
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
         let time = shortTime(chat.lastActivityAt)
         let hoverAction = hovered ? inboxAction : nil
-        Button(action: action) {
+        Button {
+            // As on a chat's row, the card waits for the pointer to come back.
+            opened = hovered
+            action()
+        } label: {
             ConversationRowLabel(
                 title: title,
                 project: subtitle,
@@ -728,6 +737,9 @@ struct ChannelChatRow: View {
         .accessibilityHint("Press to open the chat.")
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
         .scrollAwareHover($hovered, token: "channel-chat:\(chat.sessionID)")
+        .onChange(of: hovered) { _, hovered in if !hovered { opened = false } }
+        .modifier(ChannelHoverPreview(details: ChannelHoverDetails(target: chat.target, title: chat.title.isEmpty ? untitled : chat.title),
+                                      resting: hovered && !opened, isPresented: $showsCard))
     }
 }
 
