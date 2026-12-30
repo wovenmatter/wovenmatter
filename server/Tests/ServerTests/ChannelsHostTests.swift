@@ -3025,6 +3025,7 @@ private func aRequestOnItsWayOpensNoCardOnceItsTurnIsOver(_ end: TurnEnd) async 
   let client = try await host.connect()
   while !runtime.connected { try await Task.sleep(for: .milliseconds(10)) }
   let channels = host.server.channels
+  while await !channels.isReady { try await Task.sleep(for: .milliseconds(10)) }
   while await channels.toolsForTests == nil { try await Task.sleep(for: .milliseconds(10)) }
   let tools = try #require(await channels.toolsForTests)
   let caller = ToolCaller(machineID: host.server.machineID, channelID: "b1", channelConversation: chat(7))
@@ -3190,4 +3191,37 @@ func aMovingChannelLeavesItsCardsAndReferencesBehind() async throws {
   #expect(try await callTool(machines.runtimeB, "use_secret", reference).isError)
   #expect(try await callTool(machines.runtimeA, "use_secret", reference).isError)
   #expect(a.server.channels.cards.open.isEmpty && b.server.channels.cards.open.isEmpty)
+}
+
+/// The channel runs on the target before the move is committed, so a thread may ask there meanwhile.
+@Test(.timeLimit(.minutes(1)))
+func aDeletionRefusedDuringAMoveLeavesTheCardAndTheReferences() async throws {
+  let committing = Gate()
+  let machines = try await TwoMachines.start(channels: [adaPush()], committing: committing)
+  defer { machines.finishLater() }
+  let (b, runtime) = (machines.b, machines.runtimeB)
+  let channels = b.server.channels
+  try await saveExampleGateway(machines.onB)
+  defer { committing.open() }
+  let moving = Task { try await move(machines.onA, "b1", to: b) }
+  try await committing.reached()
+
+  let earlier = Task { try await callTool(runtime, "request_secret", gatewayRequest, in: 7) }
+  try await channels.cards.answer(cardAnswer(try await openCard(channels, in: 7), madeUpSecret, in: 7), local: true)
+  let reference = ["secretRef": try #require(try await earlier.value.structuredContent?["secretRef"])]
+  let asked = Task { try await callTool(runtime, "request_secret", fileRequest, in: 7) }
+  let card = try await openCard(channels, in: 7)
+
+  for request in [#"{"type": "thread.delete", "channelId": "b1", "conversationId": 7}"#, #"{"type": "channels.purge", "channelId": "b1"}"#] {
+    let refused = await #expect(throws: ProtocolError.self) { try await channels.call(json(request), relayed: false) }
+    #expect(refused?.code == .busy)
+    #expect(channels.cards.open.map(\.prompts) == [[card]])
+  }
+  let used = try await callTool(runtime, "use_secret", reference, in: 7)
+  #expect(!used.isError)
+
+  committing.open()
+  try await moving.value
+  _ = try await machines.onB.call(cardAnswer(card, madeUpSecret, in: 7))
+  #expect(try await asked.value.structuredContent?["file"]?.string != nil)
 }

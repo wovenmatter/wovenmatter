@@ -99,8 +99,10 @@ export async function messageFiles(call: HostCall, attachments: readonly FileAtt
   const blocks: FileBlock[] = [];
   const listed: { line: string; ref: string }[] = [];
   let room = MAX_INLINE_TEXT_BYTES;
-  for (const file of attachments) {
-    const { path } = await call("content.file", { digest: file.digest });
+  const found = await Promise.all(
+    attachments.map(async (file) => ({ file, ...(await call("content.file", { digest: file.digest })) })),
+  );
+  for (const { file, path } of found) {
     if ((await stat(path)).size !== file.size) throw new Error(`${file.name} is not the file that was attached`);
     if (isImage(file)) {
       images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: file.mimeType });
@@ -129,30 +131,44 @@ export type FileLocator = (digest: string) => Promise<string | undefined>;
 /** Asks the server for each file until it has it. One not here yet is asked for again by the next request. */
 export function fileLocator(call: HostCall): FileLocator {
   const known = new Map<string, string>();
-  const asking = new Map<string, Promise<string | undefined>>();
   return async (digest) => {
     const here = known.get(digest);
     if (here) return here;
-    let answer = asking.get(digest);
-    if (!answer) {
-      answer = call("content.file", { digest })
-        .then(({ path }) => {
-          known.set(digest, path);
-          return path;
-        })
-        .catch(() => undefined)
-        .finally(() => asking.delete(digest));
-      asking.set(digest, answer);
-    }
+    const found = await call("content.file", { digest }).catch(() => undefined);
+    if (found) known.set(digest, found.path);
+    return found?.path;
+  };
+}
+
+/** What `work` comes to, or a throw as soon as `signal` fires: the work then ends by itself, unheard. */
+export function untilAborted<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work();
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    void work().then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+/**
+ * `locate` for one request, which `signal` cancels: it asks for each file once. Requests share no lookup,
+ * as a file may have come since another one asked.
+ */
+export function forRequest(locate: FileLocator, signal: AbortSignal | undefined): FileLocator {
+  const asked = new Map<string, ReturnType<FileLocator>>();
+  return (digest) => {
+    const answer = asked.get(digest) ?? untilAborted(() => locate(digest), signal);
+    asked.set(digest, answer);
     return answer;
   };
 }
 
 const MISSING = "not available on this machine yet";
 
-/** What `ref`'s file is read by on this machine. */
-export async function placeOf(ref: string, locate: FileLocator): Promise<string> {
-  return (await locate(ref.slice(-64))) ?? MISSING;
+/** Each reference with what its file is read by on this machine, all looked up at once. */
+export function placesOf(refs: readonly string[], locate: FileLocator): Promise<[ref: string, place: string][]> {
+  return Promise.all(refs.map(async (ref) => [ref, (await locate(ref.slice(-64))) ?? MISSING]));
 }
 
 /**
@@ -173,8 +189,8 @@ export async function withLocalFiles(
         message.content.map(async (block) => {
           if (!isFileBlock(block)) return block;
           let { text } = block;
-          for (const ref of block.refs) {
-            const written = write(await placeOf(ref, locate), ref);
+          for (const [ref, place] of await placesOf(block.refs, locate)) {
+            const written = write(place, ref);
             text = text.replace(ref, () => written);
           }
           return { type: "text" as const, text };
@@ -205,9 +221,7 @@ export async function withLocalRefs<Input extends { readonly messages: readonly 
   locate: FileLocator,
 ): Promise<Input> {
   const local = async (text: string) => {
-    for (const ref of refs) {
-      if (!text.includes(ref)) continue;
-      const place = await placeOf(ref, locate);
+    for (const [ref, place] of await placesOf(refs.filter((ref) => text.includes(ref)), locate)) {
       text = text.replaceAll(ref, () => place);
     }
     return text;
