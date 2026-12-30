@@ -44,6 +44,7 @@ import WovenProtocol
         if coordinator.html != html || coordinator.dataLink != data?.link || coordinator.emptyDarkBackground != emptyDarkBackground || coordinator.editable != editable {
             coordinator.html = html
             coordinator.dataLink = data?.link
+            coordinator.watched.removeAll()
             coordinator.dataStatus = AppDataStatus()
             coordinator.emptyDarkBackground = emptyDarkBackground
             coordinator.editable = editable
@@ -85,6 +86,8 @@ import WovenProtocol
         weak var webView: WKWebView?
         var html: String?
         var dataLink: AppDataLink?
+        /// The requests the App keeps showing, so an answer that comes after it stopped leaves no status.
+        var watched: Set<String> = []
         var dataStatus = AppDataStatus() {
             didSet { if dataStatus != oldValue { reportDataStatus() } }
         }
@@ -166,12 +169,14 @@ import WovenProtocol
             }
             guard let data = parent.data else { return (["error": "This App isn't linked to any data."], nil) }
             if action == "stop" {
+                watched.remove(request)
                 dataStatus.views[request] = nil
                 return ([String: Any](), nil)
             }
             let generation = token, watching = action == "watch"
+            if watching { watched.insert(request) }
             func show(_ view: AppDataStatus.View) {
-                if watching, generation == token { dataStatus.views[request] = view }
+                if watching, generation == token, watched.contains(request) { dataStatus.views[request] = view }
             }
             do {
                 let answer = try await data.ask(request, watching, body["known"] as? String)

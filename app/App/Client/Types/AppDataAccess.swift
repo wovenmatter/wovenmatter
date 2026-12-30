@@ -34,6 +34,6 @@ struct AppDataStatus: Equatable {
         if let at = views.compactMap({ if case .opening(let at) = $0 { at } else { nil } }).min() {
             return ("Updating. Showing data from \(eventTime(at)).", false)
         }
-        return ("Live data from \(machine)", false)
+        return (views.isEmpty ? "Data on \(machine)" : "Live data from \(machine)", false)
     }
 }
