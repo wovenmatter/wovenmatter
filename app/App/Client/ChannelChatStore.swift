@@ -45,10 +45,9 @@ final class ChannelChatStore {
     private var isLive = false
     /// The library's copy is read a page at a time, newest first, as chats are.
     static let savedPage = 200
-    @ObservationIgnored private weak var channels: ChannelsStore?
+    @ObservationIgnored private(set) weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
-    @ObservationIgnored private var nextPendingID = 0
 
     init(key: ChannelConversationKey, channels: ChannelsStore) {
         self.key = key
@@ -79,7 +78,16 @@ final class ChannelChatStore {
     }
 
     var turns: [ChannelTurn] {
-        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt, quiet: quietReports)
+    }
+
+    /// A Mac shows a started session's card, which stands for its reports, as in a chat.
+    private var quietReports: Set<Int> {
+        #if os(macOS)
+        ChannelDisplayEntry.quietReports(visibleEntries, threadStarts: Set((channels?.threads(for: key.channelID) ?? []).compactMap(\.forkedAt)))
+        #else
+        []
+        #endif
     }
 
     func attach() {
@@ -283,26 +291,36 @@ final class ChannelChatStore {
             error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
             return false
         }
+        // `/goal OBJECTIVE` sets the conversation's goal in place of sending a message.
+        if let goal = AgentMessageInput(text: text, attachments: attachments).goal { return await start(goal: goal) }
         // One put back after a failed send can have more than one message takes.
-        do { try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes)) } catch {
+        do {
+            try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes))
+            // The channels runtime counts a note or chat as a file too.
+            guard attachments.count <= AgentMessageAttachmentLimits.maximumCount else {
+                throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
+            }
+        } catch {
             self.error = error.localizedDescription
             return false
         }
         sending = true
         defer { sending = false }
         error = nil
-        nextPendingID += 1
-        let pendingID = nextPendingID
-        state.pending.append(.init(id: pendingID, text: text))
+        let pendingID = UUID().uuidString.lowercased()
+        state.pending.append(.init(id: pendingID, text: text, attachments: attachments))
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
-                                           "text": .string(text)]
+                                           "text": .string(text), "clientId": .string(pendingID)]
         if let context, !context.isEmpty { fields["context"] = .string(context) }
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         let stops = stops
         do {
             let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
             if let files, stops == self.stops {
-                if !files.isEmpty { fields["attachments"] = try JSONValue(encoding: files) }
+                if !files.isEmpty {
+                    fields["attachments"] = try JSONValue(encoding: files)
+                    if let index = state.pending.firstIndex(where: { $0.id == pendingID }) { state.pending[index].files = files }
+                }
                 _ = try await channels.call("message.send", fields)
                 return true
             }

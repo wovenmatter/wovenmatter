@@ -66,6 +66,11 @@ struct ChannelsHostInterface: Sendable {
     case "turn.ended":
       // `ChannelsHost` ended it as it came, in the order of the runtime's messages.
       return .object([:])
+    case "sessions.owed":
+      guard let channelID = params["channelId"]?.string, let conversationID = params["conversationId"]?.int else {
+        throw RuntimeError.failed("sessions.owed needs a channelId and a conversationId.")
+      }
+      return .object(["owed": .bool(try await library.channelChatAwaitsReport(channelID: channelID, conversationID: conversationID))])
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()
@@ -211,6 +216,8 @@ struct MirrorChannel: Decodable, Sendable {
     var tool: Tool?
     /// A visual reply the channel published with `render_html`.
     var visualReply: VisualReply?
+    /// A session the channel started, as a chat's own notice of it.
+    var session: Notice?
     /// Who sent a user message, when not the person.
     var from: ChannelsWire.MessageSender?
     var steering: Bool?
@@ -373,6 +380,7 @@ enum ChannelsMirrorMapping {
 
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
+    if item.kind == "session", let notice = item.session { return .notice(notice) }
     switch item.kind {
     case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [], steering: item.steering == true)
     case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
@@ -385,6 +393,9 @@ enum ChannelsMirrorMapping {
         name: tool.name, input: tool.input, output: tool.output, failed: tool.failed,
         kind: tool.name.lowercased() == "bash" ? .execute : OpenCodeProjection.kind(tool.name)))))
     case "stopped": return .notice(Notice(kind: .interrupted, text: "Stopped."))
+    // With the goal as its author (`from`), so a pause is not taken for a stop.
+    case "goalMet": return .notice(Notice(kind: .goalMet, text: item.text ?? ""))
+    case "goalPaused": return .notice(Notice(kind: .interrupted, text: item.text ?? ""))
     case "ended": return .notice(Notice(kind: .turnEnded, text: ""))
     default: return .notice(Notice(kind: .failure, text: item.text ?? "Something went wrong."))
     }

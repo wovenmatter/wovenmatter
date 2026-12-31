@@ -107,6 +107,7 @@ public final class WovenServer: Sendable {
     }
   }
   var secretsForTests: Secrets { secrets }
+  var appData: AppData { core.appData }
   var toolKeysForTests: ToolKeys { endpoint.keys }
   /// This machine's permanent identifier.
   public var machineID: String { library.machineID }
@@ -208,9 +209,6 @@ public final class WovenServer: Sendable {
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
     registerScheduledRuns(&routes, library: library)
-    let databases = Databases(library: library, peers: peers,
-                              folder: options.dataFolder.appendingPathComponent("databases", isDirectory: true))
-    registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let channels = ChannelsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
@@ -223,9 +221,10 @@ public final class WovenServer: Sendable {
     registerBrowser(&routes, browser: browser, background: background, peers: peers)
     let ui = UIToolBroker()
     let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
-                           host: MachineToolsHost(peers: peers, databaseList: databases, channels: channels, ui: ui, background: background,
+                           host: MachineToolsHost(peers: peers, channels: channels, ui: ui, background: background,
                                                   gateway: gateway.store, privateFiles: privateFiles,
-                                                  pullRequests: pullRequests), peers: peers)
+                                                  pullRequests: pullRequests), peers: peers,
+                           appData: AppData(library: library, peers: peers, scripts: DataScripts(scratch: scratch)))
     registerTools(&routes, tools: tools, ui: ui)
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
@@ -270,7 +269,8 @@ public final class WovenServer: Sendable {
     registerAnalytics(&routes, analytics: analytics)
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let core = await ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
-                          foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
+                          foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes,
+                          appData: tools.appData)
     await channels.offerTitles(core.titles)
     let pending = PendingServer()
     let tailnet = options.tailnet

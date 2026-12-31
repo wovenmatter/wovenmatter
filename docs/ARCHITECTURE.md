@@ -102,7 +102,9 @@ its **folder** too.
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
   machine of this tailnet, and asks before upgrading it to a WebSocket. A
-  machine shared in from another tailnet is refused.
+  machine shared in from another tailnet is refused. Tailscale is asked anew
+  for every caller: no answer is kept, and none that was asked for before the
+  caller arrived lets it in. While Tailscale does not answer, nobody is let in.
 - Both the tailnet socket and the local socket upgrade only the handshake a
   Woven client makes: a `GET` with `Connection: upgrade` to just `websocket`,
   version 13 with one valid key, no body and no `Origin`. Anything else is
@@ -204,10 +206,9 @@ machine.
   so the core lists every machine's tasks from the device's library
   (`ListSchedules` is a core route), with no last-run state of its own, since
   a device runs no schedules. Last runs come from each connected machine, and
-  a task is saved and deleted on the machine that owns it. A device holds no
-  databases: its UI lists them from a connected machine's server and reads a
-  database's tables and rows from its owner, or from any online machine's
-  latest copy. The price list for API estimates is read from an online
+  a task is saved and deleted on the machine that owns it. A device runs no
+  data scripts: its core sends an app's request to the machine the app is
+  linked to (see App data). The price list for API estimates is read from an online
   machine. While Usage → Limits is open, the UI asks each connected machine
   for its live limits. Only that machine's server reads its own sign-ins.
   The device's core neither reads nor stores provider limits.
@@ -235,6 +236,19 @@ events. Its types are defined once in `protocol/`.
   this machine's own network addresses. While none is one Tailscale gives out,
   Tailscale is disconnected or not installed, and is not asked. While it is
   connected, it is asked every 30 seconds, for the other machines.
+- Many callers do not become many requests. Those asking Tailscale the same
+  thing while it is being asked share the next request, at most four are under
+  way, and each has a time limit. After a failure it is left alone for a
+  second, then for longer each time, up to ten; reconnecting ends that.
+- On a Mac no Tailscale program is ever started. The one inside Tailscale.app,
+  which `tailscale` may also run, can save and remove VPN configurations as it
+  starts, even to read the status, and can leave Tailscale disconnected. The
+  server reads the status from the running Tailscale instead, over its local
+  API, found and authorized as Tailscale's own separate command line does it
+  (`TailscaleLocalAPI`). It works with the standalone app, the App Store app
+  and `tailscaled`, makes only the two requests that read, uses the read-only
+  password where Tailscale offers one, and sends a password only to
+  `127.0.0.1`. On Linux the server runs `tailscale`.
 - A server keeps trying a machine it cannot reach, waiting longer each time,
   up to a minute. A machine back on the tailnet does not wait for that: it
   reaches for the other machines at once, and a server that hears from a
@@ -331,8 +345,7 @@ later for a deleted parent are refused. Settings and sealed secrets are the
 exception: they are keyed by name, so they are never deleted. Unsetting one
 writes an empty value, and the newest write wins as usual.
 
-Large content (attachments, images, database copies, the visual replies agents
-show in chats) is stored by content digest in a file store beside the library and
+Large content (attachments, images, the visual replies agents show in chats) is stored by content digest in a file store beside the library and
 fetched by digest when needed.
 
 ### What syncs how
@@ -343,7 +356,7 @@ fetched by digest when needed.
   session titles, deleted channel threads, projects,
   project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
-  catalogs and token limits, database descriptions, usage hours, pull request
+  catalogs and token limits, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -357,8 +370,9 @@ fetched by digest when needed.
   No separate copy appears.
 - **Never syncs**: sync cursors, this machine's identifier, live state, native
   session handles' process state, provider sign-ins, how far the harness
-  histories have been read, the responses read from them, and the Library's
-  index (below), which each library works out from the transcript it holds.
+  histories have been read, the responses read from them, the Library's
+  index (below), which each library works out from the transcript it holds,
+  and the last answers apps showed on this machine or device (see App data).
 
 The name a chat started with stays on its session. Its first words and then
 its generated title share one automatic row in `session_titles`. The name
@@ -368,7 +382,7 @@ the chat read or pins it. For a channel chat the runtime handles renames
 and supplies the current title in the automatic row. Both kinds of row
 belong to the session and go with it when it is deleted.
 
-Rows that belong to a machine or an Apple device (sessions, folders, databases,
+Rows that belong to a machine or an Apple device (sessions, folders,
 timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a
 side table.
 
@@ -729,6 +743,23 @@ next message resumes it. While a chat's subagents that wake it work for it,
 or their report is due, its goal waits: the turn the report starts continues
 it.
 
+A channel's main chat and each of its threads has a goal of its own, by the same
+rules, which the channels runtime keeps (`channels/src/goals.ts`).
+`conversation.goal` sets or clears it on the channel's machine. The runtime adds
+the next turn in the commit that ends the one before, so a crash neither loses
+nor repeats it, and the chat is never idle between: its timers wait. A goal's
+turn is any other turn, so a model out of usage falls back or fails it as it
+does a message's. The goal waits while the server says a session the chat
+started owes it a report (`sessions.owed`), until any message comes: its turn
+then decides what is next. It is in the channel's tables: it moves with the
+channel, and ends with its thread. Deleting a channel marks its goals in the
+same update, and they are paused when it next opens, before any of its work
+goes on. A goal's messages carry its ID: one still queued is taken back once the
+goal is cleared, replaced or paused, and the runtime's own `goal_met` ends only
+a goal that is not paused and that the model was told of. That it was met,
+or paused for doing nothing, is an entry of its own, which the library saves as
+a notice from the goal.
+
 ### Subagents
 
 All sessions are ordinary persistent chats the person can inspect, answer,
@@ -904,6 +935,17 @@ for permissions and waits.
   transcript for delivery and turn timing without taking a row. Questions,
   stop notices and reports from independently managed sessions keep their
   compact rows. The subagent's chat opens with a rule naming its parent.
+  A channel's chat shows the same card and overview for each session started
+  from it, though they are managed independently, and calls them sessions.
+  The channel's server gives its runtime the `subagentStarted` notice with
+  `start_session`'s result (`_meta.wovenSession`). The runtime keeps it with
+  the call and saves it after the call in the library's copy, so the card stays
+  where the session was started, live, in a saved copy and after a move. The
+  overview is found by channel and conversation, which a move keeps. A report
+  takes no row once its chat has the session's card. The card shows the name
+  and outcome the report gave once the session is deleted, and the outcome while
+  its machine cannot be reached. Lists read where a
+  channel's sessions stand (`Session.subagent`) as they do for subagents.
   Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
@@ -1305,25 +1347,47 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. A project in the
-sidebar lists the notes and apps filed in it, beside its chats.
+of the app's document, and it can be linked to data kept outside the library. A
+project in the sidebar lists the notes and apps filed in it, beside its chats.
 
-## Databases
+### App data
 
-A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
+Woven Matter has no database feature. Data an app shows is kept however the
+agent that keeps it chose: an SQLite file, Postgres, plain files, an online
+service. The library holds only the app's link (`AppDataLink`, in its
+document): the machine that has the data, and one executable script there that
+reads and saves it. The data itself never enters the library and never syncs.
 
-- It lives on one owning machine. That machine's server is its only writer.
-- Any machine can write to it: the write goes to the owner's server through the
-  Woven MCP and is carried out there. If the owner is unreachable the write
-  fails with a clear message.
-- After a write the owner publishes a copy. Every machine keeps the latest copy
-  and reads from it, so linked content still shows data when the owner is away.
+- **A request.** The page calls `wovenData`, and the UI passes the request to
+  its own server as `apps.data`. The server the link names runs the script: one
+  process a request, in the script's folder, with the request's JSON on standard
+  input and the answer's JSON from standard output. Any other server or device
+  sends the request to that machine once; it is never sent on again. A request
+  names the link its app was opened with, and is refused once the app is linked
+  to other data. The page
+  has no other way out: no file, no network, and no script but this one.
+- **Staying current.** Nothing is pushed. While an app is on screen it asks again
+  every two seconds, and less often when the script is slow. An answer the
+  page already has comes back as its digest alone.
+- **Away.** Each server and device keeps the last answers another machine gave
+  the apps opened there, beside its library and bounded for each app. An app
+  opens with them at once, then asks for what is there now. While the machine
+  is unreachable the app keeps showing them, and says from when they are.
+  A request that is not watched, such as a save, fails with a clear message and
+  is not queued. One that was sent and got no answer may have been carried out.
+- **Linking.** Only a chat on the machine that has the script links an app to it
+  (`dataScript`). The script then runs with the server's own access, so a chat
+  whose permission mode asks the person for anything asks them for this. A
+  chat or channel anywhere uses the same link with `ask_app_data`.
+- **Limits.** A script has a minute, an answer fits in one message, and six
+  requests of one script run at once. There is no other limit but the storage's.
+- **Backup.** Woven Matter does not back this data up. Agents are told so.
 
 ## The Woven MCP
 
 Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
-tool that concerns another machine (a database it owns, a session it runs) is
+tool that concerns another machine (a session it runs, data it holds) is
 forwarded to that machine's server. A connected Mac UI handles visible browser
 tabs, Computer Use and `preview_html`. The preview renders a visual reply
 in a hidden web view and returns a screenshot without saving it.
@@ -1678,7 +1742,8 @@ keeps it for all its channels.
   what it does not hold as the items arrive.
 - A chat message can carry files the person attached, within a session's
   limits, prepared as a session's are and put in the content store of the
-  channel's machine as it is sent, where they stay. The runtime reads each by digest through
+  channel's machine as it is sent, where they stay. An attached note or chat is one of
+  them, made into a file by the app as it is for a session. The runtime reads each by digest through
   the server (`content.file`) and gives the model what a Pi Durable chat gets:
   an image as an image, a text file as its text, any other file by its path in
   the store, which the channel's tools read. Text files past 100,000 bytes in
@@ -1690,6 +1755,9 @@ keeps it for all its channels.
   says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
   inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
   deletion of its thread, also drops a message whose files are still being read.
+- The app gives each message it sends an id (`clientId` of `message.send`), which the
+  message's entry carries. It shows the message faded, with its files, until that entry comes:
+  while the channel works, once its running tools finish.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever
@@ -1945,8 +2013,18 @@ over SSH, to the release that Mac carries.
 
 `scripts/build_and_run.sh --instance NAME` builds the app and starts it with
 its own bundle identifier, data folder and server. It never reads or changes
-the data of an installed app. `--port PORT` puts that instance's server on the
-tailnet on that port.
+the data of an installed app. Its server stays off the tailnet and never asks
+Tailscale, as does a debug `woven-server` not told where to listen.
+
+- `--loopback PORT` opens it on `127.0.0.1` alone, to programs on this Mac.
+  This is what the Simulator connects to, and how two instances link
+  (`tailnet-peer-ports` in the data folder). Only debug builds have it, only
+  for a named instance. A debug build in the Simulator connects to it when
+  launched with `WOVENMATTER_CONNECT_LOOPBACK`, and then reaches nothing else:
+  it has a data folder of its own, and saved, listed and entered addresses
+  count only on `127.0.0.1`. Launched without it, only tailnet addresses count.
+- `--port PORT` puts it on the live tailnet on that port. Use it only to try
+  something with another computer, a real iPhone or iPad, or Tailscale itself.
 
 ## Tests
 
@@ -1955,5 +2033,6 @@ behaviour that would hurt if it broke: sync converging, a transcript being
 saved once, an owner being the only writer, a session surviving a restart. One
 test per behaviour, at the level where the behaviour lives. No tests for
 removed features, for wording, or for how code is arranged. Tests use a
-stand-in runtime and never call a provider. `scripts/test-changes.sh` runs
+stand-in runtime and never call a provider. They use a stand-in tailnet and
+never ask the Tailscale of the machine they run on. `scripts/test-changes.sh` runs
 them.

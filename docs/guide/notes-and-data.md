@@ -13,7 +13,7 @@ Choose **New note** at the top of the sidebar, or open a project, choose
 ## Apps
 
 An app is a live HTML document, such as a dashboard or calculator. It keeps what
-you type into its controls, and it can show data from a database. Open **Apps**
+you type into its controls, and it can show and change [live data](#live-data). Open **Apps**
 in a project or **All projects**, choose **New**, then describe the app in chat.
 
 Notes, apps, browser pages and document previews share one tab strip beside the
@@ -129,28 +129,27 @@ browsers** beside the tab-strip plus, then choose the machine and page.
 the page. **Release control** lets it continue where you left off. These
 pages close after thirty minutes idle or when their server stops.
 
-## Databases
+## Live data
 
-A database is a named SQLite file that belongs to one machine. Open
-**Databases** to see them under **All**, **Local** or **Remote**, and choose
-**New database** to make one on a connected machine. Agents create tables and
-write data through the Woven database tools.
+An app can show data an agent collects, such as saved posts or a research
+list, and change it. Ask an agent on the machine where the data should
+live, for example: "Collect my saved posts in a database, and make an app where
+I can filter them and set a status." It chooses how to keep the data (SQLite,
+Postgres, plain files, an online service), writes a small script that reads and
+saves it, and links the app to that script.
 
-- Only the owning machine writes to a database. An agent on another machine can
-  still write: the write is carried out by the owner, and fails with a message
-  when the owner is offline.
-- After each write the owner shares a copy, and every machine reads from its
-  latest copy. While the owner is offline, linked content shows the last copy
-  and says so.
-- **Copy to device…** makes an independent database on another device. It
-  does not follow later changes to the original.
+- An open app updates by itself within a few seconds of a change. A scheduled
+  agent only has to add data.
+- The app works on every device, and saves go to the machine that has the
+  data. The data is never copied into your library, so it can be as large
+  as its storage allows.
+- The line above the app says whether it is live. While that machine is offline,
+  the app shows what it last showed on this device and since when. What you
+  never opened here has no data yet, and saving fails until the machine is back.
+- Other agents, on any machine, can read and change the same data through the app.
+- An agent whose permissions ask you first asks before it links a script,
+  because the script then runs whenever the app needs it.
 
-## Show live data
-
-An app can read a database: choose the **Database** and query in its toolbar,
-and the result reaches the page as `window.wovenMatterData`. It refreshes when
-committed data changes. Notes can also link to a database
-for tables or single values with the same toolbar button. An agent can set up
-only an app's link. A broken query shows an error; ask the agent to fix it.
+Woven Matter doesn't back this data up. Ask the agent to schedule a backup.
 
 Next: [Scheduled work and usage](schedules-and-usage.md).

@@ -512,7 +512,7 @@ when an intentional design change is accepted.
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
-  Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
+  Settings, Library, Scheduled tasks, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
   While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
@@ -574,8 +574,10 @@ when an intentional design change is accepted.
   Preserve colored harness logos, webpages, and authored HTML; do not inject recoloring
   or inversion into their content.
 - **Notes:** keep the header controls in this order from left to right: Undo,
-  Redo, Version history, Database, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history, Database; their
-  Undo and Redo step through code changes. Use the same compact
+  Redo, Version history, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history; their
+  Undo and Redo step through code changes. An app linked to data has one line
+  above it, in muted 11-point text: "Live data from Studio", or in the warning
+  color that the machine is offline and since when its data is, or what failed. Use the same compact
   icon button style and frames for the microphone and adjacent controls, without
   a divider. The note-body count sits at the bottom right, starts with words, and
   switches between words and characters when clicked. Keep it in one compact
@@ -646,6 +648,10 @@ when an intentional design change is accepted.
   but only the channel's progress messages unfold, never thinking or tool calls.
   A running channel reply's checklist shows as Tasks on the composer, as in chats,
   and hides while a private card is open; the tool call behind it stays hidden.
+  A chat's or channel chat's goal is one bar directly above the composer, Pursuing goal, with
+  Delete, and Expand for its words. On iPhone and iPad only channel chats have it, and the
+  "/" list, at the top of the composer. A turn the goal starts says Goal continuation above
+  its message, and that the goal was met or paused is one quiet line.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
@@ -696,10 +702,13 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. Channel chats, on
-  iPhone and iPad too, use that row for reports and questions of the sessions they
-  started, and put "From ‹name›" above the bubble of any other message the person did
-  not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
+  stop notices and reports from independently managed chats. On Mac, channel
+  chats show the same card and overview for the sessions they started, called
+  sessions, not subagents. They use the quiet row for those sessions' questions, and
+  for a report whose card the chat does not have. On iPhone and iPad, chats and
+  channels show a started session as one muted line, "Started “‹title›”.", and
+  channels use the quiet row for every report and question. Channel chats also put
+  "From ‹name›" above the bubble of any other message the person did not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -953,7 +962,15 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   than one could, then its name; a device never runs one. A machine that is
   away is named once above the rows. The search field above the list finds
   what the Mac's does. At regular width the list sits beside the
-  open chat. With no channels it says what channels are, with New channel, or
+  open chat. An open channel has a chat's "…" menu: Rename, Move to (its machine
+  checked; those offline or on a release that can't sync disabled, and saying which) and
+  Delete…, which asks first and is disabled while the channel or a thread runs. All three are
+  disabled while its machine is away or it moves; its subtitle then says how far, as its row
+  does. An open thread's menu has its row's actions. A menu goes by what the device last heard;
+  a change is made only by what the channel's machine answers as it is confirmed: one refused
+  says which channel or thread, what was not done and why, and a refused rename keeps the name
+  typed. A channel deleted from its menu closes its page; one
+  deleted elsewhere says so there. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,
@@ -982,22 +999,14 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** Vault and Databases each have a row above Search Library and
-  the Mac’s History stream. Both open on Home’s stack. The top-right menu
+- **Library:** the Vault row sits above Search Library and the Mac’s
+  History stream. Vault opens on Home’s stack. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or
   file symbol, the site or the file's type and size, and its chat and time.
   Tapping opens a link in the browser and an image or file in a preview with
   the share button; its menu adds Open chat and Copy link.
-- **Databases:** every database under the machine that holds it, each heading
-  folding and showing how many it holds or "Offline", each row with its name
-  and when its data last changed. A database opens its tables with their rows
-  and columns; a table opens its rows read-only, fifty a page, in a grid that
-  scrolls both ways under the column names, and a row opens with each value in
-  full. The device holds none of its own and reads them from a connected
-  machine. With no machine connected it says databases live on your machines
-  and offers Connect a device.
 - **Usage:** a tab with the Analytics and Limits switch fixed under the title.
   Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and

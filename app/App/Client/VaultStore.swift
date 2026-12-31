@@ -71,7 +71,7 @@ final class VaultStore {
                     importError = nil
                     unreadableShare = nil
                 } catch {
-                    importError = DatabasesStore.message(error)
+                    importError = serverMessage(error)
                     unreadableShare = error as? VaultInbox.Unreadable
                 }
             } while needsImport
@@ -86,7 +86,7 @@ final class VaultStore {
             importError = nil
             importShares()
         } catch {
-            importError = DatabasesStore.message(error)
+            importError = serverMessage(error)
         }
     }
 }

@@ -57,7 +57,7 @@ the reply stays.
 
 ## Woven tools
 
-Woven MCP lets agents work with notes, apps, databases and Library, manage
+Woven MCP lets agents work with notes, apps and Library, manage
 sessions, message and group channels, and schedule tasks and timers. Choose tools in
 **Settings → MCP → Woven MCP**.
 
@@ -110,9 +110,11 @@ its reply has not handed you the file; ask it to send the file instead.
 ## Attachments
 
 Use the plus button to **Upload photos or files**, or drop files onto the
-composer or paste a screenshot. Attachments stay drafts until you send.
+composer or paste a screenshot. On a Mac, **Attach note** and **Attach
+conversation** give the agent a copy of a note or of another chat as it is when
+you send. Attachments stay drafts until you send.
 Files you send to a chat on another machine are copied to that machine.
-Channels and their threads take the same files.
+Channels and their threads take the same attachments.
 Typing a Mac path in a message does not copy that file anywhere.
 
 ## Work across sessions

@@ -125,7 +125,8 @@ export function wovenTools(
 
 /**
  * A call's result's `_meta` becomes the result's details: a visual reply `render_html` published
- * (`wovenVisualReply`), which the chat and the library copy show in its place, and a file
+ * (`wovenVisualReply`), which the chat and the library copy show in its place, a session
+ * `start_session` started (`wovenSession`), which they show after the call, and a file
  * `send_file` handed back (`wovenAttachment`, with `wovenCaption`), which they show as the channel's
  * message with it. A success's
  * value (`structuredContent`) comes as its first text block too, which is what the channel reads: channels

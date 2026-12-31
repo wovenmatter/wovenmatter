@@ -172,4 +172,33 @@ extension [AgentMessageAttachmentDraft] {
     try AgentMessageAttachmentLimits.check(sizes: (self + [attachment]).files.map(\.sizeBytes))
     append(attachment)
   }
+
+  /// These with each note and chat as the file `export` makes of it, which has its size only then.
+  /// Throws when one of them, or all together, are more than a message takes: a caller sends
+  /// nothing before that is known.
+  @MainActor
+  func exported(
+    by export: (AgentMessageReferenceDraft) async throws -> (data: Data, attachment: Attachment)
+  ) async throws -> [(draft: AgentMessageAttachmentDraft, export: (data: Data, attachment: Attachment)?)] {
+    var sizes = files.map(\.sizeBytes)
+    for file in files {
+      try AgentMessageAttachmentLimits.check(file.fileName, size: file.sizeBytes, maximumBytes: AgentMessageAttachmentLimits.maximumFileBytes)
+    }
+    try AgentMessageAttachmentLimits.check(sizes: sizes)
+    var exported: [(draft: AgentMessageAttachmentDraft, export: (data: Data, attachment: Attachment)?)] = []
+    for draft in self {
+      guard case .reference(let reference) = draft else {
+        exported.append((draft, nil))
+        continue
+      }
+      try Task.checkCancellation()
+      let file = try await export(reference)
+      try AgentMessageAttachmentLimits.check(file.attachment.name, size: file.attachment.size,
+                                             maximumBytes: AgentMessageAttachmentLimits.maximumFileBytes)
+      sizes.append(file.attachment.size)
+      try AgentMessageAttachmentLimits.check(sizes: sizes)
+      exported.append((draft, file))
+    }
+    return exported
+  }
 }

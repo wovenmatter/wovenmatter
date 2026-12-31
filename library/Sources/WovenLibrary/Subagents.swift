@@ -335,10 +335,11 @@ extension Library {
     }
   }
 
-  /// A subagent with where it stands (`Session.subagent`), as `read_session`
-  /// tells its parent; another session as it is.
+  /// A subagent, or a session a channel started, with where it stands
+  /// (`Session.subagent`), as `read_session` tells its parent; another
+  /// session as it is.
   static func standing(_ session: Session, _ db: Connection) throws -> Session {
-    guard session.subagentParentID != nil else { return session }
+    guard session.subagentParentID != nil || session.parentID?.hasPrefix("channel:") == true else { return session }
     var session = session
     let id = SQLValue.text(session.id)
     // A turn starts at a turn item after an end, or the first, and ends at

@@ -87,7 +87,7 @@ final class LibraryItemsStore {
             loadError = nil
         } catch {
             guard current == generation else { return }
-            loadError = DatabasesStore.message(error)
+            loadError = serverMessage(error)
         }
     }
 
@@ -100,7 +100,7 @@ final class LibraryItemsStore {
             var seen = Set<String>()
             images = page.items.filter { seen.insert($0.attachment?.digest ?? $0.id).inserted }.map(workspaceItem)
         } catch {
-            self.error = DatabasesStore.message(error)
+            self.error = serverMessage(error)
         }
     }
 
@@ -157,7 +157,7 @@ final class LibraryItemsStore {
         do {
             return try await ContentFiles.file(digest: attachment.digest, name: attachment.name, server: server)
         } catch {
-            self.error = DatabasesStore.message(error)
+            self.error = serverMessage(error)
             return nil
         }
     }

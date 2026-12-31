@@ -93,10 +93,15 @@ public final class SocketTransport: MessageTransport, Sendable {
         let parameters = NWParameters.tcp
         #if os(iOS)
         if case .tcp(let host, let port) = endpoint {
-            guard ConnectionCode(address: host, port: port)?.address == host else { throw ConnectionClosed() }
-            let (interface, local) = try tunnel()
-            parameters.requiredInterface = interface
-            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(local), port: .any)
+            guard DeviceNetwork.current.admits(host: host, port: port) else { throw ConnectionClosed() }
+            switch DeviceNetwork.current {
+            case .tailnet:
+                let (interface, local) = try tunnel()
+                parameters.requiredInterface = interface
+                parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(local), port: .any)
+            case .loopback:
+                parameters.requiredInterfaceType = .loopback
+            }
         }
         #endif
         let connection = NWConnection(to: target, using: parameters)
