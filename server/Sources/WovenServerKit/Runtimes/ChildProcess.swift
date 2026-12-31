@@ -53,7 +53,7 @@ final class ChildProcess: Sendable {
     Thread.detachNewThread {
       var buffer = Data()
       while true {
-        let chunk = output.availableData
+        let chunk = output.nextData
         if chunk.isEmpty { break }
         buffer.append(chunk)
         while let end = buffer.firstIndex(of: 10) {
@@ -203,5 +203,18 @@ final class ChildProcess: Sendable {
   @discardableResult
   static func shell(_ command: String, timeout: Duration = .seconds(60)) async -> (status: Int32, output: String, errors: String) {
     await run("/bin/sh", ["-c", command], timeout: timeout)
+  }
+}
+
+extension FileHandle {
+  /// `availableData`, keeping nothing of it once it is let go. On a Mac each
+  /// read otherwise stays in memory until its thread's autorelease pool ends,
+  /// which is when a loop that reads for a process's whole life does.
+  var nextData: Data {
+    #if canImport(Darwin)
+    autoreleasepool { availableData }
+    #else
+    availableData
+    #endif
   }
 }
