@@ -1,4 +1,4 @@
-/// A link opens on the machine that what the panel shows runs on.
+/// A link opens on the machine that what the panel shows runs on, beside that panel.
 @main
 struct ChatPanelMachineTests {
     static func main() {
@@ -12,6 +12,24 @@ struct ChatPanelMachineTests {
         precondition(machine(ChatPanel(id: .primary, conversationID: nil, channelTarget: thread)) == "new")
         precondition(machine(ChatPanel(id: .primary, conversationID: "chat")) == "other")
         precondition(machine(ChatPanel(id: .primary, conversationID: nil)) == nil)
+
+        // The browser opens beside the panel its link came from, which keeps its view: a chat made again loses the reader's place.
+        var state = ChatPanelState(primaryConversationID: "first")
+        let second = ChatPanelID(rawValue: "second")
+        precondition(state.addPanel(from: .primary, newPanelID: second, conversationID: "chat"))
+        var fromFirst = state
+        fromFirst.presentAsset(beside: .primary)
+        precondition(fromFirst.panels.map(\.conversationID) == ["first"] && fromFirst.primary.viewID == .primary)
+        // A note, or a tab from the sidebar, opens beside the active panel: the one just added.
+        var fromSidebar = state
+        fromSidebar.presentAsset()
+        precondition(fromSidebar.panels.map(\.conversationID) == ["chat"] && fromSidebar.primary.viewID == second)
+        state.presentAsset(beside: second)
+        precondition(state.panels.map(\.conversationID) == ["chat"])
+        precondition(state.primary.id == .primary && state.primary.viewID == second && state.activePanelID == .primary)
+        // The workspace then hears that the pane shows: nothing moves again.
+        state.presentAsset()
+        precondition(state.primary.conversationID == "chat" && state.primary.viewID == second)
         print("Chat panel machine checks passed")
     }
 }

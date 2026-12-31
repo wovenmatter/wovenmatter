@@ -279,7 +279,7 @@ struct WorkspaceView: View {
             #if DEBUG
             DebugBenchmark.shared.workspace = DebugBenchmark.Workspace(
                 model: model, select: { selectConversation($0) }, prepare: { prepareConversation($0) },
-                showPanels: { showBenchmarkPanels($0) })
+                showPanels: { showBenchmarkPanels($0) }, pane: { showBenchmarkPane($0) })
             DebugBenchmark.shared.handle(request)
             #endif
         }
@@ -761,7 +761,7 @@ struct WorkspaceView: View {
                         onChannelRoute: { target, panelID in
                             _ = chatPanels.setChannel(target, in: panelID)
                         },
-                        onOpenLink: { url, panelID in openLink(url, from: panelID) },
+                        onOpenLink: { url, panelID, shownChat in openLink(url, from: panelID, in: shownChat) },
                         onOpenChannelSettings: openChannelSettings
                     )
                 case .scheduledTasks:
@@ -914,8 +914,10 @@ struct WorkspaceView: View {
         openUtility(.settings)
     }
 
-    private func openLink(_ url: URL, from panelID: ChatPanelID? = nil) -> OpenURLAction.Result {
-        let panel = panelID.flatMap { chatPanels.panel(id: $0) }
+    /// `shownChat` is the chat the link is in, while one chosen after it still loads.
+    private func openLink(_ url: URL, from panelID: ChatPanelID? = nil, in shownChat: String? = nil) -> OpenURLAction.Result {
+        var panel = panelID.flatMap { chatPanels.panel(id: $0) }
+        if let shownChat, panel?.conversationID != nil { panel?.conversationID = shownChat }
         if let page = WovenAppLink(url) {
             guard let target = panel?.channelTarget else { return .discarded }
             switch page {
@@ -939,15 +941,8 @@ struct WorkspaceView: View {
             // This Mac's default browser would reach this Mac's localhost instead.
             return elsewhere ? .handled : .systemAction
         }
-        // The browser sits beside the primary panel. Keep the chat the link came from beside it.
-        if let panel, panel.id != .primary {
-            if let target = panel.channelTarget {
-                chatPanels.setChannel(target, in: .primary)
-            } else {
-                chatPanels.setConversation(panel.conversationID, in: .primary)
-            }
-        }
-        chatPanels.presentAsset()
+        // The browser sits beside one panel: the one the link came from.
+        chatPanels.presentAsset(beside: panel?.id)
         destination = .workspace
         compactWorkspacePane = .note
         return .handled
@@ -1033,6 +1028,22 @@ struct WorkspaceView: View {
         chatPanels = state
         destination = .workspace
         compactWorkspacePane = .chat
+    }
+
+    /// `bench:panes`. Nothing answers at the link, so nothing leaves this Mac.
+    private func showBenchmarkPane(_ step: DebugBenchmark.PaneStep) -> Bool {
+        switch step {
+        case .hide: assets.tabs.hide()
+        case .link(let chat):
+            guard let panel = chatPanels.panels.first(where: { $0.conversationID == chat }) else { return false }
+            _ = openLink(URL(string: "http://127.0.0.1:9/")!, from: panel.id)
+        case .expand(let fills): noteFocusMode = fills
+        case .closeTab:
+            let tab = assets.tabs.selected
+            assets.tabs.hide()
+            if let tab { assets.close(tab) }
+        }
+        return assets.tabs.isPresented
     }
     #endif
 
@@ -1698,6 +1709,7 @@ enum WindowDestination: String, Equatable {
 /// The chat each panel showed last, read while a panel is drawn to keep its
 /// chat on screen until the one chosen has loaded.
 final class ShownConversations {
+    /// By the view that shows the panel (`ChatPanel.viewID`): it keeps its chat as the panel becomes the primary one.
     var ids: [ChatPanelID: String?] = [:]
 }
 
@@ -1737,7 +1749,7 @@ struct WorkspaceSurface: View {
     /// A panel's new chat, shown while it has no chat.
     let newChat: (ChatPanelID) -> NewChatPresentation
     let onChannelRoute: (ChannelTarget, ChatPanelID) -> Void
-    let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
+    let onOpenLink: (URL, ChatPanelID, String?) -> OpenURLAction.Result
     /// One for the surface's life.
     @State private var linkActions = ChatPanelLinkActions()
     let onOpenChannelSettings: () -> Void
@@ -1750,38 +1762,33 @@ struct WorkspaceSurface: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let presented = assets.tabs.isPresented
             let splitCompact = geometry.size.width < WovenMetrics.splitBreakpoint
-            if assets.tabs.isPresented {
-                if splitCompact {
-                    if compactPane == .note {
-                        assetPane(compact: true)
-                    } else {
-                        chatPanel(.primary, showNoteButton: true)
-                    }
-                } else if noteFocusMode {
+            // The asset pane fills the surface: the chat waits under it, hidden.
+            let covered = presented && (splitCompact ? compactPane == .note : noteFocusMode)
+            let split = presented && !splitCompact && !noteFocusMode
+            // The chats have one place in the hierarchy however the asset
+            // pane shows: a chat made again would open at its latest reply.
+            HStack(spacing: 0) {
+                if split, noteOnLeft {
                     assetPane()
-                } else {
-                    HStack(spacing: 0) {
-                        if noteOnLeft {
-                            assetPane()
-                                .frame(minWidth: WovenMetrics.assetPaneMinimumWidth)
-                            splitSeparator(totalWidth: geometry.size.width)
-                            chatPanel(.primary, showNoteButton: false)
-                                .frame(width: chatWidth(for: geometry.size.width))
-                        } else {
-                            chatPanel(.primary, showNoteButton: false)
-                                .frame(width: chatWidth(for: geometry.size.width))
-                            splitSeparator(totalWidth: geometry.size.width)
-                            assetPane()
-                                .frame(minWidth: WovenMetrics.assetPaneMinimumWidth)
-                        }
-                    }
-                    .coordinateSpace(name: "workspace-split")
+                        .frame(minWidth: WovenMetrics.assetPaneMinimumWidth)
+                    splitSeparator(totalWidth: geometry.size.width)
                 }
-            } else {
-                ChatPanelGrid(state: chatPanels) { panelID in
-                    chatPanel(panelID, showNoteButton: false)
+                ChatPanelGrid(state: chatPanels, primaryOnly: presented) { panelID in
+                    chatPanel(panelID, showNoteButton: presented && splitCompact, isCovered: covered)
                 }
+                .frame(width: presented && !splitCompact ? chatWidth(for: geometry.size.width) : nil)
+                if split, !noteOnLeft {
+                    splitSeparator(totalWidth: geometry.size.width)
+                    assetPane()
+                        .frame(minWidth: WovenMetrics.assetPaneMinimumWidth)
+                }
+            }
+            .coordinateSpace(name: "workspace-split")
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .overlay {
+                if covered { assetPane(compact: splitCompact) }
             }
         }
         .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down,
@@ -1822,16 +1829,17 @@ struct WorkspaceSurface: View {
 
     private func chatPanel(
         _ panelID: ChatPanelID,
-        showNoteButton: Bool
+        showNoteButton: Bool,
+        isCovered: Bool
     ) -> some View {
         Group {
             if let target = chatPanels.panel(id: panelID)?.channelTarget {
-                channelPanel(panelID, target: target, showNoteButton: showNoteButton)
+                channelPanel(panelID, target: target, showNoteButton: showNoteButton, isCovered: isCovered)
             } else {
-                conversationPanel(panelID, showNoteButton: showNoteButton)
+                conversationPanel(panelID, showNoteButton: showNoteButton, isCovered: isCovered)
             }
         }
-        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID) })
+        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID, shownConversationID(in: panelID)) })
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
@@ -1851,7 +1859,8 @@ struct WorkspaceSurface: View {
     private func channelPanel(
         _ panelID: ChatPanelID,
         target: ChannelTarget,
-        showNoteButton: Bool
+        showNoteButton: Bool,
+        isCovered: Bool
     ) -> some View {
         let inputs = ChannelPanelInputs(
             panelID: panelID,
@@ -1866,7 +1875,7 @@ struct WorkspaceSurface: View {
         )
         let channels = model.channels
         return ZStack(alignment: .topTrailing) {
-            ChatPanelHost(inputs: inputs, makeActions: ChannelPanelActions.init, updateActions: { actions, _ in
+            ChatPanelHost(inputs: inputs, isCovered: isCovered, makeActions: ChannelPanelActions.init, updateActions: { actions, _ in
                 actions.activate = { onActivatePanel(panelID) }
                 actions.close = { onClosePanel(panelID) }
                 actions.add = { onAddPanel(panelID) }
@@ -1901,7 +1910,7 @@ struct WorkspaceSurface: View {
                     onOpenProfiles: { actions.openProfiles() }
                 )
             }
-            if showNoteButton { compactAssetsButton }
+            if showNoteButton, !isCovered { compactAssetsButton }
         }
     }
 
@@ -1921,7 +1930,8 @@ struct WorkspaceSurface: View {
 
     private func conversationPanel(
         _ panelID: ChatPanelID,
-        showNoteButton: Bool
+        showNoteButton: Bool,
+        isCovered: Bool
     ) -> some View {
         let chosenID = chatPanels.panel(id: panelID)?.conversationID
         let starting = chosenID.flatMap { startingChats[$0] }
@@ -1943,7 +1953,7 @@ struct WorkspaceSurface: View {
         let model = self.model
         return ZStack(alignment: .topTrailing) {
             // Each chat's hierarchy is kept a while, so going back to it shows it at once.
-            ChatPanelHost(inputs: inputs, keptAs: conversation?.id, prepared: prepared,
+            ChatPanelHost(inputs: inputs, isCovered: isCovered, keptAs: conversation?.id, prepared: prepared,
                           makeActions: ConversationPanelActions.init,
                           updateActions: { actions, inputs in
                 // The chat the hierarchy shows, not the one chosen while it
@@ -1990,7 +2000,7 @@ struct WorkspaceSurface: View {
                     onCommandNavigation: { actions.commandNavigation($0) }
                 )
             }
-            if showNoteButton { compactAssetsButton }
+            if showNoteButton, !isCovered { compactAssetsButton }
         }
         .task(id: conversation?.id) {
             guard let conversation else { return }
@@ -2002,7 +2012,9 @@ struct WorkspaceSurface: View {
             guard let chosen = chatPanels.panel(id: panelID)?.conversationID else { return }
             await model.sessions.follow(chosen)
         }
-        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs.ids[panelID] = .some(shown) }
+        .onChange(of: conversation?.id, initial: true) { _, shown in
+            if let viewID = chatPanels.panel(id: panelID)?.viewID { shownConversationIDs.ids[viewID] = .some(shown) }
+        }
         .onChange(of: starting != nil && conversation?.id == chosenID
                   && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true, initial: true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
@@ -2037,17 +2049,22 @@ struct WorkspaceSurface: View {
         )
     }
 
+    /// The chat last drawn in a panel.
+    private func shownConversationID(in panelID: ChatPanelID) -> String? {
+        chatPanels.panel(id: panelID).flatMap { shownConversationIDs.ids[$0.viewID] ?? nil }
+    }
+
     /// The chat a panel shows. A chosen chat replaces the one on screen, or
     /// the panel's empty state, once its first view has arrived, so the
     /// transcript changes in one step instead of showing an empty chat first.
     private func conversation(
         for panelID: ChatPanelID
     ) -> WorkspaceConversationRecord? {
-        guard let conversationID = chatPanels.panel(id: panelID)?.conversationID else {
+        guard let panel = chatPanels.panel(id: panelID), let conversationID = panel.conversationID else {
             return nil
         }
         let chosen = conversations.first { $0.id == conversationID }
-        guard let shownID = shownConversationIDs.ids[panelID], shownID != conversationID,
+        guard let shownID = shownConversationIDs.ids[panel.viewID], shownID != conversationID,
               !model.sessions.session(for: conversationID).hasLoaded else { return chosen }
         guard let shownID else { return nil }
         return conversations.first { $0.id == shownID } ?? chosen
@@ -2097,14 +2114,16 @@ struct WorkspaceSurface: View {
 struct ChatPanelGrid<Content: View>: View {
     @Environment(\.wovenTheme) private var theme
     let state: ChatPanelState
+    /// The asset pane shows: the primary panel alone has the chats' place.
+    let primaryOnly: Bool
     @ViewBuilder let content: (ChatPanelID) -> Content
 
     var body: some View {
-        let rows = state.auxiliaryRows.map(\.count)
+        let rows = primaryOnly ? [] : state.auxiliaryRows.map(\.count)
         // One list keyed by panel: a panel keeps its place in the hierarchy,
         // and its hosting view, when panels open or close around it.
         ChatPanelGridLayout(rows: rows) {
-            ForEach(state.panels) { panel in
+            ForEach(primaryOnly ? [state.primary] : state.panels, id: \.viewID) { panel in
                 content(panel.id)
             }
             ForEach(0..<ChatPanelGridLayout.dividerCount(rows: rows), id: \.self) { _ in

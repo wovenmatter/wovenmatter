@@ -120,6 +120,8 @@ extension ChatPanelDirection {
 /// a chat not kept takes over the one this panel kept longest ago.
 struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSViewRepresentable {
     let inputs: Inputs
+    /// Something fills the panel's place: it waits, hidden, as it was.
+    let isCovered: Bool
     /// What the panel's hierarchy is kept for; nil keeps none.
     var keptAs: AnyHashable? = nil
     /// What the panel is about to show, made ready below what shows and kept
@@ -174,6 +176,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
                        updateActions: { updateActions($0, inputs) }) { actions, presence in
             root(inputs, actions, presence: presence, window: window)
         }
+        container.cover(isCovered)
         if let prepared {
             // Its box acts for what it is made from, as a kept one does, until it shows.
             container.prepare(prepared.key, shown(prepared.inputs), makeActions: makeActions,
