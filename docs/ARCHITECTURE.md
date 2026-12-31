@@ -102,7 +102,9 @@ its **folder** too.
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
   machine of this tailnet, and asks before upgrading it to a WebSocket. A
-  machine shared in from another tailnet is refused.
+  machine shared in from another tailnet is refused. Tailscale is asked anew
+  for every caller: no answer is kept, and none that was asked for before the
+  caller arrived lets it in. While Tailscale does not answer, nobody is let in.
 - Both the tailnet socket and the local socket upgrade only the handshake a
   Woven client makes: a `GET` with `Connection: upgrade` to just `websocket`,
   version 13 with one valid key, no body and no `Origin`. Anything else is
@@ -235,6 +237,19 @@ events. Its types are defined once in `protocol/`.
   this machine's own network addresses. While none is one Tailscale gives out,
   Tailscale is disconnected or not installed, and is not asked. While it is
   connected, it is asked every 30 seconds, for the other machines.
+- Many callers do not become many requests. Those asking Tailscale the same
+  thing while it is being asked share the next request, at most four are under
+  way, and each has a time limit. After a failure it is left alone for a
+  second, then for longer each time, up to ten; reconnecting ends that.
+- On a Mac no Tailscale program is ever started. The one inside Tailscale.app,
+  which `tailscale` may also run, can save and remove VPN configurations as it
+  starts, even to read the status, and can leave Tailscale disconnected. The
+  server reads the status from the running Tailscale instead, over its local
+  API, found and authorized as Tailscale's own separate command line does it
+  (`TailscaleLocalAPI`). It works with the standalone app, the App Store app
+  and `tailscaled`, makes only the two requests that read, uses the read-only
+  password where Tailscale offers one, and sends a password only to
+  `127.0.0.1`. On Linux the server runs `tailscale`.
 - A server keeps trying a machine it cannot reach, waiting longer each time,
   up to a minute. A machine back on the tailnet does not wait for that: it
   reaches for the other machines at once, and a server that hears from a
@@ -1977,8 +1992,18 @@ over SSH, to the release that Mac carries.
 
 `scripts/build_and_run.sh --instance NAME` builds the app and starts it with
 its own bundle identifier, data folder and server. It never reads or changes
-the data of an installed app. `--port PORT` puts that instance's server on the
-tailnet on that port.
+the data of an installed app. Its server stays off the tailnet and never asks
+Tailscale, as does a debug `woven-server` not told where to listen.
+
+- `--loopback PORT` opens it on `127.0.0.1` alone, to programs on this Mac.
+  This is what the Simulator connects to, and how two instances link
+  (`tailnet-peer-ports` in the data folder). Only debug builds have it, only
+  for a named instance. A debug build in the Simulator connects to it when
+  launched with `WOVENMATTER_CONNECT_LOOPBACK`, and then reaches nothing else:
+  it has a data folder of its own, and saved, listed and entered addresses
+  count only on `127.0.0.1`. Launched without it, only tailnet addresses count.
+- `--port PORT` puts it on the live tailnet on that port. Use it only to try
+  something with another computer, a real iPhone or iPad, or Tailscale itself.
 
 ## Tests
 
@@ -1987,5 +2012,6 @@ behaviour that would hurt if it broke: sync converging, a transcript being
 saved once, an owner being the only writer, a session surviving a restart. One
 test per behaviour, at the level where the behaviour lives. No tests for
 removed features, for wording, or for how code is arranged. Tests use a
-stand-in runtime and never call a provider. `scripts/test-changes.sh` runs
+stand-in runtime and never call a provider. They use a stand-in tailnet and
+never ask the Tailscale of the machine they run on. `scripts/test-changes.sh` runs
 them.

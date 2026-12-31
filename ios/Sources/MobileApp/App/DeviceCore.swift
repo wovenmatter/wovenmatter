@@ -22,8 +22,10 @@ final class DeviceCore {
     /// opens a new in-memory connection.
     func start(resetFailed: @escaping @Sendable () -> Void) async throws -> ServerConnection {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        // Development instances' library and addresses never mix with the person's.
+        let folder = DeviceNetwork.current == .loopback ? "Woven Matter Loopback" : "Woven Matter"
         var options = WovenDevice.Options(
-            dataFolder: URL.applicationSupportDirectory.appending(path: "Woven Matter", directoryHint: .isDirectory),
+            dataFolder: URL.applicationSupportDirectory.appending(path: folder, directoryHint: .isDirectory),
             deviceName: UIDevice.current.name, appVersion: version)
         options.resetFailed = resetFailed
         let device = try await WovenDevice.start(options)
@@ -36,6 +38,11 @@ final class DeviceCore {
     func add(_ code: ConnectionCode) async throws -> String {
         guard let device else { throw Failure.notStarted }
         return try await device.add(code)
+    }
+
+    func add(loopbackPort port: Int) async throws -> String {
+        guard let device else { throw Failure.notStarted }
+        return try await device.add(loopbackPort: port)
     }
 
     func add(_ address: MachineAddress) async throws -> String {
