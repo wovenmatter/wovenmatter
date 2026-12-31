@@ -109,7 +109,7 @@ run_swift_tests() (
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{DropPlacement,Machine,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
+        app/App/Client/Types/{ChannelChatKey,DropPlacement,Machine,SubagentStatus,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
         -o "$products/check-inbox-activity"
       "$products/check-inbox-activity"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \

@@ -8,6 +8,8 @@ struct ChannelTurn: Identifiable {
         case user(Int)
         case working(Int)
         case reply(Int)
+        /// What a turn started or published before a message steered into it.
+        case published(Int)
     }
 
     let id: ID
@@ -38,7 +40,13 @@ struct ChannelTurn: Identifiable {
         return turns.suffix(newest)
     }
 
-    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?) -> [Self] {
+    /// Where the first row still there of those `shown` is in `turns`: a report's row goes as its session's card loads.
+    static func firstLeft(of shown: ArraySlice<Self>, in turns: [Self]) -> Int? {
+        shown.lazy.compactMap { row in turns.firstIndex { $0.id == row.id } }.first
+    }
+
+    /// The entries in `quiet` (`ChannelDisplayEntry.quietReports`) time their turns as the others do, without a row.
+    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?, quiet: Set<Int> = []) -> [Self] {
         var rows: [Self] = []
         var input: ChannelDisplayEntry?
         var notes: [ChannelDisplayEntry] = []
@@ -57,12 +65,18 @@ struct ChannelTurn: Identifiable {
                 // steer may carry the clock, notes or publications into this input.
                 if !entry.isSteering { finish() }
                 if input == nil { input = entry }
+                if quiet.contains(entry.id) { continue }
+                // A session stays where it was started, before what was said after it. The turn goes on below.
+                if let last = output.last, output.contains(where: { !$0.sessions.isEmpty }) {
+                    rows.append(Self(id: .published(last.id), startedAt: nil, commentary: [], messages: output))
+                    output = []
+                }
                 rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
             } else if entry.isCommentary {
                 notes.append(entry)
             } else {
                 output.append(entry)
-                // A file (including its caption) or visual is published mid-turn, not a final answer.
+                // A file (including its caption), visual or started session comes mid-turn, not as a final answer.
                 if entry.isPublication && !entry.isStopped && entry.error == nil { continue }
                 finish()
             }
@@ -105,6 +119,8 @@ struct ChannelMessageSender: Equatable, Sendable {
 
     /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
     var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+    /// The report says how the session's turn ended.
+    var reportsEnd: Bool { report.map { $0 != .question && $0 != .unreachable } ?? false }
     /// A timer or wake-up of the channel's own sent it.
     var isTimer: Bool { source == .timer || source == .wakeUp }
 }
@@ -139,10 +155,14 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
+    var sessions: [Notice] = []
     /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
-    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
+    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty || !sessions.isEmpty }
+    /// Nothing but the sessions it started: no words to copy or to start a thread from.
+    var isSessionsOnly: Bool { !sessions.isEmpty && text.isEmpty && attachments.isEmpty && visualReplies.isEmpty && error == nil }
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
 }
@@ -186,7 +206,7 @@ extension ChannelDisplayEntry {
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
                   },
-                  attachments: entry.attachments ?? [])
+                  sessions: entry.sessions ?? [], attachments: entry.attachments ?? [])
         if let from = entry.from {
             attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
                                                conversationID: from.conversationId,
@@ -254,6 +274,10 @@ extension ChannelDisplayEntry {
                 shown.visualReplies = [ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
                                                                        digest: reply.digest)]
                 entries.append(shown)
+            case .notice(let notice) where notice.kind == .subagentStarted:
+                var shown = entry(item, isUser: false, text: "")
+                shown.sessions = [notice]
+                entries.append(shown)
             // A report of a session the channel started is a message the channel was sent, not a failure.
             case .notice(let notice) where notice.kind == .subagentReport: break
             case .notice(let notice) where notice.kind == .turnEnded:
@@ -272,6 +296,29 @@ extension ChannelDisplayEntry {
             }
         }
         return entries
+    }
+}
+
+extension ChannelDisplayEntry {
+    /// The reports a started session's card stands for: how its turns ended. One keeps its row while the card is
+    /// not loaded, and when a thread starts from it (`threadStarts`). A report follows its card, and newer
+    /// messages are always loaded, so a card that shows has its reports.
+    static func quietReports(_ entries: [Self], threadStarts: Set<Int>) -> Set<Int> {
+        let carded = Set(entries.lazy.flatMap(\.sessions).flatMap { $0.subagents ?? [] }.map(\.sessionID))
+        guard !carded.isEmpty else { return [] }
+        return Set(entries.lazy.filter { entry in
+            guard let sender = entry.sender, sender.reportsEnd, let id = sender.sessionID else { return false }
+            return carded.contains(id) && !threadStarts.contains(entry.id)
+        }.map(\.id))
+    }
+
+    /// Each session's newest report of how a turn ended, else its newest, for the card that stands for it.
+    static func reports(_ entries: [Self]) -> [String: ChannelMessageSender] {
+        var reports: [String: ChannelMessageSender] = [:]
+        for case let sender? in entries.lazy.map(\.sender) where sender.report != nil {
+            if let id = sender.sessionID, sender.reportsEnd || reports[id]?.reportsEnd != true { reports[id] = sender }
+        }
+        return reports
     }
 }
 

@@ -79,7 +79,16 @@ final class ChannelChatStore {
     }
 
     var turns: [ChannelTurn] {
-        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt)
+        ChannelTurn.rows(visibleEntries, running: state.running, streaming: state.streaming, startedAt: state.startedAt, quiet: quietReports)
+    }
+
+    /// A Mac shows a started session's card, which stands for its reports, as in a chat.
+    private var quietReports: Set<Int> {
+        #if os(macOS)
+        ChannelDisplayEntry.quietReports(visibleEntries, threadStarts: Set((channels?.threads(for: key.channelID) ?? []).compactMap(\.forkedAt)))
+        #else
+        []
+        #endif
     }
 
     func attach() {

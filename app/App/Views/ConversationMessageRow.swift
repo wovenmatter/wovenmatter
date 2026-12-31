@@ -103,8 +103,8 @@ struct MessageRow: View, Equatable {
 
     var body: some View {
         #if os(macOS)
-        if message.notice?.subagents?.isEmpty == false {
-            ConversationSubagentNotice(message: message)
+        if let notice = message.notice, notice.subagents?.isEmpty == false {
+            ConversationSubagentNotice(notice: notice)
         } else if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {

@@ -114,7 +114,12 @@ or the main chat with `mainChat`. In the channel’s chat, a message from a
 session, another channel or an outside agent says who it’s from, and one from
 a timer or wake-up the channel set says **Timer**. Click a session’s or
 channel’s name to open it.
-When a session the channel started finishes or needs input, the chat shows
-one line with **Open**.
+On Mac, each session a channel starts shows as a card where it was started, in
+the main chat or thread it was started from. The card says whether the session
+is working, done, failed, stopped or needs input. Click it to open the session.
+Above the message box, a line counts that chat’s sessions; click it to list them.
+On iPhone and iPad, one line says a session started, and another with **Open**
+says when it finishes. When a session needs input, the chat shows a line with
+**Open** on every device.
 
 Next: [Your machines](machines.md) or [Updates](updates.md).

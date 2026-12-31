@@ -904,6 +904,17 @@ for permissions and waits.
   transcript for delivery and turn timing without taking a row. Questions,
   stop notices and reports from independently managed sessions keep their
   compact rows. The subagent's chat opens with a rule naming its parent.
+  A channel's chat shows the same card and overview for each session started
+  from it, though they are managed independently, and calls them sessions.
+  The channel's server gives its runtime the `subagentStarted` notice with
+  `start_session`'s result (`_meta.wovenSession`). The runtime keeps it with
+  the call and saves it after the call in the library's copy, so the card stays
+  where the session was started, live, in a saved copy and after a move. The
+  overview is found by channel and conversation, which a move keeps. A report
+  takes no row once its chat has the session's card. The card shows the name
+  and outcome the report gave once the session is deleted, and the outcome while
+  its machine cannot be reached. Lists read where a
+  channel's sessions stand (`Session.subagent`) as they do for subagents.
   Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in

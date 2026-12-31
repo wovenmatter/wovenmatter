@@ -112,6 +112,52 @@ struct ChannelTurnTests {
         chat.apply(.run(started: false))
         precondition(rows()[1].messages.map(\.id) == [3, 5, 6] && rows()[1].messages.last?.isStopped == true)
 
+        // A started session's card stays where it was started, outside the fold and without its call, live, reopened
+        // and in the library's copy. What its turn came to takes no row beside the card, but starts the turn it
+        // wakes; a question keeps its row.
+        let started = #"{"id":3,"conversationId":4,"role":"assistant","text":"","createdAt":2500,"sessions":[{"kind":"subagentStarted","text":"Started “Tests”.","subagents":[{"sessionID":"s-1"}]}]}"#
+        func report(_ id: Int, _ outcome: String, session: String = "s-1") -> String {
+            #"{"id":\#(id),"conversationId":4,"role":"user","text":"Report","createdAt":\#(id)000,"from":{"name":"Tests","sessionId":"\#(session)","source":"subagent","outcome":"\#(outcome)"}}"#
+        }
+        let woken = #"{"id":21,"conversationId":4,"role":"assistant","text":"It passed","createdAt":21000}"#
+        func quiet(threadStarts: Set<Int> = []) -> Set<Int> { ChannelDisplayEntry.quietReports(chat.entries, threadStarts: threadStarts) }
+        func ids(_ quiet: Set<Int>) -> [ChannelTurn.ID] {
+            ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet).map(\.id)
+        }
+        chat = try state([input, first], running: true)
+        try receive(started)
+        precondition(rows().count == 2 && rows()[1].isRunning && rows()[1].messages.map(\.id) == [3] && rows()[1].messages[0].isSessionsOnly)
+        try receive(answer)
+        chat.apply(.run(started: false))
+        let live2 = rows()
+        chat = try state([input, first, started, answer, report(20, "finished"), woken, report(22, "question")], running: false)
+        precondition(rows()[1].messages == live2[1].messages && live2[1].messages.map(\.id) == [3, 6])
+        precondition(quiet() == [20] && ids(quiet()) == [.user(1), .reply(6), .reply(21), .user(22)])
+        let turn = ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet())[2]
+        precondition(turn.startedAt == Date(timeIntervalSince1970: 20))
+        precondition(quiet(threadStarts: [20]).isEmpty)
+        // Its card has the name and outcome of the report it stands for, for when its session cannot tell.
+        let reported = ChannelDisplayEntry.reports(chat.entries)["s-1"]
+        precondition(reported?.name == "Tests" && reported?.report == .finished)
+        // A report keeps its row until its card is loaded. The row goes then, and the place stays with the next one.
+        let page = [report(20, "failed"), woken, report(23, "stopped", session: "s-2"), report(24, "unreachable")]
+        chat = try state(page, running: false)
+        precondition(quiet().isEmpty)
+        let shown = ChannelTurn.shown(rows(), from: nil, newest: 12)
+        chat = try state([input, first, started, answer] + page, running: false)
+        let paged = ChannelTurn.rows(chat.entries, running: false, streaming: nil, startedAt: nil, quiet: quiet())
+        precondition(quiet() == [20] && shown.first?.id == .user(20))
+        precondition(paged[ChannelTurn.firstLeft(of: shown, in: paged)!].id == .reply(21))
+
+        // A message steered in after a session started shows after its card. The turn keeps its clock and notes.
+        let steer = #"{"id":4,"conversationId":4,"role":"user","text":"And the docs","createdAt":2600,"steering":true}"#
+        for running in [true, false] {
+            chat = try state([input, first, started, steer] + (running ? [] : [answer]), running: running)
+            precondition(rows().map(\.id) == [.user(1), .published(3), .user(4), running ? .working(1) : .reply(6)])
+            precondition(rows().flatMap(\.messages).map(\.id) == [1, 3, 4] + (running ? [] : [6]))
+            precondition(rows()[3].commentary.map(\.text) == ["One"] && rows()[3].startedAt == Date(timeIntervalSince1970: 1))
+        }
+
         // The checklist follows the running turn, a reopened chat has it at once, and it
         // goes when the turn ends or another begins, whatever is left open.
         let plan = [PlanEntry(text: "Read", status: .completed), PlanEntry(text: "Fix", status: .inProgress)]
@@ -149,6 +195,16 @@ struct ChannelTurnTests {
         ], conversationID: 4, continuing: &boundary)
         chat.entries = older + newer
         checkAnswer()
+        // The library's copy has a started session after its call, whose words are still a note.
+        boundary = nil
+        let notice = Notice(kind: .subagentStarted, text: "Started “Tests”.", subagents: [SubagentMark(sessionID: "s-1")])
+        chat.entries = ChannelDisplayEntry.saved([
+            item(1, "1", .userMessage(text: "Check")), item(2, "2", .assistantMessage(text: "One")),
+            item(3, "2.1", .toolCall(ToolCall(name: "woven_start_session", input: "hidden"))), item(4, "2.2", .notice(notice)),
+            item(5, "4", .assistantMessage(text: "Done")),
+        ], conversationID: 4, continuing: &boundary)
+        precondition(rows().count == 2 && rows()[1].commentary.map(\.text) == ["One"])
+        precondition(rows()[1].messages.map(\.sessions) == [[notice], []] && rows()[1].messages.allSatisfy { $0.error == nil })
         // A clean finish with no text is not a stop. Its clock ends after the last tool.
         chat.entries = older + ChannelDisplayEntry.saved([
             item(8, "6", .notice(Notice(kind: .turnEnded, text: ""))),

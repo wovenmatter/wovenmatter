@@ -533,14 +533,17 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
        {"key": "5", "conversationId": 1, "createdAt": 3000, "kind": "user", "text": "The build passed.",
         "from": {"name": "Bo", "channelId": "b2", "conversationId": 4}},
        {"key": "6", "conversationId": 1, "createdAt": 4000, "kind": "user", "text": "Hi.",
-        "from": {"name": "an agent outside Woven Matter"}}],
-     "upTo": 6}
+        "from": {"name": "an agent outside Woven Matter"}},
+       {"key": "7", "conversationId": 1, "createdAt": 5000, "kind": "session",
+        "session": {"kind": "subagentStarted", "text": "Started “Tests”.",
+                    "subagents": [{"sessionID": "s-2", "started": {"runtime": "codex", "model": "m"}}]}}],
+     "upTo": 7}
     """)
   _ = try await runtime.host("mirror.channel", push)
   _ = try await runtime.host("mirror.channel", push)
 
   let checkpoints = try await runtime.host("mirror.checkpoints", .object([:]))
-  #expect(checkpoints == json(#"{"channels": {"b1": 6}}"#))
+  #expect(checkpoints == json(#"{"channels": {"b1": 7}}"#))
 
   let saved = try await client.call(ListSavedChannels())
   #expect(saved.channels.map(\.name) == ["Ada"])
@@ -549,7 +552,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(main.session.title == "Ada")
   #expect(main.session.runtime == .channels)
   let items = try await client.call(SessionItems(sessionID: main.session.id))
-  #expect(items.map(\.sequence) == [1, 2, 3, 4, 5, 6])
+  #expect(items.map(\.sequence) == [1, 2, 3, 4, 5, 6, 7])
   #expect(items.map(\.content) == [
     .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
                                                          digest: String(repeating: "a", count: 64), size: 68)], steering: true),
@@ -558,9 +561,11 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
     .userMessage(text: "The build passed."),
     .userMessage(text: "Hi."),
+    .notice(Notice(kind: .subagentStarted, text: "Started “Tests”.", subagents: [
+      SubagentMark(sessionID: "s-2", started: RuntimeStamp(runtime: .codex, model: "m"))])),
   ])
   #expect(items.first?.author == ItemAuthor(channelID: nil, name: "Build", sessionID: "s-1", source: .subagent, outcome: .question))
-  #expect(items.last?.author == ItemAuthor(channelID: nil, name: "an agent outside Woven Matter"))
+  #expect(items[5].author == ItemAuthor(channelID: nil, name: "an agent outside Woven Matter"))
   #expect(items[4].author == ItemAuthor(channelID: "b2", name: "Bo", channelConversation: ChannelConversation(id: 4)))
   guard case .toolCall(let call) = items[3].content else { return }
   #expect(call.output?.contains("characters left out") == true)

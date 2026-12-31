@@ -5,7 +5,7 @@ import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
-import type { VisualReply } from "./protocol.ts";
+import type { StartedSession, VisualReply } from "./protocol.ts";
 
 /** What a session's report says its turn came to, or that it needs input: the server's `SubagentMark.Outcome`. */
 export const REPORT_OUTCOMES = ["finished", "failed", "stopped", "interrupted", "question", "unreachable"] as const;
@@ -51,6 +51,8 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
+  /** Sessions the channel started here with `start_session`. */
+  readonly sessions?: readonly StartedSession[];
   /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
 };
@@ -60,6 +62,13 @@ export function publishedVisualReply(message: ToolResultMessage | undefined): Vi
   if (!message || message.isError) return undefined;
   const reply = (message.details as { wovenVisualReply?: VisualReply } | undefined)?.wovenVisualReply;
   return reply && typeof reply.digest === "string" ? reply : undefined;
+}
+
+/** The session a successful `start_session` call started, from its result's details. */
+export function startedSession(message: ToolResultMessage | undefined): StartedSession | undefined {
+  if (!message || message.isError) return undefined;
+  const session = (message.details as { wovenSession?: StartedSession } | undefined)?.wovenSession;
+  return session && Array.isArray(session.subagents) ? session : undefined;
 }
 
 /** The file a successful `send_file` call handed back, with its caption, from its result's details. */
@@ -160,19 +169,22 @@ export function endsWithoutText(message: Message): boolean {
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
   const visualReplies: VisualReply[] = [];
+  const sessions: StartedSession[] = [];
   const handed: NonNullable<ReturnType<typeof handedFile>>[] = [];
   let publicationTime: number | undefined;
   for (const message of entry.model ?? []) {
     if (message.role !== "toolResult") continue;
     const reply = publishedVisualReply(message);
+    const session = startedSession(message);
     const file = handedFile(message);
     if (reply) visualReplies.push(reply);
+    if (session) sessions.push(session);
     if (file) handed.push(file);
-    if (reply || file) publicationTime ??= message.timestamp;
+    if (reply || session || file) publicationTime ??= message.timestamp;
   }
   const files = handed.map((file) => file.attachment);
   const captions = handed.map((file) => file.caption).filter(Boolean).join("\n\n");
-  const shown = visualReplies.length ? { visualReplies } : {};
+  const shown = { ...(visualReplies.length ? { visualReplies } : {}), ...(sessions.length ? { sessions } : {}) };
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
     const text = messageText(message);
@@ -206,7 +218,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...shown,
     };
   }
-  // The files the channel handed back show with their captions when the entry says nothing else.
+  // The sessions it started, and the files it handed back with their captions, show when the entry says nothing else.
   return publicationTime !== undefined
     ? {
         id: entry.id,
