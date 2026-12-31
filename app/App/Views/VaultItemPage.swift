@@ -44,7 +44,7 @@ struct VaultItemPage<AskButton: View>: View {
                     failure = "This link is invalid."
                 }
             } catch {
-                if !Task.isCancelled { failure = DatabasesStore.message(error) }
+                if !Task.isCancelled { failure = serverMessage(error) }
             }
         }
         .onChange(of: page?.closed) { _, closed in

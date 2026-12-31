@@ -168,9 +168,8 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   let openCode = folder.appendingPathComponent("opencode")
   try FileManager.default.createDirectory(at: openCode, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: folder) }
-  try DatabaseFile.create(at: openCode.appendingPathComponent("opencode.db"))
-  let database = try DatabaseFile(url: openCode.appendingPathComponent("opencode.db"), isCopy: false)
-  _ = try database.execute("""
+  let database = try SQLiteFixture(openCode.appendingPathComponent("opencode.db"))
+  try database.execute("""
     CREATE TABLE credential (id TEXT, integration_id TEXT, value TEXT, active INTEGER, time_created INTEGER);
     INSERT INTO credential VALUES ('1', 'opencode-go', '{"type":"key","key":"go-key"}', 1, 2);
     INSERT INTO credential VALUES ('2', 'opencode', '{"type":"key","key":"zen-key"}', 1, 1);

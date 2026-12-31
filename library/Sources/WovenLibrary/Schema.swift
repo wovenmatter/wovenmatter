@@ -342,16 +342,6 @@ public enum Schema {
       .text("machine_id", ""),
       .blob("sealed"),
     ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
-    // A database's description and its latest published copy, by digest.
-    Table("databases", .newestWins, [
-      .text("machine_id", ""),
-      .text("name", ""),
-      .text("description", ""),
-      .text("copy_digest"),
-      .integer("copy_size"),
-      .integer("copied_at"),
-      .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")]),
     // The channels, as their host's runtime reports them, so any machine
     // can list them and read their chats while the host is away.
     // `id` is the channel's own identifier; `machine_id` is the host.

@@ -538,10 +538,6 @@
       "upstream": "cupcake.svg",
       "sha256": "984e7ed87f1ddfdcf08eba36d36f8cabe160635dcd80cd3b44a6f521f4250ac2"
     },
-    "app/App/SharedAssets.xcassets/Lucide/lucide-database-s15.imageset/lucide-database-s15.svg": {
-      "upstream": "database.svg",
-      "sha256": "57e48cb0e9816a4b074cd44fe06baa00b5a5e151cd2bc0628a5187b07fb13165"
-    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-diamond-s15.imageset/lucide-diamond-s15.svg": {
       "upstream": "diamond.svg",
       "sha256": "d102ed4213915e39b2b26812268a129483a173d0f4d097f78fa484f3293e4a12"

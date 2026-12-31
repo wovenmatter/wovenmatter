@@ -41,7 +41,6 @@ struct ArtifactScreen: View {
   @State private var renaming = false
   @State private var newTitle = ""
   @State private var versionsPresented = false
-  @State private var databasePresented = false
   @State private var linkEditorPresented = false
   @State private var link = ""
   @State private var showsCharacterCount = false
@@ -82,8 +81,8 @@ struct ArtifactScreen: View {
     }
     .mobileDetailHeader(title: title.isEmpty ? kind.untitledTitle : title, subtitle: kind.displayName) {
       ArtifactHeaderControls(model: model, record: record, session: session,
-                             undo: undoState, editable: editable, hasDatabaseLinks: !databaseLinks.isEmpty,
-                             versions: { versionsPresented = true }, database: { databasePresented = true },
+                             undo: undoState, editable: editable,
+                             versions: { versionsPresented = true },
                              editLink: editLink, rename: startRename)
         // Undo, redo, formatting and dictation continue editing the focused paragraph.
         .keepsKeyboard()
@@ -107,9 +106,6 @@ struct ArtifactScreen: View {
     .sheet(isPresented: $versionsPresented) {
       ArtifactVersionHistory(model: model, artifactID: record.id).sheetTheme(theme)
     }
-    .sheet(isPresented: $databasePresented) {
-      ArtifactDatabaseLinks(links: databaseLinks, snapshot: model.app.databases.snapshot).sheetTheme(theme)
-    }
     .alert("Link", isPresented: $linkEditorPresented) {
       TextField("https://…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
       Button("Apply") { session.format(.link(link.trimmingCharacters(in: .whitespacesAndNewlines))) }
@@ -127,8 +123,8 @@ struct ArtifactScreen: View {
       } else if document.wrappedValue.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         AppBuildPrompt(openChat: { model.showChat() })
       } else {
-        // The device's core serves no database reads, so a Live App shows without its data here.
-        PersistentArtifactView(document: document, linkedDataJSON: nil,
+        PersistentArtifactView(document: document,
+          data: documents.appData(noteID: record.id, of: document.wrappedValue),
           savedState: documents.appState(noteID: record.id),
           currentState: { documents.appState(noteID: record.id) },
           saveState: { documents.enqueueArtifactInput(noteID: record.id, edit: $0, after: $1) },
@@ -198,17 +194,6 @@ struct ArtifactScreen: View {
     document.wrappedValue = value
   }
 
-  /// Every database link the document holds: its own, its tables' and inline values'.
-  private var databaseLinks: [DatabaseArtifactLink] {
-    guard let current = session.document ?? (structuredEditable ? document.wrappedValue : nil) else { return [] }
-    return [current.databaseLink].compactMap { $0 } + current.blocks.flatMap { block -> [DatabaseArtifactLink] in
-      switch block {
-      case .table(let table): [table.databaseLink].compactMap { $0 }
-      case .richText(let text): text.runs.compactMap(\.databaseLink)
-      }
-    }
-  }
-
   private func editLink() {
     link = ""
     linkEditorPresented = true
@@ -245,9 +230,7 @@ private struct ArtifactHeaderControls: View {
   let session: ArtifactTextSession
   let undo: ArtifactUndo
   let editable: Bool
-  let hasDatabaseLinks: Bool
   let versions: () -> Void
-  let database: () -> Void
   let editLink: () -> Void
   let rename: () -> Void
 
@@ -293,8 +276,6 @@ private struct ArtifactHeaderControls: View {
     if record.kind != .html {
       Button("Version history", systemImage: "clock.arrow.circlepath", action: versions)
     }
-    Button(action: database) { Label("Database", glyph: .database) }
-      .disabled(!hasDatabaseLinks)
     if editable, record.kind == .note {
       Menu {
         NoteFormatMenuItems(session: session, editLink: editLink)
@@ -327,35 +308,5 @@ private struct ArtifactHeaderControls: View {
     let id = record.id
     let workspace = model.app.workspace
     Task { try? await workspace.mutateNote(id: id, mutation: mutation) }
-  }
-}
-
-/// The database links an artifact holds. Linking one is done on a Mac.
-private struct ArtifactDatabaseLinks: View {
-  let links: [DatabaseArtifactLink]
-  let snapshot: DatabasesSnapshot
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.wovenTheme) private var theme
-
-  var body: some View {
-    NavigationStack {
-      List {
-        ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-          VStack(alignment: .leading, spacing: 4) {
-            Text(snapshot.database(sourceID: link.sourceID, databaseID: link.databaseID)?.name ?? "Database")
-              .font(.body.weight(.medium))
-            Text(link.sqliteQuery ?? link.relativePath).font(.system(.caption, design: .monospaced))
-              .foregroundStyle(WovenPalette.mutedForeground).textSelection(.enabled)
-          }
-          .frame(minHeight: 44, alignment: .leading)
-          .listRowBackground(theme.palette.themeWhisper)
-        }
-      }
-      .mobilePageSurface()
-      .navigationTitle("Database")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-    }
-    .presentationDetents([.medium])
   }
 }

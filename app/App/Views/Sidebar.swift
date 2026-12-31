@@ -1094,12 +1094,11 @@ struct SidebarUtilityBar: View {
     let actions: SidebarActions
 
     var body: some View {
-        // No gaps, so Update still fits between the insets beside the other six.
+        // No gaps, so Update still fits between the insets beside the other five.
         HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
-            utilityButton(.databases, glyph: .database, title: "Databases")
             utilityButton(.usage, glyph: .barChart, title: "Usage")
             Button(action: actions.onNewBrowserTab) {
                 LucideIcon(glyph: .globe, size: 14)

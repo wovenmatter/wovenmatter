@@ -206,10 +206,9 @@ machine.
   so the core lists every machine's tasks from the device's library
   (`ListSchedules` is a core route), with no last-run state of its own, since
   a device runs no schedules. Last runs come from each connected machine, and
-  a task is saved and deleted on the machine that owns it. A device holds no
-  databases: its UI lists them from a connected machine's server and reads a
-  database's tables and rows from its owner, or from any online machine's
-  latest copy. The price list for API estimates is read from an online
+  a task is saved and deleted on the machine that owns it. A device runs no
+  data scripts: its core sends an app's request to the machine the app is
+  linked to (see App data). The price list for API estimates is read from an online
   machine. While Usage → Limits is open, the UI asks each connected machine
   for its live limits. Only that machine's server reads its own sign-ins.
   The device's core neither reads nor stores provider limits.
@@ -346,8 +345,7 @@ later for a deleted parent are refused. Settings and sealed secrets are the
 exception: they are keyed by name, so they are never deleted. Unsetting one
 writes an empty value, and the newest write wins as usual.
 
-Large content (attachments, images, database copies, the visual replies agents
-show in chats) is stored by content digest in a file store beside the library and
+Large content (attachments, images, the visual replies agents show in chats) is stored by content digest in a file store beside the library and
 fetched by digest when needed.
 
 ### What syncs how
@@ -358,7 +356,7 @@ fetched by digest when needed.
   session titles, deleted channel threads, projects,
   project joins, folders, folder references, settings, Vault items, schedules,
   scheduled task runs, sealed secrets, model servers and their sealed keys,
-  catalogs and token limits, database descriptions, usage hours, pull request
+  catalogs and token limits, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -372,8 +370,9 @@ fetched by digest when needed.
   No separate copy appears.
 - **Never syncs**: sync cursors, this machine's identifier, live state, native
   session handles' process state, provider sign-ins, how far the harness
-  histories have been read, the responses read from them, and the Library's
-  index (below), which each library works out from the transcript it holds.
+  histories have been read, the responses read from them, the Library's
+  index (below), which each library works out from the transcript it holds,
+  and the last answers apps showed on this machine or device (see App data).
 
 The name a chat started with stays on its session. Its first words and then
 its generated title share one automatic row in `session_titles`. The name
@@ -383,7 +382,7 @@ the chat read or pins it. For a channel chat the runtime handles renames
 and supplies the current title in the automatic row. Both kinds of row
 belong to the session and go with it when it is deleted.
 
-Rows that belong to a machine or an Apple device (sessions, folders, databases,
+Rows that belong to a machine or an Apple device (sessions, folders,
 timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a
 side table.
 
@@ -1348,25 +1347,47 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. A project in the
-sidebar lists the notes and apps filed in it, beside its chats.
+of the app's document, and it can be linked to data kept outside the library. A
+project in the sidebar lists the notes and apps filed in it, beside its chats.
 
-## Databases
+### App data
 
-A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
+Woven Matter has no database feature. Data an app shows is kept however the
+agent that keeps it chose: an SQLite file, Postgres, plain files, an online
+service. The library holds only the app's link (`AppDataLink`, in its
+document): the machine that has the data, and one executable script there that
+reads and saves it. The data itself never enters the library and never syncs.
 
-- It lives on one owning machine. That machine's server is its only writer.
-- Any machine can write to it: the write goes to the owner's server through the
-  Woven MCP and is carried out there. If the owner is unreachable the write
-  fails with a clear message.
-- After a write the owner publishes a copy. Every machine keeps the latest copy
-  and reads from it, so linked content still shows data when the owner is away.
+- **A request.** The page calls `wovenData`, and the UI passes the request to
+  its own server as `apps.data`. The server the link names runs the script: one
+  process a request, in the script's folder, with the request's JSON on standard
+  input and the answer's JSON from standard output. Any other server or device
+  sends the request to that machine once; it is never sent on again. A request
+  names the link its app was opened with, and is refused once the app is linked
+  to other data. The page
+  has no other way out: no file, no network, and no script but this one.
+- **Staying current.** Nothing is pushed. While an app is on screen it asks again
+  every two seconds, and less often when the script is slow. An answer the
+  page already has comes back as its digest alone.
+- **Away.** Each server and device keeps the last answers another machine gave
+  the apps opened there, beside its library and bounded for each app. An app
+  opens with them at once, then asks for what is there now. While the machine
+  is unreachable the app keeps showing them, and says from when they are.
+  A request that is not watched, such as a save, fails with a clear message and
+  is not queued. One that was sent and got no answer may have been carried out.
+- **Linking.** Only a chat on the machine that has the script links an app to it
+  (`dataScript`). The script then runs with the server's own access, so a chat
+  whose permission mode asks the person for anything asks them for this. A
+  chat or channel anywhere uses the same link with `ask_app_data`.
+- **Limits.** A script has a minute, an answer fits in one message, and six
+  requests of one script run at once. There is no other limit but the storage's.
+- **Backup.** Woven Matter does not back this data up. Agents are told so.
 
 ## The Woven MCP
 
 Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
-tool that concerns another machine (a database it owns, a session it runs) is
+tool that concerns another machine (a session it runs, data it holds) is
 forwarded to that machine's server. A connected Mac UI handles visible browser
 tabs, Computer Use and `preview_html`. The preview renders a visual reply
 in a hidden web view and returns a screenshot without saving it.

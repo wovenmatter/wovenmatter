@@ -512,7 +512,7 @@ when an intentional design change is accepted.
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
-  Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
+  Settings, Library, Scheduled tasks, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
   While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
@@ -574,8 +574,10 @@ when an intentional design change is accepted.
   Preserve colored harness logos, webpages, and authored HTML; do not inject recoloring
   or inversion into their content.
 - **Notes:** keep the header controls in this order from left to right: Undo,
-  Redo, Version history, Database, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history, Database; their
-  Undo and Redo step through code changes. Use the same compact
+  Redo, Version history, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history; their
+  Undo and Redo step through code changes. An app linked to data has one line
+  above it, in muted 11-point text: "Live data from Studio", or in the warning
+  color that the machine is offline and since when its data is, or what failed. Use the same compact
   icon button style and frames for the microphone and adjacent controls, without
   a divider. The note-body count sits at the bottom right, starts with words, and
   switches between words and characters when clicked. Keep it in one compact
@@ -983,7 +985,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Vault, Scheduled Tasks and Databases as rows, as Home's Channels row,
+- **Library tab:** Vault and Scheduled Tasks as rows, as Home's Channels row,
   above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
@@ -999,14 +1001,6 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   file symbol, the site or the file's type and size, and its chat and time.
   Tapping opens a link in the browser and an image or file in a preview with
   the share button; its menu adds Open chat and Copy link.
-- **Databases:** every database under the machine that holds it, each heading
-  folding and showing how many it holds or "Offline", each row with its name
-  and when its data last changed. A database opens its tables with their rows
-  and columns; a table opens its rows read-only, fifty a page, in a grid that
-  scrolls both ways under the column names, and a row opens with each value in
-  full. The device holds none of its own and reads them from a connected
-  machine. With no machine connected it says databases live on your machines
-  and offers Connect a device.
 - **Usage:** a tab with the Analytics and Limits switch fixed under the title.
   Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and

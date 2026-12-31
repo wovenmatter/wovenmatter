@@ -7,7 +7,9 @@ import WovenProtocol
 @MainActor struct HTMLArtifactView {
     @Environment(\.wovenTheme) private var theme
     let html: String
-    let linkedDataJSON: String?
+    /// The data the App is linked to; nil when it is linked to none.
+    var data: AppDataAccess?
+    var onDataStatus: ((AppDataStatus) -> Void)?
     var persistentState: [String: ArtifactStateEntry] = [:]
     var readState: (() -> [String: ArtifactStateEntry])?
     var saveState: ((ArtifactStateEdit, Task<ArtifactStateWriteResult, any Error>?) -> Task<ArtifactStateWriteResult, any Error>)?
@@ -24,6 +26,7 @@ import WovenProtocol
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(coordinator, name: "wovenArtifactState")
+        configuration.userContentController.addScriptMessageHandler(coordinator, contentWorld: .page, name: "wovenAppData")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
         coordinator.webView = webView
@@ -38,8 +41,11 @@ import WovenProtocol
         // input and its retry state still belong to this WebView generation.
         // The model closes write admission while editing is suspended.
         let editable = saveState != nil
-        if coordinator.html != html || coordinator.emptyDarkBackground != emptyDarkBackground || coordinator.editable != editable {
+        if coordinator.html != html || coordinator.dataLink != data?.link || coordinator.emptyDarkBackground != emptyDarkBackground || coordinator.editable != editable {
             coordinator.html = html
+            coordinator.dataLink = data?.link
+            coordinator.watched.removeAll()
+            coordinator.dataStatus = AppDataStatus()
             coordinator.emptyDarkBackground = emptyDarkBackground
             coordinator.editable = editable
             // The replaced document discards its unsaved input along with its WebView state.
@@ -48,11 +54,10 @@ import WovenProtocol
             coordinator.latestWrites.removeAll()
             coordinator.saveErrors.removeAll()
             coordinator.lastState = DesktopArtifactStateSnapshot(persistentState)
-            coordinator.linkedDataJSON = linkedDataJSON
             let config = Coordinator.Configuration(token: coordinator.token, state: coordinator.lastState!, editable: editable)
             let json = (try? String(decoding: JSONEncoder().encode(config), as: UTF8.self)) ?? "{}"
-            let rendered = HTMLArtifactDocument.render(html: html, linkedDataJSON: linkedDataJSON,
-                emptyDarkBackground: emptyDarkBackground, artifactConfigurationJSON: json)
+            let rendered = HTMLArtifactDocument.render(html: html, emptyDarkBackground: emptyDarkBackground,
+                artifactConfigurationJSON: json)
             webView.loadHTMLString(rendered, baseURL: nil)
         } else {
             coordinator.pushLatestState()
@@ -65,12 +70,13 @@ import WovenProtocol
 
     fileprivate static func dismantle(_ webView: WKWebView, _ coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "wovenArtifactState")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "wovenAppData", contentWorld: .page)
         webView.navigationDelegate = nil
         coordinator.webView = nil
         if !coordinator.saveErrors.isEmpty { coordinator.parent.reportUnsaved?(coordinator.token, false) }
     }
 
-    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
         struct Configuration: Encodable {
             let token: String
             let state: DesktopArtifactStateSnapshot
@@ -79,7 +85,12 @@ import WovenProtocol
         var parent: HTMLArtifactView
         weak var webView: WKWebView?
         var html: String?
-        var linkedDataJSON: String?
+        var dataLink: AppDataLink?
+        /// The requests the App keeps showing, so an answer that comes after it stopped leaves no status.
+        var watched: Set<String> = []
+        var dataStatus = AppDataStatus() {
+            didSet { if dataStatus != oldValue { reportDataStatus() } }
+        }
         var lastState: DesktopArtifactStateSnapshot?
         var emptyDarkBackground: UInt32?
         var editable = false
@@ -139,6 +150,54 @@ import WovenProtocol
             }
         }
 
+        /// Told after the current view update, which may be what reset it.
+        private func reportDataStatus() {
+            let status = dataStatus
+            Task { [weak self] in
+                guard let self, self.dataStatus == status else { return }
+                self.parent.onDataStatus?(status)
+            }
+        }
+
+        /// One request of the App's to the script it is linked to.
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) async -> (Any?, String?) {
+            guard message.name == "wovenAppData", message.frameInfo.isMainFrame, message.webView === webView,
+                  let body = message.body as? [String: Any], body["token"] as? String == token,
+                  let action = body["action"] as? String, let request = body["request"] as? String else {
+                return (["error": "This App can't be reached."], nil)
+            }
+            guard let data = parent.data else { return (["error": "This App isn't linked to any data."], nil) }
+            if action == "stop" {
+                watched.remove(request)
+                dataStatus.views[request] = nil
+                return ([String: Any](), nil)
+            }
+            let generation = token, watching = action == "watch"
+            if watching { watched.insert(request) }
+            func show(_ view: AppDataStatus.View) {
+                if watching, generation == token, watched.contains(request) { dataStatus.views[request] = view }
+            }
+            do {
+                let answer = try await data.ask(request, watching, body["known"] as? String)
+                var reply: [String: Any] = ["digest": answer.digest, "at": answer.at.timeIntervalSince1970 * 1000]
+                if let text = answer.answer { reply["answer"] = text }
+                switch answer.kept {
+                case nil: show(.live)
+                case .opening: show(.opening(answer.at))
+                case .unreachable:
+                    show(.unreachable(answer.at))
+                    reply["error"] = "\(data.machine) is offline."
+                }
+                if let kept = answer.kept { reply["kept"] = kept.rawValue }
+                return (reply, nil)
+            } catch {
+                let message = serverMessage(error)
+                show(.failed(message))
+                return (["error": message], nil)
+            }
+        }
+
         private var currentSnapshot: ArtifactStateSnapshot {
             let state = parent.readState?() ?? parent.persistentState
             return .init(values: state.compactMapValues(\.value), versions: state.mapValues(\.version))
@@ -160,18 +219,14 @@ import WovenProtocol
 
         func pushLatestState(force: Bool = false) {
             let snapshot = DesktopArtifactStateSnapshot(parent.persistentState)
-            // Deliver the initial data event once after the authored document
-            // loads. Later saved-input echoes must not redraw its interface.
-            let dataChanged = force || parent.linkedDataJSON != linkedDataJSON
-            guard force || snapshot != lastState || dataChanged else { return }
+            guard force || snapshot != lastState else { return }
             lastState = snapshot
-            linkedDataJSON = parent.linkedDataJSON
             guard let webView else { return }
-            let token = token, data = parent.linkedDataJSON ?? "null", state = snapshot.json
+            let token = token, state = snapshot.json
             Task {
                 _ = try? await webView.callAsyncJavaScript(
-                    "window.__wovenArtifactUpdate?.(token, JSON.parse(state), dataChanged ? JSON.parse(data) : null, dataChanged)",
-                    arguments: ["token": token, "state": state, "data": data, "dataChanged": dataChanged], in: nil, contentWorld: .page)
+                    "window.__wovenArtifactUpdate?.(token, JSON.parse(state))",
+                    arguments: ["token": token, "state": state], in: nil, contentWorld: .page)
             }
         }
 
@@ -201,237 +256,5 @@ extension HTMLArtifactView: UIViewRepresentable {
     }
     func updateUIView(_ webView: WKWebView, context: Context) { update(webView, context.coordinator) }
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) { dismantle(webView, coordinator) }
-}
-#endif
-
-// The database link editor is the Mac's; it uses the Mac's database views.
-#if os(macOS)
-struct DatabaseLinkControl: View {
-    @Environment(\.wovenTheme) private var theme
-    @Binding var document: NoteDocument
-    let snapshot: DatabasesSnapshot
-    @State private var showsPopover = false
-
-    private var links: [DatabaseArtifactLink] {
-        var result = document.databaseLink.map { [$0] } ?? []
-        for block in document.blocks {
-            switch block {
-            case .table(let table):
-                if let link = table.databaseLink { result.append(link) }
-            case .richText(let text):
-                result.append(contentsOf: text.runs.compactMap(\.databaseLink))
-            }
-        }
-        return result
-    }
-
-    var body: some View {
-        Button {
-            showsPopover.toggle()
-        } label: {
-            LucideIcon(glyph: .database, size: 14)
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help(links.isEmpty ? "Link to database" : "Edit database link")
-        .popover(isPresented: $showsPopover, arrowEdge: .top) {
-            DatabaseLinkPopover(
-                document: $document,
-                snapshot: snapshot,
-                onClose: { showsPopover = false }
-            )
-            .environment(\.wovenTheme, theme)
-        }
-    }
-}
-
-private struct DatabaseLinkPopover: View {
-    @Binding var document: NoteDocument
-    let snapshot: DatabasesSnapshot
-    let onClose: () -> Void
-    @State private var sourceID = ""
-    @State private var databaseID = ""
-    @State private var targetTableID = ""
-    @State private var sqliteQuery = ""
-
-    private var sources: [DatabaseSource] {
-        snapshot.sources.filter { !$0.databases.isEmpty }
-    }
-
-    private var databases: [AgentDatabase] {
-        sources.first { $0.id == sourceID }?.databases ?? []
-    }
-
-    private var selectedDatabase: AgentDatabase? {
-        databases.first { $0.databaseID == databaseID }
-    }
-
-    private var tables: [NoteTableBlock] {
-        document.blocks.compactMap { block in
-            guard case .table(let table) = block else { return nil }
-            return table
-        }
-    }
-
-    private var linkedValues: [NoteTextRun] {
-        var seen = Set<String>()
-        return document.blocks.flatMap { block -> [NoteTextRun] in
-            guard case .richText(let text) = block else { return [] }
-            return text.runs.filter {
-                guard $0.databaseLink != nil, let id = $0.databaseValueID else { return false }
-                return seen.insert(id).inserted
-            }
-        }
-    }
-
-    private var canSave: Bool {
-        selectedDatabase != nil
-            && !sqliteQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Database Link").font(.system(size: 14, weight: .semibold))
-            if sources.isEmpty {
-                Text("Create a database in Databases, then link a query here.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-            if document.kind == .note {
-                Picker("Display in", selection: $targetTableID) {
-                    Text("New linked table").tag("")
-                    ForEach(Array(tables.enumerated()), id: \.element.id) { index, table in
-                        Text("Table \(index + 1)").tag(table.id)
-                    }
-                    ForEach(linkedValues, id: \.databaseValueID) { run in
-                        Text("Inline value: \(run.text.isEmpty ? "(empty)" : String(run.text.prefix(24)))")
-                            .tag("value:\(run.databaseValueID ?? "")")
-                    }
-                    if document.databaseLink != nil {
-                        Text("All unlinked tables").tag("document")
-                    }
-                }
-            }
-            Picker("Device", selection: $sourceID) {
-                ForEach(sources) { Text($0.name).tag($0.id) }
-            }
-            Picker("Database", selection: $databaseID) {
-                ForEach(databases) { Text($0.name).tag($0.databaseID) }
-            }
-            if let selectedDatabase {
-                Text(DatabaseFreshness.description(selectedDatabase))
-                    .font(.system(size: 11))
-                    .foregroundStyle(selectedDatabase.offline
-                        ? WovenPalette.warning : WovenPalette.mutedForeground)
-            }
-            TextField("SQL query, for example SELECT * FROM sales", text: $sqliteQuery, axis: .vertical)
-                .quietTextInput(font: .system(size: 12, design: .monospaced))
-                .lineLimit(2...5)
-            Text(document.kind == .html
-                ? "Results are available as window.wovenMatterData. Your HTML refreshes when committed data changes."
-                : targetTableID.hasPrefix("value:")
-                    ? "Inline values need one row and one column. They update in place; editing their text removes the link."
-                    : "Results stay linked to the database. Existing note text and other tables are preserved.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Remove link", role: .destructive) { removeLink() }
-                    .disabled(existingLink() == nil)
-                Spacer()
-                Button("Cancel", action: onClose)
-                Button("Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
-            }
-        }
-        .padding(16)
-        .frame(width: 380)
-        .onAppear {
-            if document.kind == .note {
-                targetTableID = tables.first { $0.databaseLink != nil }?.id
-                    ?? linkedValues.first.flatMap(\.databaseValueID).map { "value:\($0)" }
-                    ?? (document.databaseLink == nil ? "" : "document")
-            }
-            loadSelectedTargetLink()
-        }
-        .onChange(of: targetTableID) { _, _ in loadSelectedTargetLink() }
-        .onChange(of: sourceID) { _, _ in
-            if !databases.contains(where: { $0.databaseID == databaseID }) {
-                databaseID = databases.first?.databaseID ?? ""
-            }
-        }
-    }
-
-    private func loadSelectedTargetLink() {
-        if let link = existingLink() {
-            sourceID = link.sourceID
-            databaseID = link.databaseID
-            sqliteQuery = link.sqliteQuery ?? ""
-        } else {
-            sourceID = sources.first?.id ?? ""
-            databaseID = databases.first?.databaseID ?? ""
-            sqliteQuery = ""
-        }
-    }
-
-    private func existingLink() -> DatabaseArtifactLink? {
-        if document.kind == .note && targetTableID != "document" {
-            if targetTableID.hasPrefix("value:") {
-                let id = String(targetTableID.dropFirst("value:".count))
-                return linkedValues.first { $0.databaseValueID == id }?.databaseLink
-            }
-            return tables.first { $0.id == targetTableID }?.databaseLink
-        }
-        return document.databaseLink
-    }
-
-    private func save() {
-        let link = DatabaseArtifactLink(
-            sourceID: sourceID,
-            databaseID: databaseID,
-            relativePath: "data.sqlite",
-            sqliteQuery: sqliteQuery.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        )
-        apply(link)
-        onClose()
-    }
-
-    private func removeLink() {
-        apply(nil)
-        onClose()
-    }
-
-    private func apply(_ link: DatabaseArtifactLink?) {
-        guard document.kind == .note, targetTableID != "document" else {
-            document.databaseLink = link
-            return
-        }
-        if targetTableID.hasPrefix("value:") {
-            let id = String(targetTableID.dropFirst("value:".count))
-            for index in document.blocks.indices {
-                guard case .richText(var text) = document.blocks[index] else { continue }
-                for run in text.runs.indices where text.runs[run].databaseValueID == id {
-                    text.runs[run].databaseLink = link
-                    if link == nil { text.runs[run].databaseValueID = nil }
-                }
-                document.blocks[index] = .richText(text)
-            }
-            return
-        }
-        if let index = document.blocks.firstIndex(where: { $0.id == targetTableID }),
-           case .table(var table) = document.blocks[index] {
-            table.databaseLink = link
-            document.blocks[index] = .table(table)
-        } else if let link {
-            var table = NoteTableBlock(rows: 1, columns: 1, headerRow: true)
-            table.databaseLink = link
-            document.blocks.append(.table(table))
-        }
-    }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 #endif

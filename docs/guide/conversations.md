@@ -57,7 +57,7 @@ the reply stays.
 
 ## Woven tools
 
-Woven MCP lets agents work with notes, apps, databases and Library, manage
+Woven MCP lets agents work with notes, apps and Library, manage
 sessions, message and group channels, and schedule tasks and timers. Choose tools in
 **Settings → MCP → Woven MCP**.
 
