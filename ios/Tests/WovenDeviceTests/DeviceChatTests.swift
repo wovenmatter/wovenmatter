@@ -165,8 +165,10 @@ struct Device {
   static func start(_ model: Model, folder: URL = FileManager.default.temporaryDirectory
                       .appendingPathComponent("woven-device-\(UUID().uuidString)"),
                     release: String = appVersion, shape: String = Schema.shape,
-                    catalog: Catalog = Catalog(), signedIn: Bool = true, dial: Machines.Dial? = nil) async throws -> Device {
+                    catalog: Catalog = Catalog(), signedIn: Bool = true, network: DeviceNetwork = .tailnet,
+                    dial: Machines.Dial? = nil) async throws -> Device {
     var options = WovenDevice.Options(dataFolder: folder, deviceName: "Phone", appVersion: release)
+    options.network = network
     options.dial = dial
     options.libraryShape = shape
     options.platform = .iPhone

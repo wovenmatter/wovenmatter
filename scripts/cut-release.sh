@@ -2,7 +2,7 @@
 # Internal build and upload steps for scripts/release.py.
 #
 #   scripts/cut-release.sh build X.Y.Z
-#     Fresh worktree of current origin/main, production Release app compiled
+#     Fresh worktree of the planned commit, production Release app compiled
 #     here (ad-hoc signed; the compile also builds the Linux woven-server for
 #     x86_64 and aarch64 into the app, and no Claude engine is bundled) and
 #     checked. Uploads nothing.
@@ -51,16 +51,10 @@ compile_app() {
 }
 
 build() {
-  step 'Checking GitHub access'
-  "$repo_root/scripts/check-release-access.sh"
-  refuse_existing
-
-  step 'Creating a fresh worktree of origin/main'
-  git -C "$repo_root" fetch --no-tags origin main
-  local target="$WOVEN_RELEASE_SHA"
-  git -C "$repo_root" merge-base --is-ancestor "$target" origin/main
+  # release.py validated this commit. Recheck remote state in ship before creating the draft.
+  step 'Creating a fresh worktree of the planned commit'
   mkdir -m 700 "$work"
-  git -C "$repo_root" worktree add --detach "$source" "$target"
+  git -C "$repo_root" worktree add --detach "$source" "$WOVEN_RELEASE_SHA"
   cd "$source"
   revision="$(git rev-parse HEAD)"
   build_number="$(git rev-list --count HEAD)"

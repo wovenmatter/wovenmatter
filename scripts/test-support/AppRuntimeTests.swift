@@ -2,16 +2,16 @@ import AppKit
 import Network
 import WebKit
 
-// Runs a saved App's real document, content security policy, state bridge and
+// Runs a saved App's real document, content security policy, bridges and
 // web view configuration in WebKit, and checks what it can and cannot reach.
 // Nothing leaves this Mac: every outside address is under .invalid or a
-// listener on this Mac's loopback, and the state bridge answers here.
+// listener on this Mac's loopback, and the bridges answer here.
 
 /// What reached the loopback listener: a request line, or "connection"; an App
 /// should reach it never.
 nonisolated(unsafe) private var loopbackRequests: [String] = []
 
-@MainActor private final class Page: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+@MainActor private final class Page: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     var report: [String: Any]?
     var decisions: [String: String] = [:]
     var saved: [String: Any] = [:]
@@ -28,6 +28,13 @@ nonisolated(unsafe) private var loopbackRequests: [String] = []
         message.webView?.callAsyncJavaScript("window.__wovenArtifactStateReply(token, requestID, JSON.parse(state))",
             arguments: ["token": body["token"] as? String ?? "", "requestID": requestID, "state": state],
             in: nil, in: .page, completionHandler: nil)
+    }
+
+    /// The data bridge: one row for every request.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard let body = message.body as? [String: Any], body["token"] as? String == "t",
+              body["request"] as? String == #"{"view":"rows"}"# else { return (["error": "Unexpected request."], nil) }
+        return (["answer": #"[{"a":1}]"#, "digest": "d", "at": 1], nil)
     }
 
     static func json(_ value: Any) -> String {
@@ -124,7 +131,7 @@ private let checks = #"""
   // Navigation: a fragment, a link out and a file to save.
   const link = href => { const a = Object.assign(document.createElement('a'), {href}); document.body.append(a); a.click(); a.remove(); };
   link('#section');
-  link(outside + '/away?rows=' + encodeURIComponent(JSON.stringify(window.wovenMatterData)));
+  link(outside + '/away?rows=' + encodeURIComponent(document.title));
   link('mailto:someone@woven-app-runtime-test.invalid');
   const save = Object.assign(document.createElement('a'), {href: URL.createObjectURL(new Blob(['a,b'], {type: 'text/csv'})), download: 'out.csv'});
   document.body.append(save); save.click();
@@ -135,7 +142,8 @@ private let checks = #"""
   r.bridge = typeof window.wovenArtifact;
   r.editable = String(wovenArtifact.editable);
   r.seed = String(wovenArtifact.get('seed', 0));
-  r.rows = JSON.stringify(window.wovenMatterData);
+  try { r.rows = JSON.stringify(await within(wovenData.ask({view: 'rows'}))); } catch (e) { r.rows = e.message; }
+  r.watched = await within(new Promise(done => { const stop = wovenData.watch({view: 'rows'}, (data, status) => { stop(); done(JSON.stringify([data, status.live])); }); })).catch(e => e.message);
   try { await wovenArtifact.set('seed', 'x'.repeat(70 * 1024)); r.tooLarge = 'saved'; } catch (e) { r.tooLarge = e.message; }
   // What the person typed stays theirs when it is too long to save: it is sent, and never put back to an older value.
   const typed = document.getElementById('typed');
@@ -173,6 +181,7 @@ private let checks = #"""
         let configuration = AppWebRuntime.configuration()
         configuration.userContentController.add(page, name: "wovenArtifactState")
         configuration.userContentController.add(page, name: "report")
+        configuration.userContentController.addScriptMessageHandler(page, contentWorld: .page, name: "wovenAppData")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
         view.navigationDelegate = page
         // Media loads only in a view a window holds; this one is off screen.
@@ -182,8 +191,7 @@ private let checks = #"""
         window.orderFrontRegardless()
         let bootstrap = #"{"token":"t","editable":true,"state":{"values":{"app:seed":1},"versions":{"app:seed":1}}}"#
         let html = checks.replacingOccurrences(of: "'LOOPBACK'", with: "'http://127.0.0.1:\(port)'")
-        view.loadHTMLString(HTMLArtifactDocument.render(html: html, linkedDataJSON: #"[{"a":1}]"#,
-                                                        artifactConfigurationJSON: bootstrap), baseURL: nil)
+        view.loadHTMLString(HTMLArtifactDocument.render(html: html, artifactConfigurationJSON: bootstrap), baseURL: nil)
         let deadline = Date().addingTimeInterval(60)
         while page.report == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         window.orderOut(nil)
@@ -199,7 +207,7 @@ private let checks = #"""
             "loopback": "refused", "workerFetch": "failed", "workerImport": "failed", "storage": "refused", "open": "null",
             "peer": "undefined", "framePeer": "undefined", "blockedFramePeer": "undefined",
             "location": "about:blank#section",
-            "bridge": "object", "editable": "true", "seed": "1", "rows": #"[{"a":1}]"#,
+            "bridge": "object", "editable": "true", "seed": "1", "rows": #"[{"a":1}]"#, "watched": #"[[{"a":1}],true]"#,
             "tooLarge": "An App state value is at most 64 KB. Split it across several keys.", "after": "2", "typed": "71680",
         ]
         var failures: [String] = []

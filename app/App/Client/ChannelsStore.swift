@@ -155,11 +155,18 @@ final class ChannelsStore {
     /// A message's files as the channel's machine takes them, put in its content store
     /// first when it is another machine, as a chat's are. They go as they were attached,
     /// from this device's content store: the originals may have changed or gone since.
+    /// None goes before all are known to be what one message takes.
     func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
         guard let workspace, let server = server(for: channelID), server.isConnected else { throw ChannelsCallError.notConnected }
         var attachments: [Attachment] = []
-        for var draft in drafts {
+        for (draft, export) in try await drafts.exported(by: workspace.referenceAttachment) {
             try Task.checkCancellation()
+            if let export {
+                if server !== library { _ = try await server.call(PutContent(data: export.data)) }
+                attachments.append(export.attachment)
+                continue
+            }
+            var draft = draft
             // A copy only this upload has: one made to be opened can be edited in another app.
             var copy: URL?
             defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
@@ -766,14 +773,18 @@ final class ChannelsStore {
     // MARK: Sidebar commands
 
     /// Makes a channel on `machineID`, starting the channels there when none run yet.
-    func createChannel(name: String, on machineID: String, first: Bool = false) async -> ChannelSummary? {
+    /// A failure goes to `onError`, or shows in `notice` without one.
+    func createChannel(name: String, on machineID: String, first: Bool = false,
+                       onError: ((String) -> Void)? = nil) async -> ChannelSummary? {
         var created: ChannelSummary?
-        await attempt {
+        do {
             var fields: [String: JSONValue] = ["name": .string(name)]
             if first { fields["first"] = .bool(true) }
             let channel = try await createCall(on: machineID, fields)
             if first { firstChannelMachineID = machineID }
             created = ChannelSummary(channel, machineID: machineID)
+        } catch {
+            if let onError { onError(error.localizedDescription) } else { notice = error.localizedDescription }
         }
         await loadChannels(on: machineID)
         if first { await refreshOnboarding() }

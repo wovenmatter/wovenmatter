@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { z } from "zod";
 import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING, SPEEDS } from "./config.ts";
@@ -157,6 +158,17 @@ export const requestSchema = z.discriminatedUnion("type", [
     channelId,
     conversationId: conversationId.optional(),
   }),
+  // The goal the person sets for the conversation (the main chat when `conversationId` is omitted), in
+  // place of any earlier one; without `goal`, it is cleared.
+  z.strictObject({
+    id: requestId,
+    type: z.literal("conversation.goal"),
+    channelId,
+    conversationId: conversationId.optional(),
+    goal: z.string().trim().min(1).max(100_000).optional(),
+    /** As a message's: the machine whose app the person set it from. */
+    fromMachine: machineId.optional(),
+  }),
   z.object({
     id: requestId,
     type: z.literal("message.send"),
@@ -168,6 +180,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     text: z.string().max(100_000),
     /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
+    /** The app's own name for the message, which its entry carries: the app shows it as waiting until that entry comes. */
+    clientId: z.string().min(1).max(128).optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
     fromMachine: machineId.optional(),
@@ -360,6 +374,8 @@ export type ConversationSnapshot = ConversationHistory & {
   streaming?: string;
   /** The running reply's checklist, when it has made one. */
   plan?: PlanItem[];
+  /** The goal the conversation works toward, until it is met or cleared. */
+  goal?: string;
 };
 
 export type StreamEvent =
@@ -369,6 +385,8 @@ export type StreamEvent =
   | { kind: "entry"; entry: DisplayEntry }
   /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
   | { kind: "plan"; plan: PlanItem[] }
+  /** The conversation's goal was set, met or cleared: without `goal` it has none. */
+  | { kind: "goal"; goal?: string }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
@@ -484,6 +502,7 @@ export type Replies = {
   "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
+  "conversation.goal": { conversationId: number; goal?: string };
   /**
    * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
    * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
@@ -557,18 +576,23 @@ export type MirrorConversation = {
 /** A visual reply a channel published with `render_html` (not a note or app); its HTML is in the server's content store. */
 export type VisualReply = { title: string; height: number; width?: number; digest: string; size: number };
 
+/** A session a channel started with `start_session`: the notice the server saves in a chat for one (its `Notice`), kept as it is. */
+export type StartedSession = { kind: string; text: string; subagents: { sessionID: string; [detail: string]: JsonValue }[] };
+
 export type MirrorItem = {
   /** Stable forever, unique within the channel: `<entryId>` or `<entryId>.<n>`. */
   key: string;
   conversationId: number;
   /** Epoch ms. */
   createdAt: number;
-  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "error" | "stopped" | "ended";
+  kind: "user" | "assistant" | "thinking" | "tool" | "visualReply" | "session" | "error" | "stopped" | "ended";
   /** user, assistant, thinking (the model's reasoning, as sessions save it), error. */
   text?: string;
   tool?: { name: string; input: string; output?: string; failed: boolean };
   /** visualReply: shown in place of the `render_html` call that published it. */
   visualReply?: VisualReply;
+  /** session: shown after the `start_session` call that started it. */
+  session?: StartedSession;
   /** user: joined a turn that was already running. */
   steering?: true;
   /** user: who sent it, when not the person. */
@@ -578,6 +602,13 @@ export type MirrorItem = {
    * the server's content store.
    */
   attachments?: FileAttachment[];
+};
+
+/** The goal's own line in its chat: it was met, or paused for doing nothing. Saved as a notice from the goal. */
+export type MirrorGoalLine = Omit<MirrorItem, "kind"> & {
+  kind: "goalMet" | "goalPaused";
+  text: string;
+  from: MessageSender;
 };
 
 /** One channel's conversations and the finished items above the server's checkpoint. */
@@ -597,7 +628,7 @@ export type MirrorChannel = {
    */
   deletedThreads?: { conversationId: number; deletedAt: number }[];
   /** Sorted by entry, then n. At most 200. */
-  items: MirrorItem[];
+  items: (MirrorItem | MirrorGoalLine)[];
   /** Entries through this id are covered. */
   upTo: number;
 };
@@ -667,12 +698,17 @@ export type HostMethods = {
       /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
       structuredContent?: Record<string, unknown>;
       /**
-       * What the channel is not shown: the visual reply `render_html` published, and the file `send_file`
-       * handed back with its caption.
+       * What the channel is not shown: the visual reply `render_html` published, the session `start_session`
+       * started, and the file `send_file` handed back with its caption.
        */
-      _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
+      _meta?: { wovenVisualReply?: VisualReply; wovenSession?: StartedSession; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
+  /**
+   * Whether a session the conversation started, whose result wakes it, still owes it that report: its goal
+   * waits for it.
+   */
+  "sessions.owed": { params: { channelId: string; conversationId: number }; data: { owed: boolean } };
   /**
    * A chat's turn is over: said once for each turn, however it ended, before the chat's next turn can
    * call a tool. Without `turn`, the channel's harness closed, and every turn it ran with it.

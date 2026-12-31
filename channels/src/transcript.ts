@@ -2,10 +2,11 @@ import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-wor
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
+import { goalNotice, goalSent, stripGoalNote } from "./goals.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
-import type { VisualReply } from "./protocol.ts";
+import type { StartedSession, VisualReply } from "./protocol.ts";
 
 /** What a session's report says its turn came to, or that it needs input: the server's `SubagentMark.Outcome`. */
 export const REPORT_OUTCOMES = ["finished", "failed", "stopped", "interrupted", "question", "unreachable"] as const;
@@ -21,9 +22,9 @@ export type MessageSender = {
   readonly conversationId?: number;
   /**
    * What made the server send it (`ItemSource`): "subagent" is a session's report; "timer" and "wakeUp"
-   * are the channel's own, by their title.
+   * are the channel's own, by their title; "goal" is its chat's goal, going on.
    */
-  readonly source?: "subagent" | "timer" | "wakeUp";
+  readonly source?: "subagent" | "timer" | "wakeUp" | "goal";
   /** With "subagent": what the report says. */
   readonly outcome?: ReportOutcome;
 };
@@ -47,12 +48,18 @@ export type DisplayEntry = {
   readonly error?: string;
   /** What the user can do about `error` (issues.ts); clients show the matching actions. */
   readonly issue?: ErrorIssue;
+  /** Woven's own line about the chat (its goal was met, or paused), not a reply. */
+  readonly notice?: true;
   /** An assistant reply the user stopped part-way (`conversation.abort`). */
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
+  /** Sessions the channel started here with `start_session`. */
+  readonly sessions?: readonly StartedSession[];
   /** Files the person attached to their message, or the files the channel handed back with `send_file`. */
   readonly attachments?: readonly FileAttachment[];
+  /** user: the name the app that sent it gave it (`message.send`). */
+  readonly clientId?: string;
 };
 
 /** The visual reply a successful `render_html` call published, from its result's details. */
@@ -60,6 +67,13 @@ export function publishedVisualReply(message: ToolResultMessage | undefined): Vi
   if (!message || message.isError) return undefined;
   const reply = (message.details as { wovenVisualReply?: VisualReply } | undefined)?.wovenVisualReply;
   return reply && typeof reply.digest === "string" ? reply : undefined;
+}
+
+/** The session a successful `start_session` call started, from its result's details. */
+export function startedSession(message: ToolResultMessage | undefined): StartedSession | undefined {
+  if (!message || message.isError) return undefined;
+  const session = (message.details as { wovenSession?: StartedSession } | undefined)?.wovenSession;
+  return session && Array.isArray(session.subagents) ? session : undefined;
 }
 
 /** The file a successful `send_file` call handed back, with its caption, from its result's details. */
@@ -78,9 +92,11 @@ export function messageText(message: Message): string {
   if (message.role === "user") {
     const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
-    return stripContextNote(
-      stripFallbackNote(
-        typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
+    return stripGoalNote(
+      stripContextNote(
+        stripFallbackNote(
+          typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
+        ),
       ),
     );
   }
@@ -117,6 +133,13 @@ export function inputAttachments(entry: EntryRecord): FileAttachment[] {
   return filesOf(data.attachments);
 }
 
+/** The name the app that sent a chat message gave it, as its entry records it (`Channel.send`). */
+function inputClientId(entry: EntryRecord): string | undefined {
+  const data = entry.data;
+  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  return typeof data.clientId === "string" ? data.clientId : undefined;
+}
+
 /** Who sent a chat message, as its entry records them (`Channel.send`). */
 export function messageSender(entry: EntryRecord): MessageSender | undefined {
   const data = entry.data;
@@ -142,13 +165,13 @@ export function messageSender(entry: EntryRecord): MessageSender | undefined {
 // Pi appends an idle input at submission, but a queued steer is appended by the
 // running task at a round boundary. Task IDs themselves change between rounds.
 export function isSteering(entry: EntryRecord): boolean {
-  return entry.kind === "channel.input" && entry.byTaskId !== undefined;
+  return entry.kind === "channel.input" && entry.byTaskId !== undefined && !goalSent(entry);
 }
 
-/** The timer or wake-up of the channel's own that sent a message, when one did (`Channel.send`). */
-export function timerSource(entry: EntryRecord): "timer" | "wakeUp" | undefined {
+/** What of the channel's own sent a message, when one did: a timer or wake-up (`Channel.send`), or its goal. */
+export function ownSource(entry: EntryRecord): "timer" | "wakeUp" | "goal" | undefined {
   const source = messageSender(entry)?.source;
-  return source === "timer" || source === "wakeUp" ? source : undefined;
+  return source === "timer" || source === "wakeUp" || source === "goal" ? source : undefined;
 }
 
 /** A clean finish with no words (for example after publishing a file) still ends the clock. */
@@ -159,20 +182,29 @@ export function endsWithoutText(message: Message): boolean {
 
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
+  const notice = goalNotice(entry);
+  if (notice) {
+    return {
+      id: entry.id, conversationId: entry.conversationId, role: "assistant", createdAt: notice.at, text: notice.text, notice: true,
+    };
+  }
   const visualReplies: VisualReply[] = [];
+  const sessions: StartedSession[] = [];
   const handed: NonNullable<ReturnType<typeof handedFile>>[] = [];
   let publicationTime: number | undefined;
   for (const message of entry.model ?? []) {
     if (message.role !== "toolResult") continue;
     const reply = publishedVisualReply(message);
+    const session = startedSession(message);
     const file = handedFile(message);
     if (reply) visualReplies.push(reply);
+    if (session) sessions.push(session);
     if (file) handed.push(file);
-    if (reply || file) publicationTime ??= message.timestamp;
+    if (reply || session || file) publicationTime ??= message.timestamp;
   }
   const files = handed.map((file) => file.attachment);
   const captions = handed.map((file) => file.caption).filter(Boolean).join("\n\n");
-  const shown = visualReplies.length ? { visualReplies } : {};
+  const shown = { ...(visualReplies.length ? { visualReplies } : {}), ...(sessions.length ? { sessions } : {}) };
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
     const text = messageText(message);
@@ -189,6 +221,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       message.content.some((block) => block.type === "toolCall");
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     const from = message.role === "user" ? messageSender(entry) : undefined;
+    const clientId = message.role === "user" ? inputClientId(entry) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
@@ -203,10 +236,11 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
       ...(attachments.length ? { attachments } : {}),
+      ...(clientId ? { clientId } : {}),
       ...shown,
     };
   }
-  // The files the channel handed back show with their captions when the entry says nothing else.
+  // The sessions it started, and the files it handed back with their captions, show when the entry says nothing else.
   return publicationTime !== undefined
     ? {
         id: entry.id,

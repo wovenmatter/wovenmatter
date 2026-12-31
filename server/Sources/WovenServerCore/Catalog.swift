@@ -4,7 +4,7 @@ import WovenProtocol
 
 // The one Woven tool catalog. Each entry is what an agent sees and how this
 // server carries it out. These are the tools every host offers; a machine
-// adds its own groups (databases, places, channels, the UI's, the scheduler's).
+// adds its own groups (places, channels, the UI's, the scheduler's).
 
 /// The tools every host offers, in catalog order: sessions and their
 /// subagents, visual replies, files handed to the person, notes and the
@@ -594,10 +594,18 @@ private extension WovenTools {
 
   /// A channel started a session from one of its chats: the session's turns it
   /// asks for report to that chat, so it is told not to poll.
-  func startedByChannel(_ started: ToolResult, _ call: ToolRequest) async -> ToolResult {
-    guard call.caller.channelChatID != nil, !call.forwarded, !started.isError,
-          case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
-          let child = try? await library.session(id), child.parentID == call.caller.channelChatID else { return started }
+  func startedByChannel(_ given: ToolResult, _ call: ToolRequest) async -> ToolResult {
+    guard call.caller.channelChatID != nil, !call.forwarded, !given.isError,
+          case .object(var fields)? = given.structuredContent, let id = fields["sessionID"]?.string else { return given }
+    var started = given
+    // A channel's chat is its runtime's own; the notice a chat would save reaches it with the call's result,
+    // whether or not the session has synced here yet.
+    if fields["alreadyStarted"] != .bool(true), let runtime = call.arguments.optionalString("runtime"),
+       let title = call.arguments.optionalString("title"),
+       let notice = try? JSONValue(encoding: startedNotice(id, runtime: RuntimeKind(rawValue: runtime), title: title, fields)) {
+      started.meta = .object(["wovenSession": notice])
+    }
+    guard let child = try? await library.session(id), child.parentID == call.caller.channelChatID else { return started }
     fields["next"] = .string(child.wakesParent
       ? "Its result comes to this chat when the turn you asked for ends: do not wait on it or poll it."
       : "Its questions still reach you. For results, read its result with `read_session` when you need it.")
@@ -610,19 +618,24 @@ private extension WovenTools {
     guard call.caller.isChatSession, !call.forwarded, !started.isError, let own = call.caller.sessionID,
           case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
           let child = try? await library.session(id) else { return started }
-    // Named here, from what its runtime last reported, as the composer names them.
-    let configurations = sessions.configurations, permission = fields["permission"]?.string
-    let mark = SubagentMark(sessionID: id, started: configurations.stamp(child.runtime, model: fields["model"]?.string,
-                                                                         thinking: fields["thinking"]?.string),
-                            permission: permission, permissionName: configurations.permissionName(child.runtime, permission))
     // A repeated call found the one it started: its chat shows it already.
     if child.subagentParentID == own, fields["alreadyStarted"] != .bool(true) {
-      try? await sessions.host(for: own).record(Notice(kind: .subagentStarted, text: "Started “\(child.title)”.", subagents: [mark]))
+      try? await sessions.host(for: own).record(startedNotice(id, runtime: child.runtime, title: child.title, fields))
     }
     fields["next"] = .string(child.wakesParent
       ? "Its result wakes you when the turn you asked for ends: do not wait on it or poll it. Go on with other work, and end your turn when none is left."
       : "Its questions still reach you. For results, read its result with `read_session` when you need it.")
     return .structured(.object(fields), meta: started.meta)
+  }
+
+  /// What the chat that started a session shows its card from. Its choices are
+  /// named here, from what its runtime last reported, as the composer names them.
+  private func startedNotice(_ id: String, runtime: RuntimeKind, title: String, _ fields: [String: JSONValue]) -> Notice {
+    let configurations = sessions.configurations, permission = fields["permission"]?.string
+    let mark = SubagentMark(sessionID: id, started: configurations.stamp(runtime, model: fields["model"]?.string,
+                                                                         thinking: fields["thinking"]?.string),
+                            permission: permission, permissionName: configurations.permissionName(runtime, permission))
+    return Notice(kind: .subagentStarted, text: "Started “\(title)”.", subagents: [mark])
   }
 
   /// Why a mode is refused: it lets more through than the caller's own.
@@ -1143,11 +1156,16 @@ private let artifactListing = Listing(name: "artifacts", item: Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "preview": Field.string,
 ], required: ["id"]))
 
+/// Where an app's data is, as `read_artifact` shows it.
+private let dataLinkShape = Shape(["machineID": Field.string, "machine": Field.string, "script": Field.string],
+                                  required: ["machineID", "script"])
+
 /// An artifact as `read_artifact` shows it: a note's `text`, or an app's
-/// `html` and saved `state`.
+/// `html`, saved `state` and `dataLink`.
 private let artifactShape = Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "basedOn": Field.string,
   "text": Field.string, "html": Field.string, "state": Field.object, "assets": Field.list(Field.object),
+  "dataLink": dataLinkShape.schema,
 ], required: ["id", "basedOn"])
 
 /// What `create_artifact` returns: the new artifact and the stamp to give `edit_artifact`.
@@ -1158,6 +1176,9 @@ private let createdArtifactShape = Shape(["artifactID": Field.string, "kind": Fi
 /// another change since it was read was kept in its history.
 private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": Field.string, "changedSinceRead": Field.boolean,
                                          "missingFiles": Field.strings], required: ["artifactID", "basedOn"])
+
+/// What `ask_app_data` returns: whatever JSON the script answered with.
+private let appDataShape = Shape(["answer": .object([:])], required: ["answer"])
 
 private let artifactTools: [WovenTool] = [
   WovenTool(
@@ -1187,7 +1208,7 @@ private let artifactTools: [WovenTool] = [
       Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.
       The content is a note's `text`, or an app's `html` and saved `state`: `app:<key>` for `wovenArtifact` keys and \
       `form:…` for its inputs, each with its `version`. In the `html` each embedded file is a short `woven-asset:` \
-      stand-in, listed in `assets`.
+      stand-in, listed in `assets`. `dataLink` is the script the app's data comes from, when it has one.
       """,
     input: schema(["artifactID": text("The artifact.")], required: ["artifactID"]),
     output: artifactShape.schema,
@@ -1208,6 +1229,10 @@ private let artifactTools: [WovenTool] = [
           fields["assets"] = .array(assets.map { .object(["id": .string($0.standIn), "type": .string($0.type), "bytes": .integer(Int64($0.bytes))]) })
         }
         if let state = body.artifactState, !state.isEmpty { fields["state"] = try? JSONValue(encoding: state) }
+        if let link = body.dataLink {
+          fields["dataLink"] = dataLinkShape(["machineID": .string(link.machineID), "script": .string(link.script),
+                                              "machine": .string(await call.tools.machineName(link.machineID))])
+        }
       }
       return artifactShape.result(fields)
     }),
@@ -1233,8 +1258,15 @@ private let artifactTools: [WovenTool] = [
       event when values change, e.g. `let best = wovenArtifact.get('best', 0);` then `wovenArtifact.set('best', \
       score)`. Save on events, not every frame. At most 256 keys, 64 KB each, 256 KB in all: split long lists \
       across keys.
-      Data: with `databaseID` and `query`, the rows (an array of objects) arrive as `window.wovenMatterData`, null \
-      until then; render on each `wovenmatterdatachange` window event.
+      Data: an app can also read and save data you keep on this machine in any form. Write a small executable \
+      script (with a `#!` line) that reads one JSON object from standard input and writes one JSON answer to standard \
+      output, and give its path as `dataScript`. It runs in its own folder, a process per request, for up to 60 \
+      seconds; a nonzero exit fails the request with its standard error. You decide what the requests are: treat \
+      their values as untrusted (bind SQL parameters), and answer with only what a view shows, a page at a time. In \
+      the app, `wovenData.watch(request, (data, status) => …)` calls back with the answer and again whenever it \
+      changes, so render from it; it returns a function that stops it. `data` is null until there is an answer, and \
+      `status` is `{live, at, error}`. `await wovenData.ask(request)` sends a request once, to save for instance, and \
+      refreshes every watch. While this machine is offline a watch keeps the last answer and `ask` rejects.
       Check an app with `preview_html` where it is offered. Returns its `artifactID`, `basedOn` stamp, and \
       `missingFiles`: named local files that were not embedded.
       """,
@@ -1243,7 +1275,7 @@ private let artifactTools: [WovenTool] = [
                    "html": text("An app's HTML."),
                    "path": text("Instead of `html`: the absolute path of an app's HTML file on this machine."),
                    "projectID": text("File it in this project."),
-                   "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
+                   "dataScript": text("The absolute path here of the script an app's data comes from.")],
                   required: ["kind", "title"]),
     output: createdArtifactShape.schema,
     groups: [.notes],
@@ -1258,7 +1290,7 @@ private let artifactTools: [WovenTool] = [
       if kind == .html, let html = try AppHTML.authored(call.arguments, readingDisk: readingDisk) {
         (document.html, missing) = try AppHTML.prepared(html, saved: nil, readingDisk: readingDisk)
       }
-      try await linkDatabase(call, into: &document)
+      if let link = try await dataLink(call, kind: kind, now: nil) { document.dataLink = link }
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
                                                                 projectID: call.arguments.optionalString("projectID"),
                                                                 body: try checked(document))
@@ -1272,8 +1304,8 @@ private let artifactTools: [WovenTool] = [
     description: """
       Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.
       Give any of: `title`; a note's whole new `text`; an app's whole new `html` or its `path`; `appState` edits; \
-      an app's `databaseID` and `query`.
-      New HTML keeps the app's saved state and database link, so keep the state keys and input ids it uses. Keep \
+      `dataScript`, which changes the script an app's data comes from (see `create_artifact`), and "" removes it.
+      New HTML keeps the app's saved state and data link, so keep the state keys and input ids it uses. Keep \
       each `woven-asset:` stand-in as you read it, and name new files by absolute path (see `create_artifact`). An \
       open app reloads.
       `appState` edits are `{action: "set"|"remove", key, value, expectedVersion}`: `key` as `read_artifact` shows \
@@ -1293,14 +1325,17 @@ private let artifactTools: [WovenTool] = [
                                                             "value": .object([:]),
                                                             "expectedVersion": .object(["type": .string("integer")]),
                                                           ])])]),
-                   "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
+                   "dataScript": text("The absolute path here of the script an app's data comes from.")],
                   required: ["artifactID", "basedOn"]),
     output: editedArtifactShape.schema,
     groups: [.notes],
     run: { call in
       let library = call.tools.library
       let id = try call.arguments.string("artifactID")
-      let kind = try await library.artifact(id).artifact.kind
+      let artifact = try await library.artifact(id)
+      let kind = artifact.artifact.kind
+      // Asked first, so nothing else is changed when the person says no.
+      let link = try await dataLink(call, kind: kind, now: NoteDocument.decode(artifact.body).dataLink)
       if let edits = call.arguments["appState"], edits != .array([]) {
         guard kind == .html else { throw ToolFailure("Only an app has saved state.") }
         do { _ = try await library.editAppState(id, edits: try edits.decode([ArtifactStateEdit].self)) } catch {
@@ -1315,19 +1350,19 @@ private let artifactTools: [WovenTool] = [
       var missing: [String]?
       let readingDisk = await call.hasFilesHere
       let html = try AppHTML.authored(call.arguments, readingDisk: readingDisk)
-      if html != nil || call.arguments.optionalString("databaseID") != nil {
-        guard kind == .html else { throw ToolFailure("`html`, `path` and `databaseID` change an app; this is a \(kindName(kind)).") }
+      if html != nil || link != nil {
+        guard kind == .html else { throw ToolFailure("`html` and `path` change an app; this is a \(kindName(kind)).") }
         var document = try NoteDocument.editableDocument(from: (try await library.artifact(id)).body)
         if let html {
           let prepared = try AppHTML.prepared(html, saved: document.html, readingDisk: readingDisk)
           document.html = prepared.html
           missing = prepared.missing
         }
-        try await linkDatabase(call, into: &document)
+        if let link { document.dataLink = link }
         body = try checked(document)
       }
       let title = call.arguments.optionalString("title")
-      guard title != nil || body != nil || call.arguments["appState"] != nil else { throw ToolFailure("Give something to change.") }
+      guard title != nil || body != nil || call.arguments["appState"] != nil || call.arguments.optionalString("dataScript") != nil else { throw ToolFailure("Give something to change.") }
       if title == nil && body == nil {
         return editedArtifactShape.result(["artifactID": .string(id), "basedOn": .string(try await library.artifact(id).artifact.stamp)])
       }
@@ -1337,18 +1372,57 @@ private let artifactTools: [WovenTool] = [
                                          "changedSinceRead": .bool(replaced),
                                          "missingFiles": missing.map { .array($0.map(JSONValue.string)) }])
     }),
+  WovenTool(
+    name: "ask_app_data",
+    description: "Send one request to the script an app's data comes from, as the app does, and get its `answer`.\nIt reads or changes the app's data from any machine and fails while the machine that holds it is offline. The app's `html` (`read_artifact`) shows the requests its script takes.",
+    input: schema(["artifactID": text("The app."), "request": .object(["type": .string("object"), "description": .string("The request, as the script takes it.")])],
+                  required: ["artifactID", "request"]),
+    output: appDataShape.schema,
+    groups: [.notes],
+    run: { call in
+      guard let request = call.arguments["request"], request.objectValue != nil else { throw ToolFailure("Give `request` as an object.") }
+      let text = String(decoding: try Wire.encoder.encode(request), as: UTF8.self)
+      let id = try call.arguments.string("artifactID")
+      guard let link = NoteDocument.decode(try await call.tools.library.artifact(id).body).dataLink else {
+        throw ToolFailure("This app isn't linked to any data.")
+      }
+      let answer = try await call.tools.appData.answer(AskAppData(artifactID: id, link: link, request: text), forwarded: false).answer ?? "null"
+      guard answer.utf8.count <= 256 << 10 else {
+        throw ToolFailure("The answer is \(answer.utf8.count >> 10) KB, too much to read here. If the request only reads, ask for less at a time.")
+      }
+      // Not through the shape, which leaves out what is false.
+      return .structured(.object(["answer": try JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8))]))
+    }),
 ]
 
-/// Links the database `databaseID` names to an app, read through `query`.
-private func linkDatabase(_ call: ToolRequest, into document: inout NoteDocument) async throws {
-  guard let databaseID = call.arguments.optionalString("databaseID") else { return }
-  guard document.kind == .html else { throw ToolFailure("Only an app links a database here.") }
-  guard let query = call.arguments.optionalString("query"), !query.isEmpty else { throw ToolFailure("Give the `query` the app reads.") }
-  guard let database = try await call.tools.host?.databases().first(where: { $0.id == databaseID }) else {
-    throw ToolFailure("No database \(databaseID).")
+/// What `dataScript` asks for: nil leaves the app's data link as it is, and
+/// `.some(nil)` removes it. The script runs whenever the app asks, outside
+/// the chat's own permissions, so only a chat on the machine that has it can
+/// link it, and one that may not do everything unasked asks the person.
+private func dataLink(_ call: ToolRequest, kind: NoteArtifactKind, now current: AppDataLink?) async throws -> AppDataLink?? {
+  guard let given = call.arguments.optionalString("dataScript") else { return nil }
+  guard kind == .html else { throw ToolFailure("Only an app has a `dataScript`.") }
+  guard !given.isEmpty else { return .some(nil) }
+  let tools = call.tools
+  guard let scripts = tools.appData.scripts else {
+    throw ToolFailure("An iPhone or iPad runs no scripts. Link the app from a chat on the machine that holds its data.")
   }
-  document.databaseLink = DatabaseArtifactLink(sourceID: database.machineID, databaseID: database.id,
-                                               relativePath: "data.sqlite", sqliteQuery: query)
+  guard !call.forwarded, call.caller.isChatSession, let sessionID = call.caller.sessionID else {
+    throw ToolFailure("Only a chat on the machine that holds the data can link an app to it. Start one there with `start_session`.")
+  }
+  let link = AppDataLink(machineID: tools.machineID, script: try scripts.checked(given))
+  guard link != current else { return nil }
+  if await tools.subagents.ceiling(of: sessionID).rank < 3 {
+    let prompt = Prompt(id: UUID().uuidString.lowercased(), kind: .approval, text: """
+      Let this app use \(link.script)? It runs on \(await tools.library.deviceName(link.machineID)) whenever the app \
+      asks, without asking you again.
+      """, options: [PromptOption(id: "link", name: "Link the app", allowsOnce: true)])
+    guard let answer = try await tools.sessions.host(for: sessionID).ask(prompt) else {
+      throw ToolFailure("Your chat has no running turn to ask the person in, so the app was not linked.")
+    }
+    guard case .option("link") = answer else { throw ToolFailure("The person said no, so the app was not linked. Do not ask again.") }
+  }
+  return .some(link)
 }
 
 // MARK: Goals

@@ -14,6 +14,8 @@ struct ChannelsPage: View {
     @State private var newMachineID = ""
     /// On iPad, the chat beside the list; the first channel's until another is chosen.
     @State private var selection: ChannelTarget?
+    /// The chat last beside the list, until its page finds the channel deleted.
+    @State private var last: ChannelTarget?
     @State private var actions = HomeItemActions()
 
     private var channels: ChannelsStore { model.app.channels }
@@ -28,8 +30,9 @@ struct ChannelsPage: View {
                         list.frame(width: 340)
                         Rectangle().fill(theme.palette.border).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
                         if let shown {
-                            ChannelPage(model: model, target: shown, embedded: true)
-                                .id(shown)
+                            ChannelPage(model: model, target: shown, embedded: true) { (selection, last) = (nil, nil) }
+                                // Not its machine: a channel that moves keeps its page, and a prompt open on it.
+                                .id([shown.channelID, shown.conversationID.map(String.init)])
                                 .frame(maxWidth: .infinity)
                         } else {
                             Spacer().frame(maxWidth: .infinity)
@@ -56,12 +59,8 @@ struct ChannelsPage: View {
             Button("Create") { create() }
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Channels", isPresented: Binding(get: { channels.notice != nil }, set: { if !$0 { channels.notice = nil } })) {
-            Button("OK", role: .cancel) { channels.notice = nil }
-        } message: {
-            Text(channels.notice ?? "")
-        }
         .homeItemPrompts(actions, model: model)
+        .onChange(of: shown, initial: true) { _, shown in last = shown }
     }
 
     private var list: some View {
@@ -69,12 +68,12 @@ struct ChannelsPage: View {
                  canCreate: !newChannelMachines.isEmpty, onNew: startNew, onOpen: open)
     }
 
-    /// On iPad, the chat beside the list.
+    /// On iPad, the chat beside the list. One whose channel no machine lists stays until its page has found
+    /// it deleted: as it moves, neither machine may list it for a moment.
     private var shown: ChannelTarget? {
-        if let selection, channels.channels.contains(where: { $0.id == selection.channelID }) {
+        if let chosen = selection ?? last, selection != nil || !channels.channels.contains(where: { $0.id == chosen.channelID }) {
             // A deleted thread gives way to its channel's main chat.
-            guard channels.isDeleted(selection) else { return selection }
-            return ChannelTarget(machineID: selection.machineID, channelID: selection.channelID)
+            return channels.isDeleted(chosen) ? ChannelTarget(machineID: chosen.machineID, channelID: chosen.channelID) : chosen
         }
         return channels.channels.first.map { ChannelTarget(machineID: $0.machineID, channelID: $0.id) }
     }
@@ -118,9 +117,10 @@ struct ChannelsPage: View {
         // The person's first channel greets them and helps choose a model.
         let first = channels.hasLoadedChannels && !channels.hasChannels
         Task {
-            if let channel = await channels.createChannel(name: name, on: machineID, first: first) {
-                open(ChannelTarget(machineID: machineID, channelID: channel.id))
+            let channel = await channels.createChannel(name: name, on: machineID, first: first) {
+                channels.notice = "“\(name)” wasn’t created. \($0)"
             }
+            if let channel { open(ChannelTarget(machineID: machineID, channelID: channel.id)) }
         }
     }
 }

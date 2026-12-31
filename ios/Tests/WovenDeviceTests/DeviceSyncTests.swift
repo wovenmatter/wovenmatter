@@ -13,11 +13,11 @@ import WovenServerCore
 private final class TestDirectory: Peers {
   private let entries = Mutex<[String: PeerStatus]>([:])
 
-  func advertise(_ library: Library, at address: String) async throws {
+  func advertise(_ library: Library, at address: String, port: Int = wovenPort) async throws {
     let machine = try #require(try await library.machine(library.machineID))
     entries.withLock {
       $0[machine.id] = PeerStatus(online: true, syncs: true, appVersion: appVersion,
-                                  address: address, port: wovenPort, machine: machine)
+                                  address: address, port: port, machine: machine)
     }
   }
 
@@ -311,6 +311,61 @@ func learnedMachinesStayReachableAfterTheFirstMacIsGoneAndThePhoneRestarts() asy
   let second = try await again.ui.call(CreateArtifact(kind: .note, title: "After restart"))
   #expect(try await eventually { (try? await linux.artifact(second.artifact.id)) != nil })
   await again.device.stop()
+}
+
+/// On the loopback a device links to the instance it is given and to the one that
+/// tells it of, on one address, and never dials a tailnet address, whether it was
+/// saved, listed or entered. On the tailnet it is the other way round.
+@Test(.timeLimit(.minutes(1)))
+func aDeviceOnTheLoopbackReachesOnlyDevelopmentInstances() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-loopback-\(UUID().uuidString)")
+  var libraries: [Library] = []
+  for name in ["One", "Two", "Real"] {
+    libraries.append(try await Library.open(folder: root.appendingPathComponent(name), machineName: name, platform: .mac))
+  }
+  let (one, two, real) = (libraries[0], libraries[1], libraries[2])
+  let tailnetHost = dotted(100, 65, 1, 1)
+  let peers = TestDirectory()
+  try await peers.advertise(two, at: DeviceNetwork.loopbackHost, port: 5002)
+  try await peers.advertise(real, at: tailnetHost)
+  let first = try await ServerCore.start(library: one, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                         dataFolder: root.appendingPathComponent("One"), peers: peers)
+  let second = try await ServerCore.start(library: two, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                          dataFolder: root.appendingPathComponent("Two"), peers: TestDirectory())
+  let dialed = Mutex<Set<String>>([])
+  let dial: Machines.Dial = { host, port in
+    dialed.withLock { _ = $0.insert("\(host):\(port)") }
+    guard host == DeviceNetwork.loopbackHost, let core = [5001: first, 5002: second][port] else { throw ConnectionClosed() }
+    let (ours, theirs) = InMemoryTransport.pair()
+    Task { await core.serve(theirs, origin: .tailnet(name: "phone")) }
+    return ours
+  }
+  let folder = root.appendingPathComponent("phone")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let saved = ["real": AddressBook.Entry(name: "Real", host: tailnetHost, port: wovenPort)]
+  try JSONEncoder().encode(saved).write(to: folder.appendingPathComponent("machines.json"))
+
+  let phone = try await Device.start(Model(), folder: folder, network: .loopback, dial: dial)
+  try await phone.device.add(loopbackPort: 5001)
+  try #require(try await eventually {
+    Set(try await phone.ui.call(ListMachines()).filter(\.online).map(\.machine.id)) == [one.machineID, two.machineID]
+  })
+  let code = try #require(ConnectionCode(address: tailnetHost))
+  await #expect(throws: DeviceConnectionError.self) { try await phone.device.add(code) }
+  await #expect(throws: DeviceConnectionError.self) { try await phone.device.add(loopbackPort: 0) }
+  #expect(dialed.withLock { $0 } == ["127.0.0.1:5001", "127.0.0.1:5002"])
+  await phone.device.stop()
+
+  dialed.withLock { $0 = [] }
+  let normal = try await Device.start(Model(), folder: folder, dial: dial)
+  await #expect(throws: DeviceConnectionError.self) { try await normal.device.add(loopbackPort: 5001) }
+  await #expect(throws: DeviceConnectionError.self) { try await normal.device.add(code) }
+  #expect(dialed.withLock { $0 } == ["\(tailnetHost):\(wovenPort)"])
+  await normal.device.stop()
+  await first.stop()
+  await second.stop()
+  for library in libraries { await library.close() }
+  try FileManager.default.removeItem(at: root)
 }
 
 @Test(.timeLimit(.minutes(1)))

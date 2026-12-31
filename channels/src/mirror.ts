@@ -2,18 +2,19 @@ import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import { type EntryRecord, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Channel, ChannelManager } from "./channels.ts";
+import { GOAL_SENDER, goalNotice } from "./goals.ts";
 import type { HostLink } from "./host/link.ts";
-import type { MirrorChannel, MirrorConversation, MirrorItem } from "./protocol.ts";
+import type { MirrorChannel, MirrorConversation, MirrorGoalLine, MirrorItem } from "./protocol.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
 import {
   endsWithoutText, handedFile, hiddenInput, inputAttachments, isSteering, messageSender, messageText, publishedVisualReply,
-  replyTime,
+  replyTime, startedSession,
 } from "./transcript.ts";
 
 /** Items in one push. */
 export const MIRROR_BATCH = 200;
 
-type Built = { readonly item: MirrorItem; readonly entry: number; readonly n: number };
+type Built = { readonly item: MirrorItem | MirrorGoalLine; readonly entry: number; readonly n: number };
 
 /**
  * The library items of one conversation's own entries, oldest first: user text, assistant text,
@@ -33,7 +34,14 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
   const items: Built[] = [];
   for (const [index, entry] of entries.entries()) {
     if (hiddenInput(entry)) continue;
-    const built: MirrorItem[] = [];
+    const built: (MirrorItem | MirrorGoalLine)[] = [];
+    const notice = goalNotice(entry);
+    if (notice) {
+      const { met, text, at } = notice;
+      built.push({
+        key: "", conversationId: entry.conversationId, createdAt: at, kind: met ? "goalMet" : "goalPaused", text, from: GOAL_SENDER,
+      });
+    }
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
         const text = messageText(message);
@@ -89,6 +97,9 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             failed: result ? result.isError : true,
           },
         });
+        // A session it started follows the call, as a session saves the notice of one.
+        const session = startedSession(result);
+        if (session) built.push({ key: "", conversationId: entry.conversationId, createdAt, kind: "session", session });
         // A file `send_file` handed back is the channel's message with it, after the call, as a session saves it.
         const handed = handedFile(result);
         if (handed) {

@@ -59,11 +59,11 @@ changes between two online computers. Copy other files separately.
 | Location | What it holds |
 | --- | --- |
 | A folder's directory | Project files and your project instructions |
-| The Woven server's data folder on each machine | That machine's copy of your library, its databases, and working directories for chats without a project |
+| The Woven server's data folder on each machine | That machine's copy of your library, and working directories for chats without a project |
 | Each harness's own storage | Its sign-ins, configuration and native session history |
 
-Each database is its own SQLite file owned by one machine; see
-[Notes and data](notes-and-data.md).
+Data an app is linked to stays wherever the agent keeps it on its machine; see
+[Live data](notes-and-data.md#live-data).
 
 Woven Matter adds a short instruction block about its tools to the sessions it
 starts. It does not change your project instruction files or your own global

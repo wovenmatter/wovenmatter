@@ -74,8 +74,8 @@ extension Library {
   }
 
   /// Deletes a machine with its sessions (and their transcripts) and its
-  /// folders, schedules, databases and sealed secrets, and unsets the name
-  /// it appears as, in every library.
+  /// folders, schedules and sealed secrets, and unsets the name it appears
+  /// as, in every library.
   public func removeMachine(_ id: String) async throws {
     guard id != machineID else { throw LibraryError(.invalid, "A machine cannot remove itself.") }
     try await write { writer in

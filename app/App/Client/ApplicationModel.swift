@@ -19,6 +19,11 @@ enum ClientError: LocalizedError, Equatable {
     }
 }
 
+/// The server's own message for a refused request.
+func serverMessage(_ error: any Error) -> String {
+    (error as? ProtocolError)?.message ?? error.localizedDescription
+}
+
 /// The root of the client layer. It owns the connection to this Mac's server,
 /// the direct connections to other machines' servers for live views, and the
 /// per-area stores the views read. It does no server work itself.
@@ -61,7 +66,6 @@ final class ApplicationModel {
     let workspace = WorkspaceStore()
     let sessions = SessionsStore()
     let documents = DocumentsStore()
-    let databases = DatabasesStore()
     let library = LibraryItemsStore()
     let vault = VaultStore()
     let scheduledTasks = ScheduledTasksStore()
@@ -138,13 +142,12 @@ final class ApplicationModel {
         self.server = server
         let machineConnections = MachineConnections(local: server)
         self.machineConnections = machineConnections
-        // The schedules' last runs and the databases' owners are read from each
-        // owner while it is connected: a machine that connects after the first
+        // The schedules' last runs are read from each owner while it is connected: a machine that connects after the first
         // read, as one on the tailnet usually does, has them read again.
         machineConnections.whenChanged { [weak self, weak machineConnections] in
             guard let self, let machineConnections else { return }
             let connected = Set(machineConnections.remotes.filter { $0.value.isConnected }.map(\.key))
-            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules", "databases"], sessions: []) }
+            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules"], sessions: []) }
             connectedRemotes = connected
         }
         machines.attach(machineConnections)
@@ -163,10 +166,9 @@ final class ApplicationModel {
         #endif
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
-        databases.attach(server, machines: machines)
         library.attach(server)
         vault.attach(server)
-        documents.attach(server, machines: machines, devices: devices, databases: databases)
+        documents.attach(server, machines: machines, devices: devices)
         channels.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
@@ -242,7 +244,6 @@ final class ApplicationModel {
         let channelTitle = any("session_titles") && (sessions?.contains { workspace.conversation(id: $0) == nil } ?? true)
         if any("channels", "channel_chats") || channelTitle { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
-        if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("vault") { vault.revision += 1 }

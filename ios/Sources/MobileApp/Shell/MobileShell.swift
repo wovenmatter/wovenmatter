@@ -43,6 +43,12 @@ struct MobileShell: View {
         .environment(\.mobileBarInset, showsBar ? MobileTabBar.contentInset(bottomSafeArea: bottomInset) : 0)
         .environment(\.workspaceApplicationModel, model.app)
         .environment(\.openWorkspaceConversation, { model.open(sessionID: $0) })
+        // A failed change to a channel, wherever the person is by then: a move can take minutes.
+        .alert("Channels", isPresented: Binding(get: { model.app.channels.notice != nil }, set: { if !$0 { model.app.channels.notice = nil } })) {
+            Button("OK", role: .cancel) { model.app.channels.notice = nil }
+        } message: {
+            Text(model.app.channels.notice ?? "")
+        }
         // Dictation inserts into the composer it started in, so it ends when that page leaves.
         .onChange(of: model.tab) { _, _ in MobileDictation.shared.stop() }
         .onChange(of: model.paths[model.tab]?.last) { _, _ in MobileDictation.shared.stop() }

@@ -126,16 +126,9 @@ struct HomeTab: View {
             app.channels.markRead(chat.target)
             model.open(channel: chat.target)
         }
-        if let thread = chat.target.conversationID {
+        if chat.kind == .thread {
             row.contextMenu {
-                Button(chat.isPinned ? "Unpin thread" : "Pin thread") {
-                    Task {
-                        do {
-                            try await app.channels.pinThread(channelID: chat.target.channelID, conversationID: thread, pinned: !chat.isPinned)
-                        } catch { actions.error = error.localizedDescription }
-                    }
-                }
-                .disabled(!app.channels.isLive(chat.target.channelID))
+                menus.threadPin(chat.target, title: chat.title, isPinned: chat.isPinned)
                 menus.thread(chat.target, title: chat.title)
             }
         } else {

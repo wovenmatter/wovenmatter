@@ -16,8 +16,8 @@ private func temporary(_ name: String) throws -> URL {
 }
 
 /// A Pi Durable table set: its conversations, tasks, entries and documents.
-private func tableSet(_ database: DatabaseFile, prefix: String) throws {
-  _ = try database.execute("""
+private func tableSet(_ database: SQLiteFixture, prefix: String) throws {
+  try database.execute("""
     CREATE TABLE \(prefix)conversations (id INTEGER PRIMARY KEY, owner_conversation_id INTEGER, owner_task_id INTEGER, record TEXT);
     CREATE TABLE \(prefix)tasks (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, record TEXT);
     CREATE TABLE \(prefix)entries (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, head INTEGER, commit_seq INTEGER, record TEXT);
@@ -36,8 +36,8 @@ private func assistant(_ entry: Int, conversation: Int = 1, at: Int64, input: In
 }
 
 /// The `pi.usage` document of a conversation: its sums per model.
-private func usageDocument(_ database: DatabaseFile, prefix: String, conversation: Int, input: Int, output: Int, cost: Double = 0) throws {
-  _ = try database.execute("""
+private func usageDocument(_ database: SQLiteFixture, prefix: String, conversation: Int, input: Int, output: Int, cost: Double = 0) throws {
+  try database.execute("""
     INSERT INTO \(prefix)documents VALUES (\(10 + conversation), 'pi.usage', 0, '', 'conversation', \(conversation), 1, NULL, '{}');
     INSERT INTO \(prefix)document_revisions VALUES (\(10 + conversation), 5, 'base', 1,
       '{"models":{"p/m":{"input":\(input),"output":\(output),"cacheRead":0,"cacheWrite":0,"totalTokens":\(input + output),"cost":{"total":\(cost)}}},"tools":{}}');
@@ -57,13 +57,12 @@ private func totals(_ library: Library) async throws -> UsageReport {
   let data = try temporary("pi-data")
   let url = data.appendingPathComponent("pi-durable/pi-durable.sqlite")
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: url)
-  let database = try DatabaseFile(url: url, isCopy: false)
+  let database = try SQLiteFixture(url)
   let session = "0b1c2d3e-4f50-4617-8899-aabbccddeeff"
   let prefix = "s0b1c2d3e4f5046178899aabbccddeeff_"
   try tableSet(database, prefix: prefix)
   let day = Int64(1_767_610_800_000)
-  _ = try database.execute("""
+  try database.execute("""
     INSERT INTO \(prefix)tasks VALUES (7, 1, '{}');
     INSERT INTO \(prefix)conversations VALUES (2, NULL, 7, '{}');
     INSERT INTO \(prefix)entries VALUES \(assistant(3, at: day, input: 100, output: 10, response: "resp_a")),
@@ -71,7 +70,7 @@ private func totals(_ library: Library) async throws -> UsageReport {
     """)
   // Conversation 1's sums hold a compaction of 30 and 3 tokens and $1 beyond its entries, made the next day.
   let compaction = #"{"kind":"pi.compaction","model":[{"role":"user","content":"summary","timestamp":\#(day + 86_400_000)}]}"#
-  _ = try database.execute("INSERT INTO \(prefix)entries VALUES (8, 1, NULL, 8, '\(compaction)');")
+  try database.execute("INSERT INTO \(prefix)entries VALUES (8, 1, NULL, 8, '\(compaction)');")
   try usageDocument(database, prefix: prefix, conversation: 1, input: 180, output: 18, cost: 2)
   try usageDocument(database, prefix: prefix, conversation: 2, input: 20, output: 2, cost: 0.5)
 
@@ -92,17 +91,16 @@ private func totals(_ library: Library) async throws -> UsageReport {
   #expect(again.added == 0 && again.records == 0 && after == before)
 
   // A new response is read on from the place.
-  _ = try database.execute("INSERT INTO \(prefix)entries VALUES \(assistant(9, at: day + 3000, input: 1, output: 1));")
+  try database.execute("INSERT INTO \(prefix)entries VALUES \(assistant(9, at: day + 3000, input: 1, output: 1));")
   // Only a changed usage document is reconciled again: this one was not.
   let next = await scanner.scan()
   #expect(next.found == 1 && next.added == 1)
 }
 
-private func channelsStore(_ url: URL) throws -> DatabaseFile {
+private func channelsStore(_ url: URL) throws -> SQLiteFixture {
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: url)
-  let database = try DatabaseFile(url: url, isCopy: false)
-  _ = try database.execute("""
+  let database = try SQLiteFixture(url)
+  try database.execute("""
     CREATE TABLE channels (id TEXT PRIMARY KEY, name TEXT, schema_prefix TEXT, created_at TEXT, deleted_at TEXT);
     CREATE TABLE channel_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT UNIQUE, channel_id TEXT, conversation_id INTEGER, purpose TEXT,
       created_at INTEGER, provider TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
@@ -113,8 +111,8 @@ private func channelsStore(_ url: URL) throws -> DatabaseFile {
   return database
 }
 
-private func channelUsage(_ database: DatabaseFile, channel: String, conversation: Int, purpose: String, at: Int64, input: Int) throws {
-  _ = try database.execute("""
+private func channelUsage(_ database: SQLiteFixture, channel: String, conversation: Int, purpose: String, at: Int64, input: Int) throws {
+  try database.execute("""
     INSERT INTO channel_usage (call_id, channel_id, conversation_id, purpose, created_at, provider, model, input, output, cache_read,
       cache_write, cost) VALUES ('\(UUID().uuidString)', '\(channel)', \(conversation), '\(purpose)', \(at), 'p', 'm', \(input), 1, 0, 0, 0);
     """)
@@ -130,7 +128,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let database = try channelsStore(url)
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("""
+  try database.execute("""
     INSERT INTO channel_b1_conversations VALUES (3, NULL, NULL, '{}');
     INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1, response: "resp_1")),
       \(assistant(11, at: at, input: 20, output: 1, content: "[]")),
@@ -164,16 +162,16 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
 @Test func aMovedChannelIsCountedOnceAcrossItsMachines() async throws {
   let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
   let database = try channelsStore(url)
-  _ = try database.execute("INSERT INTO channels VALUES ('b2', 'Bo', 'channel_b2_', '', NULL);")
+  try database.execute("INSERT INTO channels VALUES ('b2', 'Bo', 'channel_b2_', '', NULL);")
   try tableSet(database, prefix: "channel_b2_")
   let at = Int64(1_767_610_800_000)
   let old = try await Library.open(folder: try temporary("usage-library"), machineName: "old")
   let oldScanner = UsageScanner(library: old, home: try temporary("usage-home"), stores: [(.channels, url)])
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));")
-  _ = try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(20, at: at, input: 5, output: 1));")
+  try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));")
+  try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(20, at: at, input: 5, output: 1));")
   await oldScanner.scan()
   // The last read takes in what was written before the move.
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));")
+  try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));")
   let place = try #require(await oldScanner.channelPlace(prefix: "channel_b1_"))
   #expect(try await totals(old).totals.input == 35)
 
@@ -183,7 +181,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let newScanner = UsageScanner(library: new, home: try temporary("usage-home"), stores: [(.channels, moved)])
   try await newScanner.installChannelPlace(prefix: "channel_b1_", place)
   let arrived = try channelsStore(moved)
-  _ = try arrived.execute("""
+  try arrived.execute("""
     INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 10, output: 1));
     INSERT INTO channel_b1_entries VALUES \(assistant(11, at: at, input: 20, output: 1));
     INSERT INTO channel_b1_entries VALUES \(assistant(12, at: at, input: 40, output: 1));
@@ -192,8 +190,8 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   #expect(try await totals(new).totals.input == 40)
 
   // The old machine's copy goes; it counts on for the channel that stayed.
-  _ = try database.execute("DROP TABLE channel_b1_entries; DELETE FROM channels WHERE id = 'b1';")
-  _ = try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(21, at: at, input: 7, output: 1));")
+  try database.execute("DROP TABLE channel_b1_entries; DELETE FROM channels WHERE id = 'b1';")
+  try database.execute("INSERT INTO channel_b2_entries VALUES \(assistant(21, at: at, input: 7, output: 1));")
   #expect(await oldScanner.scan().added == 1)
   #expect(try await totals(old).totals.input == 42)
 }
@@ -205,13 +203,12 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
 @Test func piDurablesSummaryCallsAreCountedOnce() async throws {
   let url = try temporary("pi-data").appendingPathComponent("pi-durable/pi-durable.sqlite")
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: url)
-  let database = try DatabaseFile(url: url, isCopy: false)
+  let database = try SQLiteFixture(url)
   let session = "0b1c2d3e-4f50-4617-8899-aabbccddeeff"
   let prefix = "s0b1c2d3e4f5046178899aabbccddeeff_"
   try tableSet(database, prefix: prefix)
   let day = Int64(1_767_610_800_000)
-  _ = try database.execute("""
+  try database.execute("""
     CREATE TABLE woven_usage (call_id TEXT PRIMARY KEY, session TEXT NOT NULL, created_at INTEGER NOT NULL, provider TEXT NOT NULL,
       model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
       cost REAL NOT NULL) STRICT;
@@ -220,7 +217,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
       ('c2', '\(session)', \(day + 2 * 86_400_000), 'p', 'm', 40, 4, 0, 0, 0.25);
     """)
   let compaction = #"{"kind":"pi.compaction","model":[{"role":"user","content":"summary","timestamp":\#(day + 2 * 86_400_000)}]}"#
-  _ = try database.execute("INSERT INTO \(prefix)entries VALUES (8, 1, NULL, 8, '\(compaction)');")
+  try database.execute("INSERT INTO \(prefix)entries VALUES (8, 1, NULL, 8, '\(compaction)');")
   // The sums hold both calls, and a cost of $1 more no saved call covers.
   try usageDocument(database, prefix: prefix, conversation: 1, input: 170, output: 17, cost: 2)
 
@@ -242,7 +239,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let database = try channelsStore(url)
   let day = Int64(1_767_610_800_000)
   let compaction = #"{"kind":"pi.compaction","model":[{"role":"user","content":"summary","timestamp":\#(day + 86_400_000)}]}"#
-  _ = try database.execute("""
+  try database.execute("""
     INSERT INTO channel_b1_entries VALUES \(assistant(10, at: day, input: 10, output: 1)), (11, 1, NULL, 11, '\(compaction)');
     """)
   try usageDocument(database, prefix: "channel_b1_", conversation: 1, input: 25, output: 3, cost: 0.75)
@@ -257,7 +254,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
     == [day / 1000, day / 1000 + 86_400].map { Double($0 - $0 % 86_400) })
 
   // Another summary call: the same response grows.
-  _ = try database.execute("""
+  try database.execute("""
     INSERT INTO channel_b1_document_revisions VALUES (11, 6, 'base', 1,
       '{"models":{"p/m":{"input":40,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":45,"cost":{"total":1}}},"tools":{}}');
     """)
@@ -272,7 +269,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
   let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
+  try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (10..<40).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)
@@ -291,7 +288,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
   let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 1, output: 1));")
+  try database.execute("INSERT INTO channel_b1_entries VALUES \(assistant(10, at: at, input: 1, output: 1));")
   let other = try temporary("pi-data").appendingPathComponent("pi-durable/pi-durable.sqlite")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)
@@ -299,13 +296,12 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
                              storePage: 4, slice: .seconds(12), clock: { ticks.withLock { $0 += 1; return .seconds($0) } })
   #expect(await scanner.scan().added == 1)
   // The channels' store, read before, is a tail; the new Pi Durable store waits behind it.
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
+  try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (11..<41).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: other)
-  let pi = try DatabaseFile(url: other, isCopy: false)
+  let pi = try SQLiteFixture(other)
   try tableSet(pi, prefix: "s0b1c2d3e4f5046178899aabbccddeeff_")
-  _ = try pi.execute("INSERT INTO s0b1c2d3e4f5046178899aabbccddeeff_entries VALUES \(assistant(3, at: at, input: 1, output: 1));")
+  try pi.execute("INSERT INTO s0b1c2d3e4f5046178899aabbccddeeff_entries VALUES \(assistant(3, at: at, input: 1, output: 1));")
   var found = 0, added = 0
   for _ in 0..<20 {
     let pass = await scanner.scan()
@@ -322,7 +318,7 @@ private func channelUsage(_ database: DatabaseFile, channel: String, conversatio
   let url = try temporary("channels-data").appendingPathComponent("channels/channels.sqlite")
   let database = try channelsStore(url)
   let at = Int64(1_767_610_800_000)
-  _ = try database.execute("INSERT INTO channel_b1_entries VALUES "
+  try database.execute("INSERT INTO channel_b1_entries VALUES "
     + (10..<40).map { assistant($0, at: at, input: 1, output: 1) }.joined(separator: ", ") + ";")
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
   let ticks = Mutex(0)

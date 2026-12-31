@@ -9,7 +9,8 @@ import WovenProtocol
 /// preview and comes back with the image. Its dialogs are answered and its
 /// downloads and file pickers refused, each logged, so a preview never asks the
 /// person anything.
-@MainActor final class AppPreview: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
+@MainActor final class AppPreview: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply,
+    WKUIDelegate {
     static let loadLimit = Duration.seconds(15)
     static let scriptLimit = 10
     /// The longest a preview runs; the server waits 90 seconds for the answer.
@@ -92,6 +93,7 @@ import WovenProtocol
         let controller = configuration.userContentController
         controller.add(self, name: "wovenArtifactState")
         controller.add(self, name: "wovenAppPreview")
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: "wovenAppData")
         controller.addUserScript(WKUserScript(source: Self.observer, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: Self.silence, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: configuration)
@@ -132,7 +134,7 @@ import WovenProtocol
         let bootstrap = HTMLArtifactView.Coordinator.Configuration(
             token: token, state: DesktopArtifactStateSnapshot(state), editable: true)
         let configurationJSON = (try? String(decoding: JSONEncoder().encode(bootstrap), as: UTF8.self)) ?? "{}"
-        let rendered = HTMLArtifactDocument.render(html: html, linkedDataJSON: nil, artifactConfigurationJSON: configurationJSON)
+        let rendered = HTMLArtifactDocument.render(html: html, artifactConfigurationJSON: configurationJSON)
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Self.loadLimit)
             self?.loaded(false)
@@ -142,9 +144,9 @@ import WovenProtocol
             view.loadHTMLString(rendered, baseURL: nil)
         }
         timer.cancel()
-        // As the library does once the page loads: its first data event, with no rows.
+        // As the library does once the page loads.
         _ = try? await view.callAsyncJavaScript(
-            "window.__wovenArtifactUpdate?.(token, JSON.parse(state), null, true)",
+            "window.__wovenArtifactUpdate?.(token, JSON.parse(state))",
             arguments: ["token": token, "state": DesktopArtifactStateSnapshot(document.artifactStateSnapshot).json],
             in: nil, contentWorld: .page)
         try? await Task.sleep(for: .milliseconds(300))
@@ -253,6 +255,12 @@ import WovenProtocol
                 "window.__wovenArtifactStateReply?.(token, requestID, JSON.parse(payload))",
                 arguments: ["token": self.token, "requestID": requestID, "payload": payload], in: nil, contentWorld: .page)
         }
+    }
+
+    /// A preview runs no script of the person's: one could change their data.
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        (["error": "An app's data is not loaded in a preview."], nil)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {

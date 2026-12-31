@@ -1215,7 +1215,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`: `app:<key>` for `wovenArtifact` keys and `form:…` for its inputs, each with its `version`. In the `html` each embedded file is a short `woven-asset:` stand-in, listed in `assets`.",
+    "description" : "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`: `app:<key>` for `wovenArtifact` keys and `form:…` for its inputs, each with its `version`. In the `html` each embedded file is a short `woven-asset:` stand-in, listed in `assets`. `dataLink` is the script the app's data comes from, when it has one.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1241,6 +1241,24 @@
         },
         "basedOn" : {
           "type" : "string"
+        },
+        "dataLink" : {
+          "properties" : {
+            "machine" : {
+              "type" : "string"
+            },
+            "machineID" : {
+              "type" : "string"
+            },
+            "script" : {
+              "type" : "string"
+            }
+          },
+          "required" : [
+            "machineID",
+            "script"
+          ],
+          "type" : "object"
         },
         "html" : {
           "type" : "string"
@@ -1274,13 +1292,13 @@
     "readOnly" : true
   },
   {
-    "description" : "Create a note (plain text) or an app: a page the person keeps in the library.\nAn app is HTML with inline <style> and <script>, placed in a page's <body> (24px padding, the system font, light and dark). It runs offline and reaches no network: no CDN libraries, web requests, links out or localStorage. It may use canvas, WebGL, Web Audio, <audio>, <video>, workers, WebAssembly, eval, and data: and blob: URLs. Any quoted string, src, href or url() that is the absolute path of a local file is embedded: an image, sound, video or font, or a .js, .mjs, .css, .json, .wasm, .csv or .txt file, but nothing hidden or in a hidden folder. To use a library, download it and name its file: `<script src=\"/tmp/chart.umd.js\"></script>`. At most 4 MB in all. With no files on this machine, as in the iPhone and iPad app or a channel, write everything into `html`.\nThe person opens it on a Mac, an iPhone or an iPad: fit any width from 360px, and answer touch as well as mouse and keys (pointer events, no hover-only controls). On each, alert, confirm and prompt ask the person, <input type=file> reads files they pick, and an <a download> with a blob: or data: href saves a file where they choose.\nState: an input, select or textarea with an id, name or data-woven-key saves and restores itself (data-woven-persist=\"false\" opts out). Save anything else as JSON with `window.wovenArtifact`: get(key, fallback), set(key, value) (a promise), remove(key), getAll(), and a `wovenartifactchange` window event when values change, e.g. `let best = wovenArtifact.get('best', 0);` then `wovenArtifact.set('best', score)`. Save on events, not every frame. At most 256 keys, 64 KB each, 256 KB in all: split long lists across keys.\nData: with `databaseID` and `query`, the rows (an array of objects) arrive as `window.wovenMatterData`, null until then; render on each `wovenmatterdatachange` window event.\nCheck an app with `preview_html` where it is offered. Returns its `artifactID`, `basedOn` stamp, and `missingFiles`: named local files that were not embedded.",
+    "description" : "Create a note (plain text) or an app: a page the person keeps in the library.\nAn app is HTML with inline <style> and <script>, placed in a page's <body> (24px padding, the system font, light and dark). It runs offline and reaches no network: no CDN libraries, web requests, links out or localStorage. It may use canvas, WebGL, Web Audio, <audio>, <video>, workers, WebAssembly, eval, and data: and blob: URLs. Any quoted string, src, href or url() that is the absolute path of a local file is embedded: an image, sound, video or font, or a .js, .mjs, .css, .json, .wasm, .csv or .txt file, but nothing hidden or in a hidden folder. To use a library, download it and name its file: `<script src=\"/tmp/chart.umd.js\"></script>`. At most 4 MB in all. With no files on this machine, as in the iPhone and iPad app or a channel, write everything into `html`.\nThe person opens it on a Mac, an iPhone or an iPad: fit any width from 360px, and answer touch as well as mouse and keys (pointer events, no hover-only controls). On each, alert, confirm and prompt ask the person, <input type=file> reads files they pick, and an <a download> with a blob: or data: href saves a file where they choose.\nState: an input, select or textarea with an id, name or data-woven-key saves and restores itself (data-woven-persist=\"false\" opts out). Save anything else as JSON with `window.wovenArtifact`: get(key, fallback), set(key, value) (a promise), remove(key), getAll(), and a `wovenartifactchange` window event when values change, e.g. `let best = wovenArtifact.get('best', 0);` then `wovenArtifact.set('best', score)`. Save on events, not every frame. At most 256 keys, 64 KB each, 256 KB in all: split long lists across keys.\nData: an app can also read and save data you keep on this machine in any form. Write a small executable script (with a `#!` line) that reads one JSON object from standard input and writes one JSON answer to standard output, and give its path as `dataScript`. It runs in its own folder, a process per request, for up to 60 seconds; a nonzero exit fails the request with its standard error. You decide what the requests are: treat their values as untrusted (bind SQL parameters), and answer with only what a view shows, a page at a time. In the app, `wovenData.watch(request, (data, status) => …)` calls back with the answer and again whenever it changes, so render from it; it returns a function that stops it. `data` is null until there is an answer, and `status` is `{live, at, error}`. `await wovenData.ask(request)` sends a request once, to save for instance, and refreshes every watch. While this machine is offline a watch keeps the last answer and `ask` rejects.\nCheck an app with `preview_html` where it is offered. Returns its `artifactID`, `basedOn` stamp, and `missingFiles`: named local files that were not embedded.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
-        "databaseID" : {
-          "description" : "An app's linked database.",
+        "dataScript" : {
+          "description" : "The absolute path here of the script an app's data comes from.",
           "type" : "string"
         },
         "html" : {
@@ -1301,10 +1319,6 @@
         },
         "projectID" : {
           "description" : "File it in this project.",
-          "type" : "string"
-        },
-        "query" : {
-          "description" : "The SELECT whose rows an app reads.",
           "type" : "string"
         },
         "text" : {
@@ -1350,7 +1364,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html` or its `path`; `appState` edits; an app's `databaseID` and `query`.\nNew HTML keeps the app's saved state and database link, so keep the state keys and input ids it uses. Keep each `woven-asset:` stand-in as you read it, and name new files by absolute path (see `create_artifact`). An open app reloads.\n`appState` edits are `{action: \"set\"|\"remove\", key, value, expectedVersion}`: `key` as `read_artifact` shows it (`app:best` for `wovenArtifact.set('best', …)`), `expectedVersion` that entry's `version`, left out for a new key.\nReturns the new `basedOn`, `missingFiles` (see `create_artifact`), and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
+    "description" : "Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html` or its `path`; `appState` edits; `dataScript`, which changes the script an app's data comes from (see `create_artifact`), and \"\" removes it.\nNew HTML keeps the app's saved state and data link, so keep the state keys and input ids it uses. Keep each `woven-asset:` stand-in as you read it, and name new files by absolute path (see `create_artifact`). An open app reloads.\n`appState` edits are `{action: \"set\"|\"remove\", key, value, expectedVersion}`: `key` as `read_artifact` shows it (`app:best` for `wovenArtifact.set('best', …)`), `expectedVersion` that entry's `version`, left out for a new key.\nReturns the new `basedOn`, `missingFiles` (see `create_artifact`), and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1392,8 +1406,8 @@
           "description" : "The stamp from when you read it.",
           "type" : "string"
         },
-        "databaseID" : {
-          "description" : "An app's linked database.",
+        "dataScript" : {
+          "description" : "The absolute path here of the script an app's data comes from.",
           "type" : "string"
         },
         "html" : {
@@ -1402,10 +1416,6 @@
         },
         "path" : {
           "description" : "Instead of `html`: the absolute path of the app's new HTML file on this machine.",
-          "type" : "string"
-        },
-        "query" : {
-          "description" : "The SELECT whose rows an app reads.",
           "type" : "string"
         },
         "text" : {
@@ -1445,6 +1455,41 @@
       "required" : [
         "artifactID",
         "basedOn"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Send one request to the script an app's data comes from, as the app does, and get its `answer`.\nIt reads or changes the app's data from any machine and fails while the machine that holds it is offline. The app's `html` (`read_artifact`) shows the requests its script takes.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "artifactID" : {
+          "description" : "The app.",
+          "type" : "string"
+        },
+        "request" : {
+          "description" : "The request, as the script takes it.",
+          "type" : "object"
+        }
+      },
+      "required" : [
+        "artifactID",
+        "request"
+      ],
+      "type" : "object"
+    },
+    "name" : "ask_app_data",
+    "outputSchema" : {
+      "properties" : {
+        "answer" : {
+
+        }
+      },
+      "required" : [
+        "answer"
       ],
       "type" : "object"
     },
@@ -1574,223 +1619,6 @@
       "type" : "object"
     },
     "readOnly" : true
-  },
-  {
-    "description" : "List every database (`databases`), or with `databaseID` describe one: its tables, columns and row counts.\nThe list gives each database's id, name, owning machine and description.",
-    "images" : false,
-    "inputSchema" : {
-      "additionalProperties" : false,
-      "properties" : {
-        "databaseID" : {
-          "description" : "The database.",
-          "type" : "string"
-        }
-      },
-      "required" : [
-
-      ],
-      "type" : "object"
-    },
-    "name" : "describe_database",
-    "outputSchema" : {
-      "properties" : {
-        "databases" : {
-          "items" : {
-            "properties" : {
-              "description" : {
-                "type" : "string"
-              },
-              "id" : {
-                "type" : "string"
-              },
-              "machine" : {
-                "type" : "string"
-              },
-              "machineID" : {
-                "type" : "string"
-              },
-              "name" : {
-                "type" : "string"
-              }
-            },
-            "required" : [
-              "id"
-            ],
-            "type" : "object"
-          },
-          "type" : "array"
-        },
-        "fromCopy" : {
-          "type" : "boolean"
-        },
-        "id" : {
-          "type" : "string"
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "tables" : {
-          "items" : {
-            "properties" : {
-              "columns" : {
-                "items" : {
-                  "properties" : {
-                    "name" : {
-                      "type" : "string"
-                    },
-                    "type" : {
-                      "type" : "string"
-                    }
-                  },
-                  "type" : "object"
-                },
-                "type" : "array"
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "rowCount" : {
-                "type" : "integer"
-              }
-            },
-            "required" : [
-              "name"
-            ],
-            "type" : "object"
-          },
-          "type" : "array"
-        }
-      },
-      "type" : "object"
-    },
-    "readOnly" : true
-  },
-  {
-    "description" : "Run one read-only SQL statement (SELECT) on a database and get its `rows`, each an object of its columns' values as text.\nWhen another machine owns the database, they come from its latest copy here (`fromCopy`).",
-    "images" : false,
-    "inputSchema" : {
-      "additionalProperties" : false,
-      "properties" : {
-        "databaseID" : {
-          "description" : "The database.",
-          "type" : "string"
-        },
-        "sql" : {
-          "description" : "One SQLite SELECT statement.",
-          "type" : "string"
-        }
-      },
-      "required" : [
-        "databaseID",
-        "sql"
-      ],
-      "type" : "object"
-    },
-    "name" : "query_database",
-    "outputSchema" : {
-      "properties" : {
-        "fromCopy" : {
-          "type" : "boolean"
-        },
-        "rows" : {
-          "items" : {
-            "type" : "object"
-          },
-          "type" : "array"
-        }
-      },
-      "required" : [
-        "rows"
-      ],
-      "type" : "object"
-    },
-    "readOnly" : true
-  },
-  {
-    "description" : "Run SQL that changes a database: CREATE TABLE, INSERT, UPDATE, DELETE; returns the rows `changes`.\nIt is carried out by the machine that owns the database and fails while that machine is offline.",
-    "images" : false,
-    "inputSchema" : {
-      "additionalProperties" : false,
-      "properties" : {
-        "databaseID" : {
-          "description" : "The database.",
-          "type" : "string"
-        },
-        "sql" : {
-          "description" : "SQLite statements.",
-          "type" : "string"
-        }
-      },
-      "required" : [
-        "databaseID",
-        "sql"
-      ],
-      "type" : "object"
-    },
-    "name" : "execute_database",
-    "outputSchema" : {
-      "properties" : {
-        "changes" : {
-          "type" : "integer"
-        },
-        "databaseID" : {
-          "type" : "string"
-        },
-        "name" : {
-          "type" : "string"
-        }
-      },
-      "required" : [
-        "databaseID",
-        "changes"
-      ],
-      "type" : "object"
-    },
-    "readOnly" : false
-  },
-  {
-    "description" : "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
-    "images" : false,
-    "inputSchema" : {
-      "additionalProperties" : false,
-      "properties" : {
-        "description" : {
-          "description" : "What it holds.",
-          "type" : "string"
-        },
-        "machineID" : {
-          "description" : "The machine that owns it.",
-          "type" : "string"
-        },
-        "name" : {
-          "description" : "Its name.",
-          "type" : "string"
-        }
-      },
-      "required" : [
-        "name"
-      ],
-      "type" : "object"
-    },
-    "name" : "create_database",
-    "outputSchema" : {
-      "properties" : {
-        "databaseID" : {
-          "type" : "string"
-        },
-        "machineID" : {
-          "type" : "string"
-        },
-        "name" : {
-          "type" : "string"
-        }
-      },
-      "required" : [
-        "databaseID"
-      ],
-      "type" : "object"
-    },
-    "readOnly" : false
   },
   {
     "description" : "The person's machines (id, name, online, the runtimes `start_session` can use there) and projects (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
@@ -2826,7 +2654,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Check a visual reply before publishing it with `render_html`: get a PNG of it as the chat shows it.\nGive the same `html` or `path`. With the image come its console messages, its content height, and `missingImages`: local image paths it refers to that are missing, unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 as in the chat; when you will pass `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark.\nOr check an app as it runs in the library, offline and with its saved state: give `app` with its `html` or `path`, or an app's `artifactID` for that app (with new `html` or `path`, the new HTML on its saved state). `script` runs after it loads, to click, type or play (`document.querySelector('#add').click(); return document.title`); what it returns comes back as `scriptResult`, with the `state` the app saved, its console messages, errors and blocked loads, and `missingFiles`. Database rows are not loaded, sound is muted, and alert and confirm are answered OK, prompt with its default, all logged. The app's view is `width` by `height` (default 720 by 600).\nNothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.",
+    "description" : "Check a visual reply before publishing it with `render_html`: get a PNG of it as the chat shows it.\nGive the same `html` or `path`. With the image come its console messages, its content height, and `missingImages`: local image paths it refers to that are missing, unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 as in the chat; when you will pass `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark.\nOr check an app as it runs in the library, offline and with its saved state: give `app` with its `html` or `path`, or an app's `artifactID` for that app (with new `html` or `path`, the new HTML on its saved state). `script` runs after it loads, to click, type or play (`document.querySelector('#add').click(); return document.title`); what it returns comes back as `scriptResult`, with the `state` the app saved, its console messages, errors and blocked loads, and `missingFiles`. Its data script is not run (`wovenData` reports an error), sound is muted, and alert and confirm are answered OK, prompt with its default, all logged. The app's view is `width` by `height` (default 720 by 600).\nNothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.",
     "images" : true,
     "inputSchema" : {
       "additionalProperties" : false,

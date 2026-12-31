@@ -189,8 +189,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var wakesParent: Bool
   /// The scheduled task that started it.
   public var scheduleID: String?
-  /// Where it stands, for a subagent, in a list (`ListSessions`): read from
-  /// its transcript with it.
+  /// Where it stands, for a subagent or a session a channel started, in a
+  /// list (`ListSessions`): read from its transcript with it.
   public var subagent: SubagentStanding?
   /// The pull requests linked to it and the runs it watches, oldest first;
   /// nil when there are none.

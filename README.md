@@ -39,7 +39,7 @@ without a Woven Matter account or hosted service.
   with the link or attachment. Agents with Vault enabled can find and read
   your saves from a chat.
 - **Use Woven MCP.** Choose which tools agents can use to manage sessions,
-  edit notes, search history and Library, schedule work, query databases
+  edit notes, search history and Library, schedule work
   and browse the web.
 - **Keep your work beside the chat.** Open notes, apps, browser tabs, and
   document previews next to a conversation and work on them with the agent.

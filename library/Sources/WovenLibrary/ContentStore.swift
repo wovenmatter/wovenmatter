@@ -6,7 +6,7 @@ import CryptoKit
 import Crypto
 #endif
 
-// Large content (attachments, images, database copies) lives in `files/`
+// Large content (attachments, images) lives in `files/`
 // beside the library, named by its SHA-256 digest. Synced rows carry only the
 // digest; a machine fetches the bytes by digest when it needs them.
 

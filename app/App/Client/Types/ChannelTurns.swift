@@ -8,6 +8,8 @@ struct ChannelTurn: Identifiable {
         case user(Int)
         case working(Int)
         case reply(Int)
+        /// What a turn started or published before a message steered into it.
+        case published(Int)
     }
 
     let id: ID
@@ -38,7 +40,13 @@ struct ChannelTurn: Identifiable {
         return turns.suffix(newest)
     }
 
-    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?) -> [Self] {
+    /// Where the first row still there of those `shown` is in `turns`: a report's row goes as its session's card loads.
+    static func firstLeft(of shown: ArraySlice<Self>, in turns: [Self]) -> Int? {
+        shown.lazy.compactMap { row in turns.firstIndex { $0.id == row.id } }.first
+    }
+
+    /// The entries in `quiet` (`ChannelDisplayEntry.quietReports`) time their turns as the others do, without a row.
+    static func rows(_ entries: [ChannelDisplayEntry], running: Bool, streaming: String?, startedAt: Date?, quiet: Set<Int> = []) -> [Self] {
         var rows: [Self] = []
         var input: ChannelDisplayEntry?
         var notes: [ChannelDisplayEntry] = []
@@ -52,17 +60,26 @@ struct ChannelTurn: Identifiable {
             output = []
         }
         for entry in entries {
-            if entry.isUser {
+            if entry.isNotice {
+                // A line of its own, which neither ends the turn it came in nor answers it.
+                rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
+            } else if entry.isUser {
                 // Stopping during a tool can leave no final assistant entry. Only a
                 // steer may carry the clock, notes or publications into this input.
                 if !entry.isSteering { finish() }
                 if input == nil { input = entry }
+                if quiet.contains(entry.id) { continue }
+                // A session stays where it was started, before what was said after it. The turn goes on below.
+                if let last = output.last, output.contains(where: { !$0.sessions.isEmpty }) {
+                    rows.append(Self(id: .published(last.id), startedAt: nil, commentary: [], messages: output))
+                    output = []
+                }
                 rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
             } else if entry.isCommentary {
                 notes.append(entry)
             } else {
                 output.append(entry)
-                // A file (including its caption) or visual is published mid-turn, not a final answer.
+                // A file (including its caption), visual or started session comes mid-turn, not as a final answer.
                 if entry.isPublication && !entry.isStopped && entry.error == nil { continue }
                 finish()
             }
@@ -105,6 +122,8 @@ struct ChannelMessageSender: Equatable, Sendable {
 
     /// The message is the session's report to the channel that started it: what its turn came to, or that it needs input.
     var report: SubagentMark.Outcome? { source == .subagent ? outcome ?? .finished : nil }
+    /// The report says how the session's turn ended.
+    var reportsEnd: Bool { report.map { $0 != .question && $0 != .unreachable } ?? false }
     /// A timer or wake-up of the channel's own sent it.
     var isTimer: Bool { source == .timer || source == .wakeUp }
 }
@@ -136,22 +155,38 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var isStopped: Bool
     var isCommentary = false
     var isSteering = false
+    /// Woven's own line about the chat: its goal was met, or paused.
+    var isNotice = false
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
+    var sessions: [Notice] = []
     /// Files the person attached to their message, or the files the channel handed back with `send_file`.
     var attachments: [Attachment] = []
 
-    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty }
+    var isPublication: Bool { !attachments.isEmpty || !visualReplies.isEmpty || !sessions.isEmpty }
+    /// Nothing but the sessions it started: no words to copy or to start a thread from.
+    var isSessionsOnly: Bool { !sessions.isEmpty && text.isEmpty && attachments.isEmpty && visualReplies.isEmpty && error == nil }
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
+
+    /// Whether the paths in its text name files here: those of a reply are on the channel's machine.
+    func namesFiles(of machineID: String, on thisMachineID: String?) -> Bool {
+        !isUser && !isCommentary && machineID == thisMachineID
+    }
 }
 
 /// What one open channel conversation shows.
 struct ChannelConversationState: Equatable, Sendable {
     struct Pending: Equatable, Identifiable, Sendable {
-        let id: Int
+        /// The name it was sent with (`clientId`), which its entry carries.
+        let id: String
         let text: String
+        /// The files, notes and chats attached to it.
+        var attachments: [AgentMessageAttachmentDraft] = []
+        /// The same as its entry will have them, once they are on the channel's machine.
+        var files: [Attachment]?
     }
 
     var entries: [ChannelDisplayEntry] = []
@@ -162,6 +197,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var startedAt: Date?
     /// The running turn's checklist; it goes when the turn ends, finished or not, as a chat's does.
     var plan: [PlanEntry] = []
+    /// What the channel works toward here until it is met or deleted.
+    var goal: String?
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
 }
@@ -182,11 +219,12 @@ extension ChannelDisplayEntry {
                   createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
                   error: entry.error, issue: ChannelReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
                   isCommentary: entry.commentary == true, isSteering: entry.steering == true,
+                  isNotice: entry.notice == true,
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
                   },
-                  attachments: entry.attachments ?? [])
+                  sessions: entry.sessions ?? [], attachments: entry.attachments ?? [])
         if let from = entry.from {
             attribute(to: ChannelMessageSender(name: from.name, sessionID: from.sessionId, channelID: from.channelId,
                                                conversationID: from.conversationId,
@@ -195,12 +233,17 @@ extension ChannelDisplayEntry {
         }
     }
 
+    /// What a goal's own turn shows, as in a chat.
+    static let goalText = "Continuing toward the goal."
+
     /// Says who sent it. A report shows as its outcome, and a channel's message without the line that names it to the model.
     private mutating func attribute(to from: ChannelMessageSender) {
         if from.report != nil {
             text = ""
         } else if from.channelID != nil {
             text = ItemAuthor.withoutChannelLine(text)
+        } else if from.source == .goal {
+            text = Self.goalText
         }
         sender = from
     }
@@ -254,10 +297,19 @@ extension ChannelDisplayEntry {
                 shown.visualReplies = [ConversationHTMLRenderReference(id: item.id, title: reply.title, height: reply.height, width: reply.width,
                                                                        digest: reply.digest)]
                 entries.append(shown)
+            case .notice(let notice) where notice.kind == .subagentStarted:
+                var shown = entry(item, isUser: false, text: "")
+                shown.sessions = [notice]
+                entries.append(shown)
             // A report of a session the channel started is a message the channel was sent, not a failure.
             case .notice(let notice) where notice.kind == .subagentReport: break
             case .notice(let notice) where notice.kind == .turnEnded:
                 entries.append(entry(item, isUser: false, text: ""))
+            // The goal's own lines: one that paused it is saved as a cut-off turn, as in a chat.
+            case .notice(let notice) where item.author?.source == .goal:
+                var shown = entry(item, isUser: false, text: notice.text)
+                shown.isNotice = true
+                entries.append(shown)
             case .notice(let notice):
                 let stopped = notice.kind == .interrupted
                 let error = stopped ? nil : notice.text
@@ -272,6 +324,29 @@ extension ChannelDisplayEntry {
             }
         }
         return entries
+    }
+}
+
+extension ChannelDisplayEntry {
+    /// The reports a started session's card stands for: how its turns ended. One keeps its row while the card is
+    /// not loaded, and when a thread starts from it (`threadStarts`). A report follows its card, and newer
+    /// messages are always loaded, so a card that shows has its reports.
+    static func quietReports(_ entries: [Self], threadStarts: Set<Int>) -> Set<Int> {
+        let carded = Set(entries.lazy.flatMap(\.sessions).flatMap { $0.subagents ?? [] }.map(\.sessionID))
+        guard !carded.isEmpty else { return [] }
+        return Set(entries.lazy.filter { entry in
+            guard let sender = entry.sender, sender.reportsEnd, let id = sender.sessionID else { return false }
+            return carded.contains(id) && !threadStarts.contains(entry.id)
+        }.map(\.id))
+    }
+
+    /// Each session's newest report of how a turn ended, else its newest, for the card that stands for it.
+    static func reports(_ entries: [Self]) -> [String: ChannelMessageSender] {
+        var reports: [String: ChannelMessageSender] = [:]
+        for case let sender? in entries.lazy.map(\.sender) where sender.report != nil {
+            if let id = sender.sessionID, sender.reportsEnd || reports[id]?.reportsEnd != true { reports[id] = sender }
+        }
+        return reports
     }
 }
 
@@ -297,11 +372,12 @@ extension ChannelConversationState {
         self.init()
         entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
         running = snapshot.running
+        goal = snapshot.goal
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
-        let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
-        self.pending = pending.filter { !recorded.contains($0.text) }
+        let recorded = Set(snapshot.entries.compactMap(\.clientId))
+        self.pending = pending.filter { !recorded.contains($0.id) }
     }
 
     mutating func apply(_ event: ChannelsWire.StreamEvent) {
@@ -317,13 +393,13 @@ extension ChannelConversationState {
             streaming = (streaming ?? "") + text
         case .entry(let wire):
             let entry = ChannelDisplayEntry(wire)
-            if entry.isUser, entry.sender == nil, let index = pending.firstIndex(where: { $0.text == entry.text }) {
-                pending.remove(at: index)
-            }
+            if let id = wire.clientId { pending.removeAll { $0.id == id } }
             entries = Self.merge(entries, [entry])
-            if !entry.isUser { streaming = nil }
+            if !entry.isUser, !entry.isNotice { streaming = nil }
         case .plan(let entries):
             plan = entries
+        case .goal(let goal):
+            self.goal = goal
         case .error:
             break
         }
@@ -352,12 +428,12 @@ struct ExportedMessage {
 
 extension ChannelDisplayEntry {
     /// What an export has of it: its words and files, and of a session's report what it came to.
-    /// Nil when it has none of them, as for a stop or a visual reply.
+    /// Nil when it has none of them, as for a stop or a visual reply, and for Woven's own line.
     var exported: ExportedMessage? {
         let outcome = sender?.report?.words
         let text = outcome.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? text
-        guard !text.isEmpty || !attachments.isEmpty else { return nil }
-        return ExportedMessage(sender: sender.map { $0.isTimer ? "Timer" : "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
+        guard !isNotice, !text.isEmpty || !attachments.isEmpty else { return nil }
+        return ExportedMessage(sender: sender.map { $0.isTimer ? "Timer" : $0.source == .goal ? "Goal" : "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
                                createdAt: createdAt, text: text, attachments: attachments)
     }
 }

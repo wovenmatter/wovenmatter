@@ -109,7 +109,7 @@ run_swift_tests() (
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{DropPlacement,Machine,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
+        app/App/Client/Types/{ChannelChatKey,DropPlacement,Machine,SubagentStatus,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
         -o "$products/check-inbox-activity"
       "$products/check-inbox-activity"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
@@ -130,6 +130,11 @@ run_swift_tests() (
         -o "$products/check-channel-cards"
       "$products/check-channel-cards"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        ios/Sources/MobileApp/Channels/ChannelPermission.swift scripts/test-support/ChannelPermissionTests.swift \
+        -o "$products/check-channel-permission"
+      "$products/check-channel-permission"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/ChannelsWireMapping.swift \
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
         scripts/test-support/ChannelProfileSpeedTests.swift \
@@ -139,6 +144,9 @@ run_swift_tests() (
         app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
         -o "$products/check-shared-on-send"
       "$products/check-shared-on-send"
+      swiftc -swift-version 6 app/App/Documents/AppDataJavaScript.swift scripts/test-support/AppDataPageTests.swift \
+        -o "$products/check-app-data"
+      "$products/check-app-data"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
         scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
@@ -228,7 +236,7 @@ case "${1:---all}" in
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
         swiftc -swift-version 6 app/App/Views/{HTMLArtifactDocument,WovenColors,ArtifactStateScript,AppPagePanels}.swift \
-          app/App/Documents/ArtifactStateJavaScript.swift scripts/test-support/AppRuntimeTests.swift -o "$scratch/check-app-runtime"
+          app/App/Documents/{ArtifactStateJavaScript,AppDataJavaScript}.swift scripts/test-support/AppRuntimeTests.swift -o "$scratch/check-app-runtime"
         "$scratch/check-app-runtime"
         swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
           scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"

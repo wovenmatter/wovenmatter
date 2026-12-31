@@ -19,12 +19,8 @@ struct DesktopNotePane: View {
     @State private var artifactHistory = ArtifactCodeHistory()
     @State private var showsVersionHistory = false
     @State private var showsCharacterCount = false
-    @State private var linkedDataJSON: String?
-    @State private var linkedDataError: String?
     /// Why the note's latest edit could not be saved; the edit stays on screen.
     @State private var unsavedReason: String?
-    @State private var isRefreshingLinkedData = false
-    @State private var activeLinkedDataRefreshID: UUID?
 
     /// The document JSON as the server holds it, with this Mac's edits applied.
     private var content: String {
@@ -119,34 +115,6 @@ struct DesktopNotePane: View {
         document.wrappedValue
     }
 
-    private var databaseLinks: [DatabaseArtifactLink] {
-        [currentDocument.databaseLink].compactMap { $0 }
-            + currentDocument.blocks.flatMap { block -> [DatabaseArtifactLink] in
-                switch block {
-                case .table(let table): return [table.databaseLink].compactMap { $0 }
-                case .richText(let text): return text.runs.compactMap(\.databaseLink)
-                }
-            }
-    }
-
-    private var hasDatabaseLinks: Bool { !databaseLinks.isEmpty }
-
-    private var databaseLinkSignature: String {
-        databaseLinks.map {
-            "\($0.sourceID)|\($0.databaseID)|\($0.sqliteQuery ?? "")"
-        }.joined(separator: "\n")
-    }
-
-    private var linkedDataStatus: String {
-        var seen = Set<String>()
-        return databaseLinks.compactMap { link -> String? in
-            guard let database = model.databases.snapshot.database(
-                sourceID: link.sourceID, databaseID: link.databaseID
-            ), seen.insert(database.id).inserted else { return nil }
-            return "\(database.name): \(DatabaseFreshness.description(database))"
-        }.joined(separator: " · ")
-    }
-
     var body: some View {
         let currentDocument = self.currentDocument
         VStack(spacing: 0) {
@@ -182,25 +150,6 @@ struct DesktopNotePane: View {
                 Button { showsVersionHistory = true } label: {
                     Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).frame(width: 32, height: 32)
                 }.buttonStyle(WovenIconButtonStyle()).help("Version history").accessibilityLabel("Version history")
-                DatabaseLinkControl(
-                    document: document,
-                    snapshot: model.databases.snapshot
-                )
-                if hasDatabaseLinks {
-                    Button {
-                        Task { await refreshLinkedData() }
-                    } label: {
-                        if isRefreshingLinkedData {
-                            ProgressView().controlSize(.small).frame(width: 32, height: 32)
-                        } else {
-                            LucideIcon(glyph: .rotate, size: 14)
-                                .frame(width: 32, height: 32)
-                        }
-                    }
-                    .buttonStyle(WovenIconButtonStyle())
-                    .help("Refresh linked data")
-                    .disabled(isRefreshingLinkedData)
-                }
                 if currentDocument.kind == .note && documentIsEditable {
                     Button {
                         showsFormatting.toggle()
@@ -254,7 +203,8 @@ struct DesktopNotePane: View {
                         case .html where currentDocument.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                             AppBuildPrompt()
                         case .html:
-                            PersistentArtifactView(document: document, linkedDataJSON: linkedDataJSON,
+                            PersistentArtifactView(document: document,
+                                data: model.documents.appData(noteID: note.id, of: currentDocument),
                                 savedState: model.documents.appState(noteID: note.id),
                                 currentState: { model.documents.appState(noteID: note.id) },
                                 saveState: { model.documents.enqueueArtifactInput(noteID: note.id, edit: $0, after: $1) },
@@ -264,31 +214,10 @@ struct DesktopNotePane: View {
                     }
                 }
 
-                if !linkedDataStatus.isEmpty {
-                    Text(linkedDataStatus)
-                        .font(.system(size: 11))
-                        .foregroundStyle(databaseLinks.contains { link in
-                            model.databases.snapshot.database(
-                                sourceID: link.sourceID, databaseID: link.databaseID
-                            )?.offline == true
-                        } ? WovenPalette.warning : WovenPalette.mutedForeground)
-                        .lineLimit(1)
-                        .help(linkedDataStatus)
-                }
-
                 if let unsavedReason {
                     HStack(spacing: 6) {
                         LucideIcon(glyph: .alertTriangle, size: 12)
                         Text("Your latest changes aren't saved. \(unsavedReason)").lineLimit(2)
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.warning)
-                }
-
-                if let linkedDataError {
-                    HStack(spacing: 6) {
-                        LucideIcon(glyph: .alertTriangle, size: 12)
-                        Text(linkedDataError).lineLimit(2)
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(WovenPalette.warning)
@@ -358,127 +287,7 @@ struct DesktopNotePane: View {
         .onChange(of: artifactCode) { old, new in
             if let old, let new { artifactHistory.observe(old: old, new: new) }
         }
-        .onChange(of: model.databases.snapshot) { _, _ in
-            guard hasDatabaseLinks else { return }
-            Task { await refreshLinkedData() }
-        }
-        .task(id: "\(note.id):\(databaseLinkSignature)") {
-            guard hasDatabaseLinks else {
-                activeLinkedDataRefreshID = nil
-                isRefreshingLinkedData = false
-                linkedDataJSON = nil
-                linkedDataError = nil
-                return
-            }
-            await refreshLinkedData()
-        }
     }
-
-    private func refreshLinkedData() async {
-        guard hasDatabaseLinks else { return }
-        let refreshID = UUID()
-        activeLinkedDataRefreshID = refreshID
-        isRefreshingLinkedData = true
-        defer {
-            if activeLinkedDataRefreshID == refreshID {
-                activeLinkedDataRefreshID = nil
-                isRefreshingLinkedData = false
-            }
-        }
-        let snapshot = currentDocument
-        linkedDataError = nil
-        do {
-            switch snapshot.kind {
-            case .html:
-                if let link = snapshot.databaseLink {
-                    let data = try await model.documents.linkedData(for: link)
-                    guard !Task.isCancelled,
-                          activeLinkedDataRefreshID == refreshID,
-                          currentDocument.kind == .html,
-                          currentDocument.databaseLink == link else { return }
-                    linkedDataJSON = data.json
-                }
-            case .note:
-                var loaded: [(table: NoteTableBlock, data: DatabaseTabularData)] = []
-                for block in snapshot.blocks {
-                    guard case .table(let table) = block,
-                          let link = table.databaseLink ?? snapshot.databaseLink else { continue }
-                    let data = try await model.documents.linkedData(for: link)
-                    guard !Task.isCancelled,
-                          activeLinkedDataRefreshID == refreshID else { return }
-                    loaded.append((table, data))
-                }
-                var values: [(blockID: String, id: String, runs: [NoteTextRun], value: String)] = []
-                var scalarQueries: [String: DatabaseTabularData] = [:]
-                var valueIDs = Set<String>()
-                for block in snapshot.blocks {
-                    guard case .richText(let text) = block else { continue }
-                    var seen = Set<String>()
-                    for run in text.runs {
-                        guard let link = run.databaseLink, let id = run.databaseValueID,
-                              seen.insert(id).inserted else { continue }
-                        let indices = text.runs.indices.filter { text.runs[$0].databaseValueID == id }
-                        let expected = indices.map { text.runs[$0] }
-                        guard valueIDs.insert(id).inserted,
-                              let first = indices.first, let last = indices.last,
-                              last - first + 1 == indices.count,
-                              expected.allSatisfy({ $0.databaseLink == link }) else {
-                            throw InlineDatabaseValueError.conflictingLinks
-                        }
-                        let key = "\(link.sourceID)|\(link.databaseID)|\(link.sqliteQuery ?? "")"
-                        let data: DatabaseTabularData
-                        if let cached = scalarQueries[key] {
-                            data = cached
-                        } else {
-                            data = try await model.documents.linkedData(for: link)
-                            scalarQueries[key] = data
-                        }
-                        guard !Task.isCancelled, activeLinkedDataRefreshID == refreshID else { return }
-                        guard data.columns.count == 1, data.rows.count == 1, data.rows[0].count == 1 else {
-                            throw InlineDatabaseValueError.scalarRequired
-                        }
-                        let value = data.rows[0][0]
-                        guard value.rangeOfCharacter(from: .newlines) == nil else {
-                            throw InlineDatabaseValueError.multilineValue
-                        }
-                        values.append((text.id, id, expected, value))
-                    }
-                }
-                guard activeLinkedDataRefreshID == refreshID else { return }
-                var latest = currentDocument
-                var skippedChangedTable = false
-                for item in loaded {
-                    guard let index = latest.blocks.firstIndex(where: { $0.id == item.table.id }),
-                          case .table(let existing) = latest.blocks[index],
-                          existing == item.table else {
-                        skippedChangedTable = true
-                        continue
-                    }
-                    latest.blocks[index] = .table(item.data.applying(to: existing))
-                }
-                for value in values {
-                    guard let index = latest.blocks.firstIndex(where: { $0.id == value.blockID }),
-                          case .richText(var text) = latest.blocks[index],
-                          text.refreshDatabaseValue(id: value.id, expectedRuns: value.runs, value: value.value) else {
-                        skippedChangedTable = true
-                        continue
-                    }
-                    latest.blocks[index] = .richText(text)
-                }
-                if latest != currentDocument { document.wrappedValue = latest }
-                if skippedChangedTable { linkedDataError = linkedDataChangedMessage }
-            }
-        } catch {
-            guard !Task.isCancelled,
-                  activeLinkedDataRefreshID == refreshID else { return }
-            linkedDataError = error.localizedDescription
-        }
-    }
-
-    private var linkedDataChangedMessage: String {
-        "This note changed while data was loading. Your edits were kept. Refresh again."
-    }
-
 }
 
 /// The artifact's title, drawn by AppKit at the height its text needs, so the
@@ -626,23 +435,6 @@ private struct ArtifactTitleField: NSViewRepresentable {
             guard wantsFocus, let window else { return }
             wantsFocus = false
             window.makeFirstResponder(self)
-        }
-    }
-}
-
-private enum InlineDatabaseValueError: LocalizedError {
-    case scalarRequired
-    case multilineValue
-    case conflictingLinks
-
-    var errorDescription: String? {
-        switch self {
-        case .scalarRequired:
-            "An inline value needs a query returning exactly one row and one column. Ask your agent to fix the link."
-        case .multilineValue:
-            "This linked value contains multiple lines. Ask your agent to display it in a table."
-        case .conflictingLinks:
-            "An inline value has conflicting database links. Ask your agent to fix the link."
         }
     }
 }

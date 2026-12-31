@@ -67,8 +67,7 @@ public enum WovenInstructions {
       call it directly; never `search` for a `woven` tool.
       - Every `woven` tool resolves to a JSON object, whose shape follows `→` below: lists are arrays of \
       objects under one name, and a field that is false or empty is left out. Everything listed has its own id as \
-      `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`, `databaseID`, \
-      `scheduleID`). Pass ids straight back as arguments. A tool \
+      `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`, `scheduleID`). Pass ids straight back as arguments. A tool \
       that fails rejects with an Error with its message; catch it to go on. One rejected call fails a whole \
       `Promise.all` unless each call is caught.
       - Images a tool returns (`preview_html`, and screenshots and snapshots from `browser`, `computer` and `simulator`) reach \
@@ -143,7 +142,7 @@ public enum WovenInstructions {
   }
 
   /// What a session on an iPhone or iPad is told: the same, without what a
-  /// device does not have (a shell, databases, other machines' sessions, the
+  /// device does not have (a shell, other machines' sessions, the
   /// browser and computer use).
   public static let forDevice = """
     You are running inside Woven Matter, in its app on the person's iPhone or iPad. \
@@ -187,7 +186,7 @@ public enum WovenInstructions {
   /// `simulator`: what a chat session is told of `simulator`, which channels are not offered.
   private static func about(preview: String, reports: String, subagents: String = "", pages: String = "", simulator: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
-    Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
+    Woven keeps notes, apps (live HTML documents), projects, every agent session, and the \
     channels, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
@@ -198,7 +197,11 @@ public enum WovenInstructions {
     them with `send_file` and its absolute path. It arrives in this chat as an attachment they can open and \
     download on any of their machines, and it is kept in their Library. Never just write a file's path in your \
     reply for them to open: a path works only on the machine where the file is.
-    - A database belongs to one machine. Writes go to it and fail while it is offline; reads use the latest copy.
+    - When an app needs data that grows or that agents add to, keep the data outside the library, on the machine it \
+    belongs to, in whatever suits it (SQLite, Postgres, files, an online service), and link the app to it with \
+    `dataScript`, as `create_artifact` describes. The app stays up to date by itself, so a scheduled agent only \
+    writes data and never edits the app. Agents on any machine reach the same data with `ask_app_data`. Woven \
+    does not back this data up: keep it outside temporary folders, tell the person where it is, and offer to schedule a backup.
     - Sessions run on one machine. `start_session`, `send_to_session`, `configure_session` and `stop_session` \
     reach other machines' sessions too; use them only when the work needs another agent. `list_places` shows the \
     machines, projects and runtimes, and `list_models` each runtime's models, thinking levels and permission \

@@ -307,6 +307,10 @@ export async function startRuntime(
             self.reportLimit(channel.id, conversationId, model, limit),
           fallbackNote: (conversationId) => self.fallbackNote(channel.id, conversationId),
           locateFile,
+          goals: {
+            awaitsReport: async (conversationId) =>
+              (await host.call("sessions.owed", { channelId: channel.id, conversationId })).owed,
+          },
           onTurnEnd: (conversationId, id) => turnEnded(channel.id, { conversationId, id }),
           memory: async () => memorySection((await self.registry.memory(channel.id)).facts),
           recordUsage: (conversationId, purpose, usage) =>

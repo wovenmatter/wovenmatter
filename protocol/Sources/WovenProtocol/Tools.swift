@@ -47,7 +47,8 @@ public struct ToolResult: Codable, Sendable, Hashable {
   /// MCP's `structuredContent`: what a script gets from the call.
   public var structuredContent: JSONValue?
   /// MCP's `_meta`: what the agent is not shown. `render_html` gives the visual
-  /// reply it published as `wovenVisualReply` (a `VisualReply`), for the channels runtime's chat.
+  /// reply it published as `wovenVisualReply` (a `VisualReply`), and `start_session` the session
+  /// a channel started as `wovenSession` (a `Notice`), for the channels runtime's chat.
   public var meta: JSONValue?
 
   private enum CodingKeys: String, CodingKey {

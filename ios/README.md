@@ -84,7 +84,7 @@ right now". The development version defaults to
   place the UI touches the core), `Shell/` (the Settings, Usage, Home, Library and Inbox tabs, `MobileRoute`, the
   bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
-  `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
+  `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library and
   Usage) and `Settings/`.
 - `Sources/WovenDevice`: the in-app host. It runs `WovenServerCore` over the
   device's library, keeps the machines' addresses and links, hands the device's
@@ -121,11 +121,18 @@ are **Woven Matter** (`com.wovenmatter.wovenmatter`, links `wovenmatter://`),
 the TestFlight app. The two install side by side, and a development Mac
 instance's code opens the Dev app.
 
-In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in the launch
-environment connects to that Mac at launch. For a Mac to connect to, start a
-development instance on the tailnet: `scripts/build_and_run.sh --instance NAME
---port PORT`. `WOVENMATTER_SHOW_APP` set to an App's HTML shows the App with it at
-launch, kept in the library from the first time, as the UI tests do.
+For the Simulator, start a development instance that only this Mac reaches:
+`scripts/build_and_run.sh --instance NAME --loopback PORT`. A Debug build in the
+Simulator with `WOVENMATTER_CONNECT_LOOPBACK` set to that port in the launch
+environment connects to it, and to the instances linked to it, and to nothing
+else: it keeps its own data folder and ignores `WOVENMATTER_CONNECT_CODE`.
+Neither uses Tailscale.
+
+For a real iPhone or iPad, put the instance on your tailnet with `--port PORT`
+instead. In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in
+the launch environment connects to that Mac at launch.
+`WOVENMATTER_SHOW_APP` set to an App's HTML
+shows the App with it at launch, kept in the library from the first time, as the UI tests do.
 
 ## TestFlight
 
