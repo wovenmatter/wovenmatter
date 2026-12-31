@@ -108,8 +108,6 @@ struct ConversationComposer: View {
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
     /// The Tools popover of a new chat, before it has a session.
     var newChatTools: NewChatTools? = nil
-    /// When set, the add button goes straight to the upload action under this label.
-    var directAttachmentLabel: String? = nil
     /// Offered Escape first, after slash commands. Returns whether it handled the key.
     var onEscapeKey: (() -> Bool)? = nil
     @Environment(\.wovenTheme) private var theme
@@ -401,22 +399,10 @@ struct ConversationComposer: View {
                 || !attachments.isEmpty || !citations.isEmpty)
     }
 
-    private var slashQuery: String? {
-        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return nil }
-        return String(draft.dropFirst())
-    }
-
     private var matchingSlashCommands: [SessionSlashCommand] {
-        guard let query = slashQuery else { return [] }
-        let goalCommands = supportsGoals
-            ? [SessionSlashCommand(name: "goal", detail: "Ask the agent to pursue a goal", argumentHint: "objective")] : []
-        let commands = goalCommands + (sessionMetadata?.slashCommands ?? []).filter {
+        SessionSlashCommand.matching(draft, in: (supportsGoals ? [.goal] : []) + (sessionMetadata?.slashCommands ?? []).filter {
             !supportsGoals || $0.name.lowercased() != "goal"
-        }
-        let needle = query.lowercased()
-        return commands.filter { command in
-            needle.isEmpty || command.name.lowercased().hasPrefix(needle)
-        }
+        })
     }
 
     /// What typing has narrowed to: slash commands at the start of a draft.
@@ -518,7 +504,7 @@ struct ConversationComposer: View {
     }
 
     private func apply(_ item: ComposerCompletion) {
-        draft = "/\(item.command.name) "
+        draft = item.command.typed
         completionRequest += 1
         focus.request(true)
         openMenu = nil
@@ -698,27 +684,7 @@ struct ConversationComposer: View {
         .help(isCollapsed ? "Expand composer" : "Collapse composer")
     }
 
-    @ViewBuilder private var attachmentControl: some View {
-        if let directAttachmentLabel {
-            Button {
-                onActivate()
-                focus.request(false)
-                openMenu = nil
-                onAttachmentAction(.upload)
-            } label: {
-                LucideIcon(glyph: .plus, size: 16)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(ComposerControlButtonStyle())
-            .accessibilityLabel(directAttachmentLabel)
-            .help(directAttachmentLabel)
-        } else {
-            attachmentMenuControl
-        }
-    }
-
-    private var attachmentMenuControl: some View {
+    private var attachmentControl: some View {
         composerIconButton(
             icon: .plus,
             accessibilityLabel: "Add files or photos",

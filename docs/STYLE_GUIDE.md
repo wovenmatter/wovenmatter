@@ -648,6 +648,10 @@ when an intentional design change is accepted.
   but only the channel's progress messages unfold, never thinking or tool calls.
   A running channel reply's checklist shows as Tasks on the composer, as in chats,
   and hides while a private card is open; the tool call behind it stays hidden.
+  A chat's or channel chat's goal is one bar directly above the composer, Pursuing goal, with
+  Delete, and Expand for its words. On iPhone and iPad only channel chats have it, and the
+  "/" list, at the top of the composer. A turn the goal starts says Goal continuation above
+  its message, and that the goal was met or paused is one quiet line.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
@@ -698,10 +702,13 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. Channel chats, on
-  iPhone and iPad too, use that row for reports and questions of the sessions they
-  started, and put "From ‹name›" above the bubble of any other message the person did
-  not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
+  stop notices and reports from independently managed chats. On Mac, channel
+  chats show the same card and overview for the sessions they started, called
+  sessions, not subagents. They use the quiet row for those sessions' questions, and
+  for a report whose card the chat does not have. On iPhone and iPad, chats and
+  channels show a started session as one muted line, "Started “‹title›”.", and
+  channels use the quiet row for every report and question. Channel chats also put
+  "From ‹name›" above the bubble of any other message the person did not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -948,7 +955,15 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   than one could, then its name; a device never runs one. A machine that is
   away is named once above the rows. The search field above the list finds
   what the Mac's does. At regular width the list sits beside the
-  open chat. With no channels it says what channels are, with New channel, or
+  open chat. An open channel has a chat's "…" menu: Rename, Move to (its machine
+  checked; those offline or on a release that can't sync disabled, and saying which) and
+  Delete…, which asks first and is disabled while the channel or a thread runs. All three are
+  disabled while its machine is away or it moves; its subtitle then says how far, as its row
+  does. An open thread's menu has its row's actions. A menu goes by what the device last heard;
+  a change is made only by what the channel's machine answers as it is confirmed: one refused
+  says which channel or thread, what was not done and why, and a refused rename keeps the name
+  typed. A channel deleted from its menu closes its page; one
+  deleted elsewhere says so there. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,

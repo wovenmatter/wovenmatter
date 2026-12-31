@@ -728,6 +728,23 @@ next message resumes it. While a chat's subagents that wake it work for it,
 or their report is due, its goal waits: the turn the report starts continues
 it.
 
+A channel's main chat and each of its threads has a goal of its own, by the same
+rules, which the channels runtime keeps (`channels/src/goals.ts`).
+`conversation.goal` sets or clears it on the channel's machine. The runtime adds
+the next turn in the commit that ends the one before, so a crash neither loses
+nor repeats it, and the chat is never idle between: its timers wait. A goal's
+turn is any other turn, so a model out of usage falls back or fails it as it
+does a message's. The goal waits while the server says a session the chat
+started owes it a report (`sessions.owed`), until any message comes: its turn
+then decides what is next. It is in the channel's tables: it moves with the
+channel, and ends with its thread. Deleting a channel marks its goals in the
+same update, and they are paused when it next opens, before any of its work
+goes on. A goal's messages carry its ID: one still queued is taken back once the
+goal is cleared, replaced or paused, and the runtime's own `goal_met` ends only
+a goal that is not paused and that the model was told of. That it was met,
+or paused for doing nothing, is an entry of its own, which the library saves as
+a notice from the goal.
+
 ### Subagents
 
 All sessions are ordinary persistent chats the person can inspect, answer,
@@ -903,6 +920,17 @@ for permissions and waits.
   transcript for delivery and turn timing without taking a row. Questions,
   stop notices and reports from independently managed sessions keep their
   compact rows. The subagent's chat opens with a rule naming its parent.
+  A channel's chat shows the same card and overview for each session started
+  from it, though they are managed independently, and calls them sessions.
+  The channel's server gives its runtime the `subagentStarted` notice with
+  `start_session`'s result (`_meta.wovenSession`). The runtime keeps it with
+  the call and saves it after the call in the library's copy, so the card stays
+  where the session was started, live, in a saved copy and after a move. The
+  overview is found by channel and conversation, which a move keeps. A report
+  takes no row once its chat has the session's card. The card shows the name
+  and outcome the report gave once the session is deleted, and the outcome while
+  its machine cannot be reached. Lists read where a
+  channel's sessions stand (`Session.subagent`) as they do for subagents.
   Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
@@ -1697,7 +1725,8 @@ keeps it for all its channels.
   what it does not hold as the items arrive.
 - A chat message can carry files the person attached, within a session's
   limits, prepared as a session's are and put in the content store of the
-  channel's machine as it is sent, where they stay. The runtime reads each by digest through
+  channel's machine as it is sent, where they stay. An attached note or chat is one of
+  them, made into a file by the app as it is for a session. The runtime reads each by digest through
   the server (`content.file`) and gives the model what a Pi Durable chat gets:
   an image as an image, a text file as its text, any other file by its path in
   the store, which the channel's tools read. Text files past 100,000 bytes in
@@ -1709,6 +1738,9 @@ keeps it for all its channels.
   says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
   inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
   deletion of its thread, also drops a message whose files are still being read.
+- The app gives each message it sends an id (`clientId` of `message.send`), which the
+  message's entry carries. It shows the message faded, with its files, until that entry comes:
+  while the channel works, once its running tools finish.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever

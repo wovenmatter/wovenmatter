@@ -195,7 +195,7 @@ struct WorkspaceView: View {
     /// and each another chat or a channel started, from the moment it exists.
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter { $0.hasMessages || $0.managerID != nil }
+        overview?.listedConversations ?? []
     }
 
     /// The notes the sidebar lists.

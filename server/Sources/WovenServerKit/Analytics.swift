@@ -131,7 +131,7 @@ final class Analytics: Sendable {
   /// the channels. Reading, opening, browsing and settings do not count.
   static func qualifies(_ method: String, _ params: JSONValue) -> Bool {
     if method == ChannelsCall.method {
-      return ["message.send", "channels.create"].contains(params["request"]?["type"]?.string ?? "")
+      return ["message.send", "conversation.goal", "channels.create"].contains(params["request"]?["type"]?.string ?? "")
     }
     return qualifyingMethods.contains(method)
   }

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
-import { displayEntry } from "../src/transcript.ts";
+import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
 import type { ChannelSummary, ConversationSnapshot, MirrorChannel, ThreadSummary } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
@@ -319,6 +319,37 @@ describe("a channel's turns in the library", () => {
     expect((await open()).entries).toEqual(live);
   });
 
+  it("names each message by the id its app gave it once the channel has it, not while it waits", async () => {
+    const { id: channelId } = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const names = (entries: readonly DisplayEntry[]) =>
+      entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.clientId]);
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    await open();
+    try {
+      await server.request("message.send", { channelId, text: "look it up", clientId: "a" });
+      await server.until(() => server.calls("tools.call").length > 0);
+      // The same words twice, waiting for the running tool, and the same again from an agent.
+      await server.request("message.send", { channelId, text: "again", clientId: "b" });
+      await server.request("message.send", { channelId, text: "again", clientId: "c" });
+      await server.request("message.send", { channelId, text: "again", outsideAgent: "an agent" });
+      expect(names((await open()).entries)).toEqual([["look it up", "a"]]);
+    } finally {
+      gate.resolve();
+    }
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    const { entries } = await open();
+    expect(names(entries)).toEqual([["look it up", "a"], ["again", "b"], ["again", "c"], ["again", undefined]]);
+    const live = new Map(server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "entry" ? [[message.event.entry.id, message.event.entry] as const] : []));
+    expect(names([...live.values()])).toEqual(names(entries));
+  });
+
   it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {
     const { id: channelId } = await start();
     const channel = await app.manager.get(channelId);
@@ -512,6 +543,28 @@ describe("library items", () => {
     expect(mirrorItems([call, result]).items.map((built) => built.item.kind)).toEqual(["assistant", "visualReply"]);
     expect(mirrorItems([call, result]).items[1]?.item.visualReply).toEqual(visualReply);
     expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
+  });
+
+  it("shows a session start_session started after the call, in the copy and in the chat, without the call in the chat", () => {
+    const session = { kind: "subagentStarted", text: "Started “Tests”.", subagents: [{ sessionID: "s-1", started: { runtime: "codex" } }] };
+    const call = entry(2, [
+      assistant([
+        { type: "text", text: "I'll have it tested." },
+        { type: "toolCall", id: "s1", name: "woven_start_session", arguments: { runtime: "codex", title: "Tests", message: "Run them." } },
+      ]),
+    ]);
+    const result = entry(3, [
+      { role: "toolResult", toolCallId: "s1", toolName: "woven_start_session", content: [{ type: "text", text: "{}" }], details: { wovenSession: session }, isError: false, timestamp: 2500 },
+    ]);
+    const items = mirrorItems([call, result]).items.map((built) => built.item);
+    expect(items.map((item) => [item.key, item.kind, item.session])).toEqual([
+      ["2", "assistant", undefined], ["2.1", "tool", undefined], ["2.2", "session", session],
+    ]);
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, sessions: [session] });
+    // A call that started nothing shows nothing.
+    const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
+    expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["assistant", "tool"]);
+    expect(displayEntry(failed)).toBeUndefined();
   });
 
   it("saves a file send_file handed back as the channel's message with it, after the call, in the copy and in the chat", () => {

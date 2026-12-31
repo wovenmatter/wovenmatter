@@ -109,7 +109,7 @@ run_swift_tests() (
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{DropPlacement,Machine,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
+        app/App/Client/Types/{ChannelChatKey,DropPlacement,Machine,SubagentStatus,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
         -o "$products/check-inbox-activity"
       "$products/check-inbox-activity"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
@@ -129,6 +129,11 @@ run_swift_tests() (
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelCardsTests.swift \
         -o "$products/check-channel-cards"
       "$products/check-channel-cards"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        ios/Sources/MobileApp/Channels/ChannelPermission.swift scripts/test-support/ChannelPermissionTests.swift \
+        -o "$products/check-channel-permission"
+      "$products/check-channel-permission"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/ChannelsWireMapping.swift \
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \

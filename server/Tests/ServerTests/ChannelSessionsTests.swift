@@ -182,6 +182,14 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async thr
   #expect(started.structuredContent?["next"]?.string?.contains("comes to this chat") == true, "\(text(started))")
   // A managed session of the thread, even asked for a subagent, as the Studio decided before it went on.
   #expect(started.structuredContent?["independent"] == .bool(true), "\(text(started))")
+  // The chat shows a card for it, which comes with the call's result; a repeated call has none of its own.
+  let card = try #require(try started.meta?["wovenSession"]?.decode(Notice.self), "\(String(describing: started.meta))")
+  #expect(card.kind == .subagentStarted && card.text == "Started “Map”." && card.subagents?.map(\.sessionID) == [sessionID]
+          && card.subagents?.first?.started?.runtime == StandInRuntime.kind)
+  let repeated = await tools.call("start_session", arguments: .object([
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Map"), "message": .string("Map the repo."),
+    "machineID": .string(b.server.machineID)]), caller: channel)
+  #expect(repeated.structuredContent?["alreadyStarted"] == .bool(true) && repeated.meta == nil, "\(text(repeated))")
   let remote = try #require(try await b.server.library.session(sessionID))
   #expect(remote.parentID == chatID && remote.independent == true && remote.subagentParentID == nil)
 
@@ -198,6 +206,9 @@ func aChannelHearsOnceInItsChatWhenEachTurnItAskedForEnds(moved: Bool) async thr
     }
   }
   #expect(try await eventually { try await reports().count == 1 })
+  // Where it stands is listed for its card, on the channel's machine too.
+  let standing = try await a.server.library.sessions(ids: [sessionID], standing: true).first?.subagent
+  #expect(standing?.outcome == .finished && standing?.working == false, "\(String(describing: standing))")
   let first = try #require(sent.withLock { $0.first })
   #expect(first["channelId"]?.string == "b1" && first["conversationId"] == .integer(7) && first["routing"]?.string == "reply"
           && first["from"]?["sessionId"]?.string == sessionID && first["deliveryId"]?.string?.hasPrefix("report:") == true)

@@ -594,10 +594,18 @@ private extension WovenTools {
 
   /// A channel started a session from one of its chats: the session's turns it
   /// asks for report to that chat, so it is told not to poll.
-  func startedByChannel(_ started: ToolResult, _ call: ToolRequest) async -> ToolResult {
-    guard call.caller.channelChatID != nil, !call.forwarded, !started.isError,
-          case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
-          let child = try? await library.session(id), child.parentID == call.caller.channelChatID else { return started }
+  func startedByChannel(_ given: ToolResult, _ call: ToolRequest) async -> ToolResult {
+    guard call.caller.channelChatID != nil, !call.forwarded, !given.isError,
+          case .object(var fields)? = given.structuredContent, let id = fields["sessionID"]?.string else { return given }
+    var started = given
+    // A channel's chat is its runtime's own; the notice a chat would save reaches it with the call's result,
+    // whether or not the session has synced here yet.
+    if fields["alreadyStarted"] != .bool(true), let runtime = call.arguments.optionalString("runtime"),
+       let title = call.arguments.optionalString("title"),
+       let notice = try? JSONValue(encoding: startedNotice(id, runtime: RuntimeKind(rawValue: runtime), title: title, fields)) {
+      started.meta = .object(["wovenSession": notice])
+    }
+    guard let child = try? await library.session(id), child.parentID == call.caller.channelChatID else { return started }
     fields["next"] = .string(child.wakesParent
       ? "Its result comes to this chat when the turn you asked for ends: do not wait on it or poll it."
       : "Its questions still reach you. For results, read its result with `read_session` when you need it.")
@@ -610,19 +618,24 @@ private extension WovenTools {
     guard call.caller.isChatSession, !call.forwarded, !started.isError, let own = call.caller.sessionID,
           case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
           let child = try? await library.session(id) else { return started }
-    // Named here, from what its runtime last reported, as the composer names them.
-    let configurations = sessions.configurations, permission = fields["permission"]?.string
-    let mark = SubagentMark(sessionID: id, started: configurations.stamp(child.runtime, model: fields["model"]?.string,
-                                                                         thinking: fields["thinking"]?.string),
-                            permission: permission, permissionName: configurations.permissionName(child.runtime, permission))
     // A repeated call found the one it started: its chat shows it already.
     if child.subagentParentID == own, fields["alreadyStarted"] != .bool(true) {
-      try? await sessions.host(for: own).record(Notice(kind: .subagentStarted, text: "Started “\(child.title)”.", subagents: [mark]))
+      try? await sessions.host(for: own).record(startedNotice(id, runtime: child.runtime, title: child.title, fields))
     }
     fields["next"] = .string(child.wakesParent
       ? "Its result wakes you when the turn you asked for ends: do not wait on it or poll it. Go on with other work, and end your turn when none is left."
       : "Its questions still reach you. For results, read its result with `read_session` when you need it.")
     return .structured(.object(fields), meta: started.meta)
+  }
+
+  /// What the chat that started a session shows its card from. Its choices are
+  /// named here, from what its runtime last reported, as the composer names them.
+  private func startedNotice(_ id: String, runtime: RuntimeKind, title: String, _ fields: [String: JSONValue]) -> Notice {
+    let configurations = sessions.configurations, permission = fields["permission"]?.string
+    let mark = SubagentMark(sessionID: id, started: configurations.stamp(runtime, model: fields["model"]?.string,
+                                                                         thinking: fields["thinking"]?.string),
+                            permission: permission, permissionName: configurations.permissionName(runtime, permission))
+    return Notice(kind: .subagentStarted, text: "Started “\(title)”.", subagents: [mark])
   }
 
   /// Why a mode is refused: it lets more through than the caller's own.

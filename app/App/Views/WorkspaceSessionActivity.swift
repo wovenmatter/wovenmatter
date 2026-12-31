@@ -86,8 +86,7 @@ struct WorkspaceIncomingAgentHeader: View {
         if let source = message.senderSessionID {
             let kind = message.senderKind
             if kind == .goal {
-                HStack(spacing: 5) { LucideIcon(glyph: .compass, size: 12); Text("Goal continuation") }
-                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(WovenPalette.mutedForeground)
+                WorkspaceGoalLabel()
             } else if kind == .timer {
                 WorkspaceTimerLabel()
             } else {
@@ -103,6 +102,14 @@ struct WorkspaceTimerLabel: View {
     var body: some View {
         Label("Timer", systemImage: "timer").font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(WovenPalette.mutedForeground)
+    }
+}
+
+/// Above a message a goal sent to go on.
+struct WorkspaceGoalLabel: View {
+    var body: some View {
+        HStack(spacing: 5) { LucideIcon(glyph: .compass, size: 12); Text("Goal continuation") }
+            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(WovenPalette.mutedForeground)
     }
 }
 
@@ -192,6 +199,8 @@ struct ChannelSenderHeader: View {
             WorkspaceSessionOutcomeRow(title: session?.title ?? sender.name, outcome: report, open: open)
         } else if sender.isTimer {
             WorkspaceTimerLabel()
+        } else if sender.source == .goal {
+            WorkspaceGoalLabel()
         } else {
             WorkspaceSenderLink(name: session?.title ?? sender.name, harness: session?.runtimeName,
                                 help: sender.channelID == nil ? "Open the session that sent this message"
