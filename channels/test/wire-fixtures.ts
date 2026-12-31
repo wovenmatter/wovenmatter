@@ -77,7 +77,9 @@ const thread = {
   createdAt: AT,
 } satisfies ThreadSummary;
 
-const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS } satisfies DisplayEntry;
+const userEntry = {
+  id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS, clientId: "m-1",
+} satisfies DisplayEntry;
 const failedEntry = {
   id: 13,
   conversationId: 4,

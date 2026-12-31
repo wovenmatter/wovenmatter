@@ -120,7 +120,7 @@ struct ChannelChatView: View {
                     }
                     .id(turn.id)
                 }
-                ForEach(state.pending) { item in ChannelPendingRow(text: item.text) }
+                ForEach(state.pending) { item in ChannelPendingRow(message: item) }
                 if !state.pending.isEmpty && !state.running && state.streaming == nil {
                     ChannelPendingWork()
                 }

@@ -108,8 +108,6 @@ struct ConversationComposer: View {
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
     /// The Tools popover of a new chat, before it has a session.
     var newChatTools: NewChatTools? = nil
-    /// When set, the add button goes straight to the upload action under this label.
-    var directAttachmentLabel: String? = nil
     /// Offered Escape first, after slash commands. Returns whether it handled the key.
     var onEscapeKey: (() -> Bool)? = nil
     @Environment(\.wovenTheme) private var theme
@@ -698,27 +696,7 @@ struct ConversationComposer: View {
         .help(isCollapsed ? "Expand composer" : "Collapse composer")
     }
 
-    @ViewBuilder private var attachmentControl: some View {
-        if let directAttachmentLabel {
-            Button {
-                onActivate()
-                focus.request(false)
-                openMenu = nil
-                onAttachmentAction(.upload)
-            } label: {
-                LucideIcon(glyph: .plus, size: 16)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(ComposerControlButtonStyle())
-            .accessibilityLabel(directAttachmentLabel)
-            .help(directAttachmentLabel)
-        } else {
-            attachmentMenuControl
-        }
-    }
-
-    private var attachmentMenuControl: some View {
+    private var attachmentControl: some View {
         composerIconButton(
             icon: .plus,
             accessibilityLabel: "Add files or photos",

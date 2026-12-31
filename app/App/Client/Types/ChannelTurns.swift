@@ -165,13 +165,23 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var isSessionsOnly: Bool { !sessions.isEmpty && text.isEmpty && attachments.isEmpty && visualReplies.isEmpty && error == nil }
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
+
+    /// Whether the paths in its text name files here: those of a reply are on the channel's machine.
+    func namesFiles(of machineID: String, on thisMachineID: String?) -> Bool {
+        !isUser && !isCommentary && machineID == thisMachineID
+    }
 }
 
 /// What one open channel conversation shows.
 struct ChannelConversationState: Equatable, Sendable {
     struct Pending: Equatable, Identifiable, Sendable {
-        let id: Int
+        /// The name it was sent with (`clientId`), which its entry carries.
+        let id: String
         let text: String
+        /// The files, notes and chats attached to it.
+        var attachments: [AgentMessageAttachmentDraft] = []
+        /// The same as its entry will have them, once they are on the channel's machine.
+        var files: [Attachment]?
     }
 
     var entries: [ChannelDisplayEntry] = []
@@ -347,8 +357,8 @@ extension ChannelConversationState {
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
-        let recorded = Set(entries.filter { $0.isUser && $0.sender == nil }.map(\.text))
-        self.pending = pending.filter { !recorded.contains($0.text) }
+        let recorded = Set(snapshot.entries.compactMap(\.clientId))
+        self.pending = pending.filter { !recorded.contains($0.id) }
     }
 
     mutating func apply(_ event: ChannelsWire.StreamEvent) {
@@ -364,9 +374,7 @@ extension ChannelConversationState {
             streaming = (streaming ?? "") + text
         case .entry(let wire):
             let entry = ChannelDisplayEntry(wire)
-            if entry.isUser, entry.sender == nil, let index = pending.firstIndex(where: { $0.text == entry.text }) {
-                pending.remove(at: index)
-            }
+            if let id = wire.clientId { pending.removeAll { $0.id == id } }
             entries = Self.merge(entries, [entry])
             if !entry.isUser { streaming = nil }
         case .plan(let entries):

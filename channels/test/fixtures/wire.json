@@ -99,7 +99,8 @@
       "conversationId": 1,
       "role": "user",
       "text": "Why does the build fail?",
-      "createdAt": 1795080600000
+      "createdAt": 1795080600000,
+      "clientId": "m-1"
     },
     "entries": [
       {
@@ -848,7 +849,8 @@
       "conversationId": 1,
       "role": "user",
       "text": "Why does the build fail?",
-      "createdAt": 1795080600000
+      "createdAt": 1795080600000,
+      "clientId": "m-1"
     },
     "entries": [
       {
@@ -957,7 +959,8 @@
         "conversationId": 1,
         "role": "user",
         "text": "Why does the build fail?",
-        "createdAt": 1795080600000
+        "createdAt": 1795080600000,
+        "clientId": "m-1"
       }
     ],
     "beforeEntryId": 12

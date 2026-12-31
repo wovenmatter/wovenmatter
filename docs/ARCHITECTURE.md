@@ -1689,7 +1689,8 @@ keeps it for all its channels.
   what it does not hold as the items arrive.
 - A chat message can carry files the person attached, within a session's
   limits, prepared as a session's are and put in the content store of the
-  channel's machine as it is sent, where they stay. The runtime reads each by digest through
+  channel's machine as it is sent, where they stay. An attached note or chat is one of
+  them, made into a file by the app as it is for a session. The runtime reads each by digest through
   the server (`content.file`) and gives the model what a Pi Durable chat gets:
   an image as an image, a text file as its text, any other file by its path in
   the store, which the channel's tools read. Text files past 100,000 bytes in
@@ -1701,6 +1702,9 @@ keeps it for all its channels.
   says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
   inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
   deletion of its thread, also drops a message whose files are still being read.
+- The app gives each message it sends an id (`clientId` of `message.send`), which the
+  message's entry carries. It shows the message faded, with its files, until that entry comes:
+  while the channel works, once its running tools finish.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever

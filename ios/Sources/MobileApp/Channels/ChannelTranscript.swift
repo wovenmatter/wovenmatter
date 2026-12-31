@@ -163,12 +163,17 @@ struct ChannelStartedSessionLine: View {
 
 /// The person’s message on its way, before the channel records it.
 struct ChannelPendingRow: View {
-    let text: String
+    let message: ChannelConversationState.Pending
+
+    private var files: [Attachment] { message.files ?? message.attachments.files.map(\.attachment) }
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 56)
-            ConversationUserBubble(content: text) { EmptyView() }.opacity(0.6)
+            ConversationUserBubble(content: message.text, hasAttachments: !files.isEmpty) {
+                ChannelFiles(files: files)
+            }
+            .opacity(0.6)
         }
         .fixedSize(horizontal: false, vertical: true)
     }

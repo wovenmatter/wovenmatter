@@ -48,7 +48,6 @@ final class ChannelChatStore {
     @ObservationIgnored private weak var channels: ChannelsStore?
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var following: Task<Void, Never>?
-    @ObservationIgnored private var nextPendingID = 0
 
     init(key: ChannelConversationKey, channels: ChannelsStore) {
         self.key = key
@@ -293,25 +292,33 @@ final class ChannelChatStore {
             return false
         }
         // One put back after a failed send can have more than one message takes.
-        do { try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes)) } catch {
+        do {
+            try AgentMessageAttachmentLimits.check(sizes: attachments.files.map(\.sizeBytes))
+            // The channels runtime counts a note or chat as a file too.
+            guard attachments.count <= AgentMessageAttachmentLimits.maximumCount else {
+                throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
+            }
+        } catch {
             self.error = error.localizedDescription
             return false
         }
         sending = true
         defer { sending = false }
         error = nil
-        nextPendingID += 1
-        let pendingID = nextPendingID
-        state.pending.append(.init(id: pendingID, text: text))
+        let pendingID = UUID().uuidString.lowercased()
+        state.pending.append(.init(id: pendingID, text: text, attachments: attachments))
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
-                                           "text": .string(text)]
+                                           "text": .string(text), "clientId": .string(pendingID)]
         if let context, !context.isEmpty { fields["context"] = .string(context) }
         if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         let stops = stops
         do {
             let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
             if let files, stops == self.stops {
-                if !files.isEmpty { fields["attachments"] = try JSONValue(encoding: files) }
+                if !files.isEmpty {
+                    fields["attachments"] = try JSONValue(encoding: files)
+                    if let index = state.pending.firstIndex(where: { $0.id == pendingID }) { state.pending[index].files = files }
+                }
                 _ = try await channels.call("message.send", fields)
                 return true
             }

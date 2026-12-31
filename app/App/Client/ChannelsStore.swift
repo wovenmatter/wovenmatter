@@ -155,11 +155,18 @@ final class ChannelsStore {
     /// A message's files as the channel's machine takes them, put in its content store
     /// first when it is another machine, as a chat's are. They go as they were attached,
     /// from this device's content store: the originals may have changed or gone since.
+    /// None goes before all are known to be what one message takes.
     func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
         guard let workspace, let server = server(for: channelID), server.isConnected else { throw ChannelsCallError.notConnected }
         var attachments: [Attachment] = []
-        for var draft in drafts {
+        for (draft, export) in try await drafts.exported(by: workspace.referenceAttachment) {
             try Task.checkCancellation()
+            if let export {
+                if server !== library { _ = try await server.call(PutContent(data: export.data)) }
+                attachments.append(export.attachment)
+                continue
+            }
+            var draft = draft
             // A copy only this upload has: one made to be opened can be edited in another app.
             var copy: URL?
             defer { if let copy { try? FileManager.default.removeItem(at: copy) } }

@@ -572,6 +572,7 @@ class Connection {
                 },
                 ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
                 ...(attachments.length ? { files: () => messageFiles(this.#server.host.call, attachments) } : {}),
+                ...(request.clientId ? { clientId: request.clientId } : {}),
               },
             );
             if (repeated) return { duplicate: true as const, acceptedAt };

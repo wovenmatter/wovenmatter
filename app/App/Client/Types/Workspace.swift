@@ -219,6 +219,10 @@ struct WorkspaceOverview: Equatable, Sendable {
 
     /// Every project's folders.
     var folders: [WorkspaceFolderRecord] { projects.flatMap(\.folders) }
+    /// The chats the sidebar lists, which a message can attach.
+    var listedConversations: [WorkspaceConversationRecord] {
+        conversations.filter { $0.hasMessages || $0.managerID != nil }
+    }
 }
 
 struct WorkspaceTrashedConversation: Identifiable, Hashable, Sendable {
