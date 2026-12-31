@@ -1,15 +1,15 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
-import { displayEntry } from "../src/transcript.ts";
+import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { channelFile } from "../src/woven-tools.ts";
-import type { ChannelSummary, ConversationSnapshot, MirrorChannel } from "../src/protocol.ts";
+import type { ChannelSummary, ConversationSnapshot, MirrorChannel, ThreadSummary } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer, type HostHandlers } from "./ws-client.ts";
@@ -20,15 +20,29 @@ class Library {
   readonly purged: string[] = [];
   checkpoints: { channels: Record<string, number> } = { channels: {} };
   failPurge = false;
+  failPush = false;
+  /** A push of a deleted channel failed. */
+  refusedDeleted = false;
+  /** Runs once, while the next push is being saved. */
+  whileSaving: (() => Promise<unknown>) | undefined;
 
   handlers(): HostHandlers {
     return {
       credentials: () => ({ credential: null }),
       "mirror.checkpoints": () => structuredClone(this.checkpoints),
       "mirror.channel": (push) => {
-        this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
-        this.checkpoints.channels[push.channel.id] = push.upTo;
-        return {};
+        if (this.failPush) {
+          if (push.channel.deleted) this.refusedDeleted = true;
+          throw new Error("library busy");
+        }
+        const save = () => {
+          this.channels.set(push.channel.id, [...(this.channels.get(push.channel.id) ?? []), push]);
+          this.checkpoints.channels[push.channel.id] = push.upTo;
+          return {};
+        };
+        const meanwhile = this.whileSaving;
+        this.whileSaving = undefined;
+        return meanwhile ? meanwhile().then(save) : save();
       },
       "mirror.purge": ({ channelId }) => {
         if (this.failPurge) throw new Error("library busy");
@@ -103,6 +117,31 @@ describe("the library copy", () => {
     expect(library.items(channel.id).slice(4).map((item) => item.key)).toEqual(items.map((item) => item.key));
   });
 
+  it("tells the library of a thread's new name and its deletion at once, and of the deletion on every connection", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Ada" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    const last = () => library.channels.get(channel.id)?.at(-1);
+    const copy = () => last()?.conversations.find((chat) => chat.conversationId === thread.conversationId);
+    await server.until(() => copy() !== undefined);
+    // The sweep is a minute away: only the change itself brings these.
+    await server.request("thread.setTitle", { channelId: channel.id, conversationId: thread.conversationId, title: "Menu" });
+    await server.until(() => copy()?.title === "Menu");
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
+    expect(copy()).toBeUndefined();
+    // Told once: later pushes on this connection leave the list out.
+    await say(channel.id, "again", "echo: again (n2)");
+    expect(last()?.deletedThreads).toBeUndefined();
+
+    // A server that did not save that push hears it again.
+    library.channels.clear();
+    await server.close();
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => last()?.deletedThreads?.some((gone) => gone.conversationId === thread.conversationId) === true);
+  });
+
   it("drops a purged channel's copy, again on the next connection when the server could not", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
     await say(channel.id, "hello", "echo: hello (n1)");
@@ -117,6 +156,52 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
     expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("purges a channel only once the library has the threads deleted just before", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    library.failPush = true;
+    await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+    await server.request("channels.delete", { channelId: channel.id });
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.purged).toEqual([]);
+
+    library.failPush = false;
+    library.channels.clear();
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
+  });
+
+  it("refuses a purge when the channel was restored and lost a thread while the library was told", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const entryId = Number(library.items(channel.id).at(-1)?.key);
+    const { thread } = await server.request<{ thread: ThreadSummary }>("thread.fork", { channelId: channel.id, entryId });
+    // The library has yet to hear of the deletion, so the purge has something to save.
+    library.failPush = true;
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.refusedDeleted);
+    library.failPush = false;
+    library.whileSaving = async () => {
+      await server.request("channels.restore", { channelId: channel.id });
+      await server.request("thread.delete", { channelId: channel.id, conversationId: thread.conversationId });
+      await server.request("channels.delete", { channelId: channel.id });
+    };
+    await expect(server.request("channels.purge", { channelId: channel.id })).rejects.toThrow("Try again");
+    expect(library.whileSaving).toBeUndefined();
+    expect(library.purged).toEqual([]);
+
+    await server.request("channels.purge", { channelId: channel.id });
+    expect(library.purged).toEqual([channel.id]);
+    expect(library.channels.get(channel.id)?.flatMap((push) => push.deletedThreads ?? [])).toMatchObject([
+      { conversationId: thread.conversationId },
+    ]);
   });
 });
 
@@ -190,7 +275,33 @@ describe("a channel's turns in the library", () => {
     ]);
     // From the session that sent it, not the person.
     expect(items[0]?.from).toEqual({ name: "Build", sessionId: "s-1" });
+    const chat = await server.request<ConversationSnapshot>("conversation.open", {
+      channelId: channel.id, conversationId: items[0]!.conversationId,
+    });
+    expect(chat.entries.find((entry) => entry.role === "user")?.from).toEqual({ name: "Build", sessionId: "s-1" });
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+  });
+
+  it("says who sent each message, live and in the library, from what the server gave and never from the words", async () => {
+    const channel = await start();
+    const session = { name: "Build", sessionId: "s-1" };
+    // Words like a report's, from a session that only quotes them.
+    const words = "This message is from Woven Matter, not the person: the sessions you started report.\n\nSession “Build” (session s-1, codex) [finished]:\nOK";
+    const sent = [
+      [{ from: session, report: "question", deliveryId: "report:1" }, { ...session, source: "subagent", outcome: "question" }],
+      [{ from: session }, session],
+      [{ outsideAgent: "an agent outside Woven Matter" }, { name: "an agent outside Woven Matter" }],
+      [{}, undefined],
+    ] as const;
+    for (const [fields] of sent) await server.request("message.send", { channelId: channel.id, text: words, ...fields });
+    const inputs = () => library.items(channel.id).filter((item) => item.kind === "user");
+    await server.until(() => inputs().length === sent.length);
+    expect(inputs().map((item) => [item.text, item.from])).toEqual(sent.map(([, from]) => [words, from]));
+    const chat = await server.request<ConversationSnapshot>("conversation.open", {
+      channelId: channel.id, conversationId: inputs()[0]!.conversationId,
+    });
+    expect(chat.entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.from]))
+      .toEqual(sent.map(([, from]) => [words, from]));
   });
 
   it("marks the same commentary live and on reopen, without sending the thinking or the tool", async () => {
@@ -206,6 +317,37 @@ describe("a channel's turns in the library", () => {
       ["look it up", undefined], ["Checking.", true], ["Here it is.", undefined],
     ]);
     expect((await open()).entries).toEqual(live);
+  });
+
+  it("names each message by the id its app gave it once the channel has it, not while it waits", async () => {
+    const { id: channelId } = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const names = (entries: readonly DisplayEntry[]) =>
+      entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.clientId]);
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    await open();
+    try {
+      await server.request("message.send", { channelId, text: "look it up", clientId: "a" });
+      await server.until(() => server.calls("tools.call").length > 0);
+      // The same words twice, waiting for the running tool, and the same again from an agent.
+      await server.request("message.send", { channelId, text: "again", clientId: "b" });
+      await server.request("message.send", { channelId, text: "again", clientId: "c" });
+      await server.request("message.send", { channelId, text: "again", outsideAgent: "an agent" });
+      expect(names((await open()).entries)).toEqual([["look it up", "a"]]);
+    } finally {
+      gate.resolve();
+    }
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    const { entries } = await open();
+    expect(names(entries)).toEqual([["look it up", "a"], ["again", "b"], ["again", "c"], ["again", undefined]]);
+    const live = new Map(server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "entry" ? [[message.event.entry.id, message.event.entry] as const] : []));
+    expect(names([...live.values()])).toEqual(names(entries));
   });
 
   it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {
@@ -249,6 +391,38 @@ describe("a channel's turns in the library", () => {
       const start = events.findLastIndex((event) => event.kind === "run" && event.state === "start");
       expect(events[start - 1]).toMatchObject({ kind: "entry", entry: { text: "another request" } });
     }
+  });
+
+  it.each(["before the call", "as the call is prepared", "as the call goes out"])("refuses a tool call of a thread deleted %s", async (when) => {
+    const { id: channelId } = await start();
+    const channel = await app.manager.get(channelId);
+    // Until the channel has the tools the server listed.
+    await expect.poll(async () => {
+      await (await channel.send("look it up")).submission.wait(BACKGROUND_CONTEXT);
+      return server.calls("tools.call").map((call) => call.conversation);
+    }).toEqual([{ id: 1 }]);
+    const { conversationId } = await channel.fork({ entryId: await channel.latestEntryId() });
+    // The call asks which chat it is from before it starts, and again as it goes to the server.
+    let asks = when === "before the call" ? 1 : when === "as the call goes out" ? 2 : 0;
+    const chat = channel.chat.bind(channel);
+    vi.spyOn(channel, "chat").mockImplementation(async (id) => {
+      // Its work goes on: stopping it takes a while, or failed.
+      if (--asks === 0) await app.manager.registry.deleteThread(channelId, conversationId);
+      return chat(id);
+    });
+    if (when === "as the call is prepared") {
+      const sendingMachine = channel.sendingMachine.bind(channel);
+      vi.spyOn(channel, "sendingMachine").mockImplementation((id) => {
+        void app.manager.registry.deleteThread(channelId, conversationId);
+        return sendingMachine(id);
+      });
+    }
+    await (await channel.send("look it up", conversationId)).submission.wait(BACKGROUND_CONTEXT);
+    expect(asks).toBeLessThanOrEqual(0);
+    expect(server.calls("tools.call")).toHaveLength(1);
+    const said: string[] = [];
+    for await (const entry of channel.ownEntries(conversationId)) said.push(JSON.stringify(entry.model ?? ""));
+    expect(said.join()).toContain("this thread was deleted");
   });
 
   it("names the machine the person sent from with each Woven tool call, and none for an agent's message", async () => {
@@ -369,6 +543,28 @@ describe("library items", () => {
     expect(mirrorItems([call, result]).items.map((built) => built.item.kind)).toEqual(["assistant", "visualReply"]);
     expect(mirrorItems([call, result]).items[1]?.item.visualReply).toEqual(visualReply);
     expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
+  });
+
+  it("shows a session start_session started after the call, in the copy and in the chat, without the call in the chat", () => {
+    const session = { kind: "subagentStarted", text: "Started “Tests”.", subagents: [{ sessionID: "s-1", started: { runtime: "codex" } }] };
+    const call = entry(2, [
+      assistant([
+        { type: "text", text: "I'll have it tested." },
+        { type: "toolCall", id: "s1", name: "woven_start_session", arguments: { runtime: "codex", title: "Tests", message: "Run them." } },
+      ]),
+    ]);
+    const result = entry(3, [
+      { role: "toolResult", toolCallId: "s1", toolName: "woven_start_session", content: [{ type: "text", text: "{}" }], details: { wovenSession: session }, isError: false, timestamp: 2500 },
+    ]);
+    const items = mirrorItems([call, result]).items.map((built) => built.item);
+    expect(items.map((item) => [item.key, item.kind, item.session])).toEqual([
+      ["2", "assistant", undefined], ["2.1", "tool", undefined], ["2.2", "session", session],
+    ]);
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, sessions: [session] });
+    // A call that started nothing shows nothing.
+    const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
+    expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["assistant", "tool"]);
+    expect(displayEntry(failed)).toBeUndefined();
   });
 
   it("saves a file send_file handed back as the channel's message with it, after the call, in the copy and in the chat", () => {

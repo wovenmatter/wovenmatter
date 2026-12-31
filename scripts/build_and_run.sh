@@ -14,6 +14,7 @@ instance="${WOVENMATTER_DEV_INSTANCE:-}"
 plan_only=false
 optimized=false
 tailnet_port=
+loopback_port=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     run|debug|logs|verify|build) mode="$1"; shift ;;
@@ -26,12 +27,19 @@ while [ "$#" -gt 0 ]; do
     --port)
       [ "$#" -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 64; }
       tailnet_port="$2"; shift 2 ;;
+    --loopback)
+      [ "$#" -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 64; }
+      loopback_port="$2"; shift 2 ;;
     --help|-h)
-      printf '%s\n' 'usage: scripts/build_and_run.sh [run|debug|logs|verify|build] --instance name [--port PORT] [--optimized] [--plan]'
+      printf '%s\n' 'usage: scripts/build_and_run.sh [run|debug|logs|verify|build] --instance name [--loopback PORT | --port PORT] [--optimized] [--plan]'
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 64 ;;
   esac
 done
+
+if [ -n "$tailnet_port" ] && [ -n "$loopback_port" ]; then
+  printf '%s\n' '--loopback keeps the instance off the tailnet; --port puts it there. Give one.' >&2; exit 64
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app_root="${repo_root}/app"
@@ -60,10 +68,13 @@ app="${derived_data}/Build/Products/Debug/${product_name}.app"
 executable="${app}/Contents/MacOS/${product_name}"
 printf 'Development instance: %s\nBundle identifier: %s\nData folder: %s\n' "$instance" "$bundle_id" "$support_directory"
 mkdir -p "$derived_data" "$package_cache"
-# --port puts this instance's server on the tailnet on that port; without it, it stays off.
+# --port puts this instance's server on the live tailnet on that port; without it, it stays off.
+# --loopback opens it to this Mac alone, on 127.0.0.1, for the Simulator.
 mkdir -p "$support_directory"
 if [ -n "$tailnet_port" ]; then printf '%s\n' "$tailnet_port" > "$support_directory/tailnet-port"
 else rm -f "$support_directory/tailnet-port"; fi
+if [ -n "$loopback_port" ]; then printf '%s\n' "$loopback_port" > "$support_directory/loopback-port"
+else rm -f "$support_directory/loopback-port"; fi
 build_lock="$cache_root/build.lock"
 if ! mkdir "$build_lock" 2>/dev/null; then
   printf 'This instance is already building. If no launcher is running, remove %s.\n' "$build_lock" >&2; exit 75
@@ -111,6 +122,7 @@ stop_dev_app
 # The instance's server is the same program: stop it too. The next launch starts it again.
 launchctl bootout "gui/$(id -u)/${bundle_id}.server" 2>/dev/null || true
 xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile \
+  -packageAuthorizationProvider netrc \
   -project "${app_root}/WovenMatter.xcodeproj" \
   -scheme WovenMatter \
   -configuration Debug \

@@ -14,12 +14,9 @@ public enum Endpoint: Sendable, Hashable {
   case tcp(host: String, port: Int)
 }
 
-/// The largest message either side accepts. Sync pages stay well below it.
-let maximumMessageSize = 64 << 20
-
 /// The most bytes a connection queues for sending. A peer that does not read
 /// what it is sent is disconnected rather than allowed to grow memory.
-let maximumQueuedBytes = 2 * maximumMessageSize
+let maximumQueuedBytes = 2 * Message.maximumSize
 
 /// A frame waiting to be written; `waiter` names who waits for it.
 private struct Outgoing: Sendable {
@@ -212,7 +209,7 @@ private enum Upgrade: Sendable {
 
 private func addAggregator(_ channel: any Channel) throws {
   try channel.pipeline.syncOperations.addHandler(NIOWebSocketFrameAggregator(
-    minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 1 << 16, maxAccumulatedFrameSize: maximumMessageSize))
+    minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 1 << 16, maxAccumulatedFrameSize: Message.maximumSize))
 }
 
 /// Whether an upgrade request comes from a web page. A browser names the page's
@@ -373,7 +370,7 @@ final class Listener: Sendable {
       }
       return channel.eventLoop.makeCompletedFuture {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
-          maxFrameSize: maximumMessageSize,
+          maxFrameSize: Message.maximumSize,
           // Refusing here is safe: the gate leaves NIO a single offer to try.
           shouldUpgrade: { channel, _ in
             guard let identify, let peer else { return channel.eventLoop.makeSucceededFuture(HTTPHeaders()) }
@@ -457,7 +454,7 @@ public func connectWebSocket(_ endpoint: Endpoint) async throws -> any MessageTr
   let initializer: @Sendable (any Channel) -> EventLoopFuture<PendingUpgrade> = { channel in
     channel.eventLoop.makeCompletedFuture {
       let upgrader = NIOTypedWebSocketClientUpgrader<ClientUpgrade>(
-        maxFrameSize: maximumMessageSize,
+        maxFrameSize: Message.maximumSize,
         upgradePipelineHandler: { channel, _ in
           channel.eventLoop.makeCompletedFuture {
             try addAggregator(channel)

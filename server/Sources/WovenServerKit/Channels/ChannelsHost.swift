@@ -41,13 +41,13 @@ actor ChannelsHost {
     case ignored
   }
 
-  /// One conversation open in the runtime, shared by every
-  /// subscriber to it: the runtime keeps one subscription per conversation
-  /// for its one client, under the latest open's id.
-  private struct Opened {
-    var subscribers: Set<UUID>
-    var subscriptionID: String
-    var close: [String: JSONValue]
+  /// One subscriber to an open conversation. The runtime watches a
+  /// conversation once for its one client, until everyone's open is closed.
+  private struct OpenSubscriber {
+    let key: String
+    /// Closes what this subscriber opened, by its own id: the runtime counts each open.
+    let close: JSONValue
+    let continuation: Events.Continuation
   }
 
   let library: Library
@@ -59,6 +59,10 @@ actor ChannelsHost {
   let tenure: ChannelsTenure
   /// The channels a move brings here, before the switch.
   let receiving = ChannelsReceiving()
+  /// Hears when a channel here may have come, gone, stopped or started. Missing one only costs time.
+  private(set) var channelsChanged: (@Sendable () async -> Void)?
+  /// The private cards the channels here have open.
+  nonisolated let cards = ChannelSecretCards()
   let hosting: ChannelsHosting
   let dataFolder: URL
   /// Where each channel's own folder is made.
@@ -103,8 +107,8 @@ actor ChannelsHost {
   // Subscribers on this server.
   private var everyone: [UUID: Events.Continuation] = [:]
   private var waitingOpens: [UUID: Events.Continuation] = [:]
-  private var openSubscribers: [UUID: (key: String, continuation: Events.Continuation)] = [:]
-  private var opened: [String: Opened] = [:]
+  private var openSubscribers: [UUID: OpenSubscriber] = [:]
+  private var opened: [String: Set<UUID>] = [:]
 
   /// Why what earlier releases saved for the channels is not converted yet
   /// (`ChannelsConversion.convertDataFolder`). Until it is, nothing starts the
@@ -188,6 +192,7 @@ actor ChannelsHost {
       guard let self else { throw ProtocolError(.failed, "The server is stopping.") }
       return try await self.call(request, relayed: false)
     }
+    cards.whenChanged { [weak self] place, main in Task { await self?.cardsChanged(place, main: main) } }
     if let unconverted {
       setStatus(localStatus(.failed, message: unconverted))
       converting = Task { await self.convertAgain() }
@@ -475,6 +480,8 @@ actor ChannelsHost {
     removeEarlierEngine()
     // A change made while it started.
     Task { await self.pushSettings() }
+    Task { await self.channelsChanged?() }
+    endLeftIncoming()
     await withTaskGroup(of: Void.self) { group in
       group.addTask { await process.exited() }
       group.addTask {
@@ -510,6 +517,8 @@ actor ChannelsHost {
     waitingOpens.removeAll()
     opened.removeAll()
     for continuation in ending { continuation.finish() }
+    // The turns that asked stopped with it.
+    cards.endTurns()
   }
 
   func localStatus(_ state: ChannelsState, message: String? = nil) -> ChannelsStatus {
@@ -532,6 +541,12 @@ actor ChannelsHost {
     switch message["type"]?.string {
     case "runtime.updating":
       restartRequested = true
+    case "channels.changed":
+      Task { await self.channelsChanged?() }
+      route(message)
+    case "conversation.closed":
+      guard let channel = message["channelId"]?.string, let conversation = message["conversationId"]?.int else { return }
+      endOpened("c:\(channel):\(conversation)")
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"
@@ -542,7 +557,8 @@ actor ChannelsHost {
       case .open(let subscriber, let request, let continuation):
         if let failure {
           waitingOpens.removeValue(forKey: subscriber)
-          continuation.resume(throwing: failure)
+          let gone = message["code"]?.string == "notFound"
+          continuation.resume(throwing: gone ? ProtocolError(.notFound, failure.message) : failure)
           return
         }
         let data = message["data"] ?? .null
@@ -555,10 +571,13 @@ actor ChannelsHost {
       guard let id = message["id"], let method = message["method"]?.string, let transport = connection?.transport else { return }
       let params = message["params"] ?? .object([:])
       let interface = interface
+      // Now, in the order of the runtime's messages: a turn that ends while the call is carried out opens no card.
+      let turn = method == "tools.call" ? cards.turn(of: params) : nil
+      if method == "turn.ended" { cards.endTurns(params) }
       Task {
         let reply: JSONValue
         do {
-          reply = .object(["type": .string("host.result"), "id": id, "data": try await interface.handle(method, params)])
+          reply = .object(["type": .string("host.result"), "id": id, "data": try await interface.handle(method, params, turn: turn)])
         } catch {
           reply = .object(["type": .string("host.error"), "id": id, "message": .string(ProtocolError(error).message)])
         }
@@ -579,9 +598,15 @@ actor ChannelsHost {
       for continuation in everyone.values { deliver(event, to: continuation) }
       return
     }
-    for id in opened[key]?.subscribers ?? [] {
+    for id in opened[key] ?? [] {
       if let subscriber = openSubscribers[id] { deliver(event, to: subscriber.continuation) }
     }
+  }
+
+  /// A chat opened or closed a private card: what it has open now goes to everyone.
+  private func cardsChanged(_ place: ChannelSecretCards.Place, main: Bool) {
+    guard let message = try? cards.open(in: place, main: main).message() else { return }
+    for continuation in everyone.values { deliver(.message(message), to: continuation) }
   }
 
   /// Hands an event over without waiting; a subscriber too far behind is ended.
@@ -594,32 +619,39 @@ actor ChannelsHost {
     guard let channel = data["channelId"]?.string ?? request["channelId"]?.string,
           let conversation = data["conversationId"]?.int else { return }
     let key = "c:\(channel):\(conversation)"
-    let close: [String: JSONValue] = ["type": .string("conversation.close"), "channelId": .string(channel),
-                                      "conversationId": .integer(Int64(conversation))]
-    var entry = opened[key] ?? Opened(subscribers: [], subscriptionID: id, close: close)
-    entry.subscriptionID = id
-    if let continuation = waitingOpens.removeValue(forKey: subscriber) {
-      entry.subscribers.insert(subscriber)
-      openSubscribers[subscriber] = (key, continuation)
+    let close = JSONValue.object(["type": .string("conversation.close"), "channelId": .string(channel),
+                                  "conversationId": .integer(Int64(conversation)), "subscriptionId": .string(id)])
+    // It left while it was being opened.
+    guard let continuation = waitingOpens.removeValue(forKey: subscriber) else {
+      _ = try? send(close, .ignored)
+      return
     }
-    opened[key] = entry
-    if entry.subscribers.isEmpty { closeInRuntime(key) }
+    opened[key, default: []].insert(subscriber)
+    openSubscribers[subscriber] = OpenSubscriber(key: key, close: close, continuation: continuation)
   }
 
-  private func closeInRuntime(_ key: String) {
-    guard let entry = opened.removeValue(forKey: key) else { return }
-    var close = entry.close
-    close["subscriptionId"] = .string(entry.subscriptionID)
-    _ = try? send(.object(close), .ignored)
-  }
-
-  /// A subscriber ended. The last to leave an opened conversation closes it.
+  /// A subscriber ended: what it opened closes. The last one's ends the conversation's watch.
   private func left(_ id: UUID) {
     everyone.removeValue(forKey: id)
     waitingOpens.removeValue(forKey: id)
     guard let subscriber = openSubscribers.removeValue(forKey: id) else { return }
-    opened[subscriber.key]?.subscribers.remove(id)
-    if opened[subscriber.key]?.subscribers.isEmpty == true { closeInRuntime(subscriber.key) }
+    opened[subscriber.key]?.remove(id)
+    if opened[subscriber.key]?.isEmpty == true { opened[subscriber.key] = nil }
+    _ = try? send(subscriber.close, .ignored)
+  }
+
+  /// Ends an opened conversation for its subscribers: whoever still shows it opens it again.
+  private func endOpened(_ key: String) {
+    for id in opened[key] ?? [] {
+      let continuation = openSubscribers[id]?.continuation
+      left(id)
+      continuation?.finish()
+    }
+  }
+
+  /// A move that did not happen stopped the channel: its open chats are opened again, as they are now.
+  func endOpened(of channelID: String) {
+    for key in opened.keys where key.hasPrefix("c:\(channelID):") { endOpened(key) }
   }
 
   /// Sends a request to the runtime under a fresh id, and returns that id.
@@ -660,11 +692,45 @@ actor ChannelsHost {
 
   // MARK: Requests
 
-  /// One request to this machine's runtime.
-  func runtimeCall(_ request: JSONValue) async throws -> JSONValue {
-    try await withCheckedThrowingContinuation { continuation in
-      do { try send(request, .call(continuation)) } catch { continuation.resume(throwing: error) }
+  func onChannelsChanged(_ body: @escaping @Sendable () async -> Void) { channelsChanged = body }
+
+  /// One request to this machine's runtime. With `limit` it fails with `didNotAnswer` once that has
+  /// passed without an answer.
+  func runtimeCall(_ request: JSONValue, limit: Duration? = nil) async throws -> JSONValue {
+    // First, as closing a chat's cards and dropping its references is not undone.
+    try refuseWhileArriving(request)
+    // What stops a chat's turn closes its cards first, and no new one opens meanwhile.
+    let hold = await cards.hold(for: request)
+    defer { if let hold { cards.release(hold) } }
+    // Again, as a move may have begun meanwhile. Nothing is awaited between here and the send.
+    try refuseWhileArriving(request)
+    return try await withCheckedThrowingContinuation { continuation in
+      do {
+        let id = try send(request, .call(continuation))
+        guard let limit else { return }
+        Task {
+          try? await Task.sleep(for: limit)
+          self.stopWaiting(id)
+        }
+      } catch { continuation.resume(throwing: error) }
     }
+  }
+
+  static let didNotAnswer = ProtocolError(.failed, "The channels runtime did not answer.")
+
+  /// An answer to call `id` that comes later is dropped.
+  private func stopWaiting(_ id: String) {
+    guard case .call(let continuation)? = pending[id] else { return }
+    pending[id] = nil
+    continuation.resume(throwing: Self.didNotAnswer)
+  }
+
+  /// A move that is given back drops this copy of the channel, and a deletion, which spreads to every
+  /// library, cannot be taken back with it.
+  private func refuseWhileArriving(_ request: JSONValue) throws {
+    guard ["thread.delete", "channels.purge"].contains(request["type"]?.string), let channelID = request["channelId"]?.string,
+          receiving.contains(channelID) || incoming?.channelID == channelID else { return }
+    throw ProtocolError(.busy, "The channel is moving to this machine. Try again once it has.")
   }
 
   /// The machine `channelID` runs on, when it is not this one: nil for a channel
@@ -722,7 +788,7 @@ actor ChannelsHost {
     guard let open else {
       let (events, continuation) = makeStream()
       everyone[continuation.id] = continuation.continuation
-      return (ChannelsOpened(status: status), events)
+      return (ChannelsOpened(status: status, prompts: cards.open), events)
     }
     if let host = try await elsewhere(open["channelId"]?.string) {
       throw ProtocolError(.notOwner, "Another machine runs this channel.", machineID: host)
@@ -766,6 +832,12 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
   router.on(ChannelsCall.self) { request, caller in
     try await channels.call(request.request, caller: caller)
   }
+  router.on(AnswerChannelSecret.self) { request, caller in
+    guard caller.hello.role != .server else { throw ProtocolError(.refused, "Only the person's own app answers a private card.") }
+    let local = if case .local = caller.origin { true } else { false }
+    try await channels.cards.answer(request, local: local)
+    return Done()
+  }
   router.subscription(SubscribeChannels.self) { request, caller in
     try await channels.subscribe(open: request.open, caller: caller)
   }
@@ -789,9 +861,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
                                            settled: request.settled, inboxPinned: request.inboxPinned,
                                            inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
-  // A channel chat is deleted in the runtime first, so it is gone at the source
-  // and the channel never saves it again (on this machine or the next). Replaces
-  // the general handler.
+  // A channel chat is deleted in the runtime, whose next push deletes the saved
+  // chat: only that chat, never a session started from it. Replaces the general
+  // handler.
   router.on(DeleteSession.self) { request, caller in
     if let chat = try await library.savedChannels().chats.first(where: { $0.session.id == request.sessionID }) {
       let delete: JSONValue = switch chat.kind {
@@ -800,9 +872,9 @@ func registerChannels(_ router: inout Router, channels: ChannelsHost, library: L
       case .main: throw ProtocolError(.badRequest, "A channel's main chat goes with the channel.")
       }
       _ = try await channels.call(delete, caller: caller)
-    } else {
-      await sessions.close(request.sessionID)
+      return Done()
     }
+    await sessions.close(request.sessionID)
     try await library.deleteSession(request.sessionID)
     return Done()
   }

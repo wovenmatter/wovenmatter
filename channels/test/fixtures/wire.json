@@ -70,6 +70,23 @@
         "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "size": 2048
       }
+    ],
+    "sessions": [
+      {
+        "kind": "subagentStarted",
+        "text": "Started “Fix the build”.",
+        "subagents": [
+          {
+            "sessionID": "s-7",
+            "started": {
+              "runtime": "codex",
+              "model": "gpt-6-sol",
+              "modelName": "GPT-6 Sol"
+            },
+            "permission": "full"
+          }
+        ]
+      }
     ]
   },
   "ConversationSnapshot": {
@@ -82,7 +99,8 @@
       "conversationId": 1,
       "role": "user",
       "text": "Why does the build fail?",
-      "createdAt": 1795080600000
+      "createdAt": 1795080600000,
+      "clientId": "m-1"
     },
     "entries": [
       {
@@ -101,6 +119,23 @@
             "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "size": 2048
           }
+        ],
+        "sessions": [
+          {
+            "kind": "subagentStarted",
+            "text": "Started “Fix the build”.",
+            "subagents": [
+              {
+                "sessionID": "s-7",
+                "started": {
+                  "runtime": "codex",
+                  "model": "gpt-6-sol",
+                  "modelName": "GPT-6 Sol"
+                },
+                "permission": "full"
+              }
+            ]
+          }
         ]
       },
       {
@@ -117,11 +152,74 @@
         "role": "user",
         "text": "Check iOS too.",
         "createdAt": 1795080603000,
-        "steering": true
+        "steering": true,
+        "from": {
+          "name": "Fix the build",
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
+        }
+      },
+      {
+        "id": 16,
+        "conversationId": 4,
+        "role": "user",
+        "text": "[Message from channel \"Max\" (id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d) in its main chat (conversation 1)]\nDone.",
+        "createdAt": 1795080604000,
+        "from": {
+          "name": "Max",
+          "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "conversationId": 1
+        }
+      },
+      {
+        "id": 17,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check the build again.",
+        "createdAt": 1795080605000,
+        "from": {
+          "name": "Build check",
+          "source": "timer"
+        }
+      },
+      {
+        "id": 18,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Continue toward the goal.",
+        "createdAt": 1795080606000,
+        "from": {
+          "name": "Goal",
+          "source": "goal"
+        }
+      },
+      {
+        "id": 19,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Goal met: The build passes.",
+        "createdAt": 1795080607000,
+        "notice": true
       }
     ],
     "running": true,
-    "streaming": "Looking at the log"
+    "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ],
+    "goal": "Get the build to pass."
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -131,6 +229,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -180,6 +279,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",
@@ -333,8 +437,64 @@
             "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "size": 2048
           }
+        ],
+        "sessions": [
+          {
+            "kind": "subagentStarted",
+            "text": "Started “Fix the build”.",
+            "subagents": [
+              {
+                "sessionID": "s-7",
+                "started": {
+                  "runtime": "codex",
+                  "model": "gpt-6-sol",
+                  "modelName": "GPT-6 Sol"
+                },
+                "permission": "full"
+              }
+            ]
+          }
         ]
       }
+    }
+  },
+  "message.event.plan": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "plan",
+      "plan": [
+        {
+          "text": "Read the log",
+          "status": "completed"
+        },
+        {
+          "text": "Fix the test",
+          "status": "inProgress"
+        },
+        {
+          "text": "Run the build",
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "message.event.goal": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "goal",
+      "goal": "Get the build to pass."
+    }
+  },
+  "message.event.goal.cleared": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "goal"
     }
   },
   "message.event.error": {
@@ -550,6 +710,7 @@
       "name": "Default",
       "main": "openai-codex/gpt-6-sol",
       "reasoning": "high",
+      "speed": "fast",
       "fallbacks": [
         "anthropic/claude-opus-5"
       ],
@@ -573,6 +734,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -597,6 +759,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -621,6 +784,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -645,6 +809,7 @@
         "name": "Default",
         "main": "openai-codex/gpt-6-sol",
         "reasoning": "high",
+        "speed": "fast",
         "fallbacks": [
           "anthropic/claude-opus-5"
         ],
@@ -721,7 +886,8 @@
       "conversationId": 1,
       "role": "user",
       "text": "Why does the build fail?",
-      "createdAt": 1795080600000
+      "createdAt": 1795080600000,
+      "clientId": "m-1"
     },
     "entries": [
       {
@@ -740,6 +906,23 @@
             "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "size": 2048
           }
+        ],
+        "sessions": [
+          {
+            "kind": "subagentStarted",
+            "text": "Started “Fix the build”.",
+            "subagents": [
+              {
+                "sessionID": "s-7",
+                "started": {
+                  "runtime": "codex",
+                  "model": "gpt-6-sol",
+                  "modelName": "GPT-6 Sol"
+                },
+                "permission": "full"
+              }
+            ]
+          }
         ]
       },
       {
@@ -756,11 +939,74 @@
         "role": "user",
         "text": "Check iOS too.",
         "createdAt": 1795080603000,
-        "steering": true
+        "steering": true,
+        "from": {
+          "name": "Fix the build",
+          "sessionId": "s-7",
+          "source": "subagent",
+          "outcome": "finished"
+        }
+      },
+      {
+        "id": 16,
+        "conversationId": 4,
+        "role": "user",
+        "text": "[Message from channel \"Max\" (id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d) in its main chat (conversation 1)]\nDone.",
+        "createdAt": 1795080604000,
+        "from": {
+          "name": "Max",
+          "channelId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "conversationId": 1
+        }
+      },
+      {
+        "id": 17,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Check the build again.",
+        "createdAt": 1795080605000,
+        "from": {
+          "name": "Build check",
+          "source": "timer"
+        }
+      },
+      {
+        "id": 18,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Continue toward the goal.",
+        "createdAt": 1795080606000,
+        "from": {
+          "name": "Goal",
+          "source": "goal"
+        }
+      },
+      {
+        "id": 19,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Goal met: The build passes.",
+        "createdAt": 1795080607000,
+        "notice": true
       }
     ],
     "running": true,
     "streaming": "Looking at the log",
+    "plan": [
+      {
+        "text": "Read the log",
+        "status": "completed"
+      },
+      {
+        "text": "Fix the test",
+        "status": "inProgress"
+      },
+      {
+        "text": "Run the build",
+        "status": "pending"
+      }
+    ],
+    "goal": "Get the build to pass.",
     "beforeEntryId": 13
   },
   "reply.conversation.history": {
@@ -770,7 +1016,8 @@
         "conversationId": 1,
         "role": "user",
         "text": "Why does the build fail?",
-        "createdAt": 1795080600000
+        "createdAt": 1795080600000,
+        "clientId": "m-1"
       }
     ],
     "beforeEntryId": 12
@@ -781,6 +1028,10 @@
   "reply.conversation.abort": {
     "conversationId": 1,
     "stopped": true
+  },
+  "reply.conversation.goal": {
+    "conversationId": 1,
+    "goal": "Get the build to pass."
   },
   "reply.message.send": {
     "conversationId": 4,
@@ -884,6 +1135,11 @@
             ],
             "unsupportedReasoning": [
               "minimal"
+            ],
+            "speeds": [
+              "standard",
+              "fast",
+              "ultrafast"
             ],
             "pricing": {
               "status": "listed",
@@ -1098,6 +1354,12 @@
           "createdAt": "2026-11-19T09:30:00.000Z"
         }
       ],
+      "deletedThreads": [
+        {
+          "conversationId": 3,
+          "deletedAt": 1795080600000
+        }
+      ],
       "items": [
         {
           "key": "13",
@@ -1156,6 +1418,17 @@
           "conversationId": 4,
           "createdAt": 1795080600000,
           "kind": "stopped"
+        },
+        {
+          "key": "16",
+          "conversationId": 4,
+          "createdAt": 1795080600000,
+          "kind": "goalMet",
+          "text": "Goal met: The build passes.",
+          "from": {
+            "name": "Goal",
+            "source": "goal"
+          }
         }
       ],
       "upTo": 15
@@ -1165,6 +1438,22 @@
     "type": "host.result",
     "id": "h-mirror.channel",
     "data": {}
+  },
+  "host.sessions.owed": {
+    "type": "host",
+    "id": "h-sessions.owed",
+    "method": "sessions.owed",
+    "params": {
+      "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+      "conversationId": 4
+    }
+  },
+  "host.sessions.owed.result": {
+    "type": "host.result",
+    "id": "h-sessions.owed",
+    "data": {
+      "owed": true
+    }
   },
   "host.mirror.purge": {
     "type": "host",

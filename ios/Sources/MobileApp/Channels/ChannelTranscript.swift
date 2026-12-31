@@ -89,7 +89,15 @@ struct ChannelEntryRow: View {
     private var visualReplyOnly: Bool { entry.text.isEmpty && entry.attachments.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
 
     var body: some View {
-        ChannelMessageLayout(isUser: entry.isUser) {
+        // A session's report is a line of its own, not a bubble.
+        ChannelMessageLayout(isUser: entry.isUser && entry.sender?.report == nil) {
+            if let sender = entry.sender {
+                if sender.report == nil {
+                    ChannelSenderHeader(sender: sender)
+                } else {
+                    ChannelSenderHeader(sender: sender).padding(.horizontal, 4).contextMenu { menu }
+                }
+            }
             if !entry.text.isEmpty || !entry.attachments.isEmpty {
                 if entry.isUser {
                     ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -109,6 +117,7 @@ struct ChannelEntryRow: View {
             ForEach(entry.visualReplies, id: \.id) { reply in
                 ConversationHTMLRenderView(reference: reply).padding(.horizontal, 4)
             }
+            ForEach(entry.sessions, id: \.self) { ChannelStartedSessionLine(notice: $0) }
             if let error = entry.error { ChannelInlineError(text: error) }
             if !replies.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
@@ -122,28 +131,49 @@ struct ChannelEntryRow: View {
                                   threadGlyph: .gitBranch, onThread: onStartThread)
             }
         }
-        .accessibilityAction(named: "Copy message") { UIPasteboard.general.string = entry.text }
         .accessibilityActions {
-            if canStartThread, !visualReplyOnly { Button("Start thread", action: onStartThread) }
+            if !entry.isSessionsOnly { Button("Copy message") { UIPasteboard.general.string = entry.copyText } }
+            if canStartThread, !visualReplyOnly, !entry.isSessionsOnly { Button("Start thread", action: onStartThread) }
         }
     }
 
     @ViewBuilder private var menu: some View {
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.copyText }
         if canStartThread {
             Button { onStartThread() } label: { Label("Start thread", glyph: .gitBranch) }
         }
     }
 }
 
+/// A session the channel started, in the line a chat shows for one here.
+struct ChannelStartedSessionLine: View {
+    let notice: Notice
+
+    var body: some View {
+        HStack(spacing: ConversationMetrics.labelGap) {
+            Image(systemName: "info.circle")
+            Text(notice.text).lineLimit(1)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(WovenPalette.mutedForeground)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The person’s message on its way, before the channel records it.
 struct ChannelPendingRow: View {
-    let text: String
+    let message: ChannelConversationState.Pending
+
+    private var files: [Attachment] { message.files ?? message.attachments.files.map(\.attachment) }
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 56)
-            ConversationUserBubble(content: text) { EmptyView() }.opacity(0.6)
+            ConversationUserBubble(content: message.text, hasAttachments: !files.isEmpty) {
+                ChannelFiles(files: files)
+            }
+            .opacity(0.6)
         }
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -30,6 +30,25 @@ settings. Working files and Git changes stay on the computer. Stop timers,
 wake-ups and GitHub watches before moving to the phone. When you move back,
 you can switch harnesses on the computer.
 
+## Vault
+
+Open **Library → Vault** to paste a link or tap the paperclip to pick files.
+You can drop multiple files and links on the page. From another app, share
+a link, photo or file to **Save to Woven Matter**. Return to Woven Matter
+for the app to import and sync it. Vault keeps an original copy of each
+file up to 25 MiB. Tap a file to preview it or **Ask agent** to put it in
+a new draft. Search by file name, type, address, title or note. Use the
+chat's Tools menu to turn Vault access on or off. If a share is unreadable,
+retry it or discard its queued copy in Vault. Failed uploads stay queued.
+
+The app and the embedded VaultShare extension require the same App Group
+in both provisioning profiles. For distribution the extension ID is
+`com.wovenmatter.wovenmatter.share` and the group is
+`group.com.wovenmatter.wovenmatter.vault`. For Debug use
+`com.wovenmatter.wovenmatter.dev.share` and
+`group.com.wovenmatter.wovenmatter.dev.vault`. Unsigned builds can exercise
+the in-app UI. Test the share sheet with a provisioned build on a device.
+
 ## Connecting
 
 Update all machines to a release with iOS support first. With Tailscale
@@ -65,7 +84,7 @@ right now". The development version defaults to
   place the UI touches the core), `Shell/` (the Settings, Usage, Home, Library and Inbox tabs, `MobileRoute`, the
   bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
-  `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
+  `Channels/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library and
   Usage) and `Settings/`.
 - `Sources/WovenDevice`: the in-app host. It runs `WovenServerCore` over the
   device's library, keeps the machines' addresses and links, hands the device's
@@ -102,10 +121,16 @@ are **Woven Matter** (`com.wovenmatter.wovenmatter`, links `wovenmatter://`),
 the TestFlight app. The two install side by side, and a development Mac
 instance's code opens the Dev app.
 
-In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in the launch
-environment connects to that Mac at launch. For a Mac to connect to, start a
-development instance on the tailnet: `scripts/build_and_run.sh --instance NAME
---port PORT`.
+For the Simulator, start a development instance that only this Mac reaches:
+`scripts/build_and_run.sh --instance NAME --loopback PORT`. A Debug build in the
+Simulator with `WOVENMATTER_CONNECT_LOOPBACK` set to that port in the launch
+environment connects to it, and to the instances linked to it, and to nothing
+else: it keeps its own data folder and ignores `WOVENMATTER_CONNECT_CODE`.
+Neither uses Tailscale.
+
+For a real iPhone or iPad, put the instance on your tailnet with `--port PORT`
+instead. In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in
+the launch environment connects to that Mac at launch.
 
 ## TestFlight
 

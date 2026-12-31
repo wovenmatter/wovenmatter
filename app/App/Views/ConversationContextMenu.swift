@@ -20,6 +20,8 @@ struct RowMenuIdentity: Hashable {
     let title: String
     let isPinned: Bool
     let actionsRestricted: Bool
+    /// The channel's machine is away, so its thread cannot change.
+    var isReadOnly = false
     var settles: String? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
     var moveTargets: [ConversationMoveTarget] = []
@@ -329,6 +331,21 @@ enum ConversationExport {
             suggestedFilename: format.suggestedFilename(title: title),
             contentType: format == .messages ? UTType(filenameExtension: "md") ?? .plainText : .json
         )
+    }
+
+    /// "Export messages" in a channel's or thread's menu.
+    static func saveMessages(of target: ChannelTarget, in channels: ChannelsStore) {
+        Task {
+            do {
+                let (url, title, fromCopy) = try await channels.exportMessages(target)
+                if try await save(url: url, title: title, format: .messages) {
+                    let exported = target.conversationID == nil ? "Channel exported" : "Thread exported"
+                    channels.notice = exported + (fromCopy ? " from this Mac's copy. Newer messages may be missing." : ".")
+                }
+            } catch {
+                channels.notice = error.localizedDescription
+            }
+        }
     }
 }
 

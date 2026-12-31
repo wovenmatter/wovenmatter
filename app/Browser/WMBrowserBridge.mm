@@ -428,6 +428,14 @@ static bool WebAddress(NSString *url) {
   return [url hasPrefix:@"https://"] || [url hasPrefix:@"http://"];
 }
 
+// Defer navigation until Chromium has cancelled the new window. A script
+// opening a popup on its own must never replace the person's preview.
+static bool FollowInPreview(WMBrowserPage *page, NSString *url, bool userGesture) {
+  if (!page.opensLinksInPlace || !userGesture || !WebAddress(url) || !AllowedURL(url)) return false;
+  dispatch_async(dispatch_get_main_queue(), ^{ [page loadURL:url]; });
+  return true;
+}
+
 static bool MediaAddress(NSString *url) {
   return WebAddress(url) || [url hasPrefix:@"data:image/"] || [url hasPrefix:@"blob:"];
 }
@@ -603,13 +611,14 @@ class BrowserClient : public CefClient,
     [page.runtime pageClosed:page];
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popupID,
-      const CefString &url, const CefString &, WindowOpenDisposition, bool,
+      const CefString &url, const CefString &, WindowOpenDisposition, bool userGesture,
       const CefPopupFeatures &, CefWindowInfo &window,
       CefRefPtr<CefClient> &client, CefBrowserSettings &,
       CefRefPtr<CefDictionaryValue> &, bool *) override {
     CEF_REQUIRE_UI_THREAD();
     WMBrowserPage *page = page_;
     if (!page || page.closing || (!url.empty() && !AllowedURL(String(url)))) return true;
+    if (FollowInPreview(page, String(url), userGesture)) return true;
     WMBrowserPage *popup = [page.delegate browserPage:page createPopup:String(url) inBackground:NO];
     if (!popup) return true;
     popup.popup = YES;
@@ -697,8 +706,9 @@ class BrowserClient : public CefClient,
     return true;
   }
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
-      const CefString &url, WindowOpenDisposition, bool) override {
+      const CefString &url, WindowOpenDisposition, bool userGesture) override {
     CEF_REQUIRE_UI_THREAD();
+    if (FollowInPreview(page_, String(url), userGesture)) return true;
     OpenInTab(page_, String(url), NO);
     return true;
   }
@@ -740,7 +750,7 @@ class BrowserClient : public CefClient,
     menu->Clear();
     if (hasLink) {
       if (WebAddress(link)) {
-        menu->AddItem(OpenLink, "Open Link in New Tab");
+        menu->AddItem(OpenLink, page_.opensLinksInPlace ? "Open Link" : "Open Link in New Tab");
         menu->AddItem(SaveLink, "Save Link As…");
       }
       menu->AddItem(CopyLink, "Copy Link Address");
@@ -748,7 +758,7 @@ class BrowserClient : public CefClient,
     if (hasMedia) {
       if (menu->GetCount()) menu->AddSeparator();
       if (WebAddress(source))
-        menu->AddItem(OpenMedia, Cef([NSString stringWithFormat:@"Open %@ in New Tab", media]));
+        menu->AddItem(OpenMedia, Cef([NSString stringWithFormat:@"Open %@%@", media, page_.opensLinksInPlace ? @"" : @" in New Tab"]));
       if (params->GetMediaType() == CM_MEDIATYPE_IMAGE || (params->GetMediaStateFlags() & CM_MEDIAFLAG_CAN_SAVE))
         menu->AddItem(SaveMedia, Cef([NSString stringWithFormat:@"Save %@ As…", media]));
       if (params->HasImageContents()) menu->AddItem(CopyImage, "Copy Image");
@@ -771,7 +781,7 @@ class BrowserClient : public CefClient,
       case CopyMediaAddress: CopyAddress(String(params->GetSourceUrl())); break;
       case OpenLink: case OpenMedia: {
         NSString *url = String(command == OpenLink ? params->GetLinkUrl() : params->GetSourceUrl());
-        if (WebAddress(url)) OpenInTab(page, url, YES);
+        if (WebAddress(url) && !FollowInPreview(page, url, true)) OpenInTab(page, url, YES);
         break;
       }
       case SaveLink: case SaveMedia: {
@@ -1056,13 +1066,16 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   _passwordOfferOrigin = nil; _passwordOfferTitle = nil;
   [self changed];
 }
-- (void)close {
+- (void)close { [self closeForcing:NO]; }
+- (void)discardPreview { [self closeForcing:YES]; }
+- (void)closeForcing:(BOOL)force {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   if (_closed || _closing) return;
   // Retain the owner until OnBeforeClose, including unload confirmation.
   _closing = YES;
   [self dismissPasswordOffer];
-  if (browser_) { browser_->GetHost()->CloseBrowser(false); return; }
+  // A detached preview has no view to return to if the person chooses Stay.
+  if (browser_) { browser_->GetHost()->CloseBrowser(force); return; }
   if (!_started) {
     _closed = YES; client_ = nullptr;
     [_delegate browserPageDidClose:self];

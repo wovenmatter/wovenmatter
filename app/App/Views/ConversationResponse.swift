@@ -60,7 +60,8 @@ struct ConversationResponse: View {
     var showsRunningDots = false
     var style: Style = .reply
     #if os(macOS)
-    /// The files the reply refers to, as chips after Copy once it settles.
+    /// The files the reply refers to, as chips after Copy once it settles, or in a row of
+    /// their own under a reply whose Copy is elsewhere (a channel's).
     var fileRow: ConversationFileRow?
     /// The files the agent handed back with the reply (`send_file`): images
     /// under the text, other files as chips after Copy once it settles.
@@ -97,7 +98,7 @@ struct ConversationResponse: View {
         // The files the reply refers to, as chips under it once it settles; a
         // link in the text to one of them opens it as its chip does.
         #if os(macOS)
-        let files = !showsCopyButton || isStreaming || showsRunningDots ? []
+        let files = isStreaming || showsRunningDots ? []
             : fileRow.map { _ in ConversationFileRow.files(in: content) } ?? []
         let handed = !showsCopyButton || isStreaming || showsRunningDots ? [] : ConversationHandedFiles.documents(handedFiles)
         let pictures = ConversationHandedFiles.pictures(handedFiles)
@@ -134,6 +135,15 @@ struct ConversationResponse: View {
                 ConversationAttachmentImages(images: pictures, alignment: .leading)
                     .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
                     .padding(.top, content.isEmpty ? 0 : ConversationMetrics.entryGap)
+            }
+            #endif
+
+            #if os(macOS)
+            if !showsCopyButton, let fileRow, !files.isEmpty {
+                FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
+                    fileRow.chips(files, opening: fileOpenRequest)
+                }
+                .padding(.top, ConversationMetrics.entryGap)
             }
             #endif
 

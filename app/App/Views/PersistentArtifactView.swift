@@ -5,25 +5,30 @@ import WovenProtocol
 /// bound to the original asset, including when it is embedded in another Page.
 struct PersistentArtifactView: View {
     @Binding var document: NoteDocument
-    var linkedDataJSON: String?
+    var data: AppDataAccess?
     var savedState: [String: ArtifactStateEntry]?
     var currentState: (() -> [String: ArtifactStateEntry])?
     var saveState: ((ArtifactStateEdit, Task<ArtifactStateWriteResult, any Error>?) -> Task<ArtifactStateWriteResult, any Error>)?
     var reportUnsaved: ((String, Bool) -> Void)?
     @State private var saveError: String?
     @State private var retrySignal = 0
+    @State private var dataStatus = AppDataStatus()
 
     var body: some View {
         VStack(spacing: 0) {
-            if document.databaseLink != nil {
-                HStack {
-                    Text("Live App").font(.system(size: 11, weight: .medium))
-                    Spacer()
-                }
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+            if let data {
+                let status = dataStatus.line(machine: data.machine)
+                Text(status.text)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(status.warns ? WovenPalette.warning : WovenPalette.mutedForeground)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                    .help("\(data.link.script) on \(data.machine)")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .accessibilityIdentifier("app-data-status")
             }
-            HTMLArtifactView(html: document.html, linkedDataJSON: linkedDataJSON,
+            HTMLArtifactView(html: document.html, data: data, onDataStatus: { dataStatus = $0 },
                 persistentState: savedState ?? document.artifactState ?? [:],
                 readState: { currentState?() ?? savedState ?? document.artifactState ?? [:] }, saveState: saveState,
                 onSaveError: { saveError = $0 }, reportUnsaved: reportUnsaved, retrySignal: retrySignal)

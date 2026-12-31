@@ -68,6 +68,40 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertFalse(connect.exists)
     }
 
+    func testVaultKeepsLinksAndStartsAnUnsentChat() {
+        let app = XCUIApplication()
+        let any = app.descendants(matching: .any)
+        func openVault() {
+            app.launch()
+            XCTAssertTrue(app.buttons["tab-library"].waitForExistence(timeout: 10))
+            app.buttons["tab-library"].tap()
+            any["library-vault"].tap()
+            XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        }
+
+        openVault()
+        let address = app.textFields["vault-address"]
+        address.tap()
+        address.typeText("https://swift.org/blog/")
+        any["vault-save"].tap()
+        let link = any["vault-link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        app.terminate()
+        openVault()
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        let search = app.textFields["Search Vault"]
+        search.tap()
+        search.typeText("missing")
+        XCTAssertTrue(link.waitForNonExistence(timeout: 5))
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        app.buttons["Ask agent"].tap()
+        XCTAssertTrue(any["chat-composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(any["chat-empty-state"].exists)
+        app.buttons["chat-tools"].tap()
+        XCTAssertTrue(app.switches["Vault"].waitForExistence(timeout: 5))
+    }
+
     func testLibraryTypesShareTheFilterMenu() {
         let app = XCUIApplication()
         app.launch()
@@ -151,7 +185,7 @@ final class MobileShellUITests: XCTestCase {
             XCTAssertEqual(frames[2].midX, app.frame.midX, accuracy: 1, "Home is centred")
         }
         let pages = ["settings": "settings-general", "usage": "usage-refresh", "home": "home-new-chat",
-                     "library": "library-databases", "inbox": "inbox-new-chat"]
+                     "library": "library-scheduled-tasks", "inbox": "inbox-new-chat"]
         for tab in tabs {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
@@ -188,11 +222,11 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5))
         XCTAssertTrue(any["settings-general"].isHittable)
 
-        // The Library holds Databases, which opens on its stack.
+        // The Library holds Scheduled Tasks, which opens on its stack.
         app.buttons["tab-library"].tap()
-        any["library-databases"].tap()
-        XCTAssertTrue(app.navigationBars["Databases"].waitForExistence(timeout: 5), "Databases opens from the Library")
-        XCTAssertTrue(app.buttons["tab-library"].exists, "Databases keeps the bar")
+        any["library-scheduled-tasks"].tap()
+        XCTAssertTrue(app.navigationBars["Scheduled Tasks"].waitForExistence(timeout: 5), "Scheduled Tasks opens from the Library")
+        XCTAssertTrue(app.buttons["tab-library"].exists, "Scheduled Tasks keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(any["library-scheduled-tasks"].waitForExistence(timeout: 5), "Back returns to the Library")
         app.buttons["tab-home"].tap()

@@ -2,7 +2,7 @@ import Foundation
 import WovenLibrary
 import WovenProtocol
 
-/// What the device made itself (files sent from it, the visual replies of
+/// What the device made itself (files saved to Vault or sent from it, the visual replies of
 /// its chats) is in its own content store, and no machine can dial the
 /// device to fetch it. So the device hands each server it follows that
 /// content separately from the rows: for each of its own
@@ -16,6 +16,8 @@ actor ContentHandOff {
   private struct Record: Codable {
     /// Server → session → the last item handed over.
     var handed: [String: [String: Int]] = [:]
+    /// Server → last local Vault change checked for a file.
+    var vault: [String: Int64]?
     /// Server → files it did not take, tried again on the next connection.
     var waiting: [String: Set<String>] = [:]
     var unavailable: [String: Set<String>]?
@@ -40,6 +42,17 @@ actor ContentHandOff {
         try Task.checkCancellation()
         remember(sent, digest: digest, machineID: machineID)
       }
+      save()
+    }
+    let files = try await library.vaultFiles(after: record.vault?[machineID] ?? 0)
+    for file in files {
+      let sent = await put(file.digest, to: client)
+      try Task.checkCancellation()
+      remember(sent, digest: file.digest, machineID: machineID)
+    }
+    if let last = files.last {
+      if record.vault == nil { record.vault = [:] }
+      record.vault?[machineID] = last.changed
       save()
     }
     for session in try await library.sessions(machineID: library.machineID, includeArchived: true) {
@@ -90,9 +103,10 @@ actor ContentHandOff {
   /// Forgets a server, once the device no longer follows it.
   func forget(_ machineID: String) {
     let handed = record.handed.removeValue(forKey: machineID)
+    let vault = record.vault?.removeValue(forKey: machineID)
     record.unavailable?[machineID] = nil
     let waiting = record.waiting.removeValue(forKey: machineID)
-    if handed != nil || waiting != nil { save() }
+    if handed != nil || waiting != nil || vault != nil { save() }
   }
 
   private enum Delivery { case sent, failed, unavailable }

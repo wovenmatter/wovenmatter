@@ -89,9 +89,15 @@ final class MobileModel {
             openLink(code)
         }
         #if DEBUG
-        // Development: connect to the Mac a connection code names at launch.
-        if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
-            _ = try? await device.add(code)
+        // Development: connect at launch to an instance on this Mac's loopback, in
+        // the Simulator, or else to the Mac a connection code names. Never to both.
+        switch DeviceNetwork.current {
+        case .loopback:
+            if let port = DeviceNetwork.loopbackPort { _ = try? await device.add(loopbackPort: port) }
+        case .tailnet:
+            if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
+                _ = try? await device.add(code)
+            }
         }
         #endif
     }
@@ -118,8 +124,12 @@ final class MobileModel {
         }
     }
 
-    /// Shows a chat on the showing tab's stack.
+    /// Shows a chat, or a channel's chat, on the showing tab's stack.
     func open(sessionID: String) {
+        if let chat = app.channels.savedChats.first(where: { $0.session.id == sessionID }) {
+            return open(channel: ChannelTarget(machineID: app.channels.machineID(of: chat.channelID) ?? "", channelID: chat.channelID,
+                                               conversationID: chat.kind == .main ? nil : chat.conversationID))
+        }
         chat.open(sessionID)
         showChat()
     }
@@ -128,6 +138,13 @@ final class MobileModel {
     func newChat(in project: ProjectRecord?) {
         chat.startChat(in: project)
         showChat()
+    }
+
+    func askAboutVaultItem(_ prompt: String, attachment: AgentMessageAttachmentDraft?) {
+        newChat(in: nil)
+        if let attachment { chat.attachments[chat.draftKey, default: []].append(attachment) }
+        let existing = chat.drafts[chat.draftKey] ?? ""
+        chat.drafts[chat.draftKey] = existing.isEmpty ? prompt : existing + "\n\n" + prompt
     }
 
     /// Shows the chat page with the chat open now. Already on top, it switches
@@ -179,6 +196,17 @@ final class MobileModel {
     func retryRemotes() {
         guard let connections = app.machineConnections else { return }
         for connection in connections.remotes.values { connection.retryNow() }
+    }
+
+    func removeChannelChat(_ target: ChannelTarget) {
+        for tab in paths.keys { paths[tab]?.removeAll { $0 == .channel(target) } }
+    }
+
+    /// Closes a deleted channel's pages: its main chat's and its threads'.
+    func removeChannel(_ id: String) {
+        for tab in paths.keys {
+            paths[tab]?.removeAll { if case .channel(let target) = $0 { target.channelID == id } else { false } }
+        }
     }
 
     func removeChat(_ id: String) {

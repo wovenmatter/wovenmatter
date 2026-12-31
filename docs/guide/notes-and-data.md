@@ -13,7 +13,7 @@ Choose **New note** at the top of the sidebar, or open a project, choose
 ## Apps
 
 An app is a live HTML document, such as a dashboard or calculator. It keeps what
-you type into its controls, and it can show data from a database. Open **Apps**
+you type into its controls, and it can show and change [live data](#live-data). Open **Apps**
 in a project or **All projects**, choose **New**, then describe the app in chat.
 
 Notes, apps, browser pages and document previews share one tab strip beside the
@@ -37,9 +37,26 @@ newer edit becomes current and the other is kept in its version history.
 
 ## Library
 
-**Library** is one stream of everything you and your agents sent each other: the
-links in messages, the images and the files, from every machine's chats and your
-channel chats. Find notes and apps under their project or **All projects**.
+Open **Library** in the Mac sidebar. Switch between **Vault** for things
+you save and **History** for things exchanged in chats. Each has its own
+search. Find notes and apps under their project or **All projects**.
+
+### Vault
+
+Drop screenshots, files or links into Vault. You can also paste a link and
+choose **Save**, select files with the paperclip, or use **Save to Woven
+Matter** in the Share menu. Vault keeps a copy of each file up to 25 MiB.
+For links it saves the address, title and note. Opening a link loads the
+live page.
+
+Click an item to view it inside Vault. The back arrow or **⌘[** returns
+to your results. The chat icon on the row or the item page opens an
+editable draft with the file attached or the link in the message.
+
+### History
+
+History includes links, images and files from every machine's chats and
+your channel chats.
 
 - A link is a web address written in a message, including the sources an agent
   cites. Addresses in code, paths and addresses on the machine itself
@@ -61,7 +78,7 @@ from at its message.
 ## Preview documents
 
 Click a file to open a read-only preview beside the chat. This works for files
-you send, files an agent hands back, and the Library's images and files. The preview uses macOS
+you send, files an agent hands back, and images and files in History. The preview uses macOS
 Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 
 ## Browse beside your work
@@ -72,10 +89,11 @@ this same browser through the browser tool, so you can watch what they do.
 Agents on your other machines and your channels use it too: they get the window on
 the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
-A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
-machine that chat runs on, so a dev server on another machine opens as if it
-ran here. The browser runs on this Mac. Open **Localhost on** in the browser
-menu to see or change which machine this tab reaches for localhost.
+A tab an agent opens, or a link you click in a chat or channel, reaches
+`localhost` on the machine that chat or channel runs on, so a dev server on
+another machine opens as if it ran here. The browser runs on this Mac. Open
+**Localhost on** in the browser menu to see or change which machine this tab
+reaches for localhost.
 
 Right-click a link to open it in a background tab, copy its address or save it.
 Right-click an image to copy the image itself or its address. If the image
@@ -111,28 +129,27 @@ browsers** beside the tab-strip plus, then choose the machine and page.
 the page. **Release control** lets it continue where you left off. These
 pages close after thirty minutes idle or when their server stops.
 
-## Databases
+## Live data
 
-A database is a named SQLite file that belongs to one machine. Open
-**Databases** to see them under **All**, **Local** or **Remote**, and choose
-**New database** to make one on a connected machine. Agents create tables and
-write data through the Woven database tools.
+An app can show data an agent collects, such as saved posts or a research
+list, and change it. Ask an agent on the machine where the data should
+live, for example: "Collect my saved posts in a database, and make an app where
+I can filter them and set a status." It chooses how to keep the data (SQLite,
+Postgres, plain files, an online service), writes a small script that reads and
+saves it, and links the app to that script.
 
-- Only the owning machine writes to a database. An agent on another machine can
-  still write: the write is carried out by the owner, and fails with a message
-  when the owner is offline.
-- After each write the owner shares a copy, and every machine reads from its
-  latest copy. While the owner is offline, linked content shows the last copy
-  and says so.
-- **Copy to device…** makes an independent database on another device. It
-  does not follow later changes to the original.
+- An open app updates by itself within a few seconds of a change. A scheduled
+  agent only has to add data.
+- The app works on every device, and saves go to the machine that has the
+  data. The data is never copied into your library, so it can be as large
+  as its storage allows.
+- The line above the app says whether it is live. While that machine is offline,
+  the app shows what it last showed on this device and since when. What you
+  never opened here has no data yet, and saving fails until the machine is back.
+- Other agents, on any machine, can read and change the same data through the app.
+- An agent whose permissions ask you first asks before it links a script,
+  because the script then runs whenever the app needs it.
 
-## Show live data
-
-An app can read a database: choose the **Database** and query in its toolbar,
-and the result reaches the page as `window.wovenMatterData`. It refreshes when
-committed data changes. Notes can also link to a database
-for tables or single values with the same toolbar button. An agent can set up
-only an app's link. A broken query shows an error; ask the agent to fix it.
+Woven Matter doesn't back this data up. Ask the agent to schedule a backup.
 
 Next: [Scheduled work and usage](schedules-and-usage.md).

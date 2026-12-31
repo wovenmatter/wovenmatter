@@ -27,11 +27,16 @@ struct ChannelSettingsProfileEditor: View {
                     TextField("e.g. coding", text: $draft.id).wovenInput().frame(width: 260).accessibilityLabel("Id")
                 }
             }
-            ChannelSettingsEditorSection(title: "Main model", summary: draft.main.isEmpty ? "Not set" : "\(draft.main) · \(draft.reasoning.capitalized)", open: true) {
+            ChannelSettingsEditorSection(title: "Main model", summary: mainSummary, open: true) {
                 SettingsNote("Runs the main chat and every thread.")
                 ChannelSettingsModelPicker(providers: providers, selection: $draft.main, label: "Main model")
                 SettingsRow(title: "Reasoning") {
                     SettingsPicker("Main model reasoning", selection: $draft.reasoning, options: reasoningLevels) { $0.capitalized }
+                }
+                if speeds.count > 1 {
+                    SettingsRow(title: "Speed") {
+                        SettingsPicker("Main model speed", selection: $draft.speed, options: speeds) { speedName($0) }
+                    }
                 }
             }
             fallbacks
@@ -57,6 +62,16 @@ struct ChannelSettingsProfileEditor: View {
         .disabled(saving)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(profile.map { "Edit \($0.name)" } ?? "New profile")
+    }
+
+    /// What the main model offers and what the profile has; with one speed there is nothing to choose.
+    private var speeds: [String] { ChannelModelCatalog.choices(providers, draft.main, chosen: draft.speed) }
+
+    private func speedName(_ speed: String) -> String { ChannelModelCatalog.speedName(providers, draft.main, speed) }
+
+    private var mainSummary: String {
+        guard !draft.main.isEmpty else { return "Not set" }
+        return ([draft.main, draft.reasoning.capitalized] + (draft.speed == ChannelModelSpeed.standard ? [] : [speedName(draft.speed)])).joined(separator: " · ")
     }
 
     private var fallbacks: some View {
