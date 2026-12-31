@@ -28,6 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Why Chromium could not open this tab, once it has closed for that reason.
 @property(nonatomic, readonly, nullable) NSString *failureReason;
 @property(nonatomic, readonly) BOOL popup;
+// A temporary preview has no tab strip. User-followed links stay in its history.
+@property(nonatomic) BOOL opensLinksInPlace;
 // The machine whose loopback this page's localhost, 127.x and ::1
 // reach; nil for this Mac's own. Set before the page first loads.
 @property(nonatomic, copy, nullable) NSString *machine;
@@ -47,6 +49,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)dismissPasswordOffer;
 - (void)fillPasswordForUsername:(NSString *)username;
 - (void)close;
+// For a temporary preview whose owning view is already gone.
+- (void)discardPreview;
 // App-owned Playwright bridge. This never exposes a debugging listener.
 @property(nonatomic, copy, nullable) void (^automationMessageHandler)(NSString *message);
 @property(nonatomic, readonly) NSArray<NSDictionary *> *automationDownloads;

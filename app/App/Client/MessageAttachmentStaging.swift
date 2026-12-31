@@ -2,8 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 import WovenProtocol
 
-/// Files attached in a composer, put into the content store of the server
-/// that runs what they are sent to: a session's owner, or a channel's machine.
+/// Files attached in a composer, put into this device's server's content store.
+/// A send to another machine puts them in that machine's (`WorkspaceStore.attachments`).
 @MainActor
 enum MessageAttachmentStaging {
     /// The largest image read to be made ready for models; it is sent far smaller.
@@ -11,6 +11,13 @@ enum MessageAttachmentStaging {
 
     static func isImage(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
+
+    /// Stores files in `server`'s content store and returns their composer chips.
+    static func stage(_ urls: [URL], server: ServerConnection?) async throws -> [AgentMessageAttachmentDraft] {
+        var drafts: [AgentMessageAttachmentDraft] = []
+        for url in urls { drafts.append(.file(try await stage(url, server: server))) }
+        return drafts
     }
 
     /// Stores one file and returns its composer chip. An image is first made
@@ -23,7 +30,7 @@ enum MessageAttachmentStaging {
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         let image = isImage(url)
         let limit = image ? maximumSourceImageBytes : AgentMessageAttachmentLimits.maximumFileBytes
-        guard size <= limit else { throw AgentMessageAttachmentError.fileTooLarge(name: name, maximumBytes: limit) }
+        try AgentMessageAttachmentLimits.check(name, size: size, maximumBytes: limit)
         let data: Data
         do { data = try await Task.detached { try Data(contentsOf: url) }.value } catch {
             throw AgentMessageAttachmentError.unreadableFile(name)

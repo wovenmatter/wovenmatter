@@ -1389,7 +1389,7 @@ func aChannelHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws
   #expect(try await eventually { sent.withLock { $0.count } == 3 })
   let denied = await tools.call("answer_session", arguments: .object([
     "sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")]),
-    caller: ToolCaller(machineID: machine.server.machineID, channelID: "b1"))
+    caller: ToolCaller(machineID: machine.server.machineID, channelID: "b1", channelConversation: ChannelConversation(id: 1)))
   #expect(denied.isError)
   _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: "question-2", answer: .option("blue")))
   let late = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")])

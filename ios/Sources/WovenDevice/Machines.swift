@@ -18,6 +18,7 @@ actor Machines: Peers {
   /// The shape this device says its library has.
   private let libraryShape: String
   private let dial: Dial
+  private let network: DeviceNetwork
   private let handOff: ContentHandOff
   private var book: AddressBook {
     didSet { if book.entries != oldValue.entries { tell() } }
@@ -38,12 +39,13 @@ actor Machines: Peers {
   /// Who hears that what `reached` reports may have changed (`changes`).
   private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
 
-  init(library: Library, appVersion: String, libraryShape: String, folder: URL, dial: @escaping Dial) {
+  init(library: Library, appVersion: String, libraryShape: String, folder: URL, network: DeviceNetwork, dial: @escaping Dial) {
     self.library = library
     self.appVersion = appVersion
     self.libraryShape = libraryShape
     self.dial = dial
-    book = AddressBook(file: folder.appendingPathComponent("machines.json"))
+    self.network = network
+    book = AddressBook(file: folder.appendingPathComponent("machines.json"), network: network)
     handOff = ContentHandOff(library: library, file: folder.appendingPathComponent("content-handed.json"))
   }
 
@@ -99,32 +101,37 @@ actor Machines: Peers {
   /// Dials the server a connection code names. Once it answers as a Woven
   /// server that supports devices, every machine it knows is remembered.
   func add(_ code: ConnectionCode) async throws -> String {
+    try await add(host: code.address, port: code.port)
+  }
+
+  func add(host: String, port: Int) async throws -> String {
     let start = generation
     try Task.checkCancellation()
     guard !stopped else { throw CancellationError() }
+    guard network.admits(host: host, port: port) else { throw DeviceConnectionError.unreachable(address: host, port: port) }
     let client: Client
     let remote: Hello
     do {
-      (client, remote) = try await open(host: code.address, port: code.port)
+      (client, remote) = try await open(host: host, port: port)
     } catch let error as DeviceConnectionError {
       throw error
     } catch is ProtocolError {
-      throw DeviceConnectionError.notWoven(address: code.address, port: code.port)
+      throw DeviceConnectionError.notWoven(address: host, port: port)
     } catch {
-      throw DeviceConnectionError.unreachable(address: code.address, port: code.port)
+      throw DeviceConnectionError.unreachable(address: host, port: port)
     }
     defer { Task { await client.close() } }
     try Task.checkCancellation()
     guard start == generation, !library.isRemoved else { throw CancellationError() }
     // Only a new, explicit connection can replace a different machine here.
-    for (id, entry) in book.entries where entry.host == code.address && entry.port == code.port && id != remote.machine.id {
+    for (id, entry) in book.entries where entry.host == host && entry.port == port && id != remote.machine.id {
       unlink(id)
       book.remove(id)
     }
-    if let old = book.entries[remote.machine.id], old.host != code.address || old.port != code.port {
+    if let old = book.entries[remote.machine.id], old.host != host || old.port != port {
       unlink(remote.machine.id)
     }
-    book.set(remote.machine.id, .init(name: remote.machine.name, host: code.address, port: code.port,
+    book.set(remote.machine.id, .init(name: remote.machine.name, host: host, port: port,
                                       appVersion: remote.appVersion))
     link(remote.machine.id)
     await learn(from: client)

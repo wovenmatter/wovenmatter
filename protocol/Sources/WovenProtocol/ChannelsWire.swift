@@ -133,6 +133,8 @@ public enum ChannelsWire {
     public var name: String
     public var main: String
     public var reasoning: String
+    /// Nil for the standard speed.
+    public var speed: String?
     public var fallbacks: [String]?
     public var memoryModel: String?
     public var memoryReasoning: String
@@ -200,6 +202,8 @@ public enum ChannelsWire {
     public var maxTokens: Double?
     public var input: [String]?
     public var unsupportedReasoning: [String]?
+    /// The speeds it offers, standard first, when there is a choice.
+    public var speeds: [String]?
     public var pricing: ModelPricing
     public var limit: Limit?
   }
@@ -219,13 +223,33 @@ public enum ChannelsWire {
 
   // MARK: Conversations
 
+  /// Who sent a message, when not the person: an agent session by its id,
+  /// another channel by its id and the conversation it wrote from, a timer or
+  /// wake-up of the channel's own by its `source`, or, with none of these, an
+  /// agent outside Woven Matter.
+  public struct MessageSender: Codable, Sendable, Hashable {
+    /// The session's or channel's name when it sent it.
+    public var name: String
+    public var sessionId: String?
+    public var channelId: String?
+    public var conversationId: Int?
+    /// An `ItemSource`: "subagent" for a session's report to the channel that started it, "timer", "wakeUp",
+    /// or "goal" for the conversation's goal, going on.
+    public var source: String?
+    /// A `SubagentMark.Outcome`, with a report: what it says.
+    public var outcome: String?
+  }
+
   public struct DisplayEntry: Codable, Sendable, Hashable, Identifiable {
     public var id: Int
     /// The conversation that owns the entry; differs from the viewed one for inherited entries.
     public var conversationId: Int
     /// "user" or "assistant".
     public var role: String
+    /// As the channel reads it: a channel's message starts with a line that says so.
     public var text: String
+    /// Who sent a user message, when not the person.
+    public var from: MessageSender?
     /// The saved message timestamp, in epoch milliseconds.
     public var createdAt: Int64
     /// Text in a tool round rather than a final answer.
@@ -236,11 +260,17 @@ public enum ChannelsWire {
     /// "signIn" or "limit".
     public var issue: String?
     public var stopped: Bool?
+    /// Woven's own line about the chat (its goal was met, or paused), not a reply.
+    public var notice: Bool?
     /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
-    /// Images the person attached to their message, or the files the channel handed back
+    /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
+    public var sessions: [Notice]?
+    /// Files the person attached to their message, or the files the channel handed back
     /// with `send_file`, in the host's content store.
     public var attachments: [Attachment]?
+    /// The name the app that sent a user message gave it (`clientId` of `message.send`).
+    public var clientId: String?
   }
 
   public struct ConversationHistory: Codable, Sendable, Hashable {
@@ -258,6 +288,10 @@ public enum ChannelsWire {
     public var entries: [DisplayEntry]
     public var running: Bool
     public var streaming: String?
+    /// The goal the conversation works toward, until it is met or cleared.
+    public var goal: String?
+    /// The running reply's checklist, when it has made one.
+    public var plan: [PlanEntry]?
   }
 
   public enum StreamEvent: Codable, Sendable, Hashable {
@@ -265,9 +299,13 @@ public enum ChannelsWire {
     case assistantStart(text: String)
     case delta(text: String)
     case entry(DisplayEntry)
+    /// The running reply's checklist, whole each time; empty when it has none.
+    case plan([PlanEntry])
+    /// The conversation's goal, set, met or cleared; nil when it has none.
+    case goal(String?)
     case error(message: String)
 
-    private enum Key: String, CodingKey { case kind, state, text, entry, message }
+    private enum Key: String, CodingKey { case kind, state, text, entry, plan, goal, message }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -281,6 +319,8 @@ public enum ChannelsWire {
       case "assistant_start": self = .assistantStart(text: try container.decode(String.self, forKey: .text))
       case "delta": self = .delta(text: try container.decode(String.self, forKey: .text))
       case "entry": self = .entry(try container.decode(DisplayEntry.self, forKey: .entry))
+      case "plan": self = .plan(try container.decode([PlanEntry].self, forKey: .plan))
+      case "goal": self = .goal(try container.decodeIfPresent(String.self, forKey: .goal))
       case "error": self = .error(message: try container.decode(String.self, forKey: .message))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown stream event \(other)")
@@ -302,6 +342,12 @@ public enum ChannelsWire {
       case .entry(let entry):
         try container.encode("entry", forKey: .kind)
         try container.encode(entry, forKey: .entry)
+      case .plan(let plan):
+        try container.encode("plan", forKey: .kind)
+        try container.encode(plan, forKey: .plan)
+      case .goal(let goal):
+        try container.encode("goal", forKey: .kind)
+        try container.encodeIfPresent(goal, forKey: .goal)
       case .error(let message):
         try container.encode("error", forKey: .kind)
         try container.encode(message, forKey: .message)

@@ -3,11 +3,10 @@ import WovenLibrary
 import WovenProtocol
 
 /// The Woven tools on a machine: forwarding to the other machines' servers,
-/// their run states, and what this machine's own tools reach: its
-/// databases, its channels and the UI on this Mac.
+/// their run states, and what this machine's own tools reach: its channels
+/// and the UI on this Mac.
 struct MachineToolsHost: ToolsHost {
   let peers: PeerSync
-  let databaseList: Databases
   let channels: ChannelsHost
   let ui: UIToolBroker
   let background: BackgroundBrowsers
@@ -45,10 +44,6 @@ struct MachineToolsHost: ToolsHost {
       if let asked { result[id] = Dictionary(asked.map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first }) }
     }
     return result
-  }
-
-  func databases() async throws -> [Database] {
-    try await databaseList.list()
   }
 
   func onlineMachineIDs() async -> Set<String> {

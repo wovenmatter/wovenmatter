@@ -26,7 +26,8 @@ struct ChannelsHostInterface: Sendable {
   /// This machine.
   private var host: String { library.machineID }
 
-  func handle(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  /// `turn`: for a `request_secret` call, the channel turn it came in (`ChannelSecretCards.turn`).
+  func handle(_ method: String, _ params: JSONValue, turn: UUID? = nil) async throws -> JSONValue {
     switch method {
     case "credentials":
       guard let provider = params["provider"]?.string else { throw RuntimeError.failed("credentials needs a provider.") }
@@ -61,7 +62,15 @@ struct ChannelsHostInterface: Sendable {
         file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { ChannelFile(path: path, data: $0) } }
       }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
-                                                      channelGroups: access.groups(for: channelID), channelFile: file))
+                                                      channelGroups: access.groups(for: channelID), channelFile: file, channelTurn: turn))
+    case "turn.ended":
+      // `ChannelsHost` ended it as it came, in the order of the runtime's messages.
+      return .object([:])
+    case "sessions.owed":
+      guard let channelID = params["channelId"]?.string, let conversationID = params["conversationId"]?.int else {
+        throw RuntimeError.failed("sessions.owed needs a channelId and a conversationId.")
+      }
+      return .object(["owed": .bool(try await library.channelChatAwaitsReport(channelID: channelID, conversationID: conversationID))])
     case "gateway.list":
       guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
       return await gateway.list()
@@ -72,7 +81,7 @@ struct ChannelsHostInterface: Sendable {
       guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
       return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
     case "content.file":
-      // An image attached to a message, for the model that is to see it. The runtime
+      // A file attached to a message, for the model that is to have it. The runtime
       // never names a path: only a digest, which the content store checks.
       guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
       if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
@@ -89,7 +98,11 @@ struct ChannelsHostInterface: Sendable {
     case "mirror.channel":
       let push = try params.decode(MirrorChannel.self)
       let channelID = push.channel.id
-      let moving = receiving.contains(channelID)
+      // Its copy here could not be removed yet. This library may not know its machine.
+      // Read once: a move given back between two reads would be neither.
+      let step = receiving.step(channelID)
+      if step == .gaveBack { return .object([:]) }
+      let moving = step == .receiving
       // A late push for a channel that has moved on is not this machine's to save.
       if !moving, let owner = try await library.channelHost(channelID), owner != host { return .object([:]) }
       var mirror = ChannelsMirrorMapping.channel(push, host: tenure.sessions(channelID))
@@ -143,7 +156,7 @@ struct ChannelsHostInterface: Sendable {
     }
   }
 
-  /// After a move the visual replies and attached images of the chats are
+  /// After a move the visual replies and attached files of the chats are
   /// still on the old machine: fetched now, so this one holds them before the old one removes its copy.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
@@ -203,20 +216,25 @@ struct MirrorChannel: Decodable, Sendable {
     var tool: Tool?
     /// A visual reply the channel published with `render_html`.
     var visualReply: VisualReply?
-    /// A message an agent session sent (`message_channel`).
-    var from: From?
+    /// A session the channel started, as a chat's own notice of it.
+    var session: Notice?
+    /// Who sent a user message, when not the person.
+    var from: ChannelsWire.MessageSender?
     var steering: Bool?
-    /// The images the person attached to their message, or the file the channel handed back (`send_file`).
+    /// The files the person attached to their message, or the file the channel handed back (`send_file`).
     var attachments: [Attachment]?
-
-    struct From: Decodable, Sendable {
-      var name: String
-      var sessionId: String
-    }
   }
 
   var channel: Channel
   var conversations: [Conversation]
+  struct DeletedThread: Decodable, Sendable {
+    var conversationId: Int
+    /// Unix milliseconds.
+    var deletedAt: Double
+  }
+
+  /// Every thread deleted so far; left out while this connection has had the same list.
+  var deletedThreads: [DeletedThread]?
   var items: [Item]
   var upTo: Int64
 }
@@ -291,12 +309,15 @@ final class ChannelsTenure: Sendable {
   }
 }
 
-/// The channels a move brings to this machine, before the switch.
+/// The channels a move brings to this machine, before the switch, and those it gave back.
 final class ChannelsReceiving: Sendable {
-  private let ids = Mutex<Set<String>>([])
-  func add(_ channelID: String) { _ = ids.withLock { $0.insert(channelID) } }
-  func remove(_ channelID: String) { _ = ids.withLock { $0.remove(channelID) } }
-  func contains(_ channelID: String) -> Bool { ids.withLock { $0.contains(channelID) } }
+  enum Step { case receiving, gaveBack }
+  private let steps = Mutex<[String: Step]>([:])
+  func add(_ channelID: String) { steps.withLock { $0[channelID] = .receiving } }
+  func remove(_ channelID: String) { steps.withLock { $0[channelID] = nil } }
+  func giveBack(_ channelID: String) { steps.withLock { $0[channelID] = .gaveBack } }
+  func step(_ channelID: String) -> Step? { steps.withLock { $0[channelID] } }
+  func contains(_ channelID: String) -> Bool { step(channelID) == .receiving }
 }
 
 /// `Titles.title(for:)`, for a channel's thread.
@@ -339,16 +360,27 @@ enum ChannelsMirrorMapping {
     let items = push.items.map { item in
       let session = channelSession(host: host, channelID: channel.id, conversationID: item.conversationId)
       return ChannelMirror.Item(id: "\(session):\(item.key)", sessionID: session, content: content(item),
-                            author: item.from.map { ItemAuthor(channelID: nil, name: $0.name, sessionID: $0.sessionId) },
+                            author: item.from.map {
+                              ItemAuthor(channelID: $0.channelId, name: $0.name, sessionID: $0.sessionId,
+                                         source: $0.source.flatMap(ItemSource.init(rawValue:)),
+                                         channelConversation: $0.conversationId.map { ChannelConversation(id: $0) },
+                                         outcome: $0.outcome.flatMap(SubagentMark.Outcome.init(rawValue:)))
+                            },
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return ChannelMirror(
       channel: ChannelMirror.Channel(id: channel.id, name: channel.name, trashed: channel.deleted, createdAt: date(channel.createdAt)),
-      chats: chats, items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
+      chats: chats,
+      deletedThreads: (push.deletedThreads ?? []).map { thread in
+        ChannelMirror.DeletedThread(channelID: channel.id, conversationID: thread.conversationId,
+                                    deletedAt: Date(timeIntervalSince1970: thread.deletedAt / 1000))
+      },
+      items: items, checkpoint: "channel:" + channel.id, upTo: push.upTo)
   }
 
   private static func content(_ item: MirrorChannel.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
+    if item.kind == "session", let notice = item.session { return .notice(notice) }
     switch item.kind {
     case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [], steering: item.steering == true)
     case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
@@ -361,6 +393,9 @@ enum ChannelsMirrorMapping {
         name: tool.name, input: tool.input, output: tool.output, failed: tool.failed,
         kind: tool.name.lowercased() == "bash" ? .execute : OpenCodeProjection.kind(tool.name)))))
     case "stopped": return .notice(Notice(kind: .interrupted, text: "Stopped."))
+    // With the goal as its author (`from`), so a pause is not taken for a stop.
+    case "goalMet": return .notice(Notice(kind: .goalMet, text: item.text ?? ""))
+    case "goalPaused": return .notice(Notice(kind: .interrupted, text: item.text ?? ""))
     case "ended": return .notice(Notice(kind: .turnEnded, text: ""))
     default: return .notice(Notice(kind: .failure, text: item.text ?? "Something went wrong."))
     }

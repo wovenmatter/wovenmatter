@@ -4,8 +4,8 @@ import WovenProtocol
 /// The Inbox: every chat and channel chat from every workspace that
 /// is not settled, newest first, under the search field and the one filter
 /// control, as on the Mac. Those pinned in the Inbox sit above them under
-/// Pinned, the others with a turn running below them under Working, and the
-/// Settled shelf, folded by default, at the bottom.
+/// Pinned, the others with a turn running, their own or a subagent's, below
+/// them under Working, and the Settled shelf, folded by default, at the bottom.
 ///
 /// Swipe a row from its trailing edge to settle it (a full swipe settles),
 /// or from its leading edge to pin it; its context menu has Settle with the
@@ -218,6 +218,7 @@ struct InboxList: View {
                 settleButton(item, glyph: false)
                 let pin = pin(item, neighbors: neighbors)
                 PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
+                if chat.kind == .thread { menus.thread(chat.target, title: chat.title) }
             }
             .modifier(InboxRowGestures(settle: settleButton(item), pin: pinButton(item), first: first))
         }

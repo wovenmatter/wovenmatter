@@ -4,7 +4,7 @@ Match the existing app and reuse its shared components. Keep this guide current
 when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
-  menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
+  menu. File contains New Chat, New Channel (⌥⌘N), New Note, New Browser Tab, Start/Stop Dictation,
   and Refresh. Route creation through the selected project's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
@@ -175,23 +175,33 @@ when an intentional design change is accepted.
   contents open, in its place, and changes the main area as opening a project does;
   opening a project replaces the channel list again. The row is selected while the list is
   open. The list's header reads "Channels" with the channel count; right-click
-  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon and name with the last
-  message's time at the far right, then one line of that message under them. The last message
+  it or the Channels row for New group… and Channel settings…. A channel's row shows its icon (the one the person
+  chose, or `bot`) and name with the last message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main chat or, while its threads are hidden, in any
   of them. It
   opens its main chat; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A channel's row and its thread rows show the working
-  sweep and unread dot chat rows show; while its threads are hidden, the channel's row shows
+  sweep, unread dot and active timer icon chat rows show, and "Needs approval" in warning's ink while a private card
+  waits there (on the channel's row, at the end of its second line), as its Inbox row does; while its threads are hidden, the channel's row shows
   theirs too. A group's channels are not indented. New channel asks for a name and which
   online machine it "Runs on" (This Mac first and chosen); with no channel anywhere, it is
-  the list's only row, and the channel it makes greets the person.
+  the list's only row, and the channel it makes greets the person. File > New Channel asks
+  the same in a sheet, whatever the sidebar shows.
+  The search field sits under the header as in a project. It finds channels by name and
+  threads by title, and either by its last message, on every machine, one that is away too.
+  A thread it finds shows under its channel, even where the threads or the group are folded,
+  and nothing folds while searching. New channel and groups without a match are hidden; with
+  no match the list says "No channels match".
   The list shows New channel, the channels
   outside groups, then the groups, which sit together with no space between them, 8 points
   below the channel rows above them. The groups and the order sync, the same on every
-  machine. A channel's context menu is Rename, Move up, Move down, Move to group, Move to
-  (the other machines; offline ones disabled) and Delete…; Move up or down at the end of a
+  machine. A channel's context menu is Rename, Change icon, Move up, Move down, Move to group, Move to
+  (the other machines; offline ones disabled), Export messages and Delete…; Move up or down at the end of a
   list is disabled. Moving to another machine is only in that menu: the list has no machine
   headings to drag onto. While a channel moves its row says "Moving" with how far.
+  A thread's menu, here, in Recents and in the Inbox, has Rename, Export messages and Delete…
+  after its pin. Delete asks first, since a thread has no Trash, and is disabled while the thread runs; it and
+  Rename are disabled while the channel's machine is away.
   Wording: a channel whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its main chat, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
@@ -207,8 +217,12 @@ when an intentional design change is accepted.
   **Settings → Channels** lists no machines: a "Your name" row, then the Woven MCP access
   link, then summary links to Profiles and Channels. Profiles ends with Available models,
   whose last row links to Subscriptions & API Keys. Channels start only from New channel.
+  A profile's Speed, a list with Standard first, sits below its main model's Reasoning, only for a
+  model that offers more than one. A saved speed the model doesn't offer stays in the list, marked
+  "(not available)", also when another main model is picked: only the person changes it.
   Profiles and channels are summary rows that open for editing, and Back from them returns
-  to Channels. Profiles and settings are the same on every machine. The channels update
+  to Channels. A channel's rows are Name (Rename), Icon (its icon and Choose…, which opens
+  the icon picker) and Profile. Profiles and settings are the same on every machine. The channels update
   with the app.
   Channels' Woven MCP access lives in Settings → MCP → Woven MCP; Channels
   shows it as one summary link. Channels use Subscriptions & API Keys on the
@@ -263,7 +277,7 @@ when an intentional design change is accepted.
   models opens the provider catalog with its filters and paging in a sheet. Guided
   setup opens that sheet after a successful sign-in or key addition.
 - **Usage:** account setup lives in Subscriptions & API Keys, linked from Limits. A
-  fixed header holds the title, the Analytics/Limits switch, and refresh. Machine
+  fixed header holds the title, the Analytics / Limits / Resources switch, and refresh. Machine
   analytics never depends on limits-account switches or credentials.
   No rule lines separate the header, filter column, and report; spacing does that.
   While a range has no data yet, the page keeps its full layout with muted placeholders
@@ -283,6 +297,11 @@ when an intentional design change is accepted.
   Limits uses one-column rows for each saved account: window, bar, amount left, reset.
   Bars show what is left, with a tick where even spending would be. Signed-out providers
   share one line. Unavailable data is never shown as zero usage or a full allowance.
+  Resources lists devices in borderless rows, this Mac first. Each row
+  names the device and shows its thermal reading or
+  connection state. CPU, memory and storage bars fill as use rises and stack
+  in a narrow window. Mark high use with an icon as well as color. Missing
+  readings say Unavailable, and an offline row shows no old readings.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → MCP → Woven MCP** holds tool defaults, connected apps, channels, and outside
@@ -366,7 +385,17 @@ when an intentional design change is accepted.
   Keep their content at the same indentation as the content
   inside the nested credential groups.
 - **Icons:** use the existing `LucideIcon` glyphs and bundled harness
-  logos, matching nearby icon sizes and stroke weights. Pi Durable’s color and
+  logos, matching nearby icon sizes and stroke weights. A channel's icon is
+  one of the few hundred Lucide icons in `ChannelIcon.all`, chosen in the icon
+  picker from Change icon in its sidebar menu or Icon in its settings: a
+  popover titled "Icon for" the channel, a Search icons field that matches the
+  start of an icon's name or Lucide's words for it, and a grid of 16-point
+  icons whose names show on hover. Choosing one, or Return for the first
+  match, applies it at once and leaves the picker open, so the person can see
+  it on the channel and try others; clicking outside closes it. The current
+  one is filled.
+  Channels have no icon colors. Add a channel icon by its line in
+  `ChannelIcons.swift` and `scripts/lucide-icons.py`, never by hand. Pi Durable’s color and
   black-and-white variants share the same circular black badge, padding, and mark
   bounds.
 - **Asset and browser toolbars:** keep the tab strip and address row the same
@@ -437,7 +466,10 @@ when an intentional design change is accepted.
   chat. In a Git repository, Local or New worktree follows the device. It starts
   as Settings → GitHub says for the project, and changing it changes only that chat. Recents
   remains global and leaves out quiet subagents. A subagent waiting for approval
-  still appears. Recents rows show the unread dot chat rows show. Never add an
+  still appears. Recents lists main chats and threads among the chats, once they have a
+  message: a main chat with its channel's icon and menu, a thread with its channel's name at
+  the right and a thread's menu. Recents rows show the unread dot chat rows show,
+  and a main chat's or thread's row the active timer icon and the hover card it has in the channel list. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
@@ -480,8 +512,9 @@ when an intentional design change is accepted.
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
-  Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
+  Settings, Library, Scheduled tasks, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
+  While Update shows, the buttons share the available width.
   The icon bar is only on the navigation
   rail, never on a project, the Inbox or another content-rail page.
 - **Content rail pages:** a project (or All projects) and the Inbox share one shape:
@@ -501,12 +534,13 @@ when an intentional design change is accepted.
   chat and channel chat (a channel's main chat or own thread) from
   every project that is not pinned, settled or working, newest first,
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
-  those waiting on the person first; it is gone while nothing runs. On hover a row's time
+  its own or a subagent's, those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
   marks it read and moves it to the top of **Settled**, most recently settled first.
   This shelf at the bottom is collapsed by default, shows ten rows and then Show more,
   and offers **Un-settle** on hover. Anything new in a settled thread brings it back.
-  A new turn puts it in **Working**, then back in the main list when the turn ends.
+  A new turn puts it in **Working**, then back in the main list when the turn and
+  its subagents' turns end.
   Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
@@ -540,8 +574,10 @@ when an intentional design change is accepted.
   Preserve colored harness logos, webpages, and authored HTML; do not inject recoloring
   or inversion into their content.
 - **Notes:** keep the header controls in this order from left to right: Undo,
-  Redo, Version history, Database, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history, Database; their
-  Undo and Redo step through code changes. Use the same compact
+  Redo, Version history, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history; their
+  Undo and Redo step through code changes. An app linked to data has one line
+  above it, in muted 11-point text: "Live data from Studio", or in the warning
+  color that the machine is offline and since when its data is, or what failed. Use the same compact
   icon button style and frames for the microphone and adjacent controls, without
   a divider. The note-body count sits at the bottom right, starts with words, and
   switches between words and characters when clicked. Keep it in one compact
@@ -566,10 +602,23 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
-- **Library:** one stream of the links, images and files exchanged with agents,
-  with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
-  Files) and Time span; the order menu sits at the title's right. Each menu
+- **Library:** put the Vault / History switch beside the selected section’s
+  search field in the first row. Leave space at the edges for any buttons
+  that reveal hidden sidebars. Start with Vault and remember the choice
+  per window. Each section keeps its own search and page.
+- **Vault:** drop files and links anywhere on the list page. The paperclip
+  opens a file picker alongside the link field. Both apps
+  list the newest saves first. Each row opens a file preview or a link and
+  has a menu to edit the title and note, copy a link or remove the item.
+  On Mac the item opens on its own page in Vault. A single row holds
+  the Settings back arrow, item title and actions. Back (⌘[) returns
+  to the same search, page and scroll position. The
+  Ask agent button on the row and the item page opens an unsent draft
+  with the file or link.
+- **History:** one stream of the links, images and files exchanged with agents.
+  Under **Search History**, one row holds the Sender, Project, Agent type,
+  Type (Links, Images, Files) and Time span menus, with the order menu at
+  the right. Group the filters in a menu when space is tight. Each menu
   starts with its All choice ("All projects", "All types", "All time"), then
   a separator, then the choices. Project lists the projects with items by
   name, then No project, then Channels. Each menu's label is
@@ -597,6 +646,12 @@ when an intentional design change is accepted.
   the earlier notes go into the fold. Opened, the note shows in its place in
   the work. Channel chats use that same elapsed header, latest note and dots,
   but only the channel's progress messages unfold, never thinking or tool calls.
+  A running channel reply's checklist shows as Tasks on the composer, as in chats,
+  and hides while a private card is open; the tool call behind it stays hidden.
+  A chat's or channel chat's goal is one bar directly above the composer, Pursuing goal, with
+  Delete, and Expand for its words. On iPhone and iPad only channel chats have it, and the
+  "/" list, at the top of the composer. A turn the goal starts says Goal continuation above
+  its message, and that the goal was met or paused is one quiet line.
   The answer, files and visual replies stay in view. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
@@ -647,7 +702,13 @@ when an intentional design change is accepted.
   opens the subagent; hovering a running one offers Stop. On Mac the card
   and overview show the outcome. Omit individual completion rows and their
   spacing. Keep the quiet row with the branch glyph and Open for questions,
-  stop notices and reports from independently managed chats. A subagent's chat opens with
+  stop notices and reports from independently managed chats. On Mac, channel
+  chats show the same card and overview for the sessions they started, called
+  sessions, not subagents. They use the quiet row for those sessions' questions, and
+  for a report whose card the chat does not have. On iPhone and iPad, chats and
+  channels show a started session as one muted line, "Started “‹title›”.", and
+  channels use the quiet row for every report and question. Channel chats also put
+  "From ‹name›" above the bubble of any other message the person did not send, or "Timer" as chats do when a timer or wake-up sent it. The name opens the sender while it can be opened. A subagent's chat opens with
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
@@ -768,13 +829,15 @@ when an intentional design change is accepted.
   A link in the text to one of those files opens it as its chip does, and
   one to a file without a chip stays plain text.
   In channel chats, the pictures and chips of handed-back files
-  follow the channel's words. In an agent chat, selecting text in a reply shows a
-  small Cite button under the end of the selection, one reply at a time; it
-  opens a popover under it with an optional comment, Cancel and Save. Each
-  saved citation waits as a chip before the composer's attachments (the cited
-  words, then the comment, on one line each); clicking the chip opens the same
-  popover with the cited text above the comment, both editable. It is sent as
-  a quote, with its comment under it, before the message's text. A reply's
+  follow the channel's words. In agent chats and channel chats, selecting text
+  in a reply shows a small Cite button under the end of the selection, one
+  reply at a time; it opens a popover under it with an optional comment, Cancel
+  and Save. Each saved citation waits as a chip before the composer's
+  attachments (the cited words, then the comment, on one line each); clicking
+  the chip opens the same popover with the cited text above the comment, both
+  editable. It is sent as a quote, with its comment under it, before the
+  message's text. A main chat and the thread beside it each keep their own
+  citations. A reply's
   selection covers only the selected text, line by line, each line as tall as
   its text with half the line spacing above and below; a press between lines
   lands on the line whose text is nearer. Over a control drawn on a reply,
@@ -866,12 +929,12 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
   the trailing edge. The edge swipe goes back. A page whose chat, note or app is
-  trashed anywhere closes.
+  trashed, or whose thread is deleted, anywhere closes.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
-  level; then Recents, the newest chats and notes, in a 760-point column.
+  level; then Recents, the newest chats, channel chats and notes, in a 760-point column.
   Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
@@ -890,8 +953,17 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   order, under "Channels" and how many there are; a row opens its main chat
   and its chevron its threads. New channel asks which machine runs it when more
   than one could, then its name; a device never runs one. A machine that is
-  away is named once above the rows. At regular width the list sits beside the
-  open chat. With no channels it says what channels are, with New channel, or
+  away is named once above the rows. The search field above the list finds
+  what the Mac's does. At regular width the list sits beside the
+  open chat. An open channel has a chat's "…" menu: Rename, Move to (its machine
+  checked; those offline or on a release that can't sync disabled, and saying which) and
+  Delete…, which asks first and is disabled while the channel or a thread runs. All three are
+  disabled while its machine is away or it moves; its subtitle then says how far, as its row
+  does. An open thread's menu has its row's actions. A menu goes by what the device last heard;
+  a change is made only by what the channel's machine answers as it is confirmed: one refused
+  says which channel or thread, what was not done and why, and a refused rename keeps the name
+  typed. A channel deleted from its menu closes its page; one
+  deleted elsewhere says so there. With no channels it says what channels are, with New channel, or
   Connect a device while no machine is connected.
 - **Inbox:** every chat and channel chat not yet settled, newest first,
   under "Inbox" and how many, with New Chat at the trailing edge of its header,
@@ -913,7 +985,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
-- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Channels row,
+- **Library tab:** Vault and Scheduled Tasks as rows, as Home's Channels row,
   above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
@@ -922,21 +994,13 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Tasks can be added and changed at any time, since they are in the phone's own
   library. With no Mac or Linux device connected, it says tasks run on one and offers
   Connect a device.
-- **Library:** the Mac's one stream under Search Library. The top-right menu
+- **Library:** the Mac’s History stream under Search Library. The top-right menu
   holds order, sender, project, agent, item type and time span. All types
   clears the selection of Links, Images and Files, which can be combined.
   Show 25 items a page with the Mac's pager. A row shows an image's thumbnail or the link or
   file symbol, the site or the file's type and size, and its chat and time.
   Tapping opens a link in the browser and an image or file in a preview with
   the share button; its menu adds Open chat and Copy link.
-- **Databases:** every database under the machine that holds it, each heading
-  folding and showing how many it holds or "Offline", each row with its name
-  and when its data last changed. A database opens its tables with their rows
-  and columns; a table opens its rows read-only, fifty a page, in a grid that
-  scrolls both ways under the column names, and a row opens with each value in
-  full. The device holds none of its own and reads them from a connected
-  machine. With no machine connected it says databases live on your machines
-  and offers Connect a device.
 - **Usage:** a tab with the Analytics and Limits switch fixed under the title.
   Analytics follows the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and

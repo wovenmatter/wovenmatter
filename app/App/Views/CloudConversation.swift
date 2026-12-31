@@ -234,6 +234,11 @@ struct CloudConversation: View {
                                 DebugBenchmark.shared.transcriptScrollView(chatID: conversation?.id, scrollView)
                                 #endif
                             })
+                            .background(ConversationReadingPlace(follows: { followsBottom }) { y in
+                                // The reader's own scroll, or a page-in holding their row, places the view.
+                                guard !isUserScrolling, !isPrependingHistory else { return }
+                                scroll { $0.scrollTo(y: y) }
+                            })
                             .id(chatEndID)
                     }
                     #if DEBUG
@@ -588,7 +593,7 @@ struct CloudConversation: View {
 
     @ViewBuilder
     private var notices: some View {
-        if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
+        if let conversation, !conversation.isArchived { ConversationSubagentOverview(parent: .chat(conversation.id)) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             MacAccessNotice(message: model.devices.device(id: conversation.machineID).map { "Open Woven Matter on \($0.device.name) to reconnect this chat." }
@@ -638,8 +643,8 @@ struct CloudConversation: View {
                 onCancel: { session.harnessPick = nil })
         }
         if let conversation, !conversation.isArchived, WorkspaceGoal.supports(conversation.runtimeKind),
-           let session, session.goal != nil {
-            ConversationGoalControls(session: session)
+           let session, let goal = session.goal {
+            ConversationGoalControls(objective: goal.objective) { try await session.updateGoal(.clear(id: goal.id)) }
                 .disabled(!session.canSend)
         }
     }

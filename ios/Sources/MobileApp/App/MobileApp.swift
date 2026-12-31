@@ -28,7 +28,10 @@ struct MobileApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { MobileDictation.shared.stop() }
                     guard phase != .inactive else { return }
-                    if phase == .active { model.retryRemotes() }
+                    if phase == .active {
+                        model.retryRemotes()
+                        model.app.vault.importShares()
+                    }
                     Task { await model.device.setActive(phase == .active) }
                 }
                 .onOpenURL { url in

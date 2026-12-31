@@ -13,11 +13,15 @@ private final class TitleRuntime: Runtime {
   static let kind = RuntimeKind(rawValue: "titler")
   var kind: RuntimeKind { Self.kind }
   private let opened = Mutex<[SessionChoices]>([])
+  private let gate: StandInRuntime.Gate?
+
+  init(gate: StandInRuntime.Gate? = nil) { self.gate = gate }
 
   var choices: [SessionChoices] { opened.withLock { $0 } }
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     opened.withLock { $0.append(start.choices) }
+    await gate?.wait()
     return TitleSession()
   }
 }
@@ -124,4 +128,71 @@ func titlesAreGeneratedByDefaultWithLunaAtMedium() async throws {
   try await turn(client, session.id, "Plan the offsite")
   #expect(try await title(client, session.id) { $0 == "Offsite plan" } == "Offsite plan")
   #expect(titles.choices == [SessionChoices(model: "gpt-6-luna", thinking: "medium")])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aTitleChangeAloneTellsSubscribersWhichChatToRefresh() async throws {
+  let machine = try await TitleMachine.start()
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: ConversationTitles.untitled))
+  let changes = try await client.subscribe(SubscribeLibrary())
+  _ = try await client.call(UpdateSession(sessionID: chat.id, title: "Retreat"))
+  var received = false
+  for try await event in changes.events where event.tables.contains("session_titles") {
+    #expect(event.sessions == [chat.id])
+    received = true
+    break
+  }
+  #expect(received)
+  try await client.unsubscribe(changes.id)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func aTitleSurvivesAnOfflineInboxChangeUnlessThePersonRenamedTheChat(rename: Bool) async throws {
+  let gate = StandInRuntime.Gate()
+  let machine = try await TitleMachine.start(titles: TitleRuntime(gate: gate))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let owner = machine.server.library
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-viewer-\(UUID().uuidString)")
+  let viewer = try await Library.open(folder: folder, machineName: "viewer")
+  let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: ConversationTitles.untitled))
+  try await turn(client, chat.id, "Plan the offsite")
+  #expect(try await title(client, chat.id) { $0 == "Plan the offsite" } == "Plan the offsite")
+  try await viewer.apply(owner.pull(after: 0), from: owner.machineID)
+  #expect(try await viewer.session(chat.id)?.title == "Plan the offsite")
+  #expect(try await viewer.session(chat.id)?.unread == true)
+
+  // The owner has no way to see the other machine's rename before generation finishes.
+  if rename { _ = try await viewer.updateSession(chat.id, title: "Retreat") }
+  await gate.open()
+  #expect(try await title(client, chat.id) { $0 == "Offsite plan" } == "Offsite plan")
+  if !rename { _ = try await viewer.updateSession(chat.id, pinned: true, read: true) }
+
+  try await owner.apply(viewer.pull(after: 0), from: viewer.machineID)
+  try await viewer.apply(owner.pull(after: viewer.cursor(for: owner.machineID)), from: owner.machineID)
+  for library in [owner, viewer] {
+    let saved = try #require(try await library.session(chat.id))
+    #expect(saved.title == (rename ? "Retreat" : "Offsite plan"))
+    if !rename { #expect(!saved.unread && saved.pinned) }
+  }
+  await viewer.close()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRenameBeforeTheFirstMessageStaysWhenGenerationFinishes() async throws {
+  let machine = try await TitleMachine.start(titles: TitleRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: ConversationTitles.untitled))
+  _ = try await client.call(UpdateSession(sessionID: chat.id, title: "Retreat"))
+  let changes = try await client.subscribe(SubscribeLibrary())
+  try await turn(client, chat.id, "Plan the offsite")
+  // The title runtime has finished when its own row has been saved.
+  for try await event in changes.events where event.tables.contains("session_titles") { break }
+  try await client.unsubscribe(changes.id)
+  let titles = try await machine.server.library.rows("session_titles", where: "session_id", is: .text(chat.id))
+  #expect(titles.contains { $0.values["title"] == .text("Offsite plan") })
+  #expect(try await client.call(ListSessions(ids: [chat.id])).first?.title == "Retreat")
 }

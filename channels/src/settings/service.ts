@@ -1,11 +1,12 @@
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
-import { parseModelRef, REASONING } from "../config.ts";
+import { parseModelRef, REASONING, type Speed, STANDARD_SPEED } from "../config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "../limits.ts";
 import { isLocalServer, isMissingLocalModel } from "../local-servers.ts";
 import { newestFirst } from "../model-catalog.ts";
 import { modelAccess, modelFacts } from "../model-info.ts";
 import type { AccountStatus, AccountsSummary, ModelCatalog, ProviderModels } from "../protocol.ts";
 import { ACCOUNTS, SEARCH_PROVIDERS, type SearchProviderId } from "./catalog.ts";
+import type { ChannelSpeeds } from "../speeds.ts";
 import type { SettingsStore } from "./store.ts";
 
 export type { AccountStatus, ModelOption, ProviderModels } from "../protocol.ts";
@@ -20,7 +21,9 @@ export type SettingsOptions = {
   /** The search provider selected in Woven settings. */
   readonly searchProvider?: () => Promise<SearchProviderId | undefined>;
   readonly modelLimit?: (ref: string) => LimitEntry | undefined;
-  /** Load Pi's live model catalog before a model list is read (never throws). */
+  /** The speeds this machine's sign-in offers; omitted: every model runs at Standard alone. */
+  readonly speeds?: Pick<ChannelSpeeds, "offered" | "offeredFor">;
+  /** Load Pi's live model catalog and the sign-in's speeds before a model list is read (never throws). */
   readonly refreshModels?: () => Promise<void>;
 };
 
@@ -96,6 +99,12 @@ export class SettingsService {
     }
   }
 
+  /** Throws unless this machine's sign-in offers `speed` for the model `ref`. */
+  async checkSpeed(ref: string, speed: Speed): Promise<void> {
+    if (speed === STANDARD_SPEED || (await this.#options.speeds?.offeredFor(ref))?.includes(speed)) return;
+    throw new SettingsError(`${ref} does not offer the speed "${speed}" on this machine's sign-in`);
+  }
+
   /** Models of providers with a working connection. */
   async modelCatalog(): Promise<ModelCatalog> {
     const models = this.#options.models;
@@ -117,6 +126,7 @@ export class SettingsService {
       const ref = `${model.provider}/${model.id}`;
       const facts = modelFacts(ref, model);
       const contextWindows = windowsOf(model);
+      const speeds = this.#options.speeds?.offered(model) ?? [STANDARD_SPEED];
       const limit = this.#options.modelLimit?.(ref);
       entry.models.push({
         id: model.id,
@@ -128,6 +138,7 @@ export class SettingsService {
         ...(facts.maxTokens ? { maxTokens: facts.maxTokens } : {}),
         ...(facts.input ? { input: [...facts.input] } : {}),
         ...(facts.unsupportedReasoning ? { unsupportedReasoning: [...facts.unsupportedReasoning] } : {}),
+        ...(speeds.length > 1 ? { speeds: [...speeds] } : {}),
         pricing: facts.pricing,
         ...(limit
           ? {

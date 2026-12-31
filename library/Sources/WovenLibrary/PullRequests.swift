@@ -101,8 +101,6 @@ public struct PullRequestRow: Sendable, Hashable {
   public var told: Told
   /// The chat's own agent merged or closed it (`gh pr merge`, `gh pr close`).
   public var closedByAgent: Bool
-  /// The chat settles once the turn its news starts ends.
-  public var settles: Bool
 
   public var link: PullRequestLink {
     PullRequestLink(id: id, kind: kind, url: url, repository: repository, number: number, title: read?.title ?? "",
@@ -136,7 +134,6 @@ extension Library {
       if watching, try writer.row("pull_requests", id)?.bool("watching") != true {
         try writer.put("pull_requests", id: id, [
           "watching": .integer(1), "told": .integer(0), "quiet_wakes": .integer(0), "closed_by_agent": .integer(0),
-          "settles": .integer(0),
         ])
       }
       guard let row = try writer.row("pull_requests", id) else { throw LibraryError(.notFound, "No link \(id).") }
@@ -171,7 +168,6 @@ extension Library {
           values["told"] = .integer(0)
           values["quiet_wakes"] = .integer(0)
           values["closed_by_agent"] = .integer(0)
-          values["settles"] = .integer(0)
         }
         try writer.put("pull_requests", id: id, values)
       }
@@ -240,7 +236,6 @@ extension Library {
           "told_conflict": .integer(told.told.conflict ? 1 : 0), "told_passed": .integer(told.told.passed ? 1 : 0),
           "told_remarks": .integer(told.told.remarksThrough.map(Self.millis) ?? 0),
           "quiet_wakes": .integer(Int64(told.told.quietWakes)), "watching": .integer(told.watching ? 1 : 0),
-          "settles": .integer(told.settles ? 1 : 0),
         ]
         let changed = values.filter { row[$0.key] != $0.value }
         if !changed.isEmpty { try writer.put("pull_requests", id: told.id, changed) }
@@ -297,30 +292,6 @@ extension Library {
     }
   }
 
-  /// A turn of the chat that its pull requests' news started has ended, or
-  /// news that starts none was saved: with `settles`, the chat settles,
-  /// unless it is pinned in the Inbox, and its other watches end; without
-  /// (the turn failed or was stopped, or a goal goes on), it stays where it
-  /// is. Either way that news settles nothing later. Whether it settled.
-  @discardableResult
-  public func settleAfterPullRequests(_ sessionID: String, settles: Bool) async throws -> Bool {
-    try await write { writer in
-      let due = try writer.db.query("""
-        SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND settles = 1 AND machine_id = ?
-        """, [.text(sessionID), .text(writer.machineID)]).compactMap { $0.text("id") }
-      guard !due.isEmpty else { return false }
-      for id in due { try writer.put("pull_requests", id: id, ["settles": .integer(0)]) }
-      guard settles, let session = try writer.row("sessions", sessionID), !session.bool("deleted"),
-            !session.bool("inbox_pinned") else {
-        return false
-      }
-      try Self.endWatches(of: sessionID, writer)
-      let changes = try Self.inboxChanges(writer, id: sessionID, session: session, settled: true)
-      try writer.put("sessions", id: sessionID, changes)
-      return true
-    }
-  }
-
   // MARK: In the writes of items and sessions
 
   /// What saving a session's item also does, in the same write: a finished
@@ -354,7 +325,6 @@ extension Library {
         if let through = mark.remarksThrough { values["told_remarks"] = .integer(millis(through)) }
         if let quiet = mark.quietWakes { values["quiet_wakes"] = .integer(Int64(quiet)) }
         if mark.ends == true { values["watching"] = .integer(0) }
-        if mark.settles == true { values["settles"] = .integer(1) }
         if !values.isEmpty { try writer.put("pull_requests", id: mark.id, values) }
       }
     default:
@@ -416,7 +386,7 @@ extension Library {
                                 failing: strings(row.text("told_failing")), conflict: row.bool("told_conflict"),
                                 passed: row.bool("told_passed"), remarksThrough: through > 0 ? Date(timeIntervalSince1970: Double(through) / 1000) : nil,
                                 quietWakes: Int(row.integer("quiet_wakes") ?? 0)),
-      closedByAgent: row.bool("closed_by_agent"), settles: row.bool("settles"))
+      closedByAgent: row.bool("closed_by_agent"))
   }
 
   private static func decoded<T: Decodable>(_ text: String?, as type: T.Type) -> T? {

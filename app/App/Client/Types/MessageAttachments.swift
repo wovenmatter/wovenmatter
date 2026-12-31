@@ -138,4 +138,67 @@ public enum AgentMessageAttachmentLimits {
   public static let maximumFileBytes: Int64 = 25 * 1_024 * 1_024
   public static let maximumTotalBytes: Int64 = 50 * 1_024 * 1_024
   public static let maximumReferenceCharacters = 200_000
+
+  /// Refuses a file, or a chat attached as one, too large to be sent.
+  public static func check(_ name: String, size: Int64, maximumBytes: Int64) throws {
+    guard size <= maximumBytes else { throw AgentMessageAttachmentError.fileTooLarge(name: name, maximumBytes: maximumBytes) }
+  }
+
+  /// Throws what is wrong when files of these sizes are more than one message takes.
+  static func check(sizes: [Int64]) throws {
+    guard sizes.count <= maximumCount else { throw AgentMessageAttachmentError.tooManyFiles(maximum: maximumCount) }
+    guard sizes.reduce(0, +) <= maximumTotalBytes else {
+      throw AgentMessageAttachmentError.totalTooLarge(maximumBytes: maximumTotalBytes)
+    }
+  }
+}
+
+extension [AgentMessageAttachmentDraft] {
+  /// The files among them, without notes and chats.
+  var files: [AgentFileAttachmentDraft] {
+    compactMap { if case .file(let file) = $0 { file } else { nil } }
+  }
+
+  /// Queues an attachment in a composer, each file, note or chat once, within what one message takes.
+  mutating func attach(_ attachment: AgentMessageAttachmentDraft) throws {
+    let duplicate = contains { existing in
+      switch (existing, attachment) {
+      case (.file(let lhs), .file(let rhs)): lhs.contentHash == rhs.contentHash
+      case (.reference(let lhs), .reference(let rhs)): lhs.kind == rhs.kind && lhs.resourceID == rhs.resourceID
+      default: false
+      }
+    }
+    guard !duplicate else { return }
+    try AgentMessageAttachmentLimits.check(sizes: (self + [attachment]).files.map(\.sizeBytes))
+    append(attachment)
+  }
+
+  /// These with each note and chat as the file `export` makes of it, which has its size only then.
+  /// Throws when one of them, or all together, are more than a message takes: a caller sends
+  /// nothing before that is known.
+  @MainActor
+  func exported(
+    by export: (AgentMessageReferenceDraft) async throws -> (data: Data, attachment: Attachment)
+  ) async throws -> [(draft: AgentMessageAttachmentDraft, export: (data: Data, attachment: Attachment)?)] {
+    var sizes = files.map(\.sizeBytes)
+    for file in files {
+      try AgentMessageAttachmentLimits.check(file.fileName, size: file.sizeBytes, maximumBytes: AgentMessageAttachmentLimits.maximumFileBytes)
+    }
+    try AgentMessageAttachmentLimits.check(sizes: sizes)
+    var exported: [(draft: AgentMessageAttachmentDraft, export: (data: Data, attachment: Attachment)?)] = []
+    for draft in self {
+      guard case .reference(let reference) = draft else {
+        exported.append((draft, nil))
+        continue
+      }
+      try Task.checkCancellation()
+      let file = try await export(reference)
+      try AgentMessageAttachmentLimits.check(file.attachment.name, size: file.attachment.size,
+                                             maximumBytes: AgentMessageAttachmentLimits.maximumFileBytes)
+      sizes.append(file.attachment.size)
+      try AgentMessageAttachmentLimits.check(sizes: sizes)
+      exported.append((draft, file))
+    }
+    return exported
+  }
 }

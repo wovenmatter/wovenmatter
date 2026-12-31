@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, defineTool, section, type Extension } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, LiveDoc, section, type Extension } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 import { MAX_FILE_BYTES } from "./attachments.ts";
@@ -30,8 +30,8 @@ export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 
 /** What a channel's Woven tools need to know of its conversations. */
 export type WovenChats = {
-  /** The originating chat of a call. */
-  chat(conversationId: number): Promise<ChannelConversation | undefined>;
+  /** The originating chat of a call; throws for a deleted thread. */
+  chat(conversationId: number): Promise<ChannelConversation>;
   /** The machine whose app the person sent the message the conversation's turn answers from. */
   sendingMachine(conversationId: number): Promise<string | undefined>;
 };
@@ -125,7 +125,8 @@ export function wovenTools(
 
 /**
  * A call's result's `_meta` becomes the result's details: a visual reply `render_html` published
- * (`wovenVisualReply`), which the chat and the library copy show in its place, and a file
+ * (`wovenVisualReply`), which the chat and the library copy show in its place, a session
+ * `start_session` started (`wovenSession`), which they show after the call, and a file
  * `send_file` handed back (`wovenAttachment`, with `wovenCaption`), which they show as the channel's
  * message with it. A success's
  * value (`structuredContent`) comes as its first text block too, which is what the channel reads: channels
@@ -151,15 +152,21 @@ function extension(
           try {
             const conversationId = Number(api.conversationId);
             const sends = tool.name === "send_file";
-            const conversation = await chats.chat(conversationId);
             // The file is read from the channel's environment and goes with the call.
             const file = sends ? await channelFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const fromMachine = await chats.sendingMachine(conversationId);
+            // The same through the turn's tool rounds, and known once it calls a tool.
+            const turn = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run?.first;
+            // Last, as reading a file takes a while: the thread may be deleted meanwhile.
+            const conversation = await chats.chat(conversationId);
+            // A turn stopped meanwhile asks the server for nothing more.
+            ctx.abortSignal?.throwIfAborted();
             const result = await host.call("tools.call", {
               channelId,
               name: tool.name,
               arguments: args ?? {},
               conversation,
+              ...(turn === undefined ? {} : { turn: Number(turn) }),
               ...(file ? { file } : {}),
               ...(fromMachine ? { fromMachine } : {}),
             }, { timeoutMs: CALL_TIMEOUT_MS });

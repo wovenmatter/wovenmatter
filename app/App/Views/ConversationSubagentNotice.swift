@@ -4,15 +4,19 @@ import WovenProtocol
 /// A subagent's card, or a compact row for a question, a stop notice or
 /// a report from an independently managed chat.
 struct ConversationSubagentNotice: View {
-    let message: WorkspaceMessageRecord
+    let notice: Notice
+    /// A channel chat's reports, which its cards fall back on. A card there opens only a session that is still there.
+    var reports: [String: ChannelMessageSender]?
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openWorkspaceConversation) private var open
+    @Environment(\.startedSessionNoun) private var noun
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
-            ForEach(message.notice?.subagents ?? [], id: \.sessionID) { mark in
-                if message.notice?.kind == .subagentStarted {
-                    ConversationSubagentCard(summary: SubagentSummary(mark.sessionID, started: mark, in: model))
+            ForEach(notice.subagents ?? [], id: \.sessionID) { mark in
+                if notice.kind == .subagentStarted {
+                    ConversationSubagentCard(summary: SubagentSummary(mark.sessionID, started: mark, report: reports?[mark.sessionID], in: model, noun: noun),
+                                             opens: reports == nil || model?.workspace.conversation(id: mark.sessionID) != nil)
                 } else {
                     row(mark)
                 }
@@ -23,25 +27,6 @@ struct ConversationSubagentNotice: View {
 
     private func row(_ mark: SubagentMark) -> some View {
         let title = model?.workspace.conversation(id: mark.sessionID)?.title ?? "A subagent"
-        return HStack(spacing: ConversationMetrics.labelGap) {
-            LucideIcon(glyph: .gitBranch, size: 12)
-            (Text(title).fontWeight(.medium) + Text(" " + Self.words(mark.outcome)))
-                .lineLimit(1)
-            ConversationTextButton("Open") { open(mark.sessionID) }
-                .help("Open this subagent")
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(WovenPalette.mutedForeground)
-    }
-
-    static func words(_ outcome: SubagentMark.Outcome?) -> String {
-        switch outcome {
-        case .failed: "failed"
-        case .stopped: "stopped"
-        case .interrupted: "was cut off"
-        case .question: "needs input"
-        case .unreachable: "could not be reached"
-        case .finished, nil: "finished"
-        }
+        return WorkspaceSessionOutcomeRow(title: title, outcome: mark.outcome, help: "Open this subagent") { open(mark.sessionID) }
     }
 }

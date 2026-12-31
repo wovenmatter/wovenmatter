@@ -53,9 +53,11 @@ extension ChannelThread {
                   isPinned: thread.pinned == true)
     }
 
-    init(saved chat: SavedChannelChat) {
+    /// `record` is its session as the chat lists have it, which a new title or pin reaches first.
+    init(saved chat: SavedChannelChat, record: WorkspaceConversationRecord? = nil) {
         self.init(conversationId: chat.conversationID, parentConversationId: chat.parentConversationID, forkedAt: nil,
-                  title: chat.session.title, createdAt: chat.session.createdAt, isPinned: chat.session.pinned)
+                  title: record?.title ?? chat.session.title, createdAt: chat.session.createdAt,
+                  isPinned: record?.isPinned ?? chat.session.pinned)
     }
 }
 
@@ -81,7 +83,8 @@ extension ChannelModelCatalog {
                 })
                 return ChannelModelOption(id: model.id, name: model.name, reasoning: model.reasoning, contextWindow: model.contextWindow,
                                         maxTokens: model.maxTokens, input: model.input ?? [], pricing: pricing,
-                                        limit: model.limit.map { .init(label: $0.label, resetsAt: $0.resetsAt) })
+                                        limit: model.limit.map { .init(label: $0.label, resetsAt: $0.resetsAt) },
+                                        speeds: model.speeds ?? [])
             })
         }, reasoningLevels: catalog.reasoningLevels)
     }
@@ -91,6 +94,7 @@ extension ChannelProfile {
     static func list(_ list: ChannelsWire.ProfilesList) -> [ChannelProfile] {
         list.profiles.map { profile in
             ChannelProfile(id: profile.id, name: profile.name, main: profile.main, reasoning: profile.reasoning,
+                         speed: profile.speed ?? ChannelModelSpeed.standard,
                          fallbacks: profile.fallbacks ?? [],
                          memoryModel: profile.memoryModel, memoryReasoning: profile.memoryReasoning, guidance: profile.guidance,
                          pool: profile.pool.map { PoolModel(model: $0.model, useFor: $0.useFor) },
@@ -107,6 +111,7 @@ extension ChannelProfileDraft {
             "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
             "main": .string(main),
             "reasoning": .string(reasoning),
+            "speed": .string(speed),
             "memoryReasoning": .string(memoryReasoning),
             "pool": .array(pool.filter { !$0.model.isEmpty }.map { entry in
                 var item: [String: JSONValue] = ["model": .string(entry.model)]

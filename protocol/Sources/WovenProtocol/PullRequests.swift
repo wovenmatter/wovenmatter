@@ -80,12 +80,9 @@ public struct PullRequestMark: Codable, Sendable, Hashable {
   public var quietWakes: Int?
   /// The watch ends with this notice.
   public var ends: Bool?
-  /// The chat settles once the turn this notice starts ends, or now when it
-  /// starts none.
-  public var settles: Bool?
 
   public init(id: String, url: String, head: String? = nil, failing: [String]? = nil, conflict: Bool? = nil,
-              passed: Bool? = nil, remarksThrough: Date? = nil, quietWakes: Int? = nil, ends: Bool? = nil, settles: Bool? = nil) {
+              passed: Bool? = nil, remarksThrough: Date? = nil, quietWakes: Int? = nil, ends: Bool? = nil) {
     self.id = id
     self.url = url
     self.head = head
@@ -95,7 +92,6 @@ public struct PullRequestMark: Codable, Sendable, Hashable {
     self.remarksThrough = remarksThrough
     self.quietWakes = quietWakes
     self.ends = ends
-    self.settles = settles
   }
 }
 

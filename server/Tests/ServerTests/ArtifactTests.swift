@@ -56,7 +56,7 @@ func noteWrittenByTwoWritersOnOneServerKeepsTheNewerAndTheOtherInHistory() async
   document.blocks.insert(.richText(NoteRichTextBlock(style: .bulletedList, text: "new")), at: 1)
   document.blocks.remove(at: 4)
   #expect(try encoder.encode(document) == document.encoded())
-  document.databaseLink = nil
+  document.dataLink = AppDataLink(machineID: "m1", script: "/data/posts.sh")
   document.html = "<p>kept</p>"
   #expect(try encoder.encode(document) == document.encoded())
 

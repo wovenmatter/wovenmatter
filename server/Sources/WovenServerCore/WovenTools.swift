@@ -49,6 +49,8 @@ package struct ToolRequest: Sendable {
   package let forwarded: Bool
   /// The file a channel's `send_file` names, as the channels runtime read it from the channel's files.
   package var channelFile: ChannelFile? = nil
+  /// The channel turn a `request_secret` call came in, which its card closes with.
+  package var channelTurn: UUID? = nil
 
   /// Sends this same call to `machineID`'s server when it is not this
   /// machine, and returns its result; nil means carry it out here. A call
@@ -75,8 +77,8 @@ package struct Arguments: Sendable {
   package subscript(_ key: String) -> JSONValue? { value[key] }
 }
 
-/// What a machine adds to the Woven tools: the other machines' servers, and
-/// its databases. A device has none; what needs them fails there plainly.
+/// What a machine adds to the Woven tools: the other machines' servers.
+/// A device has none; what needs them fails there plainly.
 package protocol ToolsHost: Sendable {
   func callChannel(_ request: JSONValue) async throws -> JSONValue
   /// Carries `call` out on `owner`'s server, named `name`, and returns its
@@ -85,8 +87,6 @@ package protocol ToolsHost: Sendable {
   func forward(_ call: ToolRequest, to owner: String, named name: String, timeout: Duration?) async throws -> ToolResult
   /// What the sessions of each other machine in `machineIDs` that answers are doing now.
   func runStates(of machineIDs: Set<String>) async -> [String: [String: SessionRunState]]
-  /// The databases a note or app may link to.
-  func databases() async throws -> [Database]
   /// The other machines reached now.
   func onlineMachineIDs() async -> Set<String>
 }
@@ -97,6 +97,9 @@ package final class WovenTools: Sendable {
   package let library: Library
   package let sessions: SessionManager
   package let host: (any ToolsHost)?
+  package let peers: (any Peers)?
+  /// What the apps' own data is read and saved through.
+  package let appData: AppData
   /// Chat sessions' subagents: their reports, waits, questions and Stop.
   package let subagents: Subagents
   package let starts = SessionStarts()
@@ -110,10 +113,12 @@ package final class WovenTools: Sendable {
   /// `peers` are where the subagents of this host's sessions reach the
   /// other machines.
   package init(library: Library, sessions: SessionManager, catalog: [WovenTool], host: (any ToolsHost)?,
-               peers: (any Peers)?) {
+               peers: (any Peers)?, appData: AppData) {
     self.library = library
     self.sessions = sessions
     self.host = host
+    self.peers = peers
+    self.appData = appData
     subagents = Subagents(library: library, sessions: sessions, peers: peers) { request in
       guard let host else { throw ProtocolError(.failed, "No channels here.") }
       return try await host.callChannel(request)
@@ -146,7 +151,8 @@ package final class WovenTools: Sendable {
   /// Carries out one call. Every failure comes back as an error result. `channelGroups` are the
   /// groups a channel caller may use, as the read that let it call found them; nil reads them here.
   package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
-                    channelGroups: Set<ToolGroup>? = nil, channelFile: ChannelFile? = nil) async -> ToolResult {
+                    channelGroups: Set<ToolGroup>? = nil, channelFile: ChannelFile? = nil,
+                    channelTurn: UUID? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forChannels || caller.channelID == nil else { return .error("Channels cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
@@ -158,6 +164,16 @@ package final class WovenTools: Sendable {
         let enabled = if let channelGroups { channelGroups } else { await enabledGroups(channelID: channelID) }
         if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this channel.") }
       }
+    }
+    // Never taken for the main chat, whose sessions it could then stop or change.
+    guard forwarded || caller.channelID == nil || caller.channelConversation != nil else {
+      return .error("A channel's call must name the chat it is made from.")
+    }
+    // What is left of a deleted thread's work acts for the channel no more. The runtime refuses it
+    // first; this catches a call it sent as the deletion was made.
+    if !forwarded, let channelID = caller.channelID, let chat = caller.channelConversation,
+       (try? await library.isDeletedChannelThread(channelID, chat.id)) != false {
+      return .error("This thread was deleted, so its work can no longer use tools.")
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
     var caller = caller
@@ -176,7 +192,7 @@ package final class WovenTools: Sendable {
       }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
-                           channelFile: channelFile)
+                           channelFile: channelFile, channelTurn: channelTurn)
     do {
       return Self.structured(try await tool.run(call))
     } catch let failure as ToolFailure {

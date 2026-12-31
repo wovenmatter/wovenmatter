@@ -15,6 +15,8 @@ import WovenProtocol
 /// data folder holds `tailnet-port` (written by `build_and_run.sh --port`):
 /// then it listens on that port and finds only servers on that port, and on
 /// each port listed in `tailnet-peer-ports`, another instance on this Mac.
+/// `loopback-port` (`--loopback`) opens it to this Mac alone instead, for the
+/// Simulator, and never asks Tailscale.
 enum ThisMachineServer {
     static var label: String { (Bundle.main.bundleIdentifier ?? "wovenmatter.desktop") + ".server" }
     static var dataFolder: URL { AppDataFolder.url }
@@ -58,9 +60,10 @@ enum ThisMachineServer {
         if isDevelopmentInstance {
             arguments += ["--folders", dataFolder.appending(path: "Folders").path, "--stand-in-runtime",
                           "--instance", AppDataFolder.developmentInstance ?? "dev"]
-            if let text = try? String(contentsOf: dataFolder.appending(path: "tailnet-port"), encoding: .utf8),
-               let port = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                arguments += ["--listen", "auto", "--port", String(port)]
+            let loopback = savedPort(in: "loopback-port")
+            if let port = loopback ?? savedPort(in: "tailnet-port") {
+                arguments += loopback == nil ? ["--listen", "auto"] : ["--tailnet", "loopback"]
+                arguments += ["--port", String(port)]
                 let peers = (try? String(contentsOf: dataFolder.appending(path: "tailnet-peer-ports"), encoding: .utf8)) ?? ""
                 for peer in peers.split(whereSeparator: \.isWhitespace) where Int(peer) != nil {
                     arguments += ["--peer-port", String(peer)]
@@ -72,6 +75,11 @@ enum ThisMachineServer {
             arguments += ["--listen", "auto"]
         }
         return arguments
+    }
+
+    private static func savedPort(in file: String) -> Int? {
+        (try? String(contentsOf: dataFolder.appending(path: file), encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     private static func jobData() throws -> Data {

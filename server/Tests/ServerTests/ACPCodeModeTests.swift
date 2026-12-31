@@ -32,7 +32,7 @@ func anACPScriptIsOneCodeCallWithTheToolCallsItMade() throws {
        {"name": "mcp__woven__list_sessions", "input": {"query": "notes", "includeArchived": true}, "status": "ok"},
        {"name": "mcp__woven__read_session", "input": {"sessionID": "gone"}, "status": "error", "error": "There is no session gone."},
        {"name": "mcp__woven__set_timer", "input": {"seconds": 5}, "status": "running"},
-       {"name": "mcp__woven__query_database", "input": "{\\"sql\\": \\"SELECT…", "status": "cancelled"}
+       {"name": "mcp__woven__ask_app_data", "input": "{\\"request\\": \\"SELECT…", "status": "cancelled"}
      ]}}
     """), into: &call)
   #expect(call.kind == .code)
@@ -41,7 +41,7 @@ func anACPScriptIsOneCodeCallWithTheToolCallsItMade() throws {
     ToolCall(name: "mcp__woven__list_sessions", input: #"{"includeArchived":true,"query":"notes"}"#, output: ""),
     ToolCall(name: "mcp__woven__read_session", input: #"{"sessionID":"gone"}"#, output: "There is no session gone.", failed: true),
     ToolCall(name: "mcp__woven__set_timer", input: #"{"seconds":5}"#),
-    ToolCall(name: "mcp__woven__query_database", input: #"{"sql": "SELECT…"#, output: "Cancelled.", failed: true),
+    ToolCall(name: "mcp__woven__ask_app_data", input: #"{"request": "SELECT…"#, output: "Cancelled.", failed: true),
   ])
 
   // At its end: the script's output, and the calls from its result.
