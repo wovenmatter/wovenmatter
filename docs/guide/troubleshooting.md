@@ -8,6 +8,7 @@
 | A draft cannot use a project | Choose a project with a folder on the agent’s machine, or **No project**. Use the composer menus to move an existing chat. |
 | A chat cannot continue | The harness no longer has its session. Choose **Continue** beside the notice to go on in the same chat. |
 | Another machine is missing or offline | Confirm Tailscale is connected on both machines and on the same tailnet, and that Woven Matter (on a Mac) or its server (on Linux) is running there. Its chats show their saved messages until it is back. |
+| A Mac stays offline though its Tailscale is connected | Update Tailscale on that Mac. In older releases of its standalone app, only an administrator's account can read which machines are on your tailnet. |
 | A Linux install fails | Check that this Mac can reach the machine with SSH over Tailscale, that it runs systemd, and that it is x86_64 or arm64. The error says which step failed. |
 | A machine says "Can't sync right now" | It runs another release, with a different library. Open Settings → Updates and update the machine that is behind. See [Updates](updates.md). |
 | An agent can't use the microphone or other apps on a Mac | Open **Settings → Permissions & Access** on the Mac that runs the chat and choose **Allow**, or **Allow all**. If a row offers **Reopen**, reopen the app after switching the permission on in System Settings. |

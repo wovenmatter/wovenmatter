@@ -89,9 +89,15 @@ final class MobileModel {
             openLink(code)
         }
         #if DEBUG
-        // Development: connect to the Mac a connection code names at launch.
-        if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
-            _ = try? await device.add(code)
+        // Development: connect at launch to an instance on this Mac's loopback, in
+        // the Simulator, or else to the Mac a connection code names. Never to both.
+        switch DeviceNetwork.current {
+        case .loopback:
+            if let port = DeviceNetwork.loopbackPort { _ = try? await device.add(loopbackPort: port) }
+        case .tailnet:
+            if let text = ProcessInfo.processInfo.environment["WOVENMATTER_CONNECT_CODE"], let code = ConnectionCode(text) {
+                _ = try? await device.add(code)
+            }
         }
         #endif
     }

@@ -121,10 +121,16 @@ are **Woven Matter** (`com.wovenmatter.wovenmatter`, links `wovenmatter://`),
 the TestFlight app. The two install side by side, and a development Mac
 instance's code opens the Dev app.
 
-In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in the launch
-environment connects to that Mac at launch. For a Mac to connect to, start a
-development instance on the tailnet: `scripts/build_and_run.sh --instance NAME
---port PORT`.
+For the Simulator, start a development instance that only this Mac reaches:
+`scripts/build_and_run.sh --instance NAME --loopback PORT`. A Debug build in the
+Simulator with `WOVENMATTER_CONNECT_LOOPBACK` set to that port in the launch
+environment connects to it, and to the instances linked to it, and to nothing
+else: it keeps its own data folder and ignores `WOVENMATTER_CONNECT_CODE`.
+Neither uses Tailscale.
+
+For a real iPhone or iPad, put the instance on your tailnet with `--port PORT`
+instead. In Debug builds, `WOVENMATTER_CONNECT_CODE` set to a code or link in
+the launch environment connects to that Mac at launch.
 
 ## TestFlight
 
