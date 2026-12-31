@@ -142,6 +142,14 @@ func aDataScriptThatFailsSaysWhy() async throws {
   #expect(unlinked?.message == "This app isn't linked to any data.")
 }
 
+/// Whether a process still runs. One that has ended stays listed on Linux until
+/// its parent collects it, which the first process of a container may never do.
+private func runs(_ pid: Int32) -> Bool {
+  guard kill(pid, 0) == 0 else { return false }
+  let stat = FileManager.default.contents(atPath: "/proc/\(pid)/stat").map { String(decoding: $0, as: UTF8.self) }
+  return stat?.contains(") Z ") != true
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aDataScriptThatTakesTooLongIsStoppedWithWhatItStarted() async throws {
   let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("woven-scratch-\(UUID().uuidString)")
@@ -155,8 +163,8 @@ func aDataScriptThatTakesTooLongIsStoppedWithWhatItStarted() async throws {
   _ = await failure { try await scripts.run(script.path, request: Data(#"{"stubborn":1}"#.utf8)) }
   let child = try String(contentsOf: script.deletingLastPathComponent().appendingPathComponent("child"), encoding: .utf8)
   let pid = try #require(Int32(child.trimmingCharacters(in: .whitespacesAndNewlines)))
-  for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
-  #expect(kill(pid, 0) != 0)
+  for _ in 0..<100 where runs(pid) { try await Task.sleep(for: .milliseconds(20)) }
+  #expect(!runs(pid))
   #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
 }
 
