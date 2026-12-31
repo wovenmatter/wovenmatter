@@ -1347,7 +1347,9 @@ reads and saves it. The data itself never enters the library and never syncs.
   its own server as `apps.data`. The server the link names runs the script: one
   process a request, in the script's folder, with the request's JSON on standard
   input and the answer's JSON from standard output. Any other server or device
-  sends the request to that machine once; it is never sent on again. The page
+  sends the request to that machine once; it is never sent on again. A request
+  names the link its app was opened with, and is refused once the app is linked
+  to other data. The page
   has no other way out: no file, no network, and no script but this one.
 - **Staying current.** Nothing is pushed. While an app is on screen it asks again
   every two seconds, and less often when the script is slow. An answer the
