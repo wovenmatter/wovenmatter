@@ -8,12 +8,13 @@
 | A draft cannot use a project | Choose a project with a folder on the agent’s machine, or **No project**. Use the composer menus to move an existing chat. |
 | A chat cannot continue | The harness no longer has its session. Choose **Continue** beside the notice to go on in the same chat. |
 | Another machine is missing or offline | Confirm Tailscale is connected on both machines and on the same tailnet, and that Woven Matter (on a Mac) or its server (on Linux) is running there. Its chats show their saved messages until it is back. |
+| A Mac stays offline though its Tailscale is connected | Update Tailscale on that Mac. In older releases of its standalone app, only an administrator's account can read which machines are on your tailnet. |
 | A Linux install fails | Check that this Mac can reach the machine with SSH over Tailscale, that it runs systemd, and that it is x86_64 or arm64. The error says which step failed. |
 | A machine says "Can't sync right now" | It runs another release, with a different library. Open Settings → Updates and update the machine that is behind. See [Updates](updates.md). |
 | An agent can't use the microphone or other apps on a Mac | Open **Settings → Permissions & Access** on the Mac that runs the chat and choose **Allow**, or **Allow all**. If a row offers **Reopen**, reopen the app after switching the permission on in System Settings. |
 | Channels won't start | The Channels list in the sidebar says what keeps them from running, such as their machine being unavailable. See [Channels](channels.md). |
-| Linked data is stale | The database's owning machine is offline; linked content shows the last copy until it is back. |
-| A database query fails | Ask your agent to fix the query or link. |
+| An app's data is out of date | The line above the app says why. While the machine with the data is offline, the app shows what it last showed on this device. |
+| An app says its data script failed | Give the message to the agent that made the app. |
 | Usage is missing | Check the provider's account in Settings → Subscriptions & API Keys. Missing data does not mean no usage. |
 
 After a connection failure, check the last message before sending it again; the

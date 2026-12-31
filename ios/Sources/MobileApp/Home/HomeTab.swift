@@ -106,6 +106,8 @@ struct HomeTab: View {
                         .swipeActions(edge: .trailing) { menus.chatSwipes(chat) }
                         .swipeActions(edge: .leading) { menus.chatPin(chat) }
                         .homeRow()
+                case .channel(let chat):
+                    channelRow(chat).homeRow()
                 case .artifact(let note):
                     HomeArtifactRow(note: note, subtitle: note.kind.displayName) { model.open(artifactID: note.id) }
                         .contextMenu { menus.artifact(note) }
@@ -114,6 +116,23 @@ struct HomeTab: View {
                         .homeRow()
                 }
             }
+        }
+    }
+
+    /// A channel's main chat or thread. A thread's menu is the one it has in Channels.
+    @ViewBuilder private func channelRow(_ chat: ChannelChatSummary) -> some View {
+        let row = HomeChannelRow(chat: chat, running: app.channels.isRunning(chat.target), waiting: app.channels.isWaiting(chat.target)) {
+            // Opening a channel chat reads it, as from the Inbox.
+            app.channels.markRead(chat.target)
+            model.open(channel: chat.target)
+        }
+        if chat.kind == .thread {
+            row.contextMenu {
+                menus.threadPin(chat.target, title: chat.title, isPinned: chat.isPinned)
+                menus.thread(chat.target, title: chat.title)
+            }
+        } else {
+            row
         }
     }
 

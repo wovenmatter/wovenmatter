@@ -184,6 +184,54 @@ import WovenProtocol
   #expect(try await library.session(chat.id)?.settled == false)
 }
 
+@Test func aSessionsReportIsNoPreviewInAChatOrAChannel() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-list-\(UUID().uuidString)"), machineName: "a")
+  let started = ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1", source: .subagent, outcome: .finished)
+  let report = "This message is from Woven Matter, not the person: the sessions you started report."
+
+  // A chat saves the report as a notice.
+  let session = try await library.createSession(runtime: .codex, title: "Chat")
+  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "Started."))
+  _ = try await library.appendItem(sessionID: session.id, content: .notice(Notice(kind: .subagentReport, text: "“Tests” finished.")), author: started)
+  #expect(try await library.session(session.id)?.preview == "Started.")
+
+  // A channel has it as a message from the session.
+  let chat = ChannelMirror.Chat(sessionID: "channel:a:c:1", channelID: "c", conversationID: 1, kind: .main,
+                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date())
+  var said = 0
+  func preview(after text: String, from author: ItemAuthor? = nil, isReply: Bool = false) async throws -> String? {
+    said += 1
+    try await library.saveChannelMirror(ChannelMirror(channel: nil, chats: [chat], items: [.init(
+      id: "\(chat.sessionID):\(said)", sessionID: chat.sessionID, content: isReply ? .assistantMessage(text: text) : .userMessage(text: text),
+      author: author, createdAt: Date())], checkpoint: "channel:c", upTo: Int64(said)))
+    return try await library.session(chat.sessionID)?.preview
+  }
+  #expect(try await preview(after: report, from: started) == nil)
+  #expect(try await preview(after: "Started.", isReply: true) == "Started.")
+  #expect(try await preview(after: report, from: started) == "Started.")
+  // Another channel's message shows without the line that names it, however long its names are.
+  let line = "[Message from channel \"\(String(repeating: "A", count: 80))\" (id \(UUID().uuidString)) in its thread “[x] \(String(repeating: "t", count: 196))” (conversation 4)]\n"
+  let ada = ItemAuthor(channelID: "a-1", name: "Ada")
+  #expect(try await preview(after: line + "Look [here]\n" + String(repeating: "x", count: 300), from: ada)
+    == "Look [here] " + String(repeating: "x", count: 188))
+  #expect(try await preview(after: "Plain words", from: ada) == "Plain words")
+  let lineInName = "[Message from channel \"Ops]\nTeam\" (id a-1) in its main chat (conversation 1)]\n"
+  #expect(try await preview(after: lineInName + "Hello", from: ada) == "Hello")
+  // A chat that is no channel's shows what a channel sent it, word for word.
+  let words = "[Message from support]\nPlease include the log."
+  for text in [words, lineInName + "Hello"] {
+    _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: text), author: ada)
+    #expect(try await library.session(session.id)?.preview == text.replacing("\n", with: " "))
+  }
+  #expect(try await preview(after: words, from: ada) == words.replacing("\n", with: " "))
+  // The person's own words stay, and so do a channel's in its reply.
+  #expect(try await preview(after: "[Message from me]\nHello") == "[Message from me] Hello")
+  #expect(try await preview(after: "[Message from me]\nHello", from: ada, isReply: true) == "[Message from me] Hello")
+  // What the session itself says shows, whatever its words.
+  #expect(try await preview(after: report, from: ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")) == report)
+}
+
 @Test func onlyTheChatsWrittenSinceAreNamed() async throws {
   let library = try await Library.open(
     folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-changed-\(UUID().uuidString)"), machineName: "a")
@@ -196,11 +244,21 @@ import WovenProtocol
   _ = try await library.appendItem(sessionID: second.id, content: .userMessage(text: "Two"))
   _ = try await library.appendItem(sessionID: second.id, content: .assistantMessage(text: "Three"))
   #expect(try await library.sessionsChanged(after: read, limit: 8) == [second.id])
-  _ = try await library.updateSession(first.id, title: "Renamed")
+  _ = try await library.updateSession(first.id, pinned: true)
   #expect(try await library.sessionsChanged(after: read, limit: 8).map(Set.init) == [first.id, second.id])
   #expect(try await library.sessionsChanged(after: read, limit: 2)?.count == 2)
   // More than were asked for: none are named.
   #expect(try await library.sessionsChanged(after: read, limit: 1) == nil)
+
+  // A chat's generated title and its rename are two rows, and one chat of the limit.
+  let titled = library.changed
+  try await library.setAutomaticTitle("Generated", for: first.id)
+  _ = try await library.updateSession(first.id, title: "Renamed")
+  #expect(try await library.tablesChanged(after: titled) == ["session_titles"])
+  #expect(try await library.sessionsChanged(after: titled, limit: 1) == [first.id])
+  try await library.setAutomaticTitle("Generated", for: second.id)
+  #expect(try await library.sessionsChanged(after: titled, limit: 2).map(Set.init) == [first.id, second.id])
+  #expect(try await library.sessionsChanged(after: titled, limit: 1) == nil)
 
   let linked = library.changed
   _ = try await library.linkPullRequest(sessionID: first.id, kind: .pullRequest, repository: "example/project", number: 1,
@@ -211,7 +269,7 @@ import WovenProtocol
   let plan = try await library.read { db in
     try db.query("EXPLAIN QUERY PLAN " + Library.changedSessions, [.integer(0), .integer(9)]).compactMap { $0.text("detail") }
   }
-  for table in ["session_items", "sessions", "pull_requests"] {
+  for table in ["session_items", "sessions", "session_titles", "pull_requests"] {
     #expect(plan.contains { $0.hasPrefix("SEARCH \(table) USING") && $0.contains("\(table)_changed") }, "\(plan)")
     #expect(!plan.contains { $0.hasPrefix("SCAN \(table) ") }, "\(plan)")
   }

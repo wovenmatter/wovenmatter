@@ -12,11 +12,12 @@ struct UsageView: View {
         return rawValue.flatMap(UsageTimeRange.init(rawValue:)) ?? .last30Days
     }()
     @State private var filters = UsageAnalyticsFilters()
+    @State private var resourceRefresh = 0
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let error = model.usage.error {
+            if page != .resources, let error = model.usage.error {
                 UsageErrorBanner(text: error)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -36,10 +37,12 @@ struct UsageView: View {
                     isRefreshing: model.usage.isRefreshing || model.usage.analytics == nil,
                     retryPrices: { Task { await model.usage.loadPrices(force: true) } }
                 )
-            case .limits:
+            case .limits, .resources:
                 ScrollView {
                     Group {
-                        if model.usage.analytics != nil {
+                        if page == .resources {
+                            UsageResourcePage(model: model, refresh: resourceRefresh)
+                        } else if model.usage.analytics != nil {
                             UsageLimitsPage(
                                 accounts: UsageLimitsPage.accounts(
                                     from: model.usage.limits?.accounts ?? [],
@@ -57,32 +60,57 @@ struct UsageView: View {
                     .padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
                 }
+                .id(page)
                 .scrollIndicators(.never)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.palette.workspace)
-        .task {
-            await model.usage.refresh(range: range)
+        // Opening Resources alone never reads usage history or provider accounts.
+        .task(id: page == .resources) {
+            if page != .resources { await model.usage.refresh(range: range) }
         }
-        // Prices download only after the person chooses API estimates.
-        .task(id: chartMetric) {
-            if chartMetric == .apiEstimate { await model.usage.loadPrices() }
+        .onChange(of: page) { previous, current in
+            if previous == .limits, current == .analytics {
+                Task { await model.usage.refresh(range: range) }
+            }
+        }
+        .task(id: page == .analytics && chartMetric == .apiEstimate) {
+            if page == .analytics, chartMetric == .apiEstimate { await model.usage.loadPrices() }
         }
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        ViewThatFits(in: .horizontal) {
+            headerRow(inlineSelector: true)
+            VStack(spacing: 0) {
+                headerRow(inlineSelector: false)
+                selector
+            }
+        }
+    }
+
+    private var selector: some View {
+        WovenSegmentedSelector(options: UsageSection.allCases, selection: $page) { $0.title }
+            .frame(width: 248)
+    }
+
+    private func headerRow(inlineSelector: Bool) -> some View {
+        let isRefreshing = page != .resources && model.usage.isRefreshing
+        return HStack(spacing: 14) {
             Text("Usage")
                 .font(.system(size: 16, weight: .semibold))
                 .tracking(-0.2)
-            WovenSegmentedSelector(
-                options: UsageSection.allCases,
-                selection: pageBinding
-            ) { $0.title }
-            .frame(width: 168)
+            if inlineSelector { selector }
             Spacer(minLength: 8)
-            if page == .limits {
+            if page == .resources {
+                ViewThatFits {
+                    Text("Refreshes every 5 seconds")
+                    Text("Every 5s")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(WovenPalette.mutedForeground)
+            } else if page == .limits {
                 ManageAccountsLink()
             } else if let analytics = model.usage.analytics, !analytics.sources.isEmpty {
                 // An empty placeholder has no sources, and hasn't really been updated.
@@ -92,6 +120,10 @@ struct UsageView: View {
                     .lineLimit(1)
             }
             Button {
+                if page == .resources {
+                    resourceRefresh += 1
+                    return
+                }
                 Task {
                     async let usage: Void = model.usage.refresh(
                         range: range,
@@ -104,7 +136,7 @@ struct UsageView: View {
                 }
             } label: {
                 Group {
-                    if model.usage.isRefreshing {
+                    if isRefreshing {
                         ProgressView().controlSize(.small)
                     } else {
                         LucideIcon(glyph: .rotate, size: 14)
@@ -114,25 +146,16 @@ struct UsageView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(WovenIconButtonStyle())
-            .disabled(model.usage.isRefreshing)
+            .disabled(isRefreshing)
             .help("Refresh")
-            .accessibilityLabel(model.usage.isRefreshing ? "Refreshing" : "Refresh")
+            .accessibilityLabel(isRefreshing ? "Refreshing" : "Refresh")
         }
+        // Leave room for the account link on every tab so changing tabs
+        // never moves the selector between rows.
+        .frame(minWidth: inlineSelector ? 610 : nil)
         // The reveal-rail buttons float over this corner when a sidebar is hidden.
         .padding(.horizontal, reservesRailControlSpace ? 60 : 20)
         .frame(minHeight: reservesRailControlSpace ? 60 : 54)
-    }
-
-    private var pageBinding: Binding<UsageSection> {
-        Binding(
-            get: { page },
-            set: { value in
-                page = value
-                if value == .analytics {
-                    Task { await model.usage.refresh(range: range) }
-                }
-            }
-        )
     }
 
     private var rangeSelectionBinding: Binding<UsageTimeRange> {

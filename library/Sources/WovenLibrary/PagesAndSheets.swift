@@ -63,7 +63,6 @@ private struct EarlierDocument: Decodable {
 
   var kind: String?
   var blocks: [NoteBlock]?
-  var databaseLink: DatabaseArtifactLink?
   var canvas: [String: Placement]?
   var canvasSections: [Section]?
   /// Nil for a page whose blocks are still laid out by position.
@@ -126,7 +125,7 @@ private struct EarlierDocument: Decodable {
       }
     }
     if result.isEmpty { result = [.richText(NoteRichTextBlock(id: "\(id)-text"))] }
-    return NoteDocument(kind: .note, blocks: result, databaseLink: databaseLink)
+    return NoteDocument(kind: .note, blocks: result)
   }
 
   /// Every image on the page as one HTML document, or nil when it has none.
@@ -175,7 +174,7 @@ private struct EarlierDocument: Decodable {
 
   /// A sheet's table without the empty rows and columns at its end.
   private static func trimmed(_ table: NoteTableBlock) -> NoteTableBlock {
-    func used(_ cell: NoteTableCell) -> Bool { !cell.runs.allSatisfy { $0.text.isEmpty && $0.databaseLink == nil } || cell.backgroundHex != nil }
+    func used(_ cell: NoteTableCell) -> Bool { !cell.runs.allSatisfy { $0.text.isEmpty } || cell.backgroundHex != nil }
     var copy = table
     let rows = max(1, table.headerRowCount, (table.rows.lastIndex { $0.cells.contains(where: used) } ?? 0) + 1)
     let columns = max(1, (table.rows.compactMap { $0.cells.lastIndex(where: used) }.max() ?? 0) + 1)

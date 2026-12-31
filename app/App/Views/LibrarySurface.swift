@@ -1,20 +1,71 @@
 import SwiftUI
 import WovenProtocol
 
-/// Every link, image and file exchanged with agents, in one stream, under
-/// search and one row of filter menus. Each menu narrows the list; nothing
-/// chosen in one is no filter.
+enum LibrarySection: String, CaseIterable {
+    case vault = "Vault"
+    case history = "History"
+}
+
+/// Both lists share the same controls. The item page replaces this row.
+struct LibraryToolbar: View {
+    @Binding var section: LibrarySection
+    @Binding var search: String
+    let insets: EdgeInsets
+
+    var body: some View {
+        HStack(spacing: 12) {
+            WovenSegmentedSelector(options: LibrarySection.allCases, selection: $section) { $0.rawValue }
+                .frame(width: 168)
+            WovenSearchField(text: $search, prompt: "Search " + section.rawValue)
+        }
+        .padding(insets)
+    }
+}
+
 struct LibrarySurface: View {
+    @Bindable var library: LibraryItemsStore
+    let vault: VaultStore
+    let assets: WorkspaceAssetSession
+    let reservesLeadingRailControlSpace: Bool
+    let reservesTrailingRailControlSpace: Bool
+    let onShowInConversation: (WorkspaceLibraryItem) -> Void
+    let ask: (String, AgentMessageAttachmentDraft?) -> Void
+    @SceneStorage("wovenmatter.library.section") private var section = LibrarySection.vault
+    // Keep the two searches independent and retain a pending link while browsing History.
+    @State private var vaultQuery = ""
+    @State private var vaultAddress = ""
+    @State private var vaultPage = 0
+
+    var body: some View {
+        let insets = EdgeInsets(top: 12, leading: reservesLeadingRailControlSpace ? 64 : 20,
+                                bottom: 8, trailing: reservesTrailingRailControlSpace ? 60 : 20)
+        switch section {
+        case .vault:
+            VaultSurface(vault: vault, assets: assets,
+                         toolbar: LibraryToolbar(section: $section, search: $vaultQuery, insets: insets),
+                         address: $vaultAddress, query: $vaultQuery, page: $vaultPage, ask: ask)
+        case .history:
+            LibraryHistory(library: library,
+                           toolbar: LibraryToolbar(section: $section, search: $library.query.search, insets: insets),
+                           onShowInConversation: onShowInConversation)
+        }
+    }
+}
+
+/// Every link, image and file exchanged with agents, in one stream.
+private struct LibraryHistory: View {
     @Environment(\.wovenTheme) private var theme
     @Environment(\.openDocumentPreview) private var openPreview
     @Bindable var library: LibraryItemsStore
+    let toolbar: LibraryToolbar
     let onShowInConversation: (WorkspaceLibraryItem) -> Void
 
     private var query: LibraryQuery { library.query }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            toolbar
+            filters
             stream
         }
         .background(theme.palette.workspace)
@@ -33,44 +84,52 @@ struct LibrarySurface: View {
         let page: Int
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                LucideIcon(glyph: .libraryBigControl, size: 18)
-                    .foregroundStyle(WovenPalette.primary).frame(width: 36, height: 36)
-                    .background(WovenPalette.muted).clipShape(DesktopShapes.card)
-                Text("Library").font(.system(size: 22, weight: .semibold)).tracking(-0.3)
-                Spacer()
-                filter(query.oldestFirst ? "Oldest first" : "Newest first", active: false, help: "Order") {
-                    choice("Newest first", on: !query.oldestFirst) { library.query.oldestFirst = false }
-                    choice("Oldest first", on: query.oldestFirst) { library.query.oldestFirst = true }
+    private var filters: some View {
+        HStack(spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { filterMenus }.fixedSize()
+                Menu("Filters") { filterMenus }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .foregroundStyle(query.isFiltered ? WovenPalette.primary : WovenPalette.foreground)
+            }
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(itemCount).font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
+                    if query.isFiltered { clearFilters }
                 }
-            }
-            WovenSearchField(text: $library.query.search, prompt: "Search Library")
-            HStack(spacing: 16) {
-                senderFilter
-                projectFilter
-                agentFilter
-                kindFilter
-                timeFilter
-                Spacer(minLength: 0)
-            }
-            HStack {
-                Text(itemCount).font(.system(size: 12)).foregroundStyle(WovenPalette.mutedForeground)
-                Spacer()
+                .fixedSize()
                 if query.isFiltered {
-                    Button("Clear filters") {
-                        var cleared = LibraryQuery()
-                        cleared.oldestFirst = query.oldestFirst
-                        library.query = cleared
-                    }
-                    .buttonStyle(WovenQuietButtonStyle())
+                    clearFilters
+                } else {
+                    Text(itemCount).font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
                 }
             }
-            // As tall with Clear filters as without, so the list never moves.
-            .frame(height: 28)
+            filter(query.oldestFirst ? "Oldest first" : "Newest first", active: false, help: "Order") {
+                choice("Newest first", on: !query.oldestFirst) { library.query.oldestFirst = false }
+                choice("Oldest first", on: query.oldestFirst) { library.query.oldestFirst = true }
+            }
         }
-        .padding(.horizontal, 32).padding(.top, 44).padding(.bottom, 12)
+        .frame(height: 36)
+        .padding(.horizontal, 20).padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var filterMenus: some View {
+        senderFilter
+        projectFilter
+        agentFilter
+        kindFilter
+        timeFilter
+    }
+
+    private var clearFilters: some View {
+        Button("Clear filters") {
+            var cleared = LibraryQuery()
+            cleared.oldestFirst = query.oldestFirst
+            library.query = cleared
+        }
+        .buttonStyle(WovenQuietButtonStyle())
     }
 
     // MARK: Filters
@@ -192,14 +251,14 @@ struct LibrarySurface: View {
                     Spacer()
                     Button("Dismiss") { library.dismissError() }.buttonStyle(WovenQuietButtonStyle())
                 }
-                .padding(.horizontal, 32).padding(.vertical, 8)
+                .padding(.horizontal, 20).padding(.vertical, 8)
             }
             if !library.loaded && library.items.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if library.items.isEmpty {
                 ConversationEmptyState(
                     icon: .libraryBigControl,
-                    title: library.places.isEmpty ? "Nothing in your Library yet" : "No matching items",
+                    title: library.places.isEmpty ? "No history yet" : "No matching items",
                     detail: library.places.isEmpty
                         ? "Links, images and files you and your agents send each other will appear here."
                         : "Change the filters or search to find an item."
@@ -218,7 +277,7 @@ struct LibrarySurface: View {
                         }
                         if library.page > 0 || library.hasNextPage { pager.padding(.top, 8) }
                     }
-                    .padding(.horizontal, 32).padding(.top, 4).padding(.bottom, 32)
+                    .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20)
                 }
                 .scrollIndicators(.never)
                 // A new page opens at its top.

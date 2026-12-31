@@ -13,12 +13,14 @@ struct ChannelChatView: View {
     /// nil is the main chat.
     let conversationID: Int?
     let embedded: Bool
+    let menu: ChannelPageMenu
     @State private var attached: ChannelChatStore?
     @State private var following = true
     @State private var firstShownID: ChannelTurn.ID?
     @State private var expanded: Set<ChannelTurn.ID> = []
     @State private var loadingEarlier = false
     @State private var dismissedStatus: String?
+    @State private var tasksExpanded = false
 
     private var channels: ChannelsStore { model.app.channels }
     private var controller: ChannelChatStore { channels.conversation(channelID: channel.id, conversationID: conversationID) }
@@ -41,13 +43,17 @@ struct ChannelChatView: View {
 
     var body: some View {
         ChannelPageFrame(title: isThread ? (thread?.label ?? "Untitled thread") : channel.name,
-                     subtitle: isThread ? (fromThread ? "in a thread" : "in \(channel.name)") : channel.profileName.flatMap { $0.isEmpty ? nil : $0 },
+                     subtitle: ChannelsList.movingLabel(channel, channels: channels) ?? (isThread ? (fromThread ? "in a thread" : "in \(channel.name)") : channel.profileName.flatMap { $0.isEmpty ? nil : $0 }),
                      titleIsPlaceholder: isThread && thread?.title?.isEmpty != false,
-                     embedded: embedded, actions: { EmptyView() }) {
+                     embedded: embedded, actions: { menu }) {
             ChannelTranscriptScroll(startsAtTop: isNewThread, loading: controller.loading, following: $following) { proxy in
                 if let startingMessage {
                     ChannelThreadOrigin {
-                        ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        if let sender = startingMessage.sender { ChannelSenderHeader(sender: sender) }
+                        if !startingMessage.text.isEmpty {
+                            ConversationResponse(content: startingMessage.text, isStreaming: false, showsCopyButton: false)
+                        }
+                        ChannelFiles(files: startingMessage.attachments)
                     }
                 }
                 transcript(proxy)
@@ -114,7 +120,7 @@ struct ChannelChatView: View {
                     }
                     .id(turn.id)
                 }
-                ForEach(state.pending) { item in ChannelPendingRow(text: item.text) }
+                ForEach(state.pending) { item in ChannelPendingRow(message: item) }
                 if !state.pending.isEmpty && !state.running && state.streaming == nil {
                     ChannelPendingWork()
                 }
@@ -152,11 +158,17 @@ struct ChannelChatView: View {
                              error: channels.isLive(channel.id) && controller.error != entries.last?.error ? controller.error : nil) {
                 controller.error = nil
             }
-            ChannelComposer(draft: draftBinding, server: channels.server(for: channel.id), identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
+            ChannelSecretCard(channels: channels, controller: controller)
+            if let goal = state.goal {
+                ConversationGoalControls(objective: goal) { try await controller.setGoal(nil) }
+                    .disabled(!controller.isReady)
+            }
+            ChannelComposer(draft: draftBinding, server: channels.library, identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,
                         onStop: state.running && controller.isReady && !controller.stopping ? { Task { await controller.stop() } } : nil,
                         onSend: send, onAttachFailed: { controller.error = $0 })
+                .conversationTasksBadge(channels.interaction(for: key) == nil ? controller.taskProgress : nil, isExpanded: $tasksExpanded)
         }
         .frame(maxWidth: 768)
         .frame(maxWidth: .infinity)
@@ -174,8 +186,8 @@ struct ChannelChatView: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ChannelAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the channel refuses it.
         channels.drafts[key] = ChannelDraftStore.Draft()
@@ -183,11 +195,10 @@ struct ChannelChatView: View {
         let key = key
         let controller = controller
         Task {
-            if !(await controller.send(text: text, images: draft.images.map(\.attachment), context: nil)) {
+            if !(await controller.send(text: text, attachments: draft.attachments, context: nil)) {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
-                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }

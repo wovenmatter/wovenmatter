@@ -45,6 +45,9 @@ public final class WovenServer: Sendable {
     var schedulerClock: @Sendable () -> Date = { Date() }
     /// Time for a peer to reconnect on each attempt before a scheduled takeover.
     var schedulerCheckInterval: Duration = .seconds(15)
+    /// How long the server waits for the channels runtime's answer to a timer: past the time after
+    /// which the runtime refuses it (`Scheduler.channelDelivery`), so it can be sent again safely.
+    var channelTimerWait: Duration = .seconds(Scheduler.channelDelivery + 5)
     /// How pull requests and runs are read; tests give a stand-in for `gh`.
     var gitHubReader: any GitHubReading = GitHubCLI()
     /// The runtime that names new chats.
@@ -104,6 +107,7 @@ public final class WovenServer: Sendable {
     }
   }
   var secretsForTests: Secrets { secrets }
+  var appData: AppData { core.appData }
   var toolKeysForTests: ToolKeys { endpoint.keys }
   /// This machine's permanent identifier.
   public var machineID: String { library.machineID }
@@ -118,7 +122,7 @@ public final class WovenServer: Sendable {
   private let following: Task<Void, Never>?
   private let fixedHost: String?
   private let endpoint: MCPEndpoint
-  private let scheduler: Scheduler
+  let scheduler: Scheduler
   private let keepAwake: KeepAwake
   private let subagents: Subagents
   private let loopback: Loopback
@@ -205,9 +209,6 @@ public final class WovenServer: Sendable {
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
     registerScheduledRuns(&routes, library: library)
-    let databases = Databases(library: library, peers: peers,
-                              folder: options.dataFolder.appendingPathComponent("databases", isDirectory: true))
-    registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets, sessions: sessions, dataFolder: options.dataFolder)
     let channels = ChannelsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
@@ -220,9 +221,10 @@ public final class WovenServer: Sendable {
     registerBrowser(&routes, browser: browser, background: background, peers: peers)
     let ui = UIToolBroker()
     let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
-                           host: MachineToolsHost(peers: peers, databaseList: databases, channels: channels, ui: ui, background: background,
+                           host: MachineToolsHost(peers: peers, channels: channels, ui: ui, background: background,
                                                   gateway: gateway.store, privateFiles: privateFiles,
-                                                  pullRequests: pullRequests), peers: peers)
+                                                  pullRequests: pullRequests), peers: peers,
+                           appData: AppData(library: library, peers: peers, scripts: DataScripts(scratch: scratch)))
     registerTools(&routes, tools: tools, ui: ui)
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
@@ -230,6 +232,8 @@ public final class WovenServer: Sendable {
     let loopback = Loopback(peers: peers)
     registerLoopback(&routes, loopback: loopback, library: library)
     await channels.offerTools(tools)
+    await scheduler.serve(channels, wait: options.channelTimerWait)
+    await channels.onChannelsChanged { await scheduler.channelsChanged() }
     await channels.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
@@ -265,7 +269,8 @@ public final class WovenServer: Sendable {
     registerAnalytics(&routes, analytics: analytics)
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let core = await ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
-                          foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
+                          foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes,
+                          appData: tools.appData)
     await channels.offerTitles(core.titles)
     let pending = PendingServer()
     let tailnet = options.tailnet

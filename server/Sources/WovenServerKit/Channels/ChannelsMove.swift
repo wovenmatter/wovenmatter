@@ -69,6 +69,8 @@ enum OutgoingStep: String, Codable {
 /// The target's steps, as far as a restart needs them.
 enum IncomingStep: String, Codable {
   case receiving, installed
+  /// Given back, whatever the library says: what is left of it here is still to be removed.
+  case gaveBack
 }
 
 /// A side's step, kept in a file so a restart knows how a move ended.
@@ -168,6 +170,7 @@ extension ChannelsHost {
     guard target != thisMachine, let machine = try await library.machine(target), !machine.platform.isDevice else {
       throw ProtocolError(.badRequest, "Choose another of your machines.")
     }
+    endLeftIncoming()
     guard !moveBusy else { throw ProtocolError(.busy, "A channel is moving on this machine. Try again shortly.") }
     if let unconverted { throw ProtocolError(.failed, unconverted) }
     guard let client = await peers.client(for: target) else {
@@ -241,7 +244,7 @@ extension ChannelsHost {
     let committed: Bool
     do {
       asking()
-      _ = try await client.call(CommitReceivedChannels(transferID: id), timeout: Self.callLimit)
+      _ = try await client.call(await commit(id, channelID), timeout: Self.callLimit)
       committed = true
     } catch let refused as ProtocolError {
       // It answered: it does not hold the channel, and gives the move back.
@@ -255,6 +258,12 @@ extension ChannelsHost {
       throw ProtocolError(.failed, "The connection to \(await name(of: target)) was lost. The channel runs here again.")
     }
     await removeCopy(id, channelID, target: target)
+  }
+
+  /// The commit, with what the target may not know yet of the channel's timers, in no more rows than
+  /// one piece of a file holds.
+  func commit(_ id: String, _ channelID: String) async -> CommitReceivedChannels {
+    CommitReceivedChannels(transferID: id, timers: try? await library.channelTimersToMove(channelID, size: Self.pieceSize))
   }
 
   /// Asks the target to start the channel, and asks how it stands every
@@ -303,7 +312,7 @@ extension ChannelsHost {
         case ReceivedChannelsOutcome.none?: return false
         case .pending?:
           asking()
-          if (try? await client.call(CommitReceivedChannels(transferID: id), timeout: Self.callLimit)) != nil { return true }
+          if (try? await client.call(await commit(id, channelID), timeout: Self.callLimit)) != nil { return true }
         case nil: break
         }
       }
@@ -344,6 +353,8 @@ extension ChannelsHost {
     // After a restart the runtime may still be starting, with the channel held by its config.
     try? await ensureRunning()
     _ = try? await runtimeCall(.object(["type": .string("channels.resume"), "channelId": .string(channelID)]))
+    await channelsChanged?()
+    endOpened(of: channelID)
     return false
   }
 
@@ -386,9 +397,12 @@ extension ChannelsHost {
     await ending?.value
     if let incoming {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That move has begun.") }
-      guard await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is taking another channel.") }
+      guard try await abortIncoming(incoming.id) else { throw ProtocolError(.busy, "This machine is taking another channel.") }
     }
-    guard incoming == nil, ending == nil, outgoing == nil, readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
+    // Its marker is needed for as long as that copy is here.
+    endLeftIncoming()
+    await ending?.value
+    guard !moveBusy else {
       throw ProtocolError(.busy, "A channel is moving on \(await name(of: thisMachine)). Try again shortly.")
     }
     guard !machineGone else {
@@ -453,7 +467,8 @@ extension ChannelsHost {
     do {
       try await work.value
     } catch {
-      await abortIncoming(id)
+      // One that cannot be given back yet is when the machine it comes from asks for that, or goes silent.
+      _ = try? await abortIncoming(id)
       throw ProtocolError(error)
     }
   }
@@ -509,7 +524,7 @@ extension ChannelsHost {
 
   /// `CommitReceivedChannels`: this machine takes the channel. Once begun,
   /// nothing gives the move back.
-  func commitReceived(_ id: String) async throws {
+  func commitReceived(_ id: String, timers: ChannelsCarriedTimers?) async throws {
     try answerableAfterConversion()
     if committed(id) { return }
     guard let move = incoming, move.id == id else { throw ProtocolError(.notFound, "No such move.") }
@@ -524,7 +539,7 @@ extension ChannelsHost {
     incoming?.phase = .committing
     await hosting.committing()
     do {
-      try await library.setChannelHost(move.channelID, thisMachine)
+      try await library.setChannelHost(move.channelID, thisMachine, timers: timers)
     } catch {
       incoming?.phase = .confirmed
       throw error
@@ -542,13 +557,15 @@ extension ChannelsHost {
     incoming = nil
     remove(incomingFolder)
     remove(incomingMarker)
+    await channelsChanged?()
   }
 
   /// `AbortReceivedChannels`: replies once this machine holds nothing of the
-  /// move; refused once it has begun to take the channel.
+  /// move; refused once it has begun to take the channel. It fails, to be asked
+  /// again, while this machine cannot save that the move was given back.
   func abortReceived(_ id: String) async throws {
     try answerableAfterConversion()
-    guard !committed(id), await abortIncoming(id) else {
+    guard !committed(id), try await abortIncoming(id) else {
       throw ProtocolError(.busy, "\(await name(of: thisMachine)) is taking the channel.")
     }
   }
@@ -558,19 +575,24 @@ extension ChannelsHost {
     try answerableAfterConversion()
     heard(id)
     if committed(id) { return .committed }
+    // That it was given back is final once saved: the source then asks for that, which waits for the cleanup, or
+    // for as long as `giveUp` allows.
+    if let marker = readMarker(incomingMarker, as: IncomingStep.self), marker.id == id, marker.step == .gaveBack { return .none }
     return incoming?.id == id || ending != nil ? .pending : .none
   }
 
   /// Gives move `id` back: from now on it is not current, so the install
   /// stops at its next step; once the install has ended, what it started is
-  /// removed. False when the commit has begun.
+  /// removed. False when the commit has begun. Throws, with nothing changed or
+  /// removed, when it cannot save that the move was given back.
   @discardableResult
-  func abortIncoming(_ id: String) async -> Bool {
+  func abortIncoming(_ id: String) async throws -> Bool {
     guard let move = incoming, move.id == id else {
       await ending?.value
       return true
     }
     guard move.phase != .committing else { return false }
+    if move.work != nil { try markGivenBack(id, move.channelID, move.source) }
     incoming = nil
     watchdog?.cancel()
     watchdog = nil
@@ -594,19 +616,46 @@ extension ChannelsHost {
     if endings == number { ending = nil }
   }
 
-  private func giveBack(_ move: IncomingMove) async {
-    _ = try? await move.work?.value
-    if move.work != nil { await removeReceived(move.channelID) }
-    remove(incomingFolder)
-    remove(incomingMarker)
+  /// Before anything of it is removed: a library can name this machine for the channel by an older record,
+  /// and a marker that does not say so would then be read as a move that was committed.
+  private func markGivenBack(_ id: String, _ channelID: String, _ source: String) throws {
+    do {
+      try writeMarker(MoveMarker(id: id, channelID: channelID, machineID: source, step: IncomingStep.gaveBack), to: incomingMarker)
+    } catch {
+      // Never `.busy`: that tells the source it has begun to take the channel.
+      throw ProtocolError(.failed, "The move could not be given back yet: \(error.localizedDescription)")
+    }
   }
 
-  /// The received channel and any chat it saved here meanwhile.
-  private func removeReceived(_ channelID: String) async {
-    receiving.remove(channelID)
-    try? await library.removeChannelChats(channelID)
+  private func giveBack(_ move: IncomingMove) async {
+    _ = try? await move.work?.value
+    let removed = move.work == nil ? true : await removeReceived(move.channelID, imported: move.imported)
+    remove(incomingFolder)
+    if removed { remove(incomingMarker) }
+  }
+
+  /// The received channel and any chat it saved here meanwhile. False when something of it may still be here: the
+  /// marker stays then, so the runtime does not open it when it starts and none of its timers fires here, until
+  /// `endLeftIncoming` has removed it.
+  private func removeReceived(_ channelID: String, imported: Bool) async -> Bool {
+    receiving.giveBack(channelID)
+    let chats: Void? = try? await library.removeChannelChats(channelID)
     tenure.end(channelID)
-    if isRunning { _ = try? await runtimeCall(.object(["type": .string("channels.remove"), "channelId": .string(channelID)])) }
+    guard isRunning else { return chats != nil && !imported }
+    let copy = try? await runtimeCall(.object(["type": .string("channels.remove"), "channelId": .string(channelID)]))
+    return chats != nil && copy != nil
+  }
+
+  /// Ends what the last run of this server, or a giving back that could not remove its copy, left of a move to this
+  /// machine. Tried when the server and the runtime start, and before another move.
+  func endLeftIncoming() {
+    guard incoming == nil, ending == nil, unconverted == nil,
+          let marker = readMarker(incomingMarker, as: IncomingStep.self) else { return }
+    let library = library, me = thisMachine
+    _ = beginEnding {
+      let host = try? await library.channelHost(marker.channelID)
+      await self.recoverIncoming(marker, committed: marker.step != .gaveBack && host == me)
+    }
   }
 
   /// Gives the move back once the machine it comes from has asked nothing of it for `targetSilence`.
@@ -617,8 +666,7 @@ extension ChannelsHost {
         try? await Task.sleep(for: .seconds(1))
         guard let self, let move = await self.incoming else { return }
         if move.phase != .committing, ContinuousClock.now - move.lastHeard > Self.targetSilence {
-          await self.abortIncoming(move.id)
-          return
+          if (try? await self.abortIncoming(move.id)) != nil { return }
         }
       }
     }
@@ -630,13 +678,7 @@ extension ChannelsHost {
   /// the two states, the channel on the machine it was on or on the new one.
   func recoverMove() {
     guard unconverted == nil else { return }
-    if let marker = readMarker(incomingMarker, as: IncomingStep.self) {
-      let library = library, me = thisMachine
-      _ = beginEnding {
-        let host = try? await library.channelHost(marker.channelID)
-        await self.recoverIncoming(marker, committed: host == me)
-      }
-    }
+    endLeftIncoming()
     guard let marker = readMarker(outgoingMarker, as: OutgoingStep.self) else { return }
     let (id, channelID, target) = (marker.id, marker.channelID, marker.machineID)
     switch marker.step {
@@ -658,9 +700,11 @@ extension ChannelsHost {
     if committed {
       // It took the channel just before the restart.
       try? marker.id.write(to: committedFile, atomically: true, encoding: .utf8)
-    } else if marker.step == .installed {
+    } else if marker.step != .receiving {
+      // Until this is saved nothing is removed: `endLeftIncoming` tries again.
+      guard (try? markGivenBack(marker.id, marker.channelID, marker.machineID)) != nil else { return }
       try? await ensureRunning()
-      await removeReceived(marker.channelID)
+      guard await removeReceived(marker.channelID, imported: true) else { return remove(incomingFolder) }
     }
     remove(incomingFolder)
     remove(incomingMarker)
@@ -692,7 +736,7 @@ func registerChannelsMove(_ router: inout Router, channels: ChannelsHost) {
     return Done()
   }
   router.on(CommitReceivedChannels.self) { request, _ in
-    try await channels.commitReceived(request.transferID)
+    try await channels.commitReceived(request.transferID, timers: request.timers)
     return Done()
   }
   router.on(AbortReceivedChannels.self) { request, _ in

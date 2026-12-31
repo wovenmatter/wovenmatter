@@ -262,6 +262,18 @@ public struct SessionItems: Request {
     self.limit = limit
     self.ids = ids
   }
+
+  /// Every item saved of a session, oldest first, a page at a time. A page can stop at its size well
+  /// short of its limit, so only an empty one is the end.
+  public static func all(of sessionID: String, isolation: isolated (any Actor)? = #isolation,
+                         call: (SessionItems) async throws -> [SessionItem]) async throws -> [SessionItem] {
+    var items: [SessionItem] = []
+    while true {
+      let page = try await call(SessionItems(sessionID: sessionID, afterSequence: items.last?.sequence ?? 0, limit: 1000))
+      if page.isEmpty { return items }
+      items += page
+    }
+  }
 }
 
 /// A page of a session as a reader sees it (`SessionPage`), from the
@@ -725,14 +737,51 @@ public struct ListSettings: Request {
   public init() {}
 }
 
+/// Sets a setting everywhere; `null` unsets it. The reply is the setting as it is then.
 public struct SetSetting: Request {
   public static let method = "settings.set"
   public typealias Reply = Setting
   public var key: String
   public var value: JSONValue
-  public init(key: String, value: JSONValue) {
+  /// The value this was made from (`null`: unset). When the setting has another by now,
+  /// nothing is written and the reply is that one, to make the change again from.
+  /// Without it the value is written whatever was there.
+  public var replacing: JSONValue?
+
+  public init(key: String, value: JSONValue, replacing: JSONValue? = nil) {
     self.key = key
     self.value = value
+    self.replacing = replacing
+  }
+
+  private enum CodingKeys: String, CodingKey { case key, value, replacing }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    key = try container.decode(String.self, forKey: .key)
+    value = try container.decode(JSONValue.self, forKey: .value)
+    // A `null` here says the setting was unset, which is not the same as leaving it out.
+    replacing = container.contains(.replacing) ? try container.decode(JSONValue.self, forKey: .replacing) : nil
+  }
+
+  /// How many times `change` tries, so a setting others never stop changing holds nothing up.
+  public static let attempts = 20
+
+  /// Changes a setting from `value`, the one last read (`null`: unset). Where it was changed
+  /// meanwhile, `change` is made again on what it is now. Returns the setting as it is then, or
+  /// nil when every attempt met another change, and then nothing was written.
+  public static func change(
+    _ key: String, from value: JSONValue, isolation: isolated (any Actor)? = #isolation,
+    _ change: (JSONValue) throws -> JSONValue, send: (SetSetting) async throws -> Setting
+  ) async throws -> Setting? {
+    var before = value
+    for _ in 0..<attempts {
+      let after = try change(before)
+      let setting = try await send(SetSetting(key: key, value: after, replacing: before))
+      if setting.value == after { return setting }
+      before = setting.value
+    }
+    return nil
   }
 }
 
@@ -805,6 +854,9 @@ public struct SyncPush: Request {
 public struct PutContent: Request {
   public static let method = "content.put"
   public typealias Reply = ContentRef
+  /// The most one message carries: the data is sent as Base64, four bytes for
+  /// every three, with a little room for the rest of the request.
+  public static let maximumSize = Int64((Message.maximumSize - 1024) / 4 * 3)
   public var data: Data
   public init(data: Data) { self.data = data }
 }

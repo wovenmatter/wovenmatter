@@ -23,6 +23,7 @@ enum AppDataFolder {
 /// publish no workspace actions.
 struct WorkspaceMenuActions {
     var newChat: @MainActor () -> Void
+    var newChannel: @MainActor () -> Void
     var newNote: @MainActor () -> Void
     var newBrowserTab: @MainActor () -> Void
     var refresh: @MainActor () -> Void
@@ -57,6 +58,7 @@ enum WovenMatterEntryPoint {
 }
 
 struct WorkspaceMenuCommands: Commands {
+    let channels: ChannelsStore
     @FocusedValue(\.workspaceMenuActions) private var actions
     @AppStorage(WovenTheme.storageKey) private var themeRawValue = WovenTheme.green.rawValue
     @AppStorage(SidebarStyle.storageKey) private var sidebarStyleRawValue = SidebarStyle.defaultStyle.rawValue
@@ -72,6 +74,9 @@ struct WorkspaceMenuCommands: Commands {
             Button("New Chat") { actions?.newChat() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(actions == nil)
+            Button("New Channel") { actions?.newChannel() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(actions == nil || channels.newChannelMachines.isEmpty)
             Button("New Note") { actions?.newNote() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(actions == nil)
@@ -139,7 +144,7 @@ struct WovenMatterApp: App {
         }
         .defaultSize(width: 1320, height: 860)
         .windowStyle(.hiddenTitleBar)
-        .commands { WorkspaceMenuCommands() }
+        .commands { WorkspaceMenuCommands(channels: applicationModel.channels) }
 
         Window("Set up Woven Matter", id: HarnessSetupPresentation.windowID) {
             if applicationModel.state == .ready {

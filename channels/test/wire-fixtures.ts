@@ -77,7 +77,9 @@ const thread = {
   createdAt: AT,
 } satisfies ThreadSummary;
 
-const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS } satisfies DisplayEntry;
+const userEntry = {
+  id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS, clientId: "m-1",
+} satisfies DisplayEntry;
 const failedEntry = {
   id: 13,
   conversationId: 4,
@@ -88,6 +90,10 @@ const failedEntry = {
   issue: "limit",
   stopped: true,
   visualReplies: [{ title: "Build times", height: 320, digest: "c".repeat(64), size: 2048 }],
+  sessions: [{
+    kind: "subagentStarted", text: "Started “Fix the build”.",
+    subagents: [{ sessionID: "s-7", started: { runtime: "codex", model: "gpt-6-sol", modelName: "GPT-6 Sol" }, permission: "full" }],
+  }],
 } satisfies DisplayEntry;
 
 const snapshot = {
@@ -100,9 +106,27 @@ const snapshot = {
     id: 14, conversationId: 4, role: "assistant", text: "Checking again.", createdAt: MS + 2_000, commentary: true,
   }, {
     id: 15, conversationId: 4, role: "user", text: "Check iOS too.", createdAt: MS + 3_000, steering: true,
+    from: { name: "Fix the build", sessionId: "s-7", source: "subagent", outcome: "finished" },
+  }, {
+    id: 16, conversationId: 4, role: "user", text: `[Message from channel "Max" (id ${MAX}) in its main chat (conversation 1)]\nDone.`,
+    createdAt: MS + 4_000, from: { name: "Max", channelId: MAX, conversationId: 1 },
+  }, {
+    id: 17, conversationId: 4, role: "user", text: "Check the build again.", createdAt: MS + 5_000,
+    from: { name: "Build check", source: "timer" },
+  }, {
+    id: 18, conversationId: 4, role: "user", text: "Continue toward the goal.", createdAt: MS + 6_000,
+    from: { name: "Goal", source: "goal" },
+  }, {
+    id: 19, conversationId: 4, role: "assistant", text: "Goal met: The build passes.", createdAt: MS + 7_000, notice: true,
   }],
   running: true,
   streaming: "Looking at the log",
+  plan: [
+    { text: "Read the log", status: "completed" },
+    { text: "Fix the test", status: "inProgress" },
+    { text: "Run the build", status: "pending" },
+  ],
+  goal: "Get the build to pass.",
 } satisfies ConversationSnapshot;
 
 const profile = {
@@ -110,6 +134,7 @@ const profile = {
   name: "Default",
   main: "openai-codex/gpt-6-sol",
   reasoning: "high",
+  speed: "fast",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
   memoryReasoning: "medium",
@@ -144,6 +169,7 @@ const catalog = {
           maxTokens: 128_000,
           input: ["text", "image"],
           unsupportedReasoning: ["minimal"],
+          speeds: ["standard", "fast", "ultrafast"],
           pricing: {
             status: "listed",
             rates: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },
@@ -187,6 +213,9 @@ const pushes = {
   "message.event.assistant_start": event({ kind: "assistant_start", text: "Looking" }),
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
+  "message.event.plan": event({ kind: "plan", plan: snapshot.plan }),
+  "message.event.goal": event({ kind: "goal", goal: "Get the build to pass." }),
+  "message.event.goal.cleared": event({ kind: "goal" }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.channels.changed": { type: "channels.changed" },
   "message.threads.changed": { type: "threads.changed", channelId: ADA },
@@ -226,6 +255,7 @@ const replies = {
   "conversation.history": { entries: [userEntry], beforeEntryId: 12 },
   "conversation.close": { closed: true },
   "conversation.abort": { conversationId: 1, stopped: true },
+  "conversation.goal": { conversationId: 1, goal: "Get the build to pass." },
   "message.send": { conversationId: 4, submissionId: 31 },
   "message.fromChannel": { conversationId: 1, name: "Ada" },
   "thread.fork": { thread },
@@ -281,6 +311,7 @@ const hostCalls = {
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },
       ],
+      deletedThreads: [{ conversationId: 3, deletedAt: MS }],
       items: [
         { key: "13", conversationId: 4, createdAt: MS, kind: "user", text: "Why does the build fail?" },
         {
@@ -309,11 +340,16 @@ const hostCalls = {
         },
         { key: "15", conversationId: 4, createdAt: MS, kind: "error", text: "overloaded" },
         { key: "15.1", conversationId: 4, createdAt: MS, kind: "stopped" },
+        {
+          key: "16", conversationId: 4, createdAt: MS, kind: "goalMet", text: "Goal met: The build passes.",
+          from: { name: "Goal", source: "goal" },
+        },
       ],
       upTo: 15,
     },
     {},
   ),
+  ...host("sessions.owed", { channelId: ADA, conversationId: 4 }, { owed: true }),
   ...host("mirror.purge", { channelId: MAX }, {}),
   ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
   ...host(

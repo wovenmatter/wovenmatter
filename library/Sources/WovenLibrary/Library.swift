@@ -31,6 +31,9 @@ public final class Library: Sendable {
   private let latest: Mutex<Int64>
   private let removedState = Mutex(false)
 
+  /// Beside the library, the answers this machine keeps for the apps opened on it.
+  public static let appDataFolder = "app-data"
+
   public var fileURL: URL { folder.appendingPathComponent("library.sqlite") }
 
   /// Opens (or creates) `library.sqlite` in `folder`. `machineName` and
@@ -46,7 +49,7 @@ public final class Library: Sendable {
     let lane = WriteLane()
     let (machineID, changed) = try await lane.open(path: path, machineName: machineName, platform: platform, erase: {
       try beforeReset()
-      for name in ["files", "library.sqlite", "library.sqlite-wal", "library.sqlite-shm"] {
+      for name in ["files", appDataFolder, "library.sqlite", "library.sqlite-wal", "library.sqlite-shm"] {
         let url = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
       }

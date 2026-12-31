@@ -2,7 +2,7 @@ import Foundation
 import WovenProtocol
 
 extension Library {
-  /// The sessions whose rows, items or links were written after `after`, unless
+  /// The sessions whose rows, titles, items or links were written after `after`, unless
   /// there are more than `limit` of them.
   public func sessionsChanged(after: Int64, limit: Int) async throws -> [String]? {
     try await read { db in
@@ -11,13 +11,15 @@ extension Library {
     }
   }
 
-  /// Asked for each subscriber as sessions, items or links change. Left to
-  /// choose, SQLite reads each whole table in the order of its ids, so the
-  /// indexes are named. Each is read only until there are enough.
+  /// Asked for each subscriber as sessions, titles, items or links change.
+  /// Left to choose, SQLite reads each whole table in the order of its ids, so
+  /// the indexes are named. Each is read only until there are enough sessions,
+  /// which can have several titles, items and links each.
   static let changedSessions = """
     SELECT id FROM (
       SELECT * FROM (SELECT DISTINCT session_id AS id FROM session_items INDEXED BY session_items_changed WHERE changed > ?1 LIMIT ?2)
       UNION SELECT * FROM (SELECT id FROM sessions INDEXED BY sessions_changed WHERE changed > ?1 LIMIT ?2)
+      UNION SELECT * FROM (SELECT DISTINCT session_id FROM session_titles INDEXED BY session_titles_changed WHERE changed > ?1 AND deleted = 0 LIMIT ?2)
       UNION SELECT * FROM (SELECT DISTINCT session_id FROM pull_requests INDEXED BY pull_requests_changed WHERE changed > ?1 LIMIT ?2)
     ) LIMIT ?2
     """

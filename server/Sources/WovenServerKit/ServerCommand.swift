@@ -5,7 +5,7 @@ import WovenProtocol
 /// The server's command line, shared by `woven-server` on Linux and the Mac
 /// app's own program run with `--server`:
 ///
-///     DATA-FOLDER [--socket PATH|none] [--listen HOST:PORT|auto|none] [--port PORT] [--tailnet none]
+///     DATA-FOLDER [--socket PATH|none] [--listen HOST:PORT|auto|none] [--port PORT] [--tailnet none|loopback]
 ///                 [--name NAME] [--app-version VERSION] [--folders PATH] [--stand-in-runtime] [--instance NAME]
 ///                 [--peer-port PORT]... [--ssh-host HOST [--ssh-user USER]]
 ///
@@ -18,6 +18,12 @@ import WovenProtocol
 /// start without it and listen once it connects. `--listen HOST:PORT` listens
 /// on that address instead, whatever Tailscale does. `--tailnet none` keeps the
 /// server to itself: it neither listens for nor looks for other machines.
+/// So does a debug build given neither `--listen` nor `--port`, so a server
+/// started to try something never joins the person's own machines.
+/// `--tailnet loopback`, in a debug build and with `--instance`, stands in for
+/// the tailnet on this machine's `127.0.0.1`: the server listens there on
+/// `--port`, lets in only callers from there, looks for others only at each
+/// `--peer-port` there, and never asks Tailscale.
 /// New blank folders are made in `--folders` (default ~/Woven Matter).
 /// `--instance` names a development instance; servers it installs on other
 /// machines are that instance too (`woven-server-NAME`). `--peer-port`, for
@@ -49,13 +55,14 @@ public enum ServerCommand {
     }
     guard let folder = arguments.first, !folder.hasPrefix("--") else {
       throw UsageError(description: "usage: DATA-FOLDER [--socket PATH|none] [--listen HOST:PORT|auto|none] [--port PORT] "
-                       + "[--tailnet none] [--name NAME] [--app-version VERSION] [--folders PATH] [--stand-in-runtime] [--instance NAME]")
+                       + "[--tailnet none|loopback] [--name NAME] [--app-version VERSION] [--folders PATH] [--stand-in-runtime] [--instance NAME]")
     }
     arguments.removeFirst()
 
     var socketPath: String? = try SocketFolder.path("server.sock", for: URL(fileURLWithPath: folder, isDirectory: true))
     var listen: String?
-    var alone = false
+    var tailnetOption: String?
+    var portGiven = false
     var name: String?
     var appVersion = ProcessInfo.processInfo.environment["WOVEN_APP_VERSION"] ?? "dev"
     var foldersRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Woven Matter", isDirectory: true)
@@ -80,9 +87,9 @@ public enum ServerCommand {
       case "--port":
         guard let number = Int(try value()), (0...65535).contains(number) else { throw UsageError(description: "--port takes a number") }
         port = number
+        portGiven = true
       case "--tailnet":
-        guard try value() == "none" else { throw UsageError(description: "--tailnet takes none") }
-        alone = true
+        tailnetOption = try value()
       case "--name": name = try value()
       case "--app-version": appVersion = try value()
       case "--folders": foldersRoot = URL(fileURLWithPath: try value(), isDirectory: true)
@@ -99,12 +106,17 @@ public enum ServerCommand {
 
     // Older launch agents may still supply a release in their arguments.
     if let bundleVersion { appVersion = bundleVersion }
-    var tailnet: any Tailnet = alone ? NoTailnet() : TailscaleTailnet(port: port)
-    let this = alone ? nil : try? await tailnet.thisMachine()
-    if !alone, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, ports: peerPorts) }
+    let network = try network(tailnetOption, instance: instance, asked: listen != nil || portGiven)
+    var tailnet: any Tailnet = switch network {
+    case .none: NoTailnet()
+    case .loopback: LoopbackTailnet(port: port, peerPorts: peerPorts)
+    case .tailscale: TailscaleTailnet(port: port)
+    }
+    let this = network == .tailscale ? try? await tailnet.thisMachine() : nil
+    if network == .tailscale, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, ports: peerPorts) }
     var fixed: (host: String, port: Int)?
     var tailnetPort: Int?
-    switch alone ? "none" : listen {
+    switch network == .tailscale ? listen : network == .loopback ? "auto" : "none" {
     case "none":
       break
     case "auto":
@@ -173,6 +185,26 @@ public enum ServerCommand {
     return 0
   }
 
+  enum Network { case none, loopback, tailscale }
+
+  /// Which network the server joins. `asked` is whether it was told where to listen.
+  static func network(_ option: String?, instance: String?, asked: Bool) throws -> Network {
+    switch option {
+    case "none": return .none
+    #if DEBUG
+    // Anything on this machine may connect, so never a server with the
+    // person's own data, and not in a release at all.
+    case "loopback":
+      guard instance != nil else { throw UsageError(description: "--tailnet loopback needs --instance") }
+      return .loopback
+    case nil: return asked ? .tailscale : .none
+    #else
+    case nil: return .tailscale
+    #endif
+    default: throw UsageError(description: "--tailnet takes none, or loopback in a debug build")
+    }
+  }
+
   /// Waits for the first of these signals, which no longer end the process.
   private static func signalled(_ numbers: [Int32]) async {
     let (stream, continuation) = AsyncStream<Void>.makeStream()
@@ -203,6 +235,21 @@ private struct NoTailnet: Tailnet {
   func caller(at address: String) async -> String? { nil }
   func machines() async throws -> [TailnetMachine] { [] }
   func thisMachine() async throws -> TailnetMachine { throw Alone() }
+}
+
+/// Stands in for the tailnet on this machine's loopback, for development
+/// (`--tailnet loopback`). It never asks Tailscale.
+struct LoopbackTailnet: Tailnet {
+  static let host = "127.0.0.1"
+  let port: Int
+  let peerPorts: [Int]
+
+  func caller(at address: String) async -> String? { address == Self.host ? "loopback" : nil }
+  func machines() async throws -> [TailnetMachine] {
+    peerPorts.map { TailnetMachine(name: "loopback-\($0)", host: Self.host, port: $0) }
+  }
+  func thisMachine() async throws -> TailnetMachine { TailnetMachine(name: "loopback", host: Self.host, port: port) }
+  func machinesToAdd() async throws -> [MachineToAdd] { [] }
 }
 
 /// The tailnet, plus servers of other development instances on this machine's

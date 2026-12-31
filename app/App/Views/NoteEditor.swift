@@ -12,8 +12,6 @@ private extension NSAttributedString.Key {
     static let noteRowID = Self("wovenmatter.note.row-id")
     static let noteColumnID = Self("wovenmatter.note.column-id")
     static let noteCellID = Self("wovenmatter.note.cell-id")
-    static let noteDatabaseLink = Self("wovenmatter.note.database-link")
-    static let noteDatabaseValueID = Self("wovenmatter.note.database-value-id")
     static let noteTableDefinition = Self("wovenmatter.note.table-definition")
 }
 
@@ -674,8 +672,6 @@ final class NoteEditorController {
             guard let url else { return }
             var attributes = textView.typingAttributes
             attributes[.link] = url
-            attributes.removeValue(forKey: .noteDatabaseLink)
-            attributes.removeValue(forKey: .noteDatabaseValueID)
             textView.insertText(NSAttributedString(string: url.absoluteString, attributes: attributes),
                                 replacementRange: range)
             return
@@ -986,8 +982,8 @@ struct NoteEditor: NSViewRepresentable {
             }
             textView.undoManager?.setActionName("Agent Edit")
             let rendered = NoteAttributedDocument.render(document)
-            let selection = NoteAttributedDocument.selectionAfterRefreshingValues(
-                textView.selectedRange(), from: textView.attributedString(), to: rendered
+            let selection = NoteAttributedDocument.selection(
+                textView.selectedRange(), carriedFrom: textView.attributedString(), to: rendered
             )
             textView.textStorage?.setAttributedString(rendered)
             textView.needsDisplay = true
@@ -1055,30 +1051,6 @@ struct NoteEditor: NSViewRepresentable {
             guard !applying, textView.isEditable, !textView.hasMarkedText(), let replacementString else { return true }
             let string = textView.string as NSString
             let restoring = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
-            // Direct text edits detach that value, while native formatting keeps
-            // its metadata. Undo restores the text and link together.
-            if !restoring, let storage = textView.textStorage {
-                let touchedIDs = NoteAttributedDocument.valueIDs(touchedBy: range, in: storage)
-                if !touchedIDs.isEmpty {
-                    parent.controller.performEdit(action: "Edit Linked Value") {
-                        applying = true
-                        var linkedRanges: [NSRange] = []
-                        storage.enumerateAttribute(.noteDatabaseValueID, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-                            if let id = value as? String, touchedIDs.contains(id) { linkedRanges.append(range) }
-                        }
-                        for linkedRange in linkedRanges {
-                            storage.removeAttribute(.noteDatabaseLink, range: linkedRange)
-                            storage.removeAttribute(.noteDatabaseValueID, range: linkedRange)
-                        }
-                        textView.typingAttributes.removeValue(forKey: .noteDatabaseLink)
-                        textView.typingAttributes.removeValue(forKey: .noteDatabaseValueID)
-                        textView.insertText(replacementString, replacementRange: range)
-                        applying = false
-                        emit(NoteAttributedDocument.parse(textView.attributedString(), basedOn: lastDocument))
-                    }
-                    return false
-                }
-            }
             // Nothing joins a table cell, as in Word and Google Docs: deleting
             // the break beside a table only removes an empty paragraph there.
             if !restoring, replacementString.isEmpty, range.length == 1, let storage = textView.textStorage,
@@ -1348,8 +1320,6 @@ struct NoteEditor: NSViewRepresentable {
                 } else {
                     typing = storage.attributes(at: location + 1, effectiveRange: nil)
                 }
-                typing.removeValue(forKey: .noteDatabaseLink)
-                typing.removeValue(forKey: .noteDatabaseValueID)
                 textView.typingAttributes = typing
                 applying = false
                 textView.didChangeText()
@@ -1408,8 +1378,6 @@ struct NoteEditor: NSViewRepresentable {
             let paragraph = (textView.string as NSString).paragraphRange(for: selection)
             let location = min(storage.length - 1, selection.location > paragraph.location ? selection.location - 1 : selection.location)
             var attributes = storage.attributes(at: location, effectiveRange: nil)
-            attributes.removeValue(forKey: .noteDatabaseLink)
-            attributes.removeValue(forKey: .noteDatabaseValueID)
             // Typing before a link that starts a paragraph does not join it.
             if location == selection.location { attributes.removeValue(forKey: .link) }
             textView.typingAttributes = attributes
@@ -1461,20 +1429,7 @@ private final class NoteTextView: NotePasteTextView, NoteFindable {
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
         endLinkBeforeSpace(insertString, replacementRange: replacementRange)
-        guard let attributed = insertString as? NSAttributedString else {
-            super.insertText(insertString, replacementRange: replacementRange)
-            return
-        }
-        // Pasted live values are independent locations, even in the same note.
-        let copy = NSMutableAttributedString(attributedString: attributed)
-        var identities: [String: String] = [:]
-        attributed.enumerateAttribute(.noteDatabaseValueID, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
-            guard let original = value as? String else { return }
-            let identity = identities[original] ?? UUID().uuidString.lowercased()
-            identities[original] = identity
-            copy.addAttribute(.noteDatabaseValueID, value: identity, range: range)
-        }
-        super.insertText(copy, replacementRange: replacementRange)
+        super.insertText(insertString, replacementRange: replacementRange)
     }
 
     /// A space or break typed at the end of a link ends the link: it stays on
@@ -2252,8 +2207,7 @@ private enum NoteAttributedDocument {
             return
         }
         for run in block.runs {
-            let text = run.text.isEmpty && run.databaseLink != nil ? "\u{200B}" : run.text
-            result.append(NSAttributedString(string: text, attributes: attributes(for: run, style: block.style).merging(base) { first, _ in first }))
+            result.append(NSAttributedString(string: run.text, attributes: attributes(for: run, style: block.style).merging(base) { first, _ in first }))
         }
         result.append(NSAttributedString(string: "\n", attributes: base.merging(defaultAttributes) { first, _ in first }))
     }
@@ -2321,10 +2275,6 @@ private enum NoteAttributedDocument {
         if run.underline, link == nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let color = color(from: run.highlightHex) { attributes[.backgroundColor] = WovenColors.noteBackground(color) }
         if let link { attributes[.link] = link }
-        if let link = run.databaseLink, let encoded = try? JSONEncoder().encode(link) {
-            attributes[.noteDatabaseLink] = encoded
-            attributes[.noteDatabaseValueID] = run.databaseValueID
-        }
         return attributes
     }
 
@@ -2340,10 +2290,7 @@ private enum NoteAttributedDocument {
         attributed.enumerateAttributes(in: range) { attributes, subrange, _ in
             let raw = (attributed.string as NSString).substring(with: subrange)
                 .replacingOccurrences(of: "\u{200B}", with: "")
-            let databaseLink = (attributes[.noteDatabaseLink] as? Data).flatMap {
-                try? JSONDecoder().decode(DatabaseArtifactLink.self, from: $0)
-            }
-            guard !raw.isEmpty || databaseLink != nil else { return }
+            guard !raw.isEmpty else { return }
             let font = attributes[.font] as? NSFont ?? NoteFonts.font(family: nil)
             let traits = NSFontManager.shared.traits(of: font)
             let foreground = WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor)
@@ -2357,38 +2304,20 @@ private enum NoteAttributedDocument {
                 foregroundHex: foreground == defaultForegroundHex ? nil : foreground,
                 highlightHex: WovenColors.documentColorHex(attributes[.backgroundColor] as? NSColor),
                 link: (attributes[.link] as? URL)?.absoluteString
-                    ?? attributes[.link] as? String,
-                databaseLink: databaseLink,
-                databaseValueID: attributes[.noteDatabaseValueID] as? String
+                    ?? attributes[.link] as? String
             ))
         }
         return result
     }
 
-    static func valueIDs(touchedBy range: NSRange, in text: NSAttributedString) -> Set<String> {
-        guard text.length > 0, range.location <= text.length,
-              NSMaxRange(range) <= text.length else { return [] }
-        if range.length == 0 {
-            guard range.location > 0, range.location < text.length,
-                  let left = text.attribute(.noteDatabaseValueID, at: range.location - 1, effectiveRange: nil) as? String,
-                  text.attribute(.noteDatabaseValueID, at: range.location, effectiveRange: nil) as? String == left else { return [] }
-            return [left]
-        }
-        var result = Set<String>()
-        text.enumerateAttribute(.noteDatabaseValueID, in: range) { value, _, _ in
-            if let id = value as? String { result.insert(id) }
-        }
-        return result
-    }
-
-    /// Anchor selection in its paragraph/cell, then account for preceding values
-    /// changing width. A selection inside a value remains inside that value.
-    static func selectionAfterRefreshingValues(
-        _ selection: NSRange, from old: NSAttributedString, to new: NSAttributedString
+    /// The selection after an edit made elsewhere replaced the text, kept at
+    /// its place in the same paragraph or cell.
+    static func selection(
+        _ selection: NSRange, carriedFrom old: NSAttributedString, to new: NSAttributedString
     ) -> NSRange {
-        func range(for key: NSAttributedString.Key, id: String, in text: NSAttributedString, scope: NSRange? = nil) -> NSRange? {
+        func range(for key: NSAttributedString.Key, id: String, in text: NSAttributedString) -> NSRange? {
             var result: NSRange?
-            text.enumerateAttribute(key, in: scope ?? NSRange(location: 0, length: text.length)) { value, candidate, stop in
+            text.enumerateAttribute(key, in: NSRange(location: 0, length: text.length)) { value, candidate, stop in
                 guard value as? String == id else { return }
                 result = candidate
                 stop.pointee = true
@@ -2403,20 +2332,7 @@ private enum NoteAttributedDocument {
             guard let id = attributes[key] as? String,
                   let before = range(for: key, id: id, in: old),
                   let after = range(for: key, id: id, in: new) else { return min(position, new.length) }
-            var offset = position - before.location
-            var inside: Int?
-            old.enumerateAttribute(.noteDatabaseValueID, in: before) { value, valueRange, stop in
-                guard let id = value as? String,
-                      let updated = range(for: .noteDatabaseValueID, id: id, in: new, scope: after) else { return }
-                if position <= valueRange.location { stop.pointee = true; return }
-                if position < NSMaxRange(valueRange) {
-                    inside = updated.location + min(position - valueRange.location, updated.length)
-                    stop.pointee = true
-                } else {
-                    offset += updated.length - valueRange.length
-                }
-            }
-            return inside ?? after.location + min(max(0, offset), after.length)
+            return after.location + min(max(0, position - before.location), after.length)
         }
         let start = min(max(0, map(selection.location)), new.length)
         let end = min(max(start, map(NSMaxRange(selection))), new.length)

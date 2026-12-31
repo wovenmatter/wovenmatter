@@ -105,6 +105,12 @@ for diagnosis. After fixing a failed build, follow the release skill to retry
 through the same runner. The runner checks the signed assets again immediately
 before publication and reads back the public release and exact notes.
 
+The runner checks the repository SSH identity and GitHub CLI account before
+the build. It checks again before creating the draft. Desktop builds use
+Xcode’s `netrc` package provider to keep SwiftPM out of Keychain. The public
+packages need no credentials or `~/.netrc` file. On the release Mac, leave
+GitHub credentials out of that file so these downloads stay anonymous.
+
 `scripts/cut-release.sh build X.Y.Z` makes a fresh
 worktree of the selected main commit on this Mac and compiles the production
 Release app with an ad-hoc signature and the release version, build number and
@@ -114,9 +120,13 @@ Linux `woven-server` for x86_64 and aarch64 and the Linux Node record
 The Mac installs that server on Linux machines over SSH with its own Pi
 Durable, channel runtime and harness files, and the machine downloads its Node
 from nodejs.org and its Chromium from Playwright's CDN. The script then runs the
-native app checks. `scripts/cut-release.sh ship X.Y.Z` uploads that zipped app
-and a small record (version, build, commit, SHA-256) to the private draft, then
-pushes the `vX.Y.Z` tag.
+native app checks. `scripts/cut-release.sh ship X.Y.Z` creates a private draft.
+GitHub can take time to find it by tag. The Mac retries a missing lookup every
+five seconds for up to a minute and checks the draft ID, tag, commit and empty asset
+list before uploading the zipped app and build record (version, build, commit,
+SHA-256). Before pushing the `vX.Y.Z` tag, it checks the same draft again,
+allowing the same delay for both assets and their SHA-256 digests to appear.
+A mismatch stops the run immediately. Only the read checks are repeated.
 
 The tag starts `.github/workflows/release.yml`. It compiles nothing: it
 downloads the app, checks the record against the tag, and runs six visible

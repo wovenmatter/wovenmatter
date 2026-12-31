@@ -104,9 +104,53 @@ run_swift_tests() (
       local products
       products="$(swift build "${args[@]}" --show-bin-path)"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
-        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift scripts/test-support/ChannelTurnTests.swift \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender}.swift \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/ChannelTurnTests.swift \
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChannelChatKey,DropPlacement,Machine,SubagentStatus,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
+        -o "$products/check-inbox-activity"
+      "$products/check-inbox-activity"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelsLayoutEditTests.swift \
+        -o "$products/check-channel-layout-edits"
+      "$products/check-channel-layout-edits"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChannelChatList,ChannelLists,Channels,ChatPanelLayout,DeletedChannelThreads,DropPlacement,Machine,Workspace}.swift \
+        app/App/Client/ChannelsWireMapping.swift app/App/Views/RecentItem.swift \
+        scripts/test-support/RecentItemTests.swift -o "$products/check-recents"
+      "$products/check-recents"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift \
+        scripts/test-support/MessageAttachmentTests.swift -o "$products/check-message-attachments"
+      "$products/check-message-attachments"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement}.swift scripts/test-support/ChannelCardsTests.swift \
+        -o "$products/check-channel-cards"
+      "$products/check-channel-cards"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        ios/Sources/MobileApp/Channels/ChannelPermission.swift scripts/test-support/ChannelPermissionTests.swift \
+        -o "$products/check-channel-permission"
+      "$products/check-channel-permission"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/ChannelsWireMapping.swift \
+        app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        scripts/test-support/ChannelProfileSpeedTests.swift \
+        -o "$products/check-channel-profile-speeds"
+      "$products/check-channel-profile-speeds"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
+        -o "$products/check-shared-on-send"
+      "$products/check-shared-on-send"
+      swiftc -swift-version 6 app/App/Documents/AppDataJavaScript.swift scripts/test-support/AppDataPageTests.swift \
+        -o "$products/check-app-data"
+      "$products/check-app-data"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/VaultInbox.swift app/App/Client/VaultInboxDelivery.swift app/VaultShare/ShareViewController.swift \
+        scripts/test-support/VaultInboxTests.swift -o "$products/check-vault"
+      "$products/check-vault"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/Types/{ConversationPresentation,ConversationMessageLayout}.swift \
         app/App/Views/{ConversationHistory,ConversationRowBand}.swift \
@@ -170,6 +214,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ComposerFocus,ComposerTextEditor,WovenColors,WovenStyle}.swift \
           app/App/Platform/TextInputFocus.swift scripts/test-support/ComposerFocusTests.swift -o "$scratch/check-focus"
         "$scratch/check-focus"
+        swiftc -swift-version 6 app/App/Views/{ChatPanelContainer,ConversationReadingPlace}.swift \
+          scripts/test-support/ConversationReadingPlaceTests.swift -o "$scratch/check-reading-place"
+        "$scratch/check-reading-place"
         swiftc -swift-version 6 app/App/Views/VisualReplyPanel.swift \
           scripts/test-support/VisualReplyPanelTests.swift -o "$scratch/check-visual-reply"
         "$scratch/check-visual-reply"
@@ -191,6 +238,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
+          scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"
+        "$scratch/check-panel-machine"
       )
     fi
     run_swift_tests "${1:---all}"

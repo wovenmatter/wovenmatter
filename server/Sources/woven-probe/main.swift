@@ -45,7 +45,7 @@ let usage = """
     trash ID | restore ID
     app-state ID KEY JSON            set one key of an app's saved state
     setting KEY JSON                 set a synced setting, e.g. setting tools.defaults '["notes"]'
-    databases | db-create NAME | db-execute ID SQL | db-query ID SQL | db-delete ID
+    app-data ID JSON                 send one request to the script an app is linked to
     channels                             the channels and their chats as the library holds them
     channels-call JSON                   pass one request to the channels runtime, e.g. '{"type":"channels.list"}'
     channels-follow [OPEN_JSON]          print this machine's channels' status and messages (or one opened conversation's)
@@ -430,19 +430,13 @@ do {
     let result = try await client.call(EditAppState(artifactID: id, edits: [ArtifactStateEdit(action: .set, key: key, value: value,
                                                                                                expectedVersion: current)]))
     out("version \(result.version)")
-  case "databases":
-    for database in try await client.call(ListDatabases()) {
-      out("\(database.id)\t\(database.name)\t\(database.machineID)\t\(database.copyDigest ?? "-")")
+  case "app-data":
+    let id = argument(0, "ID")
+    guard let link = NoteDocument.decode(try await client.call(ReadArtifact(artifactID: id)).body).dataLink else {
+      throw ProtocolError(.notFound, "This app isn't linked to any data.")
     }
-  case "db-create":
-    out(try await client.call(CreateDatabase(name: argument(0, "NAME"))).id)
-  case "db-execute":
-    out("\(try await client.call(ExecuteDatabase(databaseID: argument(0, "ID"), sql: argument(1, "SQL"))).changes) changed")
-  case "db-query":
-    out(try await client.call(QueryDatabase(databaseID: argument(0, "ID"), sql: argument(1, "SQL"))).json)
-  case "db-delete":
-    _ = try await client.call(DeleteDatabase(databaseID: argument(0, "ID")))
-    out("done")
+    let answer = try await client.call(AskAppData(artifactID: id, link: link, request: argument(1, "JSON")))
+    out(answer.answer ?? "null")
   case "channels":
     let saved = try await client.call(ListSavedChannels())
     for channel in saved.channels {

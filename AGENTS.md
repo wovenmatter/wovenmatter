@@ -14,9 +14,13 @@
   tables, files, types, capabilities or features. Only the app has a version.
 - Build and launch: `scripts/build_and_run.sh --instance NAME`. Each instance
   has its own bundle identifier, its own data folder and its own server. It
-  never reads or changes the data of an installed app. `--port PORT` puts the
-  instance's server on the tailnet; `--plan` prints the instance's profile
-  without building.
+  never reads or changes the data of an installed app. Its server stays off
+  the tailnet. For the Simulator, or two instances on one Mac, use
+  `--loopback PORT`, which opens it on `127.0.0.1` alone. `--port PORT` puts it
+  on the person's live tailnet: use it only when the work needs another device.
+  `--plan` prints the instance's profile without building.
+- Tests never ask the live Tailscale, through its command line or its local
+  API: give them `StandInTailnet` or a stand-in for what Tailscale answers.
 - Follow [the style guide](docs/STYLE_GUIDE.md). Use “channels” everywhere: UI,
   prompts, docs, code, wire names and storage. The name earlier releases gave
   them stays only in `ChannelsConversion.swift`, the app's

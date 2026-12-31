@@ -46,6 +46,53 @@ struct SessionInteractionCard: View {
     }
 }
 
+/// The private card a channel's chat asks with, above its composer.
+struct ChannelSecretCard: View {
+    @Environment(\.wovenTheme) private var theme
+    let channels: ChannelsStore
+    let controller: ChannelChatStore
+    /// Why an answer did not go through, in the chat it was for. It outlasts the card.
+    @State private var failure: (chat: ChannelConversationKey, text: String)?
+
+    var body: some View {
+        if let failure, failure.chat == controller.key {
+            HStack(spacing: 9) {
+                LucideIcon(glyph: .alertCircle, size: 15)
+                Text(failure.text)
+                Spacer(minLength: 0)
+                Button("Dismiss") { self.failure = nil }.buttonStyle(WovenQuietButtonStyle())
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(WovenPalette.danger)
+            .padding(.leading, 12)
+            .padding([.vertical, .trailing], 4)
+            .background(WovenPalette.danger.opacity(0.07))
+            .background(theme.palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            .frame(maxWidth: ConversationMetrics.column)
+        }
+        if let interaction = channels.interaction(for: controller.key) {
+            SessionInteractionCard(interaction: interaction, submit: { await answer(interaction.id, $0) }) { _ in
+                Task { await answer(interaction.id, nil) }
+            }
+            .disabled(!channels.isLive(controller.key.channelID))
+            .id(interaction.id)
+        }
+    }
+
+    private func answer(_ id: String, _ values: [String: String]?) async -> Bool {
+        let chat = controller.key
+        do {
+            try await channels.answerSecret(id, in: chat, values: values)
+            failure = nil
+            return true
+        } catch {
+            failure = (chat, error.localizedDescription)
+            return false
+        }
+    }
+}
+
 private struct SecretRequestCard: View {
     @Environment(\.wovenTheme) private var theme
     let title: String

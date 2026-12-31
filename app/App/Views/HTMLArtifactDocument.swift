@@ -1,8 +1,8 @@
 import Foundation
 
-/// Theme only the app-owned empty state, never authored HTML or linked data.
+/// Theme only the app-owned empty state, never authored HTML.
 enum HTMLArtifactDocument {
-    static func render(html: String, linkedDataJSON: String?, emptyDarkBackground: UInt32? = nil,
+    static func render(html: String, emptyDarkBackground: UInt32? = nil,
                        artifactConfigurationJSON: String? = nil) -> String {
         let isEmpty = html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let emptyStyle = (isEmpty ? emptyDarkBackground : nil).map { background in
@@ -17,9 +17,8 @@ enum HTMLArtifactDocument {
               </main>
               """
             : html
-        let data = scriptJSON(linkedDataJSON ?? "null")
         let stateScript = artifactConfigurationJSON.map {
-            "<script>window.__wovenArtifactConfiguration = \(scriptJSON($0));\n\(ArtifactStateScript.bootstrap)</script>"
+            "<script>window.__wovenArtifactConfiguration = \(scriptJSON($0));\n\(ArtifactStateScript.bootstrap)\n\(AppDataJavaScript.bootstrap)</script>"
         } ?? ""
         return """
         <!doctype html>
@@ -37,7 +36,6 @@ enum HTMLArtifactDocument {
             .woven-empty p { margin: 0; font-size: 13px; }
             \(emptyStyle)
           </style>
-          <script>window.wovenMatterData = \(data);</script>
           \(stateScript)
         </head>
         <body>\(body)</body>
