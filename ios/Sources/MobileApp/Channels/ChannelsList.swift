@@ -4,8 +4,11 @@ import SwiftUI
 /// channels outside groups, then the groups. A row opens the channel's main
 /// chat; its chevron shows the threads, pinned first and then newest. Thread
 /// lists start closed, and a closed row also shows what its threads are doing.
+/// The search field above them finds channels and threads as the Mac's does.
 struct ChannelsList: View {
     @Bindable var channels: ChannelsStore
+    /// A thread's Rename and Delete….
+    let menus: HomeMenus
     /// The chat shown beside the list, on iPad.
     let selected: ChannelTarget?
     /// Some machine that can run a new channel is online.
@@ -13,24 +16,28 @@ struct ChannelsList: View {
     let onNew: () -> Void
     let onOpen: (ChannelTarget) -> Void
     @State private var expanded: Set<String> = []
+    @State private var query = ""
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            WovenSearchField(text: $query, prompt: "Search channels")
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("channels-search")
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+            rows(channels.search(query))
+        }
+    }
+
+    /// Every channel, or what the search found.
+    private func rows(_ search: ChannelSearchResults?) -> some View {
+        let layout = search?.layout ?? channels.layout
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                Button(action: onNew) {
-                    HStack(spacing: 12) {
-                        LucideIcon(glyph: .plus, size: 18).frame(width: 34, height: 34)
-                        Text("New channel").font(.body)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 8)
-                    .frame(minHeight: 52)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(HomeRowButtonStyle())
-                .foregroundStyle(WovenPalette.foreground)
-                .disabled(!canCreate)
-                .accessibilityIdentifier("channels-new")
+                if search == nil { newChannelRow }
                 ForEach(ChannelsStatusCaption.texts(channels), id: \.self) { status in
                     Text(status)
                         .font(.footnote)
@@ -40,9 +47,14 @@ struct ChannelsList: View {
                         .padding(.bottom, 8)
                         .accessibilityIdentifier("channels-status")
                 }
+                if search?.isEmpty == true {
+                    HomeCaption("No channels match")
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("channels-empty-search")
+                }
                 // As on the Mac: the channels outside groups, then the groups.
-                ForEach(channels.layout.ungrouped) { row in channelRow(row) }
-                ForEach(channels.layout.groups) { group in
+                ForEach(layout.ungrouped) { row in channelRow(row, search) }
+                ForEach(layout.groups) { group in
                     Text(group.group.name)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -50,7 +62,7 @@ struct ChannelsList: View {
                         .padding(.top, 14)
                         .padding(.bottom, 2)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(group.rows) { row in channelRow(row) }
+                    ForEach(group.rows) { row in channelRow(row, search) }
                 }
             }
             .frame(maxWidth: 680)
@@ -60,36 +72,59 @@ struct ChannelsList: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.never)
+        .scrollDismissesKeyboard(.immediately)
         .task(id: channels.channels.filter { channels.isLive($0.id) }.map(\.id)) { await loadOpenThreads() }
         .accessibilityIdentifier("channels-list")
     }
 
     // MARK: Rows
 
-    private func channelRow(_ row: ChannelSidebarLayout.Row) -> some View {
+    private var newChannelRow: some View {
+        Button(action: onNew) {
+            HStack(spacing: 12) {
+                LucideIcon(glyph: .plus, size: 18).frame(width: 34, height: 34)
+                Text("New channel").font(.body)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 8)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HomeRowButtonStyle())
+        .foregroundStyle(WovenPalette.foreground)
+        .disabled(!canCreate)
+        .accessibilityIdentifier("channels-new")
+    }
+
+    /// A search shows the threads it found in place of the channel's own list.
+    private func channelRow(_ row: ChannelSidebarLayout.Row, _ search: ChannelSearchResults?) -> some View {
         let channel = row.channel
-        let isOpen = expanded.contains(channel.id)
+        let found = search?.threads[channel.id]
+        let isOpen = search == nil && expanded.contains(channel.id)
         let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id)
         return VStack(alignment: .leading, spacing: 2) {
             ChannelsListRow(glyph: .bot, title: channel.name,
                         trailing: Self.statusLabel(channel, channels: channels),
-                        running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id)),
-                        unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id)),
-                        expanded: isOpen, selected: selected?.channelID == channel.id && selected?.conversationID == nil,
+                        running: channels.isRunning(target) || (!isOpen && channels.isAnyThreadRunning(channelID: channel.id, besides: found ?? [])),
+                        waiting: channels.isWaiting(target) || (!isOpen && channels.isAnyThreadWaiting(channelID: channel.id, besides: found ?? [])),
+                        unread: channels.isUnread(target) || (!isOpen && channels.isAnyThreadUnread(channelID: channel.id, besides: found ?? [])),
+                        expanded: search == nil ? isOpen : nil, selected: selected?.channelID == channel.id && selected?.conversationID == nil,
                         onOpen: { onOpen(target) }, onToggle: { toggle(channel.id) })
                 .accessibilityIdentifier("channels-channel-\(channel.id)")
-            if isOpen {
-                let threads = channels.threads(for: channel.id)
+            if isOpen || found != nil {
+                let threads = found ?? channels.threads(for: channel.id)
                 if threads.isEmpty {
-                    ChannelsListNote(text: channels.threadsByChannel[channel.id] == nil ? "Loading threads…" : "No threads yet")
+                    ChannelsListNote(text: channels.knownThreads(of: channel.id) == nil ? "Loading threads…" : "No threads yet")
                 }
                 ForEach(threads) { thread in
                     let target = ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: thread.conversationId)
                     ChannelsThreadRow(title: thread.label, isPinned: thread.isPinned, running: channels.isRunning(target),
-                                  unread: channels.isUnread(target),
+                                  waiting: channels.isWaiting(target), unread: channels.isUnread(target),
                                   selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
-                                  canPin: channels.isLive(channel.id), onOpen: { onOpen(target) }) {
-                        Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
+                                  onOpen: { onOpen(target) })
+                    .contextMenu {
+                        menus.threadPin(target, title: thread.label, isPinned: thread.isPinned)
+                        menus.thread(target, title: thread.label)
                     }
                     .accessibilityIdentifier("channels-thread-\(channel.id)-\(thread.conversationId)")
                 }
@@ -99,18 +134,23 @@ struct ChannelsList: View {
 
     /// As the Mac's row says it.
     @MainActor static func statusLabel(_ channel: ChannelSummary, channels: ChannelsStore) -> String? {
+        if let moving = movingLabel(channel, channels: channels) { return moving }
+        return switch channel.modelStatus?.kind {
+        case .paused: "Out of usage"
+        case .fallback: "Fallback"
+        case .returned, nil: nil
+        }
+    }
+
+    /// How far a channel is on its way to another machine; nil while it isn't.
+    @MainActor static func movingLabel(_ channel: ChannelSummary, channels: ChannelsStore) -> String? {
         if let move = channels.moving(channel.id) {
             if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
                 return "Moving \(Int(Double(sent) / Double(total) * 100))%"
             }
             return "Moving…"
         }
-        if channel.moving { return "Moving…" }
-        return switch channel.modelStatus?.kind {
-        case .paused: "Out of usage"
-        case .fallback: "Fallback"
-        case .returned, nil: nil
-        }
+        return channel.moving ? "Moving…" : nil
     }
 
     private func toggle(_ id: String) {
@@ -121,7 +161,7 @@ struct ChannelsList: View {
     }
 
     private func loadOpenThreads() async {
-        for id in expanded where channels.isLive(id) && channels.threadsByChannel[id] == nil {
+        for id in expanded where channels.isLive(id) && !channels.hasAskedForThreads(of: id) {
             await channels.loadThreads(channelID: id)
         }
     }
@@ -161,8 +201,10 @@ private struct ChannelsListRow: View {
     let title: String
     let trailing: String?
     let running: Bool
+    let waiting: Bool
     let unread: Bool
-    let expanded: Bool
+    /// Nil while a search shows only the threads it found: there is no chevron.
+    let expanded: Bool?
     let selected: Bool
     let onOpen: () -> Void
     let onToggle: () -> Void
@@ -185,7 +227,7 @@ private struct ChannelsListRow: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                             .lineLimit(1)
                     }
-                    ChannelsRowMarks(running: running, unread: unread)
+                    ChannelsRowMarks(running: running, waiting: waiting, unread: unread)
                 }
                 .padding(.leading, 8)
                 .frame(minHeight: 52)
@@ -193,18 +235,20 @@ private struct ChannelsListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailing.map { "\(title), \($0)" } ?? title)
-            .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
+            .accessibilityValue(ChannelsRowMarks.words(running: running, waiting: waiting, unread: unread))
             .accessibilityAddTraits(selected ? .isSelected : [])
-            Button(action: onToggle) {
-                LucideIcon(glyph: .chevronDown, size: 13)
-                    .rotationEffect(.degrees(expanded ? 0 : -90))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if let expanded {
+                Button(action: onToggle) {
+                    LucideIcon(glyph: .chevronDown, size: 13)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(WovenIconButtonStyle())
+                .accessibilityLabel(expanded ? "Hide \(title) threads" : "Show \(title) threads")
             }
-            .buttonStyle(WovenIconButtonStyle())
-            .accessibilityLabel(expanded ? "Hide \(title) threads" : "Show \(title) threads")
         }
-        .padding(.trailing, 2)
+        .padding(.trailing, expanded == nil ? 12 : 2)
         .background(selected ? theme.palette.themeSoft : .clear,
                     in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
@@ -217,11 +261,10 @@ private struct ChannelsThreadRow: View {
     let title: String
     let isPinned: Bool
     let running: Bool
+    let waiting: Bool
     let unread: Bool
     let selected: Bool
-    let canPin: Bool
     let onOpen: () -> Void
-    let onTogglePin: () -> Void
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
@@ -233,7 +276,7 @@ private struct ChannelsThreadRow: View {
                     .font(.subheadline.weight(unread ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                ChannelsRowMarks(running: running, unread: unread)
+                ChannelsRowMarks(running: running, waiting: waiting, unread: unread)
                 if isPinned {
                     LucideIcon(glyph: .pin, size: 13)
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -250,28 +293,30 @@ private struct ChannelsThreadRow: View {
         .padding(.leading, 34)
         .hoverEffect(.highlight)
         .foregroundStyle(WovenPalette.foreground)
-        .contextMenu {
-            Button(isPinned ? "Unpin thread" : "Pin thread", action: onTogglePin).disabled(!canPin)
-        }
         .accessibilityLabel(isPinned ? "\(title), pinned" : title)
-        .accessibilityValue(ChannelsRowMarks.words(running: running, unread: unread))
+        .accessibilityValue(ChannelsRowMarks.words(running: running, waiting: waiting, unread: unread))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// A row's marks: a turn running, and something the person has not seen.
+/// A row's marks: a turn running or waiting on the person, and something the person has not seen.
 private struct ChannelsRowMarks: View {
     let running: Bool
+    let waiting: Bool
     let unread: Bool
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
-        if running { ConversationRunningDots() }
+        if waiting {
+            LucideIcon(glyph: .alertCircle, size: 13).foregroundStyle(theme.palette.themeAccent)
+        } else if running {
+            ConversationRunningDots()
+        }
         if unread { Circle().fill(theme.palette.themeAccent).frame(width: 8, height: 8) }
     }
 
-    static func words(running: Bool, unread: Bool) -> String {
-        [running ? "Running" : nil, unread ? "Unread" : nil].compactMap { $0 }.joined(separator: ", ")
+    static func words(running: Bool, waiting: Bool, unread: Bool) -> String {
+        [waiting ? "Waiting for you" : running ? "Running" : nil, unread ? "Unread" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

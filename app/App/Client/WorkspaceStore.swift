@@ -22,6 +22,8 @@ final class WorkspaceStore {
                 .filter { $0.parentID != nil && !$0.isArchived }) { $0.parentID ?? "" }
             if subagents != subagentsByParent { subagentsByParent = subagents }
             #if os(macOS)
+            let started = ChannelChatKey.sessions(workspaceOverview?.conversations ?? [])
+            if started != channelSessions { channelSessions = started }
             let independent = Set((workspaceOverview?.conversations ?? []).lazy
                 .filter { $0.managerID != nil && $0.parentID == nil }.map(\.id))
             if independent != independentSessionIDs { independentSessionIDs = independent }
@@ -32,6 +34,8 @@ final class WorkspaceStore {
     /// chats, observed apart from the overview like `projectList`.
     private(set) var subagentsByParent: [String: [WorkspaceConversationRecord]] = [:]
     #if os(macOS)
+    /// The sessions each channel chat started that are not archived, in the same order.
+    private(set) var channelSessions: [ChannelChatKey: [WorkspaceConversationRecord]] = [:]
     /// Sessions whose reports have no card. A preview or activity change alone
     /// must not rebuild the transcript of every chat with reports.
     private(set) var independentSessionIDs: Set<String> = []
@@ -236,6 +240,12 @@ final class WorkspaceStore {
         return found
     }
 
+    /// What a chat or channel chat does as the Inbox places it: its own turn,
+    /// else those of its subagents (`SessionActivity.inInbox`).
+    func inboxActivity(of sessionID: String, own: SessionActivity) -> SessionActivity {
+        .inInbox(own: own, subagents: subagentsBelow(sessionID))
+    }
+
     /// Stops the session's running turn on its owner, as Stop in its chat
     /// does; its own working subagents stop with it.
     func stopTurn(of sessionID: String) async {
@@ -269,6 +279,14 @@ final class WorkspaceStore {
         return workspaceOverview?.channelChats.first { $0.id == id }
     }
 
+    /// The channel chat that wrote something as session `id`. Its session is another once its channel
+    /// has moved: the channel and the conversation, which end the id, stay the same.
+    func channelChat(author id: String) -> WorkspaceConversationRecord? {
+        let chat = id.split(separator: ":").suffix(2)
+        guard id.hasPrefix("channel:"), chat.count == 2 else { return nil }
+        return channelChat(id: id) ?? workspaceOverview?.channelChats.first { $0.id.split(separator: ":").suffix(2) == chat }
+    }
+
     /// Sessions with a turn running.
     var runningConversationIDs: Set<String> {
         Set(workspaceOverview?.conversations.filter { $0.activity == .working }.map(\.id) ?? [])
@@ -290,7 +308,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let projects = try await listedProjects
             let listed = try await listedSessions
-            // Channel chats show only in the channels' own surfaces and the Inbox.
+            // Channel chats show only in the channels' own surfaces, Recents and the Inbox.
             let sessions = listed.filter { $0.runtime != .channels }
             let channelChats = listed.filter { $0.runtime == .channels }
             let notes = await listedNotes
@@ -725,10 +743,7 @@ final class WorkspaceStore {
             encoder.dateEncodingStrategy = .iso8601
             data = try encoder.encode(FullRun(exportedAt: Date(), session: session, items: items))
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-export-\(UUID().uuidString)")
-            .appendingPathExtension(format.fileExtension)
-        try data.write(to: url, options: .atomic)
-        return url
+        return try format.stage(data)
     }
 
     /// A chat and every item saved of it, from this Mac's library.
@@ -737,32 +752,19 @@ final class WorkspaceStore {
         guard let session = try await server.call(ListSessions(includeArchived: true)).first(where: { $0.id == id }) else {
             throw ProtocolError(.notFound, "No chat \(id).")
         }
-        var items: [SessionItem] = []
-        while true {
-            let page = try await server.call(SessionItems(sessionID: id, afterSequence: items.last?.sequence ?? 0, limit: 1000))
-            items += page
-            if page.count < 1000 { break }
-        }
-        return (session, items)
+        return (session, try await SessionItems.all(of: id) { try await server.call($0) })
     }
 
     private static func messagesMarkdown(_ session: Session, _ items: [SessionItem]) -> Data {
-        let dates = ISO8601DateFormatter()
-        var sections = ["# " + session.title]
-        for item in items {
-            let role: String, text: String, attachments: [Attachment]
+        ExportedMessage.markdown(title: session.title, items.compactMap { item in
             switch item.content {
-            case .userMessage(let body, let files, _): (role, text, attachments) = ("User", body, files)
-            case .assistantMessage(let body, let files): (role, text, attachments) = ("Assistant", body, files)
-            default: continue
+            case .userMessage(let text, let files, _):
+                ExportedMessage(sender: "User", createdAt: item.createdAt, text: text, attachments: files)
+            case .assistantMessage(let text, let files):
+                ExportedMessage(sender: "Assistant", createdAt: item.createdAt, text: text, attachments: files)
+            default: nil
             }
-            var section = "## \(role) · \(dates.string(from: item.createdAt))\n\n\(text)"
-            for file in attachments {
-                section += "\n\nAttachment: \(file.name) (\(file.mimeType), \(file.size) bytes)"
-            }
-            sections.append(section)
-        }
-        return Data((sections.joined(separator: "\n\n") + "\n").utf8)
+        })
     }
 
     /// A note or chat attached to a message, as the file the runtime is
@@ -774,6 +776,7 @@ final class WorkspaceStore {
             let (session, items) = try await savedChat(reference.resourceID)
             data = Data("Woven session \(session.id)\n\n".utf8) + Self.messagesMarkdown(session, items)
             name = NoteExportFile.basename(session.title) + ".md"
+            try AgentMessageAttachmentLimits.check(name, size: Int64(data.count), maximumBytes: PutContent.maximumSize)
             mimeType = "text/markdown"
         } else {
             let export = try await exportNote(id: reference.resourceID)
@@ -977,6 +980,14 @@ enum WorkspaceConversationExportFormat: String, Sendable {
     case fullRun
 
     var fileExtension: String { self == .messages ? "md" : "json" }
+
+    /// Writes an export to a temporary file, to be saved where the person chooses.
+    func stage(_ data: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("woven-export-\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
 
     func suggestedFilename(title: String) -> String {
         let clean = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")

@@ -5,8 +5,8 @@ import WovenProtocol
 import WovenServerCore
 
 /// The tools Pi Durable has on the device itself: the web through the
-/// device's search key, the clock, and questions to the person. The Woven
-/// tools a session is offered come from the core's one catalog.
+/// device's search key, and the clock. The Woven tools a session is offered
+/// come from the core's one catalog.
 enum DeviceChatTools {
   static let definitions: [PiToolDefinition] = [
     PiToolDefinition(
@@ -24,7 +24,6 @@ enum DeviceChatTools {
       description: "The current date, time and time zone on this device.",
       parameters: #"{"type":"object","properties":{}}"#,
       replaySafe: true),
-    .askUser,
   ]
 
   /// How each device tool shows in the chat.

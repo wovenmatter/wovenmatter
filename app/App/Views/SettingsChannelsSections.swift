@@ -15,7 +15,7 @@ enum ChannelSettingsSection: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .profiles: "Main models, fallbacks, and model pools."
-        case .channels: "Names, profiles, memory, and deleted channels."
+        case .channels: "Names, icons, profiles, memory, and deleted channels."
         }
     }
     var glyph: LucideGlyph {

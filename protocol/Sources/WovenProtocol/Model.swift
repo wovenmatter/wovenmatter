@@ -189,8 +189,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var wakesParent: Bool
   /// The scheduled task that started it.
   public var scheduleID: String?
-  /// Where it stands, for a subagent, in a list (`ListSessions`): read from
-  /// its transcript with it.
+  /// Where it stands, for a subagent or a session a channel started, in a
+  /// list (`ListSessions`): read from its transcript with it.
   public var subagent: SubagentStanding?
   /// The pull requests linked to it and the runs it watches, oldest first;
   /// nil when there are none.
@@ -455,6 +455,9 @@ public struct ChannelConversation: Codable, Sendable, Hashable {
   public var id: Int
   public var threadTitle: String?
 
+  /// The channel's main chat: the runtime gives every thread a title, if only "Untitled thread".
+  public var isMain: Bool { threadTitle == nil }
+
   public init(id: Int, threadTitle: String? = nil) {
     self.id = id
     self.threadTitle = threadTitle
@@ -474,14 +477,28 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var channelConversation: ChannelConversation?
   /// Another chat of the same channel may send messages without requesting a report.
   public var otherChannelChat: Bool?
+  /// On a channel's message that is a session's report (its `source` is `subagent`): what it says.
+  public var outcome: SubagentMark.Outcome?
 
   public init(channelID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
-              channelConversation: ChannelConversation? = nil) {
+              channelConversation: ChannelConversation? = nil, outcome: SubagentMark.Outcome? = nil) {
     self.channelID = channelID
     self.name = name
     self.sessionID = sessionID
     self.source = source
     self.channelConversation = channelConversation
+    self.outcome = outcome
+  }
+
+  /// What a channel said to another, without the line that names it to the model
+  /// (`channels/src/tools.ts`). Only for a message to a channel whose author has a
+  /// `channelID`: anyone may write the same words. It matches the whole line, as a name may
+  /// hold any part of it.
+  public static func withoutChannelLine(_ text: String) -> String {
+    guard text.hasPrefix("[Message from channel ") else { return text }
+    let line = #/\[Message from channel "[\s\S]*?" \(id [^\s()]+\) in its (?:main chat|thread “[\s\S]*?”) \(conversation \d+\)\]\n/#
+    guard let match = text.prefixMatch(of: line.matchingSemantics(.unicodeScalar)) else { return text }
+    return String(text[match.range.upperBound...])
   }
 }
 
@@ -1440,7 +1457,7 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
   /// The synced tables written since the previous event; every table in the
   /// subscription's first reply.
   public var tables: [String]
-  /// The sessions whose rows or items were written since the previous
+  /// The sessions whose rows, titles, items or links were written since the previous
   /// event, when they are few (`fewSessions`), so a list reads only those
   /// again; nil when they are many, and in the subscription's first reply.
   public var sessions: [String]?

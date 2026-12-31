@@ -8,9 +8,14 @@ import {
   type ProfileSet,
   parseModelRef,
   REASONING,
+  SPEEDS,
+  type Speed,
+  STANDARD_SPEED,
 } from "./config.ts";
 
 export class ProfileError extends Error {}
+
+const isSpeed = (value: string): value is Speed => (SPEEDS as readonly string[]).includes(value);
 
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
@@ -23,6 +28,11 @@ export type ProfileInput = {
   readonly main?: string;
   /** The main model's and fallbacks' reasoning level; omitted: unchanged (high for a new profile). */
   readonly reasoning?: string;
+  /**
+   * The main model's and fallbacks' speed; omitted: unchanged, or Standard when the main model
+   * changes to one that doesn't offer it (and for a new profile).
+   */
+  readonly speed?: string;
   /** Ordered main-model fallbacks for usage limits, at most 5. */
   readonly fallbacks?: readonly string[];
   /** Memory extraction model; omitted, null or "": the active main model. */
@@ -43,6 +53,8 @@ export type ProfileStoreOptions = {
   readonly persist?: (set: ProfileWrite) => Promise<void>;
   /** Throws for a model this server does not know (Settings' model check). */
   readonly checkModel?: (ref: string) => void;
+  /** The speeds a model offers on this machine's sign-in; undefined: not known yet. */
+  readonly speeds?: (ref: string) => readonly Speed[] | undefined;
 };
 
 /**
@@ -94,7 +106,7 @@ export class ProfileStore {
   save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
     return this.#change((set) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
-      const profile = this.#validate(input, current);
+      const profile = this.#withSpeed(this.#validate(input, current), input.speed, current);
       const exists = current !== undefined;
       if (options.create && exists)
         throw new ProfileError(`profile "${profile.id}" already exists`);
@@ -119,7 +131,8 @@ export class ProfileStore {
       this.#checkModel(model);
       const { fallbacks: _, ...rest } = current;
       const fallbacks = (current.fallbacks ?? []).filter((ref) => ref !== model);
-      const profile: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const picked: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const profile = this.#withSpeed(picked, undefined, current);
       const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
       return { next: { ...set, profiles }, result: profile };
     });
@@ -153,6 +166,24 @@ export class ProfileStore {
       throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
     }
     this.#options.checkModel?.(ref);
+  }
+
+  /**
+   * `profile` at the speed `asked` for, else the one it had. As in chats, a speed carries over to a
+   * new main model that offers it, and goes back to Standard on one that doesn't. No edit waits to
+   * know: until it is known the speed is kept, and a request runs at it only where it is offered.
+   */
+  #withSpeed(profile: Profile, asked: string | undefined, current: Profile | undefined): Profile {
+    const { speed: _, ...rest } = profile;
+    if (asked !== undefined && !isSpeed(asked)) {
+      throw new ProfileError(`unknown speed "${asked}": ${SPEEDS.join(", ")}`);
+    }
+    let speed: Speed = asked ?? current?.speed ?? STANDARD_SPEED;
+    if (asked === undefined && speed !== STANDARD_SPEED && rest.main !== current?.main) {
+      const offered = rest.main ? this.#options.speeds?.(rest.main) : [STANDARD_SPEED];
+      if (offered && !offered.includes(speed)) speed = STANDARD_SPEED;
+    }
+    return speed === STANDARD_SPEED ? rest : { ...rest, speed };
   }
 
   #validate(input: ProfileInput, current: Profile | undefined): Profile {
@@ -242,6 +273,7 @@ export function describeProfile(profile: Profile, defaultId: string) {
     name: profile.name,
     main: profile.main ?? "",
     reasoning: profile.reasoning,
+    ...(profile.speed ? { speed: profile.speed } : {}),
     ...(profile.fallbacks?.length ? { fallbacks: [...profile.fallbacks] } : {}),
     ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
     memoryReasoning: profile.memoryReasoning,

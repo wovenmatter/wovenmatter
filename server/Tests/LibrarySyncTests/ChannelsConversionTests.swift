@@ -183,8 +183,9 @@ private let earlierSyncedNames: [String: String] = Dictionary(uniqueKeysWithValu
   #expect(saved.chats.contains { $0.session.id == adaThread && $0.channelID == ada && $0.kind == .thread })
 }
 
-/// A converted library has the tables, columns and indexes of a new one, and
-/// opening it again changes nothing.
+/// A converted library has the tables, columns and indexes of a new one, beside
+/// the `databases` table nothing reads any more, and opening it again changes
+/// nothing.
 @Test func aConvertedLibraryIsLikeANewOneAndConvertsOnce() async throws {
   let root = temporaryRoot()
   defer { try? FileManager.default.removeItem(at: root) }
@@ -192,7 +193,7 @@ private let earlierSyncedNames: [String: String] = Dictionary(uniqueKeysWithValu
   try await Library.open(folder: folder, machineName: "Mac A").close()
   let fresh = root.appendingPathComponent("fresh")
   try await Library.open(folder: fresh, machineName: "Mac A").close()
-  #expect(try schema(folder) == schema(fresh))
+  #expect(try schema(folder).filter { $0.key != "databases" } == schema(fresh))
 
   let once = try contents(folder)
   try await Library.open(folder: folder, machineName: "Mac A").close()

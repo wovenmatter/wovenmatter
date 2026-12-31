@@ -47,7 +47,8 @@ public struct ToolResult: Codable, Sendable, Hashable {
   /// MCP's `structuredContent`: what a script gets from the call.
   public var structuredContent: JSONValue?
   /// MCP's `_meta`: what the agent is not shown. `render_html` gives the visual
-  /// reply it published as `wovenVisualReply` (a `VisualReply`), for the channels runtime's chat.
+  /// reply it published as `wovenVisualReply` (a `VisualReply`), and `start_session` the session
+  /// a channel started as `wovenSession` (a `Notice`), for the channels runtime's chat.
   public var meta: JSONValue?
 
   private enum CodingKeys: String, CodingKey {
@@ -124,7 +125,7 @@ public struct ToolCaller: Codable, Sendable, Hashable {
 /// A group of Woven tools a session or a channel may be allowed or refused. Tools
 /// in no group (goals, places, channels) are always offered.
 public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
-  case notes, history, sessions, timers, scheduledTasks, library, browser, computer
+  case notes, history, sessions, timers, scheduledTasks, library, vault, browser, computer
 
   public var id: String { rawValue }
 
@@ -136,6 +137,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
     case .timers: "Timers"
     case .scheduledTasks: "Scheduled tasks"
     case .library: "Library"
+    case .vault: "Vault"
     case .browser: "Browser Use"
     case .computer: "Computer Use"
     }
@@ -145,7 +147,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
   public static let standard: Set<ToolGroup> = Set(allCases).subtracting([.computer])
 
   /// Tool groups in the in-app core. A computer adds its own services.
-  public static let onDevice: Set<ToolGroup> = [.notes, .history, .sessions]
+  public static let onDevice: Set<ToolGroup> = [.notes, .history, .sessions, .vault]
 
   /// The groups a device's sessions are not given by default: a device
   /// reaches only its own sessions. A session, or that device's own defaults

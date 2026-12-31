@@ -43,7 +43,16 @@ def make_app(directory, profile='distribution'):
     name, identifier = verifier.PROFILES[profile]
     app = directory / 'WovenMatter.app'
     app.mkdir(parents=True)
+    share = app / 'PlugIns/VaultShare.appex'
+    share.mkdir(parents=True)
+    (share / 'VaultShare').write_bytes(b'share extension')
+    write_plist(share / 'Info.plist', {
+        'CFBundleIdentifier': identifier + '.share', 'CFBundleExecutable': 'VaultShare',
+        'CFBundleShortVersionString': VERSION, 'CFBundleVersion': BUILD, 'VaultGroup': f'group.{identifier}.vault',
+        'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.share-services'},
+    })
     write_plist(app / 'Info.plist', {
+        'VaultGroup': f'group.{identifier}.vault',
         'CFBundleDisplayName': name, 'CFBundleIdentifier': identifier, 'CFBundleExecutable': 'WovenMatter',
         'CFBundleShortVersionString': VERSION, 'CFBundleVersion': BUILD, 'UIDeviceFamily': [1, 2],
         'NSMicrophoneUsageDescription': 'Dictation.', 'NSCameraUsageDescription': 'Pairing.',

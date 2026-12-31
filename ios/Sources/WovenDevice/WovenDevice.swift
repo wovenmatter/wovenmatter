@@ -24,6 +24,8 @@ public final class WovenDevice: Sendable {
     var inference: Providers.Inference?
     /// How provider catalogs are fetched, for a test.
     var catalogTransport: (any CatalogHTTPTransport)?
+    /// Which servers may be reached; a test gives the loopback.
+    var network = DeviceNetwork.current
     /// How a server is reached, for a test.
     var dial: Machines.Dial?
     public var resetFailed: (@Sendable () -> Void)?
@@ -94,6 +96,13 @@ public final class WovenDevice: Sendable {
     try await running.withLock { $0.machines }.add(code)
   }
 
+  /// Dials a development instance on this Mac's loopback. Refused unless that
+  /// is the network the app runs on (`DeviceNetwork`).
+  @discardableResult
+  public func add(loopbackPort port: Int) async throws -> String {
+    try await running.withLock { $0.machines }.add(host: DeviceNetwork.loopbackHost, port: port)
+  }
+
   /// Forgets every machine. The device keeps its library.
   public func disconnect() async {
     await running.withLock { $0.machines }.forgetAll()
@@ -139,7 +148,7 @@ public final class WovenDevice: Sendable {
     let piDurable = DeviceChatRuntime(directory: folder.appendingPathComponent("pi-durable", isDirectory: true),
                                      library: library, providers: providers)
     let machines = Machines(library: library, appVersion: options.appVersion, libraryShape: options.libraryShape,
-                            folder: folder, dial: options.dial ?? { host, port in try await SocketTransport.connect(.tcp(host: host, port: port)) })
+                            folder: folder, network: options.network, dial: options.dial ?? { host, port in try await SocketTransport.connect(.tcp(host: host, port: port)) })
     let core = try await ServerCore.start(library: library, appVersion: options.appVersion, runtimes: [piDurable],
                                           dataFolder: folder, peers: machines, titleRuntime: nil,
                                           piDurableStore: piDurable.store,

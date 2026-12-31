@@ -1,7 +1,7 @@
 import SwiftUI
 import WovenProtocol
 
-/// Whether an Inbox row's thread has a turn going.
+/// Whether an Inbox row's thread, or a subagent of it, has a turn going.
 enum InboxRowActivity: Equatable {
     case idle
     case running

@@ -436,6 +436,28 @@ func anUnansweredUpgradeTimesOutForTheUI() async throws {
 }
 #endif
 
+/// The most content one request may hold still arrives in one message.
+@Test(.timeLimit(.minutes(1)))
+func theLargestContentFitsInOneMessage() async throws {
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), identify: { _ in "machine" }) { transport, _ in
+    do { for try await text in transport.incoming { try transport.send(String(text.utf8.count)) } } catch {}
+  }
+  let endpoint = (host: "127.0.0.1", port: try #require(listener.port))
+  #if canImport(Network)
+  let client = try await SocketTransport.connect(.tcp(host: endpoint.host, port: endpoint.port))
+  #else
+  let client = try await connectWebSocket(.tcp(host: endpoint.host, port: endpoint.port))
+  #endif
+  defer { client.close() }
+  var replies = client.incoming.makeAsyncIterator()
+  let content = PutContent(data: Data(repeating: 0xFF, count: Int(PutContent.maximumSize)))
+  let request = try Message.request(id: UUID().uuidString, method: PutContent.method, params: JSONValue(encoding: content)).text()
+  #expect(request.utf8.count <= Message.maximumSize)
+  try client.send(request)
+  #expect(try await replies.next() == String(request.utf8.count))
+  await listener.stop()
+}
+
 /// One address may hold only a few unfinished handshakes; once they time out,
 /// it has every one back.
 @Test(.timeLimit(.minutes(1)))

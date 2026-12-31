@@ -60,6 +60,8 @@ def nested_binary(app, data):
 
 def mutations():
     info = lambda change: lambda app: edit_plist(app / 'Info.plist', change)
+    yield 'missing share extension', lambda app: shutil.rmtree(app / 'PlugIns')
+    yield 'another build’s Vault', info(lambda v: v.update(VaultGroup='group.other.vault'))
     yield 'wrong product', info(lambda v: v.update(CFBundleIdentifier='com.example.other'))
     yield 'dev identity in Release', info(lambda v: v.update(CFBundleIdentifier='com.wovenmatter.wovenmatter.dev'))
     yield 'dev name in Release', info(lambda v: v.update(CFBundleDisplayName='Woven Matter Dev'))
@@ -170,11 +172,12 @@ with tempfile.TemporaryDirectory() as temporary:
 
 # Signing policy, checked against representative codesign and profile data.
 identifier = verifier.PROFILES['distribution'][1]
-entitlements = {'application-identifier': f'{verifier.TEAM}.{identifier}', 'com.apple.developer.team-identifier': verifier.TEAM,
+vault = [f'group.{identifier}.vault']
+entitlements = {verifier.APP_GROUPS: vault, 'application-identifier': f'{verifier.TEAM}.{identifier}', 'com.apple.developer.team-identifier': verifier.TEAM,
                 'keychain-access-groups': [f'{verifier.TEAM}.{identifier}'], 'get-task-allow': False, 'beta-reports-active': True}
 now = datetime.datetime(2026, 11, 1, tzinfo=datetime.timezone.utc)
 profile = {'TeamIdentifier': [verifier.TEAM], 'ExpirationDate': datetime.datetime(2027, 11, 1),
-           'Entitlements': {'application-identifier': entitlements['application-identifier'],
+           'Entitlements': {verifier.APP_GROUPS: vault, 'application-identifier': entitlements['application-identifier'],
                             'keychain-access-groups': [f'{verifier.TEAM}.*'], 'get-task-allow': False, 'beta-reports-active': True}}
 verifier.check_entitlements(entitlements, identifier)
 verifier.check_profile(profile, entitlements, now=now)
@@ -192,6 +195,9 @@ def rejected(check, label):
 
 
 granted = profile['Entitlements']
+rejected(lambda: verifier.check_entitlements({**entitlements, verifier.APP_GROUPS: ['group.other']}, identifier), 'foreign Vault')
+rejected(lambda: verifier.check_profile({**profile, 'Entitlements': {**granted, verifier.APP_GROUPS: []}}, entitlements, now=now),
+         'ungranted Vault group')
 rejected(lambda: verifier.check_entitlements({**entitlements, 'get-task-allow': True}, identifier), 'debuggable signing')
 rejected(lambda: verifier.check_entitlements({**entitlements, 'application-identifier': 'OTHER.' + identifier}, identifier), 'foreign app identifier')
 rejected(lambda: verifier.check_entitlements(entitlements, identifier + '.dev'), 'Dev app identifier')

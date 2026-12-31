@@ -8,8 +8,9 @@ private func address(_ numbers: Int...) -> String {
   numbers.map(String.init).joined(separator: ".")
 }
 
-/// A stand-in for this machine's network addresses and its Tailscale command
-/// line, which counts how often the command is started.
+/// A stand-in for this machine's network addresses and its Tailscale, which
+/// counts how often it is asked. No test asks the Tailscale of the machine it
+/// runs on.
 private final class StandInTailscale: Sendable {
   private struct State {
     var addresses: [String]? = ["127.0.0.1", "::1"]
@@ -40,7 +41,7 @@ private final class StandInTailscale: Sendable {
   }
 
   var tailnet: TailscaleTailnet {
-    TailscaleTailnet(addresses: { self.state.withLock { $0.addresses } }, command: { _ in try self.status() })
+    TailscaleTailnet(addresses: { self.state.withLock { $0.addresses } }, requests: TailscaleRequests(ask: { _ in try self.status() }))
   }
 
   private func status() throws -> Data {
@@ -60,13 +61,15 @@ private final class StandInTailscale: Sendable {
 
 /// A machine without Tailscale, or with it disconnected, has no address
 /// Tailscale gives out. The server keeps looking for as long as it runs, and
-/// those looks start no command. Once Tailscale connects, it is asked.
-@Test func aMachineWithoutTailscaleStartsNoCommand() async throws {
+/// those looks ask nothing. Once Tailscale connects, it is asked.
+@Test func aMachineWithoutTailscaleAsksNothing() async throws {
   let tailscale = StandInTailscale()
   let tailnet = tailscale.tailnet
   for _ in 0..<3 {
     await #expect(throws: TailscaleTailnet.Unavailable.self) { _ = try await tailnet.thisMachine() }
     await #expect(throws: TailscaleTailnet.Unavailable.self) { _ = try await tailnet.machines() }
+    await #expect(throws: TailscaleTailnet.Unavailable.self) { _ = try await tailnet.machinesToAdd() }
+    #expect(await tailnet.caller(at: address(100, 64, 0, 9)) == nil)
   }
   #expect(tailscale.started == 0)
 

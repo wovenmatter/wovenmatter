@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// A channel chat's composer: the chat page's surface, text area and
 /// dictation microphone, with one row beneath of attach, stop and send.
-/// Channels take photos as images, staged in the content store of the
-/// channel's machine (`server`), and text and code files as message text.
+/// Photos and files are staged in this device's content store (`server`)
+/// and reach the channel's machine with the message.
 /// There are no model controls.
 struct ChannelComposer: View {
     @Binding var draft: ChannelDraftStore.Draft
@@ -29,12 +29,13 @@ struct ChannelComposer: View {
 
     private var sendable: Bool {
         canSend && !staging && !DictationSession.shared.isBusy
-            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty || !draft.images.isEmpty)
+            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !draft.attachments.isEmpty || !draft.images.isEmpty { attachmentChips }
+            if !draft.attachments.isEmpty { attachmentChips }
+            if focused { ChannelSlashCommands(draft: $draft.text, editor: dictationEditor) }
             HStack(alignment: .bottom, spacing: 8) {
                 MobileDictationComposer(text: $draft.text, focused: $focused, editor: dictationEditor,
                                         identity: identity, prompt: prompt)
@@ -73,7 +74,7 @@ struct ChannelComposer: View {
             .foregroundStyle(WovenPalette.foreground)
         }
         .mobileComposerSurface()
-        .fileImporter(isPresented: $importing, allowedContentTypes: ChannelAttachmentDraft.choosableTypes,
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): attach { urls }
@@ -92,11 +93,8 @@ struct ChannelComposer: View {
     private var attachmentChips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
-                ForEach(draft.images) { image in
-                    chip(image.fileName, icon: "photo") { draft.images.removeAll { $0.id == image.id } }
-                }
                 ForEach(draft.attachments) { attachment in
-                    chip(attachment.name, icon: "doc") { draft.attachments.removeAll { $0.id == attachment.id } }
+                    chip(attachment.displayName, icon: attachment.kind == .image ? "photo" : "doc") { draft.attachments.removeAll { $0.id == attachment.id } }
                 }
             }
         }
@@ -128,8 +126,9 @@ struct ChannelComposer: View {
                     for url in scoped { url.stopAccessingSecurityScopedResource() }
                     if temporary { MobilePhotos.remove(urls) }
                 }
-                let added = try await ChannelAttachmentDraft.stage(urls, server: server)
-                try draft.add(text: added.text, images: added.images)
+                for attachment in try await MessageAttachmentStaging.stage(urls, server: server) {
+                    try draft.attachments.attach(attachment)
+                }
             } catch {
                 onAttachFailed(error.localizedDescription)
             }
