@@ -193,9 +193,9 @@ class Policy(unittest.TestCase):
         root = self.notes.parent
         scripts = root / 'scripts'
         scripts.mkdir()
-        for name, body in [('git', 'exit 0'), ('gh', 'exit 1'), ('check-release-access.sh', 'exit 0')]:
+        for name in ('git', 'gh', 'check-release-access.sh'):
             stub = scripts / name
-            stub.write_text('#!/bin/sh\n' + body + '\n')
+            stub.write_text('#!/bin/sh\necho "$*" >> "$HOME/calls"\nexit 1\n')
             stub.chmod(0o755)
         for name in ('cut-release.sh', 'release-lock.py'):
             (scripts / name).write_bytes((SCRIPTS / name).read_bytes())
@@ -210,6 +210,16 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b'existing', result.stderr)
         self.assertTrue(sentinel.is_file())
+        self.assertFalse((root / 'calls').exists())
+
+        # The first build operation is local and uses the exact commit release.py checked.
+        work = root / 'fresh'
+        env['WOVEN_RELEASE_WORK'] = str(work)
+        result = subprocess.run(['bash', str(scripts / 'cut-release.sh'), 'build', '0.7.0'],
+                                env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((root / 'calls').read_text().splitlines(),
+                         [f'-C {root.resolve()} worktree add --detach {work}/source {SHA}'])
 
     def test_ship_waits_for_its_draft_and_verified_assets(self):
         root = self.notes.parent
@@ -229,7 +239,7 @@ class Policy(unittest.TestCase):
             path.write_text('#!/bin/sh\nset -eu\n' + body)
             path.chmod(0o755)
 
-        stub('check-release-access.sh', 'exit 0')
+        stub('check-release-access.sh', 'echo access >> "$HOME/gh-log"')
         stub('git', 'echo "$*" >> "$HOME/git-log"')
         stub('sleep', 'test "$1" = 5')
         stub('gh', r'''
@@ -279,6 +289,7 @@ esac
             self.assertEqual(draft_id.read_text().strip() if draft_id.exists() else None,
                              '73' if create['draft'] else None)
             calls = gh_log.read_text()
+            self.assertEqual(calls.splitlines()[:2], ['access', 'release view'])
             self.assertEqual(calls.count('api '), 1)
             self.assertEqual(calls.count('release view'), 1 + len(views))
             self.assertEqual(calls.count('release upload'), int(upload))

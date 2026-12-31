@@ -103,6 +103,7 @@ compile_release() {
     signing=(CODE_SIGN_IDENTITY=- OTHER_CODE_SIGN_FLAGS="--timestamp=none")
   fi
   xcodebuild -showBuildTimingSummary -onlyUsePackageVersionsFromResolvedFile \
+  -packageAuthorizationProvider netrc \
   -project app/WovenMatter.xcodeproj \
   -scheme WovenMatter \
   -configuration Release \

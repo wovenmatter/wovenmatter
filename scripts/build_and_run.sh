@@ -111,6 +111,7 @@ stop_dev_app
 # The instance's server is the same program: stop it too. The next launch starts it again.
 launchctl bootout "gui/$(id -u)/${bundle_id}.server" 2>/dev/null || true
 xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile \
+  -packageAuthorizationProvider netrc \
   -project "${app_root}/WovenMatter.xcodeproj" \
   -scheme WovenMatter \
   -configuration Debug \
