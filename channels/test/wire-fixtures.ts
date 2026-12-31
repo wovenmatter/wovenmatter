@@ -113,6 +113,11 @@ const snapshot = {
   }, {
     id: 17, conversationId: 4, role: "user", text: "Check the build again.", createdAt: MS + 5_000,
     from: { name: "Build check", source: "timer" },
+  }, {
+    id: 18, conversationId: 4, role: "user", text: "Continue toward the goal.", createdAt: MS + 6_000,
+    from: { name: "Goal", source: "goal" },
+  }, {
+    id: 19, conversationId: 4, role: "assistant", text: "Goal met: The build passes.", createdAt: MS + 7_000, notice: true,
   }],
   running: true,
   streaming: "Looking at the log",
@@ -121,6 +126,7 @@ const snapshot = {
     { text: "Fix the test", status: "inProgress" },
     { text: "Run the build", status: "pending" },
   ],
+  goal: "Get the build to pass.",
 } satisfies ConversationSnapshot;
 
 const profile = {
@@ -208,6 +214,8 @@ const pushes = {
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
   "message.event.plan": event({ kind: "plan", plan: snapshot.plan }),
+  "message.event.goal": event({ kind: "goal", goal: "Get the build to pass." }),
+  "message.event.goal.cleared": event({ kind: "goal" }),
   "message.event.error": event({ kind: "error", message: "retrying: overloaded" }),
   "message.channels.changed": { type: "channels.changed" },
   "message.threads.changed": { type: "threads.changed", channelId: ADA },
@@ -247,6 +255,7 @@ const replies = {
   "conversation.history": { entries: [userEntry], beforeEntryId: 12 },
   "conversation.close": { closed: true },
   "conversation.abort": { conversationId: 1, stopped: true },
+  "conversation.goal": { conversationId: 1, goal: "Get the build to pass." },
   "message.send": { conversationId: 4, submissionId: 31 },
   "message.fromChannel": { conversationId: 1, name: "Ada" },
   "thread.fork": { thread },
@@ -331,11 +340,16 @@ const hostCalls = {
         },
         { key: "15", conversationId: 4, createdAt: MS, kind: "error", text: "overloaded" },
         { key: "15.1", conversationId: 4, createdAt: MS, kind: "stopped" },
+        {
+          key: "16", conversationId: 4, createdAt: MS, kind: "goalMet", text: "Goal met: The build passes.",
+          from: { name: "Goal", source: "goal" },
+        },
       ],
       upTo: 15,
     },
     {},
   ),
+  ...host("sessions.owed", { channelId: ADA, conversationId: 4 }, { owed: true }),
   ...host("mirror.purge", { channelId: MAX }, {}),
   ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
   ...host(

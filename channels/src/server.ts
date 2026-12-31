@@ -10,6 +10,7 @@ import { messageFiles } from "./attachments.ts";
 import type { ChannelManager, ModelStatus } from "./channels.ts";
 import { MessageExpired, NotFoundError, ThreadNotFoundError } from "./channels.ts";
 import { entryPlan } from "./checklist.ts";
+import { goalText } from "./goals.ts";
 import type { HostLink } from "./host/link.ts";
 import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
@@ -193,6 +194,8 @@ export function streamEvents(
   // reopen an earlier turn that stopped without a final assistant entry.
   if (live?.run && !before?.run) out.push({ kind: "run", state: "start" });
   if (live?.run && plan) out.push({ kind: "plan", plan });
+  const goal = goalText(current.docs);
+  if (goal !== goalText(previous.docs)) out.push({ kind: "goal", ...(goal ? { goal } : {}) });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
@@ -618,6 +621,11 @@ class Connection {
         const conversation = await target.abort(request.conversationId);
         return { conversationId: conversation.id, stopped: true };
       }
+      case "conversation.goal": {
+        const target = await manager.get(request.channelId);
+        const conversation = await target.setGoal(request.goal, request.conversationId, request.fromMachine);
+        return { conversationId: conversation.id, ...(request.goal ? { goal: request.goal } : {}) };
+      }
       case "conversation.close": {
         const key = `${request.channelId}:${request.conversationId}`;
         const open = this.#subscriptions.get(key);
@@ -750,6 +758,7 @@ class Connection {
     });
 
     const streaming = assistantText(live?.generation?.message);
+    const goal = goalText(stream.value.docs);
     return {
       channelId,
       conversationId,
@@ -760,6 +769,7 @@ class Connection {
       running: live?.run !== undefined,
       ...(streaming ? { streaming } : {}),
       ...(plan?.length ? { plan } : {}),
+      ...(goal ? { goal } : {}),
     };
   }
 }

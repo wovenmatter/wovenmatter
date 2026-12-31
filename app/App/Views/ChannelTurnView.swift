@@ -28,7 +28,9 @@ struct ChannelTurnView<Message: View>: View {
     }
 
     var body: some View {
-        if case .user = turn.id, let user = turn.messages.first {
+        if case .user = turn.id, let notice = turn.messages.first, notice.isNotice {
+            ChannelNoticeRow(text: notice.text).id(notice.id)
+        } else if case .user = turn.id, let user = turn.messages.first {
             message(user).id(user.id)
         } else if case .published = turn.id {
             VStack(alignment: .leading, spacing: ConversationMetrics.entryGap) { messages }
@@ -69,6 +71,21 @@ struct ChannelTurnView<Message: View>: View {
                         ? 0 : ConversationMetrics.turnGap - ConversationMetrics.entryGap)
             }
         }
+    }
+}
+
+/// Woven's own line about the chat, as a chat shows its notices.
+private struct ChannelNoticeRow: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: ConversationMetrics.labelGap) {
+            Image(systemName: "info.circle")
+            Text(text).lineLimit(1)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(WovenPalette.mutedForeground)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

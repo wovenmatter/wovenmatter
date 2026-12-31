@@ -182,6 +182,25 @@
           "name": "Build check",
           "source": "timer"
         }
+      },
+      {
+        "id": 18,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Continue toward the goal.",
+        "createdAt": 1795080606000,
+        "from": {
+          "name": "Goal",
+          "source": "goal"
+        }
+      },
+      {
+        "id": 19,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Goal met: The build passes.",
+        "createdAt": 1795080607000,
+        "notice": true
       }
     ],
     "running": true,
@@ -199,7 +218,8 @@
         "text": "Run the build",
         "status": "pending"
       }
-    ]
+    ],
+    "goal": "Get the build to pass."
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -458,6 +478,23 @@
           "status": "pending"
         }
       ]
+    }
+  },
+  "message.event.goal": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "goal",
+      "goal": "Get the build to pass."
+    }
+  },
+  "message.event.goal.cleared": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "goal"
     }
   },
   "message.event.error": {
@@ -932,6 +969,25 @@
           "name": "Build check",
           "source": "timer"
         }
+      },
+      {
+        "id": 18,
+        "conversationId": 4,
+        "role": "user",
+        "text": "Continue toward the goal.",
+        "createdAt": 1795080606000,
+        "from": {
+          "name": "Goal",
+          "source": "goal"
+        }
+      },
+      {
+        "id": 19,
+        "conversationId": 4,
+        "role": "assistant",
+        "text": "Goal met: The build passes.",
+        "createdAt": 1795080607000,
+        "notice": true
       }
     ],
     "running": true,
@@ -950,6 +1006,7 @@
         "status": "pending"
       }
     ],
+    "goal": "Get the build to pass.",
     "beforeEntryId": 13
   },
   "reply.conversation.history": {
@@ -971,6 +1028,10 @@
   "reply.conversation.abort": {
     "conversationId": 1,
     "stopped": true
+  },
+  "reply.conversation.goal": {
+    "conversationId": 1,
+    "goal": "Get the build to pass."
   },
   "reply.message.send": {
     "conversationId": 4,
@@ -1357,6 +1418,17 @@
           "conversationId": 4,
           "createdAt": 1795080600000,
           "kind": "stopped"
+        },
+        {
+          "key": "16",
+          "conversationId": 4,
+          "createdAt": 1795080600000,
+          "kind": "goalMet",
+          "text": "Goal met: The build passes.",
+          "from": {
+            "name": "Goal",
+            "source": "goal"
+          }
         }
       ],
       "upTo": 15
@@ -1366,6 +1438,22 @@
     "type": "host.result",
     "id": "h-mirror.channel",
     "data": {}
+  },
+  "host.sessions.owed": {
+    "type": "host",
+    "id": "h-sessions.owed",
+    "method": "sessions.owed",
+    "params": {
+      "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+      "conversationId": 4
+    }
+  },
+  "host.sessions.owed.result": {
+    "type": "host.result",
+    "id": "h-sessions.owed",
+    "data": {
+      "owed": true
+    }
   },
   "host.mirror.purge": {
     "type": "host",

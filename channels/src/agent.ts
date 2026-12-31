@@ -34,6 +34,7 @@ import {
 } from "./config.ts";
 import { type FileLocator, forRequest, withLocalFiles } from "./attachments.ts";
 import type { ChannelEnvironmentAdapter } from "./env.ts";
+import { type GoalOptions, goalExtension } from "./goals.ts";
 import {
   classifyLimit,
   hasFallbackNote,
@@ -133,6 +134,8 @@ export type ChannelAgentOptions = {
   readonly recordUsage?: (conversationId: number, purpose: string, usage: ModelCallUsage) => void;
   /** Fetch for provider requests (native compaction and generation); tests inject a fake. */
   readonly fetch?: FetchFunction;
+  /** What the goals of the channel's conversations ask of it (`goals.ts`); omitted: it has no goals. */
+  readonly goals?: GoalOptions;
   /** The channel's extracted memory as prompt text (`memorySection`); undefined: none yet. */
   readonly memory?: () => Promise<string | undefined>;
   /**
@@ -345,6 +348,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
       }
     : native.beforeRequest;
   const onTurnEnd = options.onTurnEnd;
+  const goals = options.goals ? [goalExtension(options.goals)] : [];
   const extension = defineExtension({
     name: "channel",
     // One implementation for the main chat and every thread.
@@ -382,9 +386,10 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
     models: typeof source === "function" ? source : () => source,
     ...(options.modelLimit ? { limit: options.modelLimit } : {}),
     channelMessaging: tools !== undefined,
-    // Subagents never get the channel's tools (channel-to-channel messaging, setup), its checklist or its preamble.
+    // Subagents never get the channel's tools (channel-to-channel messaging, setup), its goal, its checklist or its preamble.
     removeFromChild: [
       identity,
+      ...goals,
       Checklist,
       ...(tools ? [tools] : []),
       ...(woven ? [woven] : []),
@@ -397,6 +402,7 @@ export function createChannelHarnessOptions(options: ChannelAgentOptions): Chann
   const extensions = [
     identity,
     extension,
+    ...goals,
     Checklist,
     speed,
     ...(options.env ? [coding] : []),

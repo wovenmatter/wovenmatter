@@ -141,7 +141,7 @@ struct MessageRow: View, Equatable {
             }
             .fixedSize(horizontal: false, vertical: true)
         } else if message.role == .user {
-            let text = message.senderKind == .goal ? "Continuing toward the goal." : message.content
+            let text = message.senderKind == .goal ? ChannelDisplayEntry.goalText : message.content
             ConversationMessageRowLayout {
                 VStack(alignment: .trailing, spacing: ConversationMetrics.labelGap) {
                     WorkspaceIncomingAgentHeader(message: message)

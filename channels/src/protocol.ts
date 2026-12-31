@@ -158,6 +158,17 @@ export const requestSchema = z.discriminatedUnion("type", [
     channelId,
     conversationId: conversationId.optional(),
   }),
+  // The goal the person sets for the conversation (the main chat when `conversationId` is omitted), in
+  // place of any earlier one; without `goal`, it is cleared.
+  z.strictObject({
+    id: requestId,
+    type: z.literal("conversation.goal"),
+    channelId,
+    conversationId: conversationId.optional(),
+    goal: z.string().trim().min(1).max(100_000).optional(),
+    /** As a message's: the machine whose app the person set it from. */
+    fromMachine: machineId.optional(),
+  }),
   z.object({
     id: requestId,
     type: z.literal("message.send"),
@@ -363,6 +374,8 @@ export type ConversationSnapshot = ConversationHistory & {
   streaming?: string;
   /** The running reply's checklist, when it has made one. */
   plan?: PlanItem[];
+  /** The goal the conversation works toward, until it is met or cleared. */
+  goal?: string;
 };
 
 export type StreamEvent =
@@ -372,6 +385,8 @@ export type StreamEvent =
   | { kind: "entry"; entry: DisplayEntry }
   /** The running reply's checklist, whole each time; empty: none. A run's start and end clear it too. */
   | { kind: "plan"; plan: PlanItem[] }
+  /** The conversation's goal was set, met or cleared: without `goal` it has none. */
+  | { kind: "goal"; goal?: string }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
@@ -487,6 +502,7 @@ export type Replies = {
   "conversation.history": ConversationHistory;
   "conversation.close": { closed: boolean };
   "conversation.abort": { conversationId: number; stopped: true };
+  "conversation.goal": { conversationId: number; goal?: string };
   /**
    * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
    * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
@@ -588,6 +604,13 @@ export type MirrorItem = {
   attachments?: FileAttachment[];
 };
 
+/** The goal's own line in its chat: it was met, or paused for doing nothing. Saved as a notice from the goal. */
+export type MirrorGoalLine = Omit<MirrorItem, "kind"> & {
+  kind: "goalMet" | "goalPaused";
+  text: string;
+  from: MessageSender;
+};
+
 /** One channel's conversations and the finished items above the server's checkpoint. */
 export type MirrorChannel = {
   channel: {
@@ -605,7 +628,7 @@ export type MirrorChannel = {
    */
   deletedThreads?: { conversationId: number; deletedAt: number }[];
   /** Sorted by entry, then n. At most 200. */
-  items: MirrorItem[];
+  items: (MirrorItem | MirrorGoalLine)[];
   /** Entries through this id are covered. */
   upTo: number;
 };
@@ -681,6 +704,11 @@ export type HostMethods = {
       _meta?: { wovenVisualReply?: VisualReply; wovenSession?: StartedSession; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
+  /**
+   * Whether a session the conversation started, whose result wakes it, still owes it that report: its goal
+   * waits for it.
+   */
+  "sessions.owed": { params: { channelId: string; conversationId: number }; data: { owed: boolean } };
   /**
    * A chat's turn is over: said once for each turn, however it ended, before the chat's next turn can
    * call a tool. Without `turn`, the channel's harness closed, and every turn it ran with it.

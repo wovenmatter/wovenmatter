@@ -159,6 +159,10 @@ struct ChannelChatView: View {
                 controller.error = nil
             }
             ChannelSecretCard(channels: channels, controller: controller)
+            if let goal = state.goal {
+                ConversationGoalControls(objective: goal) { try await controller.setGoal(nil) }
+                    .disabled(!controller.isReady)
+            }
             ChannelComposer(draft: draftBinding, server: channels.library, identity: "channel:\(key.channelID):\(key.conversationID ?? 0)",
                         prompt: isThread ? "Reply in thread…" : "Message \(channel.name)…",
                         canSend: controller.isReady && !controller.sending,

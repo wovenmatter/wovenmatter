@@ -2,6 +2,7 @@ import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-wor
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { type FileAttachment, filesOf, isFileBlock } from "./attachments.ts";
+import { goalNotice, goalSent, stripGoalNote } from "./goals.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -21,9 +22,9 @@ export type MessageSender = {
   readonly conversationId?: number;
   /**
    * What made the server send it (`ItemSource`): "subagent" is a session's report; "timer" and "wakeUp"
-   * are the channel's own, by their title.
+   * are the channel's own, by their title; "goal" is its chat's goal, going on.
    */
-  readonly source?: "subagent" | "timer" | "wakeUp";
+  readonly source?: "subagent" | "timer" | "wakeUp" | "goal";
   /** With "subagent": what the report says. */
   readonly outcome?: ReportOutcome;
 };
@@ -47,6 +48,8 @@ export type DisplayEntry = {
   readonly error?: string;
   /** What the user can do about `error` (issues.ts); clients show the matching actions. */
   readonly issue?: ErrorIssue;
+  /** Woven's own line about the chat (its goal was met, or paused), not a reply. */
+  readonly notice?: true;
   /** An assistant reply the user stopped part-way (`conversation.abort`). */
   readonly stopped?: true;
   /** Visual replies the channel published here with `render_html`, shown above the text. */
@@ -89,9 +92,11 @@ export function messageText(message: Message): string {
   if (message.role === "user") {
     const content = message.content;
     // A fallback note in front of a turn is for the model, not the chat.
-    return stripContextNote(
-      stripFallbackNote(
-        typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
+    return stripGoalNote(
+      stripContextNote(
+        stripFallbackNote(
+          typeof content === "string" ? content : contentText(content.filter((block) => !isFileBlock(block))),
+        ),
       ),
     );
   }
@@ -160,13 +165,13 @@ export function messageSender(entry: EntryRecord): MessageSender | undefined {
 // Pi appends an idle input at submission, but a queued steer is appended by the
 // running task at a round boundary. Task IDs themselves change between rounds.
 export function isSteering(entry: EntryRecord): boolean {
-  return entry.kind === "channel.input" && entry.byTaskId !== undefined;
+  return entry.kind === "channel.input" && entry.byTaskId !== undefined && !goalSent(entry);
 }
 
-/** The timer or wake-up of the channel's own that sent a message, when one did (`Channel.send`). */
-export function timerSource(entry: EntryRecord): "timer" | "wakeUp" | undefined {
+/** What of the channel's own sent a message, when one did: a timer or wake-up (`Channel.send`), or its goal. */
+export function ownSource(entry: EntryRecord): "timer" | "wakeUp" | "goal" | undefined {
   const source = messageSender(entry)?.source;
-  return source === "timer" || source === "wakeUp" ? source : undefined;
+  return source === "timer" || source === "wakeUp" || source === "goal" ? source : undefined;
 }
 
 /** A clean finish with no words (for example after publishing a file) still ends the clock. */
@@ -177,6 +182,12 @@ export function endsWithoutText(message: Message): boolean {
 
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
+  const notice = goalNotice(entry);
+  if (notice) {
+    return {
+      id: entry.id, conversationId: entry.conversationId, role: "assistant", createdAt: notice.at, text: notice.text, notice: true,
+    };
+  }
   const visualReplies: VisualReply[] = [];
   const sessions: StartedSession[] = [];
   const handed: NonNullable<ReturnType<typeof handedFile>>[] = [];

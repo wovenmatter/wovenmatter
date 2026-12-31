@@ -60,7 +60,10 @@ struct ChannelTurn: Identifiable {
             output = []
         }
         for entry in entries {
-            if entry.isUser {
+            if entry.isNotice {
+                // A line of its own, which neither ends the turn it came in nor answers it.
+                rows.append(Self(id: .user(entry.id), startedAt: nil, commentary: [], messages: [entry]))
+            } else if entry.isUser {
                 // Stopping during a tool can leave no final assistant entry. Only a
                 // steer may carry the clock, notes or publications into this input.
                 if !entry.isSteering { finish() }
@@ -152,6 +155,8 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
     var isStopped: Bool
     var isCommentary = false
     var isSteering = false
+    /// Woven's own line about the chat: its goal was met, or paused.
+    var isNotice = false
     var sender: ChannelMessageSender?
     /// Visual replies the channel published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
@@ -192,6 +197,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var startedAt: Date?
     /// The running turn's checklist; it goes when the turn ends, finished or not, as a chat's does.
     var plan: [PlanEntry] = []
+    /// What the channel works toward here until it is met or deleted.
+    var goal: String?
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
 }
@@ -212,6 +219,7 @@ extension ChannelDisplayEntry {
                   createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
                   error: entry.error, issue: ChannelReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
                   isCommentary: entry.commentary == true, isSteering: entry.steering == true,
+                  isNotice: entry.notice == true,
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
@@ -225,12 +233,17 @@ extension ChannelDisplayEntry {
         }
     }
 
+    /// What a goal's own turn shows, as in a chat.
+    static let goalText = "Continuing toward the goal."
+
     /// Says who sent it. A report shows as its outcome, and a channel's message without the line that names it to the model.
     private mutating func attribute(to from: ChannelMessageSender) {
         if from.report != nil {
             text = ""
         } else if from.channelID != nil {
             text = ItemAuthor.withoutChannelLine(text)
+        } else if from.source == .goal {
+            text = Self.goalText
         }
         sender = from
     }
@@ -292,6 +305,11 @@ extension ChannelDisplayEntry {
             case .notice(let notice) where notice.kind == .subagentReport: break
             case .notice(let notice) where notice.kind == .turnEnded:
                 entries.append(entry(item, isUser: false, text: ""))
+            // The goal's own lines: one that paused it is saved as a cut-off turn, as in a chat.
+            case .notice(let notice) where item.author?.source == .goal:
+                var shown = entry(item, isUser: false, text: notice.text)
+                shown.isNotice = true
+                entries.append(shown)
             case .notice(let notice):
                 let stopped = notice.kind == .interrupted
                 let error = stopped ? nil : notice.text
@@ -354,6 +372,7 @@ extension ChannelConversationState {
         self.init()
         entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
         running = snapshot.running
+        goal = snapshot.goal
         startedAt = running ? Date() : nil
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
@@ -376,9 +395,11 @@ extension ChannelConversationState {
             let entry = ChannelDisplayEntry(wire)
             if let id = wire.clientId { pending.removeAll { $0.id == id } }
             entries = Self.merge(entries, [entry])
-            if !entry.isUser { streaming = nil }
+            if !entry.isUser, !entry.isNotice { streaming = nil }
         case .plan(let entries):
             plan = entries
+        case .goal(let goal):
+            self.goal = goal
         case .error:
             break
         }
@@ -407,12 +428,12 @@ struct ExportedMessage {
 
 extension ChannelDisplayEntry {
     /// What an export has of it: its words and files, and of a session's report what it came to.
-    /// Nil when it has none of them, as for a stop or a visual reply.
+    /// Nil when it has none of them, as for a stop or a visual reply, and for Woven's own line.
     var exported: ExportedMessage? {
         let outcome = sender?.report?.words
         let text = outcome.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? text
-        guard !text.isEmpty || !attachments.isEmpty else { return nil }
-        return ExportedMessage(sender: sender.map { $0.isTimer ? "Timer" : "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
+        guard !isNotice, !text.isEmpty || !attachments.isEmpty else { return nil }
+        return ExportedMessage(sender: sender.map { $0.isTimer ? "Timer" : $0.source == .goal ? "Goal" : "From \($0.name)" } ?? (isUser ? "User" : "Assistant"),
                                createdAt: createdAt, text: text, attachments: attachments)
     }
 }

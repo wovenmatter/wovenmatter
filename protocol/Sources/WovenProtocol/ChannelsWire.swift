@@ -233,7 +233,8 @@ public enum ChannelsWire {
     public var sessionId: String?
     public var channelId: String?
     public var conversationId: Int?
-    /// An `ItemSource`: "subagent" for a session's report to the channel that started it, "timer" or "wakeUp".
+    /// An `ItemSource`: "subagent" for a session's report to the channel that started it, "timer", "wakeUp",
+    /// or "goal" for the conversation's goal, going on.
     public var source: String?
     /// A `SubagentMark.Outcome`, with a report: what it says.
     public var outcome: String?
@@ -259,6 +260,8 @@ public enum ChannelsWire {
     /// "signIn" or "limit".
     public var issue: String?
     public var stopped: Bool?
+    /// Woven's own line about the chat (its goal was met, or paused), not a reply.
+    public var notice: Bool?
     /// Visual replies the channel published here with `render_html`.
     public var visualReplies: [VisualReply]?
     /// Sessions the channel started here with `start_session`, as a chat's own notices of them.
@@ -285,6 +288,8 @@ public enum ChannelsWire {
     public var entries: [DisplayEntry]
     public var running: Bool
     public var streaming: String?
+    /// The goal the conversation works toward, until it is met or cleared.
+    public var goal: String?
     /// The running reply's checklist, when it has made one.
     public var plan: [PlanEntry]?
   }
@@ -296,9 +301,11 @@ public enum ChannelsWire {
     case entry(DisplayEntry)
     /// The running reply's checklist, whole each time; empty when it has none.
     case plan([PlanEntry])
+    /// The conversation's goal, set, met or cleared; nil when it has none.
+    case goal(String?)
     case error(message: String)
 
-    private enum Key: String, CodingKey { case kind, state, text, entry, plan, message }
+    private enum Key: String, CodingKey { case kind, state, text, entry, plan, goal, message }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -313,6 +320,7 @@ public enum ChannelsWire {
       case "delta": self = .delta(text: try container.decode(String.self, forKey: .text))
       case "entry": self = .entry(try container.decode(DisplayEntry.self, forKey: .entry))
       case "plan": self = .plan(try container.decode([PlanEntry].self, forKey: .plan))
+      case "goal": self = .goal(try container.decodeIfPresent(String.self, forKey: .goal))
       case "error": self = .error(message: try container.decode(String.self, forKey: .message))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown stream event \(other)")
@@ -337,6 +345,9 @@ public enum ChannelsWire {
       case .plan(let plan):
         try container.encode("plan", forKey: .kind)
         try container.encode(plan, forKey: .plan)
+      case .goal(let goal):
+        try container.encode("goal", forKey: .kind)
+        try container.encodeIfPresent(goal, forKey: .goal)
       case .error(let message):
         try container.encode("error", forKey: .kind)
         try container.encode(message, forKey: .message)
