@@ -27,17 +27,17 @@ public struct Caller: Sendable {
 public struct Router: Sendable {
   /// Encoded events of one subscription. The connection pulls them only as
   /// fast as it can send them; whoever produces them bounds what waits.
-  package typealias Events = AsyncThrowingStream<JSONValue, any Error>
+  package typealias Events = AsyncThrowingStream<EncodedJSON, any Error>
 
   package enum Outcome: Sendable {
-    case reply(JSONValue)
-    case subscription(JSONValue, Events)
+    case reply(EncodedJSON)
+    case subscription(EncodedJSON, Events)
   }
 
-  package typealias Handler = @Sendable (JSONValue, Caller) async throws -> Outcome
+  package typealias Handler = @Sendable (EncodedJSON, Caller) async throws -> Outcome
   private var handlers: [String: Handler] = [:]
   /// Told of each request from a connection that succeeded, after its reply.
-  package var handled: (@Sendable (String, JSONValue, Caller) -> Void)?
+  package var handled: (@Sendable (String, EncodedJSON, Caller) -> Void)?
 
   public init() {}
 
@@ -50,7 +50,7 @@ public struct Router: Sendable {
 
   public mutating func on<R: Request>(_ type: R.Type, _ handle: @escaping @Sendable (R, Caller) async throws -> R.Reply) {
     handlers[R.method] = { params, caller in
-      .reply(try JSONValue(encoding: try await handle(try Self.decode(R.self, params), caller)))
+      .reply(try EncodedJSON(encoding: try await handle(try Self.decode(R.self, params), caller)))
     }
   }
 
@@ -60,17 +60,17 @@ public struct Router: Sendable {
     handlers[S.method] = { params, caller in
       let (reply, events) = try await handle(try Self.decode(S.self, params), caller)
       let box = IteratorBox(events.makeAsyncIterator())
-      let encoded = Events(unfolding: { try await box.next().map { try JSONValue(encoding: $0) } })
-      return .subscription(try JSONValue(encoding: reply), encoded)
+      let encoded = Events(unfolding: { try await box.next().map { try EncodedJSON(encoding: $0) } })
+      return .subscription(try EncodedJSON(encoding: reply), encoded)
     }
   }
 
-  package func handle(_ method: String, _ params: JSONValue, _ caller: Caller) async throws -> Outcome {
+  package func handle(_ method: String, _ params: EncodedJSON, _ caller: Caller) async throws -> Outcome {
     guard let handler = handlers[method] else { throw ProtocolError(.unknownMethod, "No method \(method).") }
     return try await handler(params, caller)
   }
 
-  private static func decode<T: Decodable>(_ type: T.Type, _ params: JSONValue) throws -> T {
+  private static func decode<T: Decodable>(_ type: T.Type, _ params: EncodedJSON) throws -> T {
     do { return try params.decode(type) } catch {
       throw ProtocolError(.badRequest, "Could not read the request: \(error)")
     }
@@ -167,7 +167,7 @@ package actor ServerConnection {
         guard case .request(let id, let method, let params) = message else { continue }
         if method == Unsubscribe.method {
           if let request = try? params.decode(Unsubscribe.self) { tasks.removeValue(forKey: request.subscription)?.cancel() }
-          reply(id, .success(try JSONValue(encoding: Done())))
+          reply(id, .success(try EncodedJSON(encoding: Done())))
           continue
         }
         guard tasks[id] == nil else {
@@ -183,7 +183,7 @@ package actor ServerConnection {
     transport.close()
   }
 
-  private func serve(_ id: String, _ method: String, _ params: JSONValue, _ caller: Caller) async {
+  private func serve(_ id: String, _ method: String, _ params: EncodedJSON, _ caller: Caller) async {
     do {
       switch try await router.handle(method, params, caller) {
       case .reply(let value):
@@ -206,7 +206,7 @@ package actor ServerConnection {
     tasks[id] = nil
   }
 
-  private func reply(_ id: String, _ result: Result<JSONValue, ProtocolError>) {
+  private func reply(_ id: String, _ result: Result<EncodedJSON, ProtocolError>) {
     send(.reply(id: id, result: result))
   }
 

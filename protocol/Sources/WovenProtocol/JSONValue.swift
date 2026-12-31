@@ -1,8 +1,7 @@
 import Foundation
 
-/// Any JSON value. Request parameters, replies and events travel as this
-/// inside the envelope and are decoded into their typed form by whoever knows
-/// the method.
+/// Any JSON value, for what has no type of its own: settings, tool arguments
+/// and what a runtime or a channel says.
 public enum JSONValue: Codable, Sendable, Hashable {
   case null
   case bool(Bool)

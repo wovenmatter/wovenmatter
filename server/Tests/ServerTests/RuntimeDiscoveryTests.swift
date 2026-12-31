@@ -105,7 +105,7 @@ func aSlowRuntimeCannotConfirmAnUpdateFromAnAbsentOrCachedStatus() async throws 
   let caller = Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
   func check(slow: Bool) async throws -> RuntimeStatus {
     runtime.state.withLock { $0.slowStatus = slow }
-    let params = try JSONValue(encoding: ListRuntimes(checkForUpdates: true))
+    let params = try EncodedJSON(encoding: ListRuntimes(checkForUpdates: true))
     guard case .reply(let value) = try await router.handle(ListRuntimes.method, params, caller) else {
       throw ProtocolError(.failed, "Expected a runtime list.")
     }

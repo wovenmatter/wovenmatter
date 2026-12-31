@@ -451,7 +451,7 @@ func theLargestContentFitsInOneMessage() async throws {
   defer { client.close() }
   var replies = client.incoming.makeAsyncIterator()
   let content = PutContent(data: Data(repeating: 0xFF, count: Int(PutContent.maximumSize)))
-  let request = try Message.request(id: UUID().uuidString, method: PutContent.method, params: JSONValue(encoding: content)).text()
+  let request = try Message.request(id: UUID().uuidString, method: PutContent.method, params: EncodedJSON(encoding: content)).text()
   #expect(request.utf8.count <= Message.maximumSize)
   try client.send(request)
   #expect(try await replies.next() == String(request.utf8.count))
