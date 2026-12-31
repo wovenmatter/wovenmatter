@@ -193,9 +193,9 @@ class Policy(unittest.TestCase):
         root = self.notes.parent
         scripts = root / 'scripts'
         scripts.mkdir()
-        for name, body in [('git', 'exit 0'), ('gh', 'exit 1'), ('check-release-access.sh', 'exit 0')]:
+        for name in ('git', 'gh', 'check-release-access.sh'):
             stub = scripts / name
-            stub.write_text('#!/bin/sh\n' + body + '\n')
+            stub.write_text('#!/bin/sh\necho "$*" >> "$HOME/calls"\nexit 1\n')
             stub.chmod(0o755)
         for name in ('cut-release.sh', 'release-lock.py'):
             (scripts / name).write_bytes((SCRIPTS / name).read_bytes())
@@ -210,6 +210,109 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b'existing', result.stderr)
         self.assertTrue(sentinel.is_file())
+        self.assertFalse((root / 'calls').exists())
+
+        # The first build operation is local and uses the exact commit release.py checked.
+        work = root / 'fresh'
+        env['WOVEN_RELEASE_WORK'] = str(work)
+        result = subprocess.run(['bash', str(scripts / 'cut-release.sh'), 'build', '0.7.0'],
+                                env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((root / 'calls').read_text().splitlines(),
+                         [f'-C {root.resolve()} worktree add --detach {work}/source {SHA}'])
+
+    def test_ship_waits_for_its_draft_and_verified_assets(self):
+        root = self.notes.parent
+        scripts = root / 'scripts'
+        scripts.mkdir()
+        for name in ('cut-release.sh', 'release-lock.py'):
+            (scripts / name).write_bytes((SCRIPTS / name).read_bytes())
+        upload = root / 'upload'
+        upload.mkdir()
+        archive = upload / 'WovenMatter-unsigned.zip'
+        archive.write_bytes(b'build')
+        record = upload / 'unsigned-input.json'
+        record.write_text(json.dumps(dict(source_revision=SHA, version='0.7.0',
+                                          sha256=hashlib.sha256(archive.read_bytes()).hexdigest())))
+        def stub(name, body):
+            path = scripts / name
+            path.write_text('#!/bin/sh\nset -eu\n' + body)
+            path.chmod(0o755)
+
+        stub('check-release-access.sh', 'echo access >> "$HOME/gh-log"')
+        stub('git', 'echo "$*" >> "$HOME/git-log"')
+        stub('sleep', 'test "$1" = 5')
+        stub('gh', r'''
+echo "$1 $2" >> "$HOME/gh-log"
+case "$1 $2" in
+  "api repos/wovenmatter/wovenmatter/releases") echo "$CREATE" ;;
+  "release upload")
+    test "$#" = 5
+    test "$3" = v0.7.0
+    test "$4" = "$HOME/upload/WovenMatter-unsigned.zip"
+    test "$5" = "$HOME/upload/unsigned-input.json"
+    test "$FAIL_UPLOAD" = no ;;
+  "release view")
+    test "$3" = v0.7.0
+    n=$(grep -c '^release view' "$HOME/gh-log")
+    response=$(sed -n "${n}p" "$HOME/views")
+    case "$response" in
+      missing) echo "release not found" >&2; exit 1 ;;
+      denied) echo "access denied" >&2; exit 1 ;;
+      *) echo "$response" ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+''')
+        created = dict(id=73, tag_name=STATE[3], target_commitish=SHA, draft=True, prerelease=False, assets=[])
+        empty = dict(databaseId=73, tagName=STATE[3], targetCommitish=SHA, isDraft=True,
+                     isPrerelease=False, assets=[])
+        app, metadata = [dict(name=file.name, state='uploaded',
+                              digest='sha256:' + hashlib.sha256(file.read_bytes()).hexdigest())
+                         for file in (archive, record)]
+        complete = dict(empty, assets=[metadata, app])
+
+        def check(views, *, success=False, upload=False, fail_upload=False, create=created):
+            git_log, gh_log = root / 'git-log', root / 'gh-log'
+            git_log.write_text('')
+            gh_log.write_text('')
+            draft_id = root / 'draft-id'
+            draft_id.unlink(missing_ok=True)
+            # The first lookup is the existing-release check, before creation.
+            (root / 'views').write_text('missing\n' + ''.join(
+                (v if isinstance(v, str) else json.dumps(v)) + '\n' for v in views))
+            env = dict(HOME=str(root), PATH=f'{scripts}:/usr/bin:/bin', WOVEN_RELEASE_WORK=str(root),
+                       WOVEN_RELEASE_SHA=SHA, CREATE=json.dumps(create), FAIL_UPLOAD='yes' if fail_upload else 'no')
+            result = subprocess.run(['bash', str(scripts / 'cut-release.sh'), 'ship', '0.7.0'],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            self.assertEqual(draft_id.read_text().strip() if draft_id.exists() else None,
+                             '73' if create['draft'] else None)
+            calls = gh_log.read_text()
+            self.assertEqual(calls.splitlines()[:2], ['access', 'release view'])
+            self.assertEqual(calls.count('api '), 1)
+            self.assertEqual(calls.count('release view'), 1 + len(views))
+            self.assertEqual(calls.count('release upload'), int(upload))
+            self.assertEqual(' tag -a ' in git_log.read_text(), success)
+            self.assertEqual(' push ' in git_log.read_text(), success)
+
+        starting = dict(empty, assets=[dict(app, state='starter', digest=None)])
+        check(['missing', empty, 'missing', starting, dict(empty, assets=[app]),
+               dict(empty, assets=[app, dict(metadata, digest=None)]), complete], success=True, upload=True)
+        check([], create=dict(created, draft=False))
+        check(['missing'] * 13)
+        check(['denied'])
+        for change in (dict(databaseId=74), dict(isDraft=False), dict(isPrerelease=True),
+                       dict(targetCommitish=OLD), dict(tagName=STATE[0]), dict(assets=[app])):
+            with self.subTest(change=change):
+                check([dict(empty, **change)])
+        check([empty], upload=True, fail_upload=True)
+        for assets in ([dict(app, state='starter')], [dict(app, digest='wrong')], [app, app], [dict(app, name='other')]):
+            with self.subTest(assets=assets):
+                check([empty, dict(empty, assets=assets)], upload=True)
+        check([empty, dict(complete, databaseId=74)], upload=True)
+        check([empty] + ['missing'] * 13, upload=True)
+        check([empty] + [starting] * 13, upload=True)
 
     def test_lock_and_publication_state(self):
         lock = [sys.executable, str(SCRIPTS / 'release-lock.py')]

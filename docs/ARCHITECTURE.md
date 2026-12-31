@@ -102,7 +102,9 @@ its **folder** too.
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
   machine of this tailnet, and asks before upgrading it to a WebSocket. A
-  machine shared in from another tailnet is refused.
+  machine shared in from another tailnet is refused. Tailscale is asked anew
+  for every caller: no answer is kept, and none that was asked for before the
+  caller arrived lets it in. While Tailscale does not answer, nobody is let in.
 - Both the tailnet socket and the local socket upgrade only the handshake a
   Woven client makes: a `GET` with `Connection: upgrade` to just `websocket`,
   version 13 with one valid key, no body and no `Origin`. Anything else is
@@ -190,7 +192,8 @@ machine.
   in each direction have separate identifiers. The server lists these links
   separately from machines. A local Mac UI can ask the connected device to
   make or remove managed folders, start or move a chat, send or interrupt
-  a turn, continue a chat, set a goal or read the open chat’s status.
+  a turn, continue a chat, set a goal, read the open chat’s status or report
+  its resource use.
   The Mac shows finished items from its library as they sync. Leaving the
   foreground closes the connections.
   Other requests such as provider settings are unavailable on this link.
@@ -203,10 +206,9 @@ machine.
   so the core lists every machine's tasks from the device's library
   (`ListSchedules` is a core route), with no last-run state of its own, since
   a device runs no schedules. Last runs come from each connected machine, and
-  a task is saved and deleted on the machine that owns it. A device holds no
-  databases: its UI lists them from a connected machine's server and reads a
-  database's tables and rows from its owner, or from any online machine's
-  latest copy. The price list for API estimates is read from an online
+  a task is saved and deleted on the machine that owns it. A device runs no
+  data scripts: its core sends an app's request to the machine the app is
+  linked to (see App data). The price list for API estimates is read from an online
   machine. While Usage → Limits is open, the UI asks each connected machine
   for its live limits. Only that machine's server reads its own sign-ins.
   The device's core neither reads nor stores provider limits.
@@ -234,6 +236,19 @@ events. Its types are defined once in `protocol/`.
   this machine's own network addresses. While none is one Tailscale gives out,
   Tailscale is disconnected or not installed, and is not asked. While it is
   connected, it is asked every 30 seconds, for the other machines.
+- Many callers do not become many requests. Those asking Tailscale the same
+  thing while it is being asked share the next request, at most four are under
+  way, and each has a time limit. After a failure it is left alone for a
+  second, then for longer each time, up to ten; reconnecting ends that.
+- On a Mac no Tailscale program is ever started. The one inside Tailscale.app,
+  which `tailscale` may also run, can save and remove VPN configurations as it
+  starts, even to read the status, and can leave Tailscale disconnected. The
+  server reads the status from the running Tailscale instead, over its local
+  API, found and authorized as Tailscale's own separate command line does it
+  (`TailscaleLocalAPI`). It works with the standalone app, the App Store app
+  and `tailscaled`, makes only the two requests that read, uses the read-only
+  password where Tailscale offers one, and sends a password only to
+  `127.0.0.1`. On Linux the server runs `tailscale`.
 - A server keeps trying a machine it cannot reach, waiting longer each time,
   up to a minute. A machine back on the tailnet does not wait for that: it
   reaches for the other machines at once, and a server that hears from a
@@ -270,10 +285,10 @@ Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
 names under `.localhost`, addresses starting `127.`, `::1`) is that machine's own, on
 every port, for pages and WebSockets alike. A tab opened by hand belongs to
 this Mac. A tab a session's `browser` call opens, or a link the person follows
-in a chat, belongs to the chat's machine. A tab a page opens, and every
-navigation, keeps its tab's machine. The address stays as written, so a page
-on another machine's `localhost` keeps its origin, its secure context, its
-cookies and its sign-in redirects.
+in a chat or channel, belongs to the machine that chat or channel runs on. A
+tab a page opens, and every navigation, keeps its tab's machine. The address
+stays as written, so a page on another machine's `localhost` keeps its origin,
+its secure context, its cookies and its sign-in redirects.
 
 - **The tab's side.** Tabs of this Mac use the browser's own profile and
   reach this Mac's loopback directly. The tabs of each other machine share an
@@ -330,18 +345,18 @@ later for a deleted parent are refused. Settings and sealed secrets are the
 exception: they are keyed by name, so they are never deleted. Unsetting one
 writes an empty value, and the newest write wins as usual.
 
-Large content (attachments, images, database copies, the visual replies agents
-show in chats) is stored by content digest in a file store beside the library and
+Large content (attachments, images, the visual replies agents show in chats) is stored by content digest in a file store beside the library and
 fetched by digest when needed.
 
 ### What syncs how
 
 - **Append-only**: session items, dictation history. Written
   once by the owning machine or Apple device, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), projects,
-  project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, model servers and their sealed keys, catalogs
-  and token limits, database descriptions, usage hours, pull request
+- **Newest write wins**: machines, sessions (initial title, folder, archived),
+  session titles, deleted channel threads, projects,
+  project joins, folders, folder references, settings, Vault items, schedules,
+  scheduled task runs, sealed secrets, model servers and their sealed keys,
+  catalogs and token limits, usage hours, pull request
   links, the in-app browser's tabs and its sealed cookies. Only the owning
   machine writes its timers, wake-ups, pull request links and `usage_hours`
   rows; a
@@ -355,10 +370,19 @@ fetched by digest when needed.
   No separate copy appears.
 - **Never syncs**: sync cursors, this machine's identifier, live state, native
   session handles' process state, provider sign-ins, how far the harness
-  histories have been read, the responses read from them, and the Library's
-  index (below), which each library works out from the transcript it holds.
+  histories have been read, the responses read from them, the Library's
+  index (below), which each library works out from the transcript it holds,
+  and the last answers apps showed on this machine or device (see App data).
 
-Rows that belong to a machine or an Apple device (sessions, folders, databases,
+The name a chat started with stays on its session. Its first words and then
+its generated title share one automatic row in `session_titles`. The name
+the person gives it has its own row and always takes precedence, even when
+they rename it offline. Neither title changes when another machine marks
+the chat read or pins it. For a channel chat the runtime handles renames
+and supplies the current title in the automatic row. Both kinds of row
+belong to the session and go with it when it is deleted.
+
+Rows that belong to a machine or an Apple device (sessions, folders,
 timers, wake-ups, pull request links) carry its identifier in a column. Ownership is never held in a
 side table.
 
@@ -719,6 +743,23 @@ next message resumes it. While a chat's subagents that wake it work for it,
 or their report is due, its goal waits: the turn the report starts continues
 it.
 
+A channel's main chat and each of its threads has a goal of its own, by the same
+rules, which the channels runtime keeps (`channels/src/goals.ts`).
+`conversation.goal` sets or clears it on the channel's machine. The runtime adds
+the next turn in the commit that ends the one before, so a crash neither loses
+nor repeats it, and the chat is never idle between: its timers wait. A goal's
+turn is any other turn, so a model out of usage falls back or fails it as it
+does a message's. The goal waits while the server says a session the chat
+started owes it a report (`sessions.owed`), until any message comes: its turn
+then decides what is next. It is in the channel's tables: it moves with the
+channel, and ends with its thread. Deleting a channel marks its goals in the
+same update, and they are paused when it next opens, before any of its work
+goes on. A goal's messages carry its ID: one still queued is taken back once the
+goal is cleared, replaced or paused, and the runtime's own `goal_met` ends only
+a goal that is not paused and that the model was told of. That it was met,
+or paused for doing nothing, is an entry of its own, which the library saves as
+a notice from the goal.
+
 ### Subagents
 
 All sessions are ordinary persistent chats the person can inspect, answer,
@@ -756,8 +797,10 @@ for permissions and waits.
   never reattaches them. These are ordinary synced session writes, subject
   to whole-row newest-wins for concurrent edits. Explicit deletion markers
   carry `tree_deleted` so a subagent arriving later is also deleted and a
-  late independent is detached. Retiring a moved channel's mirrored sessions and
-  removing a machine do not authorize deletion of work on other machines.
+  late independent is detached. Retiring a moved channel's mirrored sessions,
+  deleting a channel's thread and removing a machine do not authorize deletion
+  of work: every session started from a deleted thread stays, attached by an
+  earlier release or not, and reports as below.
 - **Delivery.** `wake` defaults to true for either kind. Turning it off
   suppresses completion reports only. Questions, forms and eligible approvals
   still go to the manager. Independent work never holds up the manager's own
@@ -810,11 +853,19 @@ for permissions and waits.
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
   The channel's server delivers one session report at a time through its
   runtime to the launching chat. Requests from that chat count as asks.
-  A session whose channel chat is gone (a legacy deleted thread, or a new session
+  A session whose channel chat is gone (a deleted thread, or a new session
   as the channel moved) reports to the chat that holds its conversation
-  now, else the channel's main chat, found from its first message's author; a
+  now, else the channel's main chat, found from its first message's author. That
+  chat may then answer, direct and stop it: a thread's new session once it is
+  here, the main chat only once that thread's own deletion is recorded here
+  (`deleted_channel_threads`), whether or not the thread was ever saved, not
+  while its copy is just missing. Every tool call names the channel chat it is
+  made from: one that names none is refused, never taken for the main chat, as
+  are those of a deleted thread's unfinished work, by the runtime and again by
+  the server. A
   turn that ended before its chat went counts as reported, as that chat's
-  record went with it. A channel's start in a thread its machine has not saved
+  record went with it. For a deleted thread that is the time of its deletion,
+  on whichever machine the channel was. A channel's start in a thread its machine has not saved
   yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
   session and its turn's end, which a channel keeps as it moves, and the
@@ -884,6 +935,17 @@ for permissions and waits.
   transcript for delivery and turn timing without taking a row. Questions,
   stop notices and reports from independently managed sessions keep their
   compact rows. The subagent's chat opens with a rule naming its parent.
+  A channel's chat shows the same card and overview for each session started
+  from it, though they are managed independently, and calls them sessions.
+  The channel's server gives its runtime the `subagentStarted` notice with
+  `start_session`'s result (`_meta.wovenSession`). The runtime keeps it with
+  the call and saves it after the call in the library's copy, so the card stays
+  where the session was started, live, in a saved copy and after a move. The
+  overview is found by channel and conversation, which a move keeps. A report
+  takes no row once its chat has the session's card. The card shows the name
+  and outcome the report gave once the session is deleted, and the outcome while
+  its machine cannot be reached. Lists read where a
+  channel's sessions stand (`Session.subagent`) as they do for subagents.
   Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
@@ -924,9 +986,8 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 - **Merging.** A pull request the agent merged or closed itself ends its
   watch in silence. One merged by someone else wakes the chat once to switch
   back to its base, pull and remove its worktree; one closed unmerged only
-  says so (`pullRequestEnded`). Either settles the chat once its turn ends,
-  unless that turn failed or was stopped, a goal goes on, or it is pinned in
-  the Inbox. Settling a chat, on any machine, ends its watches on its owner.
+  says so (`pullRequestEnded`). Neither settles the chat: only the person
+  does. Settling a chat, on any machine, ends its watches on its owner.
   A goal is not met while a watch remains, and goes on when one ends.
 - **The chat.** The chat's row in Recents, a project and the Inbox shows its
   pull request's number in the color of how it stands.
@@ -1000,6 +1061,18 @@ Each `turnEnded` notice says what the turn ran with (`ran`: runtime, model,
 thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
+
+## System resources
+
+While Usage → Resources is visible, the Mac asks each online machine directly
+for a reading every five seconds (`ReadResources`). For a connected iPhone or iPad
+the local server makes that one request over the device's existing link
+(`OnDevice`). Each host measures its own CPU time and physical memory.
+A Mac or Linux server reports the same volume as Settings → Devices.
+An iPhone or iPad never sends disk space over the tailnet. The Mac server
+reads CPU temperatures from AppleSMC when available. Linux reads CPU and
+system chip temperatures from hwmon and thermal zones. Apple platforms
+also report the system thermal state. Readings are never written to the library.
 
 ## Usage
 
@@ -1116,9 +1189,10 @@ release run stay in a local table. Only a release server sends. See
 
 ## The Library
 
-The Library page is one stream of the links, images and files the person and
-their agents sent each other, in every chat and channel chat. Notes,
-apps and visual replies are not in it.
+On Mac the Library page switches between Vault and History. Each has its
+own search and pagination. History lists the links, images and files the
+person and their agents sent each other in every chat and channel chat.
+It excludes notes, apps and visual replies.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -1137,6 +1211,52 @@ apps and visual replies are not in it.
   itself nor a name reserved for examples. A path in text is never an item.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
+
+## Vault
+
+Vault holds web links and files a person explicitly saves. Each row of
+`vault` has an identifier, title, note, capture time and either a web
+address or an attachment (file name, MIME type, size and digest). The app
+puts the original file, up to 25 MiB, into its server's content store before
+saving the row. Only a copy prepared as a message attachment is resized.
+A computer fetches missing files on demand. An iPhone or iPad hands locally
+saved files to each linked computer alongside its chat attachments.
+
+The portable core handles saves, edits, deletion and paged search on every
+host. Saving the same address or file digest again on a host that has it
+keeps the existing title and note and brings the item to the top. Two hosts
+saving a new item while apart can each add a row. Deletion spreads by the
+usual marker.
+
+On Mac a Vault item opens inside the current Vault view. Files use Quick
+Look. Opening a link creates a temporary page in the Mac's Woven browser
+profile. The page belongs to the item view and stays out of the workspace
+and synced tab list. Web links the person opens in a new window load in
+the same preview. Unsolicited popups stay blocked. Only Ask agent prepares
+a chat draft.
+
+The Mac and iOS share extensions accept a web URL, text containing one,
+or a file. They publish a link request or a directory containing the file
+atomically to the app group's inbox. No extension has the library or a server connection.
+The app watches that directory and checks it when connected, on return to
+the foreground on iOS and when Vault opens. It hands each request to its
+own server and removes the file after success. Failed uploads stay queued.
+The person can discard a share the app cannot read. Only the app reads
+file dates and removes abandoned staging directories older than a day.
+The capture identifier stays with a request across retries. When a save matches an existing item,
+the receiving library keeps just the duplicate capture ID locally in
+`vault_receipts`. A retry after deletion cannot restore the item. Debug
+and distribution apps have separate groups, as does each Mac development
+instance.
+
+The Vault tool group offers `search_vault` and `read_vault_file` in the core
+catalog, including chats on iPhone and iPad. Search covers saved metadata.
+Reading a file requires its live Vault item ID. It returns a supported
+image up to 3 MiB, UTF-8 text or chunks of the original bytes. On Mac,
+iPhone and iPad, ImageIO can also make a PNG preview of larger images
+and formats such as HEIC. Raw reads always return the original bytes.
+Saving a link does no network lookup. An agent needs access to the
+original site to read anything beyond the saved context.
 
 ## Projects and the sidebar
 
@@ -1207,7 +1327,9 @@ in `settled_at`, like `read_at`, and the settle action's clock stamp in
 `settled_order`. The Settled shelf lists the latest settle first. A newer
 shown item brings the session back. Starting a turn clears both fields even
 when the turn starts without a message, so the chat leaves Working for the
-main Inbox when the turn ends. A subagent's chat is left out while
+main Inbox when the turn ends. While a subagent of it, however deep, runs a
+turn, a chat or channel chat is under Working too, its own turn ended or
+not. One pinned in the Inbox stays under Pinned. A subagent's chat is left out while
 its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its channel's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
@@ -1225,25 +1347,47 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. A project in the
-sidebar lists the notes and apps filed in it, beside its chats.
+of the app's document, and it can be linked to data kept outside the library. A
+project in the sidebar lists the notes and apps filed in it, beside its chats.
 
-## Databases
+### App data
 
-A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
+Woven Matter has no database feature. Data an app shows is kept however the
+agent that keeps it chose: an SQLite file, Postgres, plain files, an online
+service. The library holds only the app's link (`AppDataLink`, in its
+document): the machine that has the data, and one executable script there that
+reads and saves it. The data itself never enters the library and never syncs.
 
-- It lives on one owning machine. That machine's server is its only writer.
-- Any machine can write to it: the write goes to the owner's server through the
-  Woven MCP and is carried out there. If the owner is unreachable the write
-  fails with a clear message.
-- After a write the owner publishes a copy. Every machine keeps the latest copy
-  and reads from it, so linked content still shows data when the owner is away.
+- **A request.** The page calls `wovenData`, and the UI passes the request to
+  its own server as `apps.data`. The server the link names runs the script: one
+  process a request, in the script's folder, with the request's JSON on standard
+  input and the answer's JSON from standard output. Any other server or device
+  sends the request to that machine once; it is never sent on again. A request
+  names the link its app was opened with, and is refused once the app is linked
+  to other data. The page
+  has no other way out: no file, no network, and no script but this one.
+- **Staying current.** Nothing is pushed. While an app is on screen it asks again
+  every two seconds, and less often when the script is slow. An answer the
+  page already has comes back as its digest alone.
+- **Away.** Each server and device keeps the last answers another machine gave
+  the apps opened there, beside its library and bounded for each app. An app
+  opens with them at once, then asks for what is there now. While the machine
+  is unreachable the app keeps showing them, and says from when they are.
+  A request that is not watched, such as a save, fails with a clear message and
+  is not queued. One that was sent and got no answer may have been carried out.
+- **Linking.** Only a chat on the machine that has the script links an app to it
+  (`dataScript`). The script then runs with the server's own access, so a chat
+  whose permission mode asks the person for anything asks them for this. A
+  chat or channel anywhere uses the same link with `ask_app_data`.
+- **Limits.** A script has a minute, an answer fits in one message, and six
+  requests of one script run at once. There is no other limit but the storage's.
+- **Backup.** Woven Matter does not back this data up. Agents are told so.
 
 ## The Woven MCP
 
 Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
-tool that concerns another machine (a database it owns, a session it runs) is
+tool that concerns another machine (a session it runs, data it holds) is
 forwarded to that machine's server. A connected Mac UI handles visible browser
 tabs, Computer Use and `preview_html`. The preview renders a visual reply
 in a hidden web view and returns a screenshot without saving it.
@@ -1320,7 +1464,8 @@ in a hidden web view and returns a screenshot without saving it.
   `preview_html`, `browser`, `computer` and `simulator` put their images
   beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
-  use. A tool in no group (goals, places, `render_html`, `preview_html`,
+  use. A tool in no group (goals, places, `list_channels`,
+  `list_channel_groups`, `render_html`, `preview_html`,
   `send_file`, `simulator`, `request_secret`, `use_secret`, `watch_pull_request` and `unwatch_pull_request`) is
   always offered to sessions. Channels can call only tools intended for them.
   The synced setting `channels.wovenTools` stores **Give channels Woven MCP**,
@@ -1336,8 +1481,9 @@ in a hidden web view and returns a screenshot without saving it.
   for them.
 - Sessions and channels alike start (`start_session`), steer (`send_to_session`),
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
-  machine. Each call runs on the session's owner. Only the launching chat
-  may change or stop it. Message authorship never grants that authority.
+  machine. Each call runs on the session's owner. Only the launching chat,
+  or for a channel the chat that took its place (see Subagents), may change or
+  stop it. Message authorship never grants that authority.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -1431,14 +1577,15 @@ runs gets them, whatever its harness. Agents never connect to them directly.
 
 ## Scheduling
 
-Each server has one scheduler. Scheduled tasks, timers and wake-ups are
-entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
-only that machine's server writes and fires it. A scheduled task belongs to its
-project and runs only on the project's devices: its preferred device while
-that is online and one of them, else the first of them online, in the order
-they joined it. A linked machine counts as online even when its library
-cannot sync. A new or edited entry counts its occurrences from when it was
-written, so every machine works out the same ones.
+Each server has one scheduler. Scheduled tasks, timers and wake-ups are entries
+in `schedules`. A timer or wake-up belongs to its chat's machine, and only that
+machine's server writes and fires it. One of a channel's chat belongs to the
+channel (below). A scheduled task belongs to its project and runs only on the
+project's devices: its preferred device while that is online and one of them,
+else the first of them online, in the order they joined it. A linked machine
+counts as online even when its library cannot sync. A new or edited entry counts
+its occurrences from when it was written, so every machine works out the same
+ones.
 
 A server that has just started, or woken from sleep, runs no task until it has
 pulled afresh from every machine it can reach. Before taking over a task, or
@@ -1459,6 +1606,50 @@ harness than the task's (it was switched), when the task starts a new one with
 its own. An entry that came due while the machines that run it were off fires
 once, late, when one is back. No occurrence fires twice, unless the devices
 that could run it cannot reach each other at that moment.
+
+A channel's agent uses the same schedule tools, when its **Timers** and
+**Scheduled tasks** groups allow them (either one also lists and deletes both
+kinds, as in a chat), and the same entries. Its timers and wake-ups prompt the
+main chat or thread that set them, through the channels runtime, as a message
+that says what sent it. One that finds the chat in a turn, or the runtime not
+running or not answering, is tried again a little later, and holds up no other
+entry. A runtime that gets to one more than ten seconds after it was sent
+refuses it, so the scheduler, which stops waiting shortly after that, can look
+again at whether it is still to fire and send it again, ever less often while
+nothing answers. A repeat adds nothing while the one before may still be taken,
+and at most ten of one timer's can hang in the runtime. The runtime takes each occurrence once by a delivery id
+made from the entry and its time, which it keeps with the message itself, and
+says since when it has it; the entry moves on only after that, from the later of
+that time and when it was due, so neither a lost answer, a restart, a move nor a
+clock that is off loses or repeats one. A one-time entry is deleted only if it is
+still as it was sent. While the
+channel or chat is in the Trash, or the channel may not use Timers, a timer
+waits, and then fires once, late. Such a timer is the channel's, and names no
+machine: it is listed with the machine and chat the library names, and any
+machine may write or delete it. Which machine fires it is for the runtimes to say,
+as the library's record can be behind. A server sends a due timer to its own
+runtime when it has saved the channel's chats itself, which a move deletes on the
+machine it leaves, and no move holds the channel there. A move given back holds it
+on the new machine until the copy there is removed, whatever machine the library
+names: the runtime does not open that copy when it starts, and nothing it says is
+saved. The new machine removes nothing before it has saved that it gave the move
+back, and does not answer that it did, unless a restart left the move: it then
+answers so, and if it could not save it, the copy stays, closed, until the server
+or the runtime there next starts or another move begins. The runtime takes a timer only
+if it runs the channel, and refuses one for a channel in the Trash, stopped for a
+move or not on that machine, in the same commit that would add it. If the channel
+is stopped just after that, the answer is still that it was taken. A refused timer
+stays due, and is sent again when the runtime announces a change or a minute later.
+So a move changes no timer. Its switch sends the new machine what sync may not have
+brought it yet, as synced rows with their own stamps: the latest deletions, and
+as many of the channel's timers as one piece of a move holds, the latest first.
+It also says when each last fired, which is the machine's own to know. Nothing
+of this can stop the move, and the new machine then needs the old one only for a
+timer that neither sync nor the switch brought it. A timer goes with a channel
+recorded as deleted, or a thread that is (`deleted_channel_threads`), and is never
+sent to another chat instead; one whose chat is only not known here stays due. A task a channel creates runs in a session of its own,
+as any task does.
+
 The Scheduled tasks page lists every task and lets the person create, edit and
 delete them. A session a task starts names the task, so for a task that starts
 a new session each run the page lists those sessions.
@@ -1485,9 +1676,28 @@ keeps it for all its channels.
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
   write. Profiles and the name apply at once; the rest at a runtime's next
-  start or a channel's next open; the sidebar's groups and order are
-  `channels.layout`, which the app writes. A runtime that kept them on its own
-  machine in an earlier release saves them there once.
+  start or a channel's next open. A profile's speed is kept as the person set
+  it on every machine, and each runtime applies it where its own machine's
+  sign-in offers it, read as Pi Durable's chats read it: to the main model or
+  the fallback in its place, and Standard to everything else. The sidebar's
+  groups and order are
+  `channels.layout`, which the app writes, and any server for the channel group
+  tools (`list_channel_groups`, `set_channel_group`, `create_channel_group`,
+  `rename_channel_group`, `remove_channel_group`). Those run on the caller's own
+  server, for every machine's channels, whether or not the app is open or the
+  channel's machine is online. A server reads, checks and writes the layout in
+  one transaction, and changes nothing while part of what is stored cannot be
+  read. The app saves what the person did, not the layout it shows
+  (`ChannelsLayoutEdit`), with the value it was made on (`replacing` of
+  `settings.set`): when the layout changed meanwhile the server writes nothing
+  and answers with the stored one, and the app does the same again on that.
+  It is one synced setting, so of two changes made on machines that have not
+  synced, the later one stays. A runtime that kept them on its own
+  machine in an earlier release saves them there once. The icon the person
+  gave a channel, a Lucide icon's name, is a setting of its own,
+  `channels.icon.<channel>`, which the app writes: it is the same on every
+  machine, stays through a move and never reaches the runtime. Purging the
+  channel unsets it.
 - Earlier releases gave channels another name, and used it in their tables,
   identifiers, settings, the records the runtime keeps and the folders. On
   every start, before anything opens them, the server converts what they saved
@@ -1530,11 +1740,28 @@ keeps it for all its channels.
   saved there as a `visualReply` item in place of its call. Its HTML is stored
   once, in the content store, and a channel's new machine fetches by digest
   what it does not hold as the items arrive.
-- A chat message can carry images the person attached, made as a session's
-  are and stored in the content store of the channel's machine. The runtime
-  keeps only their references and reads an image by digest through the server
-  (`content.file`) whenever a model is to see it. The library saves them as
-  the message's attachments.
+- A chat message can carry files the person attached, within a session's
+  limits, prepared as a session's are and put in the content store of the
+  channel's machine as it is sent, where they stay. An attached note or chat is one of
+  them, made into a file by the app as it is for a session. The runtime reads each by digest through
+  the server (`content.file`) and gives the model what a Pi Durable chat gets:
+  an image as an image, a text file as its text, any other file by its path in
+  the store, which the channel's tools read. Text files past 100,000 bytes in
+  one message go by path too, so one cannot fill a channel's context for good. The message's entry
+  keeps the references, which the chat shows and the library saves as the
+  message's attachments, never the text or path given to the model. The saved
+  message has a reference in place of each path; every model request, the
+  summarizer's too, puts in the file's path on the machine the channel is on, or
+  says it is not there yet. A stop or a move does not wait for such a lookup. That is only for files attached in the conversation or
+  inherited by its thread: a reference anyone quotes from elsewhere stays text. A stop, or the
+  deletion of its thread, also drops a message whose files are still being read.
+- The app gives each message it sends an id (`clientId` of `message.send`), which the
+  message's entry carries. It shows the message faded, with its files, until that entry comes:
+  while the channel works, once its running tools finish.
+- A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
+  which both run). The runtime sends the running turn's checklist as a `plan`,
+  apart from the entries, and reads it back from the transcript for whoever
+  opens the chat part-way. Its turn's end clears it.
 - A channel hands the person a file from its folder with `send_file` too. The
   runtime reads it as the channel's tools do, and sends its bytes with the call;
   the server makes the same `Attachment` from them and returns it with the
@@ -1546,7 +1773,7 @@ keeps it for all its channels.
   stops as notices. Their usage is read from the store of its machine.
 - Channel chats use the session’s synced read state. Running turns are
   live state. Only the channel’s own turn counts, excluding subagents
-  and background work. The runtime broadcasts `runs.changed` per channel
+  and background work; the Inbox adds its subagents’ turns itself. The runtime broadcasts `runs.changed` per channel
   and returns its active turns with `runs.list`. On connection the UI
   requests the list and keeps updates received while waiting. It clears
   that machine’s running indicators when the runtime disconnects.
@@ -1578,7 +1805,9 @@ keeps it for all its channels.
   old machine; only a folder directly in `Channels` is ever removed.
   The runtime's database (its channels, chats, memories) is in the server's
   data folder (`channels/`); what runs the runtime (sockets, logs, which channel a
-  move holds) is kept outside it.
+  move holds) is kept outside it. Work a restart or a move interrupted goes on
+  once the server is connected, or after 20 seconds: its files and credentials
+  come from the server.
 - **Moving a channel** takes one channel to another machine, in this order:
   its machine stops the channel (running turns are interrupted; Pi Durable
   picks them up wherever it starts next); writes out its rows and its folder
@@ -1588,7 +1817,8 @@ keeps it for all its channels.
   library holds every chat of it; the target writes itself as the channel's
   machine; the old machine removes its copy. Any failure before the switch
   leaves the channel where it was: the target removes what it received and
-  the old machine starts it again. Each side records its step, and a channel
+  the old machine starts it again and ends its open chats, which the apps open
+  again as they are now. Each side records its step, and a channel
   a step holds is not opened when the runtime starts, so a restart ends in one
   of those two states and never runs it on both. One move runs at a time on a
   machine. Sign-ins that are per machine are made again on the new one.
@@ -1604,17 +1834,52 @@ keeps it for all its channels.
 - A channel's new machine saves its chats under sessions of its own, under a
   stint new each time the channel arrives, and carries over what the person
   set on the old ones: title, Trash, project, pin and read state. Deleting a
-  channel chat deletes it in the runtime, so it never comes back.
+  thread deletes it in the runtime, which records that first: from then on it
+  refuses messages to the thread and stops its work, again when the channel next
+  opens, here or where it moved, if that was cut short. The deletion does not
+  wait for the work to stop. The runtime names the channel's deleted threads to
+  the server, each with the time it was deleted, on every connection and
+  whenever they change. The server deletes the copy it has of any, so none comes
+  back or is left behind, and records the deletion once in
+  `deleted_channel_threads`, by channel and conversation, as the thread's session
+  is another on each machine. A library that knows of a deletion holds no copy of
+  the thread: those it has go, and one that comes later, from the runtime, a move
+  or another machine, is not saved. A channel chat's session id ends with its
+  channel and conversation, so this needs no other row and the order does not
+  matter. Purging the channel keeps the record; the runtime first saves what the
+  library lacks, and refuses the purge when it cannot or when the channel's
+  deletions changed meanwhile. The deleted threads, their times and
+  the delivery ids of reports go with a channel that moves. A machine that
+  receives a channel refuses to delete its threads or to purge it until the move
+  is committed: a move given back could not take that back.
 
 ## Sign-ins and secrets
 
-- A running chat can call `request_secret`. Only the card description is
-  live prompt state. The UI submits values directly to the session owner
-  with `SubmitSecret`. They never travel as a prompt answer, a chat message,
-  a runtime event or an argument to an agent tool. Stop, timeout, decline
-  and turn end close the prompt. A retry key lasts for that turn.
+- A running chat can call `request_secret`, a channel's main chat or thread
+  too. Only the card description is live prompt state. The UI submits values
+  directly to the session owner with `SubmitSecret`, or to the server of the
+  channel's machine with `AnswerChannelSecret`. They never travel as a prompt
+  answer, a chat message, a runtime event or an argument to an agent tool.
+  Stop, timeout, decline and turn end close the prompt. A retry key lasts for
+  that turn.
+- A channel's cards stay in its machine's server. The channels runtime
+  never hears of a card or its value, only the tool's result, and neither
+  `ChannelsCall` nor a Woven tool can answer one. As with a chat's card, the
+  server takes the word of a program running as the person that it is their
+  app. Every app that follows the channels shows the card in the chat that
+  asked; the first answer closes it for all.
+- A channel's card belongs to the turn that asked, which the runtime names on
+  each Woven tool call. The runtime says each turn's end itself
+  (`turn.ended`), apart from which chats are running, as those can show two
+  turns in a row as one. The server marks a turn over as it hears of a Stop,
+  its end, any Woven call of a later turn of the chat or the runtime
+  stopping, in the order of the runtime's messages, so a request still on its
+  way then opens nothing. A call of an earlier turn ends nothing. An app drops a card with the connection it came over, and answers
+  only over that connection.
 - By default the owner keeps a value in memory for at most 24 hours.
-  Only that session can call `use_secret` with the returned reference.
+  Only that session, or that one channel chat, can call `use_secret` with the
+  returned reference. Moving or deleting the channel, or deleting the
+  thread, closes its cards and drops its references.
   The owner removes it before trying the approved operation, even on
   failure. The operation is fixed before asking. A Mac can import the
   selected PKCS#12 bytes into Keychain. A local UI can approve saving a
@@ -1748,8 +2013,18 @@ over SSH, to the release that Mac carries.
 
 `scripts/build_and_run.sh --instance NAME` builds the app and starts it with
 its own bundle identifier, data folder and server. It never reads or changes
-the data of an installed app. `--port PORT` puts that instance's server on the
-tailnet on that port.
+the data of an installed app. Its server stays off the tailnet and never asks
+Tailscale, as does a debug `woven-server` not told where to listen.
+
+- `--loopback PORT` opens it on `127.0.0.1` alone, to programs on this Mac.
+  This is what the Simulator connects to, and how two instances link
+  (`tailnet-peer-ports` in the data folder). Only debug builds have it, only
+  for a named instance. A debug build in the Simulator connects to it when
+  launched with `WOVENMATTER_CONNECT_LOOPBACK`, and then reaches nothing else:
+  it has a data folder of its own, and saved, listed and entered addresses
+  count only on `127.0.0.1`. Launched without it, only tailnet addresses count.
+- `--port PORT` puts it on the live tailnet on that port. Use it only to try
+  something with another computer, a real iPhone or iPad, or Tailscale itself.
 
 ## Tests
 
@@ -1758,5 +2033,6 @@ behaviour that would hurt if it broke: sync converging, a transcript being
 saved once, an owner being the only writer, a session surviving a restart. One
 test per behaviour, at the level where the behaviour lives. No tests for
 removed features, for wording, or for how code is arranged. Tests use a
-stand-in runtime and never call a provider. `scripts/test-changes.sh` runs
+stand-in runtime and never call a provider. They use a stand-in tailnet and
+never ask the Tailscale of the machine they run on. `scripts/test-changes.sh` runs
 them.

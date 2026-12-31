@@ -1,5 +1,6 @@
 import { CODEMODE_TOOL_NAME } from '@earendil-works/pi-durable/codemode';
-import { checklistName, subagentName } from './tools.mjs';
+import { checklistName, checklistOf } from './checklist.mjs';
+import { subagentName } from './tools.mjs';
 
 const kinds = { read: 'read', write: 'edit', edit: 'edit', bash: 'execute', web_search: 'search', web_read: 'fetch', [checklistName]: 'think', [CODEMODE_TOOL_NAME]: 'execute' };
 const outputLimit = 16384;
@@ -164,7 +165,8 @@ export class Projection {
       } else {
         await this.send({ sessionUpdate: 'tool_call_update', toolCallId: message.toolCallId, status, content: content(message.content), rawOutput: message.details ?? null });
       }
-      if (message.toolName === checklistName && !message.isError && Array.isArray(message.details?.checklist)) await this.plan(message.details.checklist);
+      const checklist = checklistOf(message);
+      if (checklist) await this.plan(checklist);
     }
     this.track(message);
   }

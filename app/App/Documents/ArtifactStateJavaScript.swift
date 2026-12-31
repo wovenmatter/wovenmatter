@@ -37,7 +37,6 @@ public enum ArtifactStateJavaScript {
       };
       // Interfaces redraw from these events, so saving or echoing the same values stays silent.
       let notified = canonical(appValues());
-      let deliveredData = canonical(window.wovenMatterData);
       const notify = () => {
         const values = appValues(), current = canonical(values);
         if (current === notified) return;
@@ -153,18 +152,11 @@ public enum ArtifactStateJavaScript {
         ready
       }), writable: false, configurable: false});
       window.__wovenArtifactRetry = retry;
-      // Native data refreshes do not reload the document or discard unsaved UI.
-      // `dataChanged` says whether `data` is a refresh. A caller that omits it gets a comparison.
-      window.__wovenArtifactUpdate = (token, state, data, dataChanged) => {
+      // State saved elsewhere does not reload the document or discard unsaved UI.
+      window.__wovenArtifactUpdate = (token, state) => {
         if (token !== config.token) return;
         applyCanonical(state);
-        const refreshed = dataChanged == null ? canonical(data) !== deliveredData : Boolean(dataChanged);
-        if (refreshed) {
-          deliveredData = canonical(data);
-          window.wovenMatterData = data;
-        }
         project();
-        if (refreshed) window.dispatchEvent(new CustomEvent('wovenmatterdatachange', {detail: data}));
       };
       // Read-only text stays a managed control after it stops being contenteditable,
       // so later refreshes still reach it and duplicate keys keep their positions.

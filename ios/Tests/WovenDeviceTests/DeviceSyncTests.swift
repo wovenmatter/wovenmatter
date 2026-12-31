@@ -13,11 +13,11 @@ import WovenServerCore
 private final class TestDirectory: Peers {
   private let entries = Mutex<[String: PeerStatus]>([:])
 
-  func advertise(_ library: Library, at address: String) async throws {
+  func advertise(_ library: Library, at address: String, port: Int = wovenPort) async throws {
     let machine = try #require(try await library.machine(library.machineID))
     entries.withLock {
       $0[machine.id] = PeerStatus(online: true, syncs: true, appVersion: appVersion,
-                                  address: address, port: wovenPort, machine: machine)
+                                  address: address, port: port, machine: machine)
     }
   }
 
@@ -122,6 +122,11 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
     if case .visualReply(let reply) = item.content { reply } else { nil }
   }.first)
 
+  let data = Data("A file saved offline".utf8)
+  let storedFile = try await phone.ui.call(PutContent(data: data))
+  let vaultFile = Attachment(name: "Offline.txt", mimeType: "text/plain", digest: storedFile.digest, size: storedFile.size)
+  _ = try await phone.ui.call(SaveToVault(attachment: vaultFile))
+
   // Adding the Mac syncs both ways. A file the Mac does not take does not
   // hold up the rows; it reaches the Mac on the next connection that takes it.
   let code = try #require(ConnectionCode(code: "000-0AK"))
@@ -129,10 +134,13 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   let saved = try await phone.device.library.items(sessionID: chat.id).count
   #expect(try await eventually { try await mac.items(sessionID: chat.id).count == saved })
   #expect(try await !mac.hasContent(reply.digest))
+  #expect(try await eventually { try await mac.searchVault(SearchVault()).items.first?.attachment == vaultFile })
+  #expect(try await !mac.hasContent(vaultFile.digest))
   reachable.takesFiles.withLock { $0 = true }
   await phone.device.setActive(false)
   await phone.device.setActive(true)
   #expect(try await eventually { try await mac.hasContent(reply.digest) })
+  #expect(try await eventually { try await mac.content(vaultFile.digest)?.data == data })
   let onMac = Client(transport: connect(.local))
   _ = try await onMac.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI", platform: .mac), appVersion: appVersion))
   let note = try await onMac.call(CreateArtifact(kind: .note, title: "Groceries"))
@@ -303,6 +311,61 @@ func learnedMachinesStayReachableAfterTheFirstMacIsGoneAndThePhoneRestarts() asy
   let second = try await again.ui.call(CreateArtifact(kind: .note, title: "After restart"))
   #expect(try await eventually { (try? await linux.artifact(second.artifact.id)) != nil })
   await again.device.stop()
+}
+
+/// On the loopback a device links to the instance it is given and to the one that
+/// tells it of, on one address, and never dials a tailnet address, whether it was
+/// saved, listed or entered. On the tailnet it is the other way round.
+@Test(.timeLimit(.minutes(1)))
+func aDeviceOnTheLoopbackReachesOnlyDevelopmentInstances() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-loopback-\(UUID().uuidString)")
+  var libraries: [Library] = []
+  for name in ["One", "Two", "Real"] {
+    libraries.append(try await Library.open(folder: root.appendingPathComponent(name), machineName: name, platform: .mac))
+  }
+  let (one, two, real) = (libraries[0], libraries[1], libraries[2])
+  let tailnetHost = dotted(100, 65, 1, 1)
+  let peers = TestDirectory()
+  try await peers.advertise(two, at: DeviceNetwork.loopbackHost, port: 5002)
+  try await peers.advertise(real, at: tailnetHost)
+  let first = try await ServerCore.start(library: one, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                         dataFolder: root.appendingPathComponent("One"), peers: peers)
+  let second = try await ServerCore.start(library: two, appVersion: appVersion, runtimes: [StandInRuntime()],
+                                          dataFolder: root.appendingPathComponent("Two"), peers: TestDirectory())
+  let dialed = Mutex<Set<String>>([])
+  let dial: Machines.Dial = { host, port in
+    dialed.withLock { _ = $0.insert("\(host):\(port)") }
+    guard host == DeviceNetwork.loopbackHost, let core = [5001: first, 5002: second][port] else { throw ConnectionClosed() }
+    let (ours, theirs) = InMemoryTransport.pair()
+    Task { await core.serve(theirs, origin: .tailnet(name: "phone")) }
+    return ours
+  }
+  let folder = root.appendingPathComponent("phone")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let saved = ["real": AddressBook.Entry(name: "Real", host: tailnetHost, port: wovenPort)]
+  try JSONEncoder().encode(saved).write(to: folder.appendingPathComponent("machines.json"))
+
+  let phone = try await Device.start(Model(), folder: folder, network: .loopback, dial: dial)
+  try await phone.device.add(loopbackPort: 5001)
+  try #require(try await eventually {
+    Set(try await phone.ui.call(ListMachines()).filter(\.online).map(\.machine.id)) == [one.machineID, two.machineID]
+  })
+  let code = try #require(ConnectionCode(address: tailnetHost))
+  await #expect(throws: DeviceConnectionError.self) { try await phone.device.add(code) }
+  await #expect(throws: DeviceConnectionError.self) { try await phone.device.add(loopbackPort: 0) }
+  #expect(dialed.withLock { $0 } == ["127.0.0.1:5001", "127.0.0.1:5002"])
+  await phone.device.stop()
+
+  dialed.withLock { $0 = [] }
+  let normal = try await Device.start(Model(), folder: folder, dial: dial)
+  await #expect(throws: DeviceConnectionError.self) { try await normal.device.add(loopbackPort: 5001) }
+  await #expect(throws: DeviceConnectionError.self) { try await normal.device.add(code) }
+  #expect(dialed.withLock { $0 } == ["\(tailnetHost):\(wovenPort)"])
+  await normal.device.stop()
+  await first.stop()
+  await second.stop()
+  for library in libraries { await library.close() }
+  try FileManager.default.removeItem(at: root)
 }
 
 @Test(.timeLimit(.minutes(1)))

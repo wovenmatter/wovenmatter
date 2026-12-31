@@ -11,14 +11,31 @@ extension EnvironmentValues {
     }
 }
 
-/// The active run's checklist, attached above the composer as in T3: Tasks,
+/// The active run's checklist, attached above a chat's or channel's composer as in T3: Tasks,
 /// the current step, the completed count, and progress segments. Clicking
 /// expands the full list. The root decides visibility and resets expansion
 /// for blocking interactions and conversation switches.
 struct ConversationTasksBadge: View {
     /// How far the badge's surface extends beneath the composer's top edge.
     static let attachmentOverlap: CGFloat = 17
+    #if os(iOS)
+    // Dynamic Type, and a row as tall as a touch target.
+    static let maximumListHeight: CGFloat = 240
+    private static let font = Font.footnote
+    private static let iconFont = Font.footnote.weight(.medium)
+    private static let stepFont = Font.caption.weight(.semibold)
+    private static let chevronFont = Font.caption2.weight(.semibold)
+    private static let rowHeight: CGFloat = 44
+    private static let inset: CGFloat = 0
+    #else
     static let maximumListHeight: CGFloat = 320
+    private static let font = Font.system(size: 12)
+    private static let iconFont = Font.system(size: 12, weight: .medium)
+    private static let stepFont = Font.system(size: 11, weight: .semibold)
+    private static let chevronFont = Font.system(size: 10, weight: .semibold)
+    private static let rowHeight: CGFloat = 24
+    private static let inset: CGFloat = 5
+    #endif
     /// Segments need room beside the count; T3 shows them from 560 points.
     static let segmentMinimumWidth: CGFloat = 560
 
@@ -51,10 +68,10 @@ struct ConversationTasksBadge: View {
                     .transition(reduceMotion ? .identity : .opacity)
             }
         }
-        .font(.system(size: 12))
+        .font(Self.font)
         .padding(.horizontal, 4)
-        .padding(.top, 5)
-        .padding(.bottom, 5 + Self.attachmentOverlap)
+        .padding(.top, Self.inset)
+        .padding(.bottom, Self.inset + Self.attachmentOverlap)
         .background { surface }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
@@ -62,9 +79,9 @@ struct ConversationTasksBadge: View {
     private var summary: some View {
         HStack(spacing: 4) {
             Image(systemName: "checklist")
-                .font(.system(size: 12, weight: .medium))
+                .font(Self.iconFont)
                 .foregroundStyle(WovenPalette.mutedForeground)
-                .frame(width: 24)
+                .frame(minWidth: 24)
             HStack(spacing: 6) {
                 Text("Tasks")
                     .foregroundStyle(WovenPalette.mutedForeground)
@@ -85,13 +102,13 @@ struct ConversationTasksBadge: View {
                     segments
                 }
                 Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(Self.chevronFont)
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
                     .foregroundStyle(WovenPalette.mutedForeground)
             }
             .padding(.trailing, 6)
         }
-        .frame(minHeight: 24)
+        .frame(minHeight: Self.rowHeight)
         .contentShape(Rectangle())
     }
 
@@ -113,9 +130,9 @@ struct ConversationTasksBadge: View {
                 ForEach(progress.steps) { step in
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Image(systemName: icon(step.status))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(Self.stepFont)
                             .foregroundStyle(iconColor(step.status))
-                            .frame(width: 24)
+                            .frame(minWidth: 24)
                         Text(step.label)
                             .foregroundStyle(labelColor(step.status))
                             .fixedSize(horizontal: false, vertical: true)

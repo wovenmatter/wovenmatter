@@ -4,7 +4,8 @@ public struct NoteDocument: Codable, Equatable, Sendable {
   public var kind: NoteArtifactKind
   public var blocks: [NoteBlock]
   public var html: String
-  public var databaseLink: DatabaseArtifactLink?
+  /// Where an App's data is.
+  public var dataLink: AppDataLink?
   /// Saved inputs and app state of an Artifact, keyed by `app:` or `form:` names.
   public var artifactState: [String: ArtifactStateEntry]?
 
@@ -12,18 +13,18 @@ public struct NoteDocument: Codable, Equatable, Sendable {
     kind: NoteArtifactKind = .note,
     blocks: [NoteBlock] = [],
     html: String = "",
-    databaseLink: DatabaseArtifactLink? = nil,
+    dataLink: AppDataLink? = nil,
     artifactState: [String: ArtifactStateEntry]? = nil
   ) {
     self.kind = kind
     self.blocks = blocks.isEmpty ? [.richText(NoteRichTextBlock())] : blocks
     self.html = html
-    self.databaseLink = databaseLink
+    self.dataLink = dataLink
     self.artifactState = artifactState
   }
 
   private enum CodingKeys: String, CodingKey {
-    case kind, blocks, html, databaseLink, artifactState
+    case kind, blocks, html, dataLink, artifactState
   }
 
   public init(from decoder: any Decoder) throws {
@@ -31,10 +32,7 @@ public struct NoteDocument: Codable, Equatable, Sendable {
     kind = try values.decodeIfPresent(NoteArtifactKind.self, forKey: .kind) ?? .note
     blocks = try values.decodeIfPresent([NoteBlock].self, forKey: .blocks) ?? []
     html = try values.decodeIfPresent(String.self, forKey: .html) ?? ""
-    databaseLink = try values.decodeIfPresent(
-      DatabaseArtifactLink.self,
-      forKey: .databaseLink
-    )
+    dataLink = try values.decodeIfPresent(AppDataLink.self, forKey: .dataLink)
     artifactState = try values.decodeIfPresent([String: ArtifactStateEntry].self, forKey: .artifactState)
   }
 
@@ -70,7 +68,7 @@ public struct NoteDocument: Codable, Equatable, Sendable {
       kind: kind,
       blocks: blocks.map(\.normalized),
       html: html,
-      databaseLink: databaseLink,
+      dataLink: dataLink,
       artifactState: artifactState
     )
   }
@@ -165,34 +163,10 @@ public struct NoteRichTextBlock: Codable, Equatable, Identifiable, Sendable {
 
   public func normalized() -> NoteRichTextBlock {
     var copy = self
-    copy.runs = NoteTextRun.mergingAdjacent(runs.filter {
-      !$0.text.isEmpty || $0.databaseLink != nil
-    }.map { $0.normalized() })
+    copy.runs = NoteTextRun.mergingAdjacent(runs.filter { !$0.text.isEmpty })
     if style != .numberedList && style != .bulletedList && style != .checklist { copy.list = nil }
     copy.checked = style == .checklist && checked == true ? true : nil
     return copy
-  }
-}
-
-extension NoteRichTextBlock {
-  /// Apply a scalar only while the original linked fragments are still unchanged.
-  /// Native formatting can split one value into several runs sharing its identity.
-  public mutating func refreshDatabaseValue(
-    id: String,
-    expectedRuns: [NoteTextRun],
-    value: String
-  ) -> Bool {
-    let indices = runs.indices.filter { runs[$0].databaseValueID == id }
-    guard !indices.isEmpty, indices.map({ runs[$0] }) == expectedRuns else { return false }
-    var remainder = value[...]
-    for (position, index) in indices.enumerated() {
-      let length = position == indices.count - 1 ? remainder.count
-        : min(runs[index].text.count, remainder.count)
-      let end = remainder.index(remainder.startIndex, offsetBy: length)
-      runs[index].text = String(remainder[..<end])
-      remainder = remainder[end...]
-    }
-    return true
   }
 }
 
@@ -266,10 +240,6 @@ public struct NoteTextRun: Codable, Equatable, Sendable {
   public var foregroundHex: String?
   public var highlightHex: String?
   public var link: String?
-  /// A scalar query renders in place; its retained text remains readable offline.
-  public var databaseLink: DatabaseArtifactLink?
-  /// Shared by attributed fragments of one inline value, independent of formatting.
-  public var databaseValueID: String?
 
   public init(
     text: String,
@@ -280,9 +250,7 @@ public struct NoteTextRun: Codable, Equatable, Sendable {
     underline: Bool = false,
     foregroundHex: String? = nil,
     highlightHex: String? = nil,
-    link: String? = nil,
-    databaseLink: DatabaseArtifactLink? = nil,
-    databaseValueID: String? = nil
+    link: String? = nil
   ) {
     self.text = text
     self.fontFamily = fontFamily
@@ -293,19 +261,6 @@ public struct NoteTextRun: Codable, Equatable, Sendable {
     self.foregroundHex = foregroundHex
     self.highlightHex = highlightHex
     self.link = link
-    self.databaseLink = databaseLink
-    self.databaseValueID = databaseLink == nil ? nil
-      : databaseValueID ?? UUID().uuidString.lowercased()
-  }
-
-  fileprivate func normalized() -> Self {
-    var copy = self
-    if databaseLink == nil {
-      copy.databaseValueID = nil
-    } else if databaseValueID?.isEmpty != false {
-      copy.databaseValueID = UUID().uuidString.lowercased()
-    }
-    return copy
   }
 
   fileprivate static func mergingAdjacent(_ runs: [NoteTextRun]) -> [NoteTextRun] {
@@ -333,20 +288,17 @@ public struct NoteTableBlock: Codable, Equatable, Identifiable, Sendable {
   public var columns: [NoteTableColumn]
   public var rows: [NoteTableRow]
   public var headerRowCount: Int
-  public var databaseLink: DatabaseArtifactLink?
 
   public init(
     id: String = UUID().uuidString.lowercased(),
     columns: [NoteTableColumn],
     rows: [NoteTableRow],
-    headerRowCount: Int = 0,
-    databaseLink: DatabaseArtifactLink? = nil
+    headerRowCount: Int = 0
   ) {
     self.id = id
     self.columns = columns
     self.rows = rows
     self.headerRowCount = headerRowCount
-    self.databaseLink = databaseLink
   }
 
   public init(rows: Int, columns: Int, headerRow: Bool = false) {

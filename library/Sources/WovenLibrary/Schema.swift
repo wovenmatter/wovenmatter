@@ -145,9 +145,14 @@ public enum Schema {
       .text("ssh_host", ""),
       .text("ssh_user", ""),
     ]),
+    Table("vault", .newestWins, [
+      .text("url", ""), .text("title", ""), .text("note", ""), .integer("saved_at", 0),
+      .text("digest", ""), .text("file_name", ""), .text("mime_type", ""), .integer("size", 0),
+    ], indexes: [["deleted", "saved_at", "id"], ["url"], ["digest"]]),
     Table("sessions", .newestWins, [
       .text("machine_id", ""),
       .text("runtime", ""),
+      // The name the chat started with. Later names sync independently.
       .text("title", ""),
       .text("folder_id"),
       // Where the runtime works on the owning machine.
@@ -187,6 +192,18 @@ public enum Schema {
       // The scheduled task that started it.
       .text("schedule_id"),
     ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
+    // One row per source and chat (SessionTitle), so a rename and a title
+    // the owner generates while the person is offline both reach every copy.
+    Table("session_titles", .newestWins, [
+      .text("session_id", ""),
+      .text("title", ""),
+    ], parents: [Parent(column: "session_id", table: "sessions")]),
+    // A channel's thread the person deleted; `id` is `<channel>:<conversation>`. Its machine saves
+    // it. Not the thread's session, which is another on each machine the channel moves to. It stays
+    // when the channel is purged, so a copy a machine that was away still has does not return.
+    Table("deleted_channel_threads", .newestWins, [
+      .integer("deleted_at", 0),
+    ]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),
@@ -235,13 +252,15 @@ public enum Schema {
       .text("value", "null"),
     ], naturalKey: []),
     // Scheduled tasks, timers and wake-ups. A timer or wake-up belongs to its
-    // session's machine, which alone writes and fires it. A task belongs to its
+    // session's machine, which alone writes and fires it. One of a channel's chat
+    // belongs to the channel: the machine that runs the channel fires it, and any
+    // machine may write it. A task belongs to its
     // project: any machine may write it, and it runs on its preferred device while
     // that is online, else on the project's first online device. What a machine
     // has worked out about firing is local (`schedule_state`); a task's runs are
     // `schedule_runs`.
     Table("schedules", .newestWins, [
-      // A timer's or wake-up's machine; empty for a task.
+      // A timer's or wake-up's machine; empty for a task and for a channel's.
       .text("machine_id", ""),
       // "task", "timer" or "wakeUp".
       .text("kind", ""),
@@ -323,16 +342,6 @@ public enum Schema {
       .text("machine_id", ""),
       .blob("sealed"),
     ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
-    // A database's description and its latest published copy, by digest.
-    Table("databases", .newestWins, [
-      .text("machine_id", ""),
-      .text("name", ""),
-      .text("description", ""),
-      .text("copy_digest"),
-      .integer("copy_size"),
-      .integer("copied_at"),
-      .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")]),
     // The channels, as their host's runtime reports them, so any machine
     // can list them and read their chats while the host is away.
     // `id` is the channel's own identifier; `machine_id` is the host.
@@ -400,8 +409,6 @@ public enum Schema {
       .integer("quiet_wakes", 0),
       // The chat's agent merged or closed it, so no news of that wakes it.
       .integer("closed_by_agent", 0),
-      // The chat settles once the turn its news started ends.
-      .integer("settles", 0),
     ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
 
     // Newest write wins, loser kept: notes and apps.
@@ -655,6 +662,9 @@ public enum Schema {
       .text("attachment"),
       .integer("sent_at", 0),
     ], indexes: [["session_item_id"], ["session_id"], ["sent_at"]], build: LibraryIndex.build),
+    // Local captures merged into an existing Vault item have no row of
+    // their own. Keep only their IDs so a retried delivery stays a no-op.
+    Table("vault_receipts", .local, [.key("id")]),
     // The content store's index: files this machine holds, by digest.
     Table("files", .local, [
       .key("digest"),
@@ -679,7 +689,8 @@ public enum Schema {
   /// Brings the file up to the declaration: creates missing tables, adds
   /// missing columns and indexes. Changes only what
   /// `ChannelsConversion.convertLibrary`, `convertFolders` and
-  /// `convertPagesAndSheets` find.
+  /// `convertPagesAndSheets` find, and drops the mark by which earlier
+  /// releases settled a chat for its pull request.
   static func apply(to connection: Connection) throws {
     try ChannelsConversion.convertLibrary(connection)
     for table in tables {
@@ -697,6 +708,9 @@ public enum Schema {
         let name = ([table.name] + columns).joined(separator: "_")
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
+    }
+    if try !connection.query("SELECT 1 FROM pragma_table_info('pull_requests') WHERE name = 'settles'").isEmpty {
+      try connection.execute("ALTER TABLE pull_requests DROP COLUMN settles")
     }
     try convertFolders(connection)
     try convertPagesAndSheets(connection)

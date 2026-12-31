@@ -101,8 +101,7 @@ private func totals(_ library: Library) async throws -> [RuntimeKind: UsageAmoun
 
   let openCode = home.appendingPathComponent(".local/share/opencode/opencode.db")
   try FileManager.default.createDirectory(at: openCode.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: openCode)
-  _ = try DatabaseFile(url: openCode, isCopy: false).execute("""
+  try SQLiteFixture(openCode).execute("""
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT);
     CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER,
       time_updated INTEGER, data TEXT);
@@ -796,9 +795,8 @@ private func codexTurn(_ turn: String, at: String) -> String {
   let home = try temporary("usage-home")
   let url = home.appendingPathComponent(".local/share/opencode/opencode.db")
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: url)
-  let database = try DatabaseFile(url: url, isCopy: false)
-  _ = try database.execute("""
+  let database = try SQLiteFixture(url)
+  try database.execute("""
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT);
     CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER,
       time_updated INTEGER, data TEXT);
@@ -809,7 +807,7 @@ private func codexTurn(_ turn: String, at: String) -> String {
       return "('msg_\(String(format: "%04d", index))', 'ses', 'assistant', \(index), \(at), \(at), "
         + #"'{"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0,"model":{"id":"m","providerID":"p"},"time":{"completed":\#(at)}}')"#
     }
-    _ = try database.execute("INSERT INTO session_message VALUES " + rows.joined(separator: ", "))
+    try database.execute("INSERT INTO session_message VALUES " + rows.joined(separator: ", "))
   }
   try insert(0..<700)
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")
@@ -831,9 +829,8 @@ private func codexTurn(_ turn: String, at: String) -> String {
   let home = try temporary("usage-home")
   let url = home.appendingPathComponent(".local/share/opencode/opencode.db")
   try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try DatabaseFile.create(at: url)
-  let database = try DatabaseFile(url: url, isCopy: false)
-  _ = try database.execute("""
+  let database = try SQLiteFixture(url)
+  try database.execute("""
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT);
     CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER,
       time_updated INTEGER, data TEXT);
@@ -844,7 +841,7 @@ private func codexTurn(_ turn: String, at: String) -> String {
       return "('msg_\(String(format: "%04d", index))\(suffix)', 'ses', 'assistant', \(index), \(at), \(at), "
         + #"'{"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0,"model":{"id":"m","providerID":"p"},"time":{"completed":\#(at)}}')"#
     }
-    _ = try database.execute("INSERT INTO session_message VALUES " + rows.joined(separator: ", "))
+    try database.execute("INSERT INTO session_message VALUES " + rows.joined(separator: ", "))
   }
   try insert(Array(0..<700))
   let library = try await Library.open(folder: try temporary("usage-library"), machineName: "a")

@@ -34,13 +34,22 @@ when one of them is back, then carries on from its next time; missed runs are
 not each repeated. An entry whose chat is busy is tried again a little later. A
 one-time timer or wake-up is removed after it fires.
 
+Channels can do all of this too, in their main chat and their threads. A timer
+a channel sets prompts the chat it was set in, moves with the channel, and is
+removed if you delete that thread. While you have the channel's **Timers** tools
+off, or the channel is deleted but can still be restored, its timers wait. One
+that came due meanwhile fires once when you turn them back on or restore the
+channel. A task a channel creates runs in its own chat.
+
 **Scheduled tasks** in the sidebar lists every task. You can create, edit and
 delete tasks there, whichever device they prefer. Timers and wake-ups stay
 with the chats that set them.
 
 ## Usage
 
-**Usage** has two pages.
+On Mac, open **Usage** at the bottom of the sidebar and choose **Analytics**,
+**Limits** or **Resources**. On iPhone and iPad, **Usage** has **Analytics** and
+**Limits**.
 
 **Analytics** shows the tokens used on your machines, by provider, model,
 harness and reasoning level, over a range you choose. It counts everything
@@ -64,5 +73,21 @@ On iPhone or iPad, tap **Limits** at the top of **Usage**. Connect a Mac or
 Linux machine to see its live limits. Accounts used only for Pi Durable on
 your phone or tablet don't appear here. On Mac, use **Manage subscriptions
 and keys** to manage accounts in **Settings → Subscriptions & API Keys**.
+
+### Resources
+
+On Mac, choose **Resources** to compare CPU, memory and storage use across
+your machines. Readings refresh every five seconds while the tab is visible.
+Hiding or minimizing the window pauses updates. A warning appears at 85% used
+and turns red at 95%.
+
+Memory excludes reclaimable cache. Storage covers the volume holding Woven
+Matter's data. Macs show the hottest CPU sensor they can read in °C alongside
+the thermal state reported by macOS. If the sensors are unavailable, you’ll
+still see the thermal state. Linux shows the hottest CPU or system chip
+sensor it can read.
+
+Open Woven Matter on an iPhone or iPad to see its CPU, memory and thermal
+state while connected. These devices keep their storage readings private.
 
 Next: [Channels](channels.md).

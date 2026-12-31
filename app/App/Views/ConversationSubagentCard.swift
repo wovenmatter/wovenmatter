@@ -1,51 +1,7 @@
 import SwiftUI
 import WovenProtocol
 
-/// Where a subagent stands, as its card and the overview show it: its
-/// owner's run state while a turn runs, else as its synced transcript shows
-/// (`Session.subagent`), as `read_session` tells its parent: working while
-/// it is not done (its own subagents work for it, or it goes on where it
-/// moved), else how its newest turn ended.
-enum SubagentStatus: Equatable {
-    case working, approval, input, done, failed, stopped
-
-    /// Nil while it is idle on a machine out of reach, or has ended no turn.
-    init?(_ chat: WorkspaceConversationRecord, reachable: Bool) {
-        switch chat.activity {
-        case .working: self = .working
-        case .blocked: self = chat.awaiting == .approval ? .approval : .input
-        case .failed: self = .failed
-        case .idle:
-            guard reachable else { return nil }
-            if chat.subagent?.working == true {
-                self = .working
-                return
-            }
-            switch chat.subagent?.outcome {
-            case .finished?: self = .done
-            case .failed?: self = .failed
-            case .stopped?, .interrupted?: self = .stopped
-            default: return nil
-            }
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .working: "Working"
-        case .approval: "Needs approval"
-        case .input: "Needs input"
-        case .done: "Done"
-        case .failed: "Failed"
-        case .stopped: "Stopped"
-        }
-    }
-
-    /// It waits on the person, or its parent.
-    var waits: Bool { self == .approval || self == .input }
-    /// A turn of it runs.
-    var runs: Bool { self == .working || waits }
-
+extension SubagentStatus {
     var ring: Color {
         switch self {
         case .working: WovenPalette.primary
@@ -55,6 +11,11 @@ enum SubagentStatus: Equatable {
         case .stopped: WovenPalette.mutedForeground.opacity(0.5)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// What a chat calls the sessions it started: a channel's are managed independently, not subagents.
+    @Entry var startedSessionNoun = "subagent"
 }
 
 /// A subagent as its card and the overview show it: its own synced row and
@@ -74,13 +35,13 @@ struct SubagentSummary {
     let since: Date?
     let preview: String?
 
-    init(_ id: String, started: SubagentMark? = nil, in model: ApplicationModel?) {
+    init(_ id: String, started: SubagentMark? = nil, report: ChannelMessageSender? = nil, in model: ApplicationModel?, noun: String = "subagent") {
         let chat = model?.workspace.conversation(id: id)
         let reachable = chat.flatMap { try? model?.workspace.server(for: $0.machineID) } != nil
         self.id = id
-        title = chat?.title ?? "Subagent"
+        title = chat?.title ?? report?.name ?? noun.capitalized
         runtime = chat?.runtime ?? started?.started?.runtime
-        status = chat.flatMap { SubagentStatus($0, reachable: reachable) }
+        status = SubagentStatus(chat, reachable: reachable, reported: report?.report)
         worked = chat?.subagent?.worked ?? 0
         since = status?.runs == true ? chat?.subagent?.since : nil
         preview = chat?.lastMessagePreview
@@ -116,18 +77,35 @@ struct SubagentSummary {
     }
 }
 
-/// A Woven session the chat started as its subagent: its harness's logo in a
+/// A Woven session the chat or channel chat started: its harness's logo in a
 /// ring of its status's color, its title, the model, thinking level and
 /// permission it runs with, where it stands, how long it has worked, and the
-/// start of its newest message. Clicking it opens the subagent; while it
+/// start of its newest message. Clicking it opens the session; while it
 /// runs, hovering offers Stop.
 struct ConversationSubagentCard: View {
     let summary: SubagentSummary
+    var opens = true
     @Environment(\.openWorkspaceConversation) private var open
     @Environment(\.workspaceApplicationModel) private var model
+    @Environment(\.startedSessionNoun) private var noun
     @State private var hovered = false
 
     var body: some View {
+        if opens {
+            card
+                .contentShape(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous))
+                .onTapGesture { open(summary.id) }
+                .onHover { hovered = $0 }
+                .help("Open this \(noun)")
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open(summary.id) }
+        } else {
+            card.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var card: some View {
         HStack(alignment: .top, spacing: ConversationMetrics.iconGap) {
             SubagentLogo(runtime: summary.runtime, status: summary.status, size: 14)
                 .frame(width: 26, height: 26)
@@ -142,7 +120,7 @@ struct ConversationSubagentCard: View {
                         ConversationTextButton("Stop") {
                             Task { await model?.workspace.stopTurn(of: summary.id) }
                         }
-                        .help("Stop this subagent")
+                        .help("Stop this \(noun)")
                     }
                     SubagentStatusLabel(status: summary.status)
                     SubagentElapsed(worked: summary.worked, since: summary.since)
@@ -164,14 +142,7 @@ struct ConversationSubagentCard: View {
         .padding(.horizontal, ConversationMetrics.blockInset)
         .padding(.vertical, ConversationMetrics.rowGap + ConversationMetrics.hair)
         .background(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous)
-            .fill(hovered ? WovenPalette.foreground.opacity(0.06) : WovenPalette.muted))
-        .contentShape(RoundedRectangle(cornerRadius: ConversationMetrics.blockRadius, style: .continuous))
-        .onTapGesture { open(summary.id) }
-        .onHover { hovered = $0 }
-        .help("Open this subagent")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { open(summary.id) }
+            .fill(opens && hovered ? WovenPalette.foreground.opacity(0.06) : WovenPalette.muted))
     }
 }
 

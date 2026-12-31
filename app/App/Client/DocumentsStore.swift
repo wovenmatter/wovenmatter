@@ -3,7 +3,7 @@ import Observation
 import WovenProtocol
 
 /// Open notes and apps: their documents, edits, version history, app state
-/// and linked database rows. Every machine edits a document through its own
+/// and the data apps are linked to. Every machine edits a document through its own
 /// server; when two writers edit apart, the newer write wins and the other is
 /// kept in the document's version history.
 @MainActor
@@ -29,18 +29,16 @@ final class DocumentsStore {
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machines: MachinesStore?
     @ObservationIgnored private weak var devices: DevicesStore?
-    @ObservationIgnored private weak var databases: DatabasesStore?
 
     /// How long typing pauses before an edit is sent.
     private static let writeDelay = Duration.milliseconds(400)
 
     init() {}
 
-    func attach(_ server: ServerConnection, machines: MachinesStore, devices: DevicesStore, databases: DatabasesStore) {
+    func attach(_ server: ServerConnection, machines: MachinesStore, devices: DevicesStore) {
         self.server = server
         self.machines = machines
         self.devices = devices
-        self.databases = databases
     }
 
     private func connected() throws -> ServerConnection {
@@ -223,11 +221,16 @@ final class DocumentsStore {
         if unsaved { unsavedAppInputs.insert(generation) } else { unsavedAppInputs.remove(generation) }
     }
 
-    // MARK: Linked data
-
-    /// Reads the rows a database link asks for, from the owner or its latest published copy.
-    func linkedData(for link: DatabaseArtifactLink) async throws -> DatabaseTabularData {
-        guard let databases else { throw ClientError.notConnected }
-        return try await databases.rows(for: link)
+    /// How an App reaches the data it is linked to; nil when it is linked to
+    /// none. Its requests go through this device's server to the script, on
+    /// whichever machine that is.
+    func appData(noteID: String, of document: NoteDocument) -> AppDataAccess? {
+        document.dataLink.map { link in
+            AppDataAccess(link: link, machine: machines?.machine(id: link.machineID)?.name ?? "Another machine") {
+                [weak self] request, watching, known in
+                guard let self else { throw ClientError.notConnected }
+                return try await connected().call(AskAppData(artifactID: noteID, link: link, request: request, watching: watching, known: known))
+            }
+        }
     }
 }

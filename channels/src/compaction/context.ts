@@ -10,13 +10,16 @@ import {
   type Harness,
   type HookApi,
   type JsonObject,
+  ProviderDoc,
   type Registry,
 } from "@earendil-works/pi-durable";
+import { type FileLocator, fileRefs, forRequest, withLocalFiles, withLocalRefs } from "../attachments.ts";
 import { isReasoning, type Reasoning } from "../config.ts";
 import { type ModelCallUsage, providerUsage, replyUsage } from "../usage.ts";
 import {
   applyWindow,
   compactNative,
+  localWindow,
   type NativeRoute,
   type NativeWindow,
   nativeStrategy,
@@ -73,6 +76,8 @@ export type CompactionOptions = {
   readonly onUsage?: (conversationId: number, usage: ModelCallUsage) => void;
   /** Fetch for native compaction and generation requests; tests inject a fake. */
   readonly fetch?: FetchFunction;
+  /** Where a file attached to a message is on this machine. */
+  readonly locateFile?: FileLocator;
   readonly onReport?: (error: unknown, info: unknown) => void;
 };
 
@@ -81,6 +86,15 @@ export class HarnessRef {
   #harness: Harness | undefined;
   attach(harness: Harness): void {
     this.#harness = harness;
+  }
+  /** The conversation whose requests carry this provider session, among those with work going on. */
+  async working(sessionId: string): Promise<Conversation | undefined> {
+    const tasks = (await this.#harness?.inspect(BACKGROUND_CONTEXT))?.tasks ?? [];
+    for (const id of new Set(tasks.map(({ record }) => record.conversationId))) {
+      const provider = await this.#harness?.snapshot(ProviderDoc, id, BACKGROUND_CONTEXT);
+      if (provider?.sessionId === sessionId) return this.conversation(id);
+    }
+    return undefined;
   }
   async conversation(id: HookApi["conversationId"]): Promise<Conversation> {
     if (!this.#harness) throw new Error("the channel harness is not open yet");
@@ -138,10 +152,15 @@ export class NativeCompaction {
     this.#options = options;
   }
 
+  #locate(signal: AbortSignal | undefined): FileLocator | undefined {
+    return this.#options.locateFile && forRequest(this.#options.locateFile, signal);
+  }
+
   /** Models whose requests carry the active native window; `transport: "sse"` like Woven. */
   models(): Models {
     const windows = this.#windows;
     const fetch = this.#options.fetch;
+    const localInput = this.#localInput;
     const base = this.#models;
     return new Proxy({} as Models, {
       get(_target, key) {
@@ -179,8 +198,8 @@ export class NativeCompaction {
           };
         }
         if (key === "completeSimple" || key === "complete") {
-          return (model: Model<Api>, input: unknown, options?: Record<string, unknown>) =>
-            (models[key] as (...args: unknown[]) => unknown).call(models, model, input, {
+          return async (model: Model<Api>, input: { messages: readonly Message[] }, options?: Record<string, unknown>) =>
+            (models[key] as (...args: unknown[]) => unknown).call(models, model, await localInput(input, options), {
               ...options,
               ...(fetch && !options?.fetch ? { fetch } : {}),
             });
@@ -190,6 +209,19 @@ export class NativeCompaction {
       },
     });
   }
+
+  /**
+   * Pi Durable's summarizer reads the messages as they are saved, with references in place of paths. Its
+   * request says whose messages they are only by the conversation's provider session.
+   */
+  readonly #localInput = async (input: { messages: readonly Message[] }, options?: Record<string, unknown>) => {
+    const sessionId = options?.sessionId;
+    const locate = this.#locate(options?.signal as AbortSignal | undefined);
+    if (!locate || typeof sessionId !== "string") return input;
+    const conversation = await this.harness.working(sessionId);
+    const refs = conversation ? fileRefs((await conversation.context(BACKGROUND_CONTEXT)).messages) : [];
+    return refs.length ? withLocalRefs(input, refs, locate) : input;
+  };
 
   async #model(api: HookApi, ctx: HookContext): Promise<Model<Api> | undefined> {
     const agent = await api.snapshot(AgentDoc, api.conversationId, ctx);
@@ -256,11 +288,13 @@ export class NativeCompaction {
   ): Promise<string> {
     const reasoning = await conversationReasoning(conversation, ctx);
     const now = Date.now();
+    const locate = this.#locate(ctx.abortSignal);
+    const local = (locate && (await withLocalFiles(messages, locate))) ?? messages;
     const reply = await this.models().completeSimple(
       model,
       {
         messages: [
-          ...messages,
+          ...local,
           {
             role: "user",
             content: [
@@ -341,6 +375,7 @@ export class NativeCompaction {
           model,
           messages: [...(system ? [system] : []), ...covered],
           ...(continues && active?.window ? { prior: active.window } : {}),
+          ...(this.#options.locateFile ? { locateFile: this.#options.locateFile } : {}),
           ...(compaction.instructions ? { instructions: compaction.instructions } : {}),
           ...withReasoning(await conversationReasoning(conversation, ctx)),
           ...(this.#options.fetch ? { fetch: this.#options.fetch } : {}),
@@ -464,7 +499,7 @@ export class NativeCompaction {
     if (!first || !current.window) return undefined;
     // A fresh object identifies this request's message list to the models proxy.
     const key = { ...first } as Message;
-    this.#windows.set(key, current.window);
+    this.#windows.set(key, await localWindow(current.window, this.#locate(ctx.abortSignal)));
     return { messages: [key, ...rest] };
   };
 
@@ -488,6 +523,7 @@ export class NativeCompaction {
         models: this.models(),
         model,
         messages,
+        ...(this.#options.locateFile ? { locateFile: this.#options.locateFile } : {}),
         ...withReasoning(await conversationReasoning(conversation, ctx)),
         ...(this.#options.fetch ? { fetch: this.#options.fetch } : {}),
         signal: ctx.abortSignal,

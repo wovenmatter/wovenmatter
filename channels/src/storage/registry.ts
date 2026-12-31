@@ -7,7 +7,7 @@ import type { CarriedLayout } from "../protocol.ts";
 
 /** Shared tables. Channel tables all start with `channel_<32 hex>_`, so these can never collide. */
 export const DELIVERIES_TABLE = "channel_deliveries";
-/** The server retries within minutes; a month is far past any retry and bounds the table. */
+/** For claims from before they named their channel. A channel's go with it when it is purged. */
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const CHANNELS_TABLE = "channels";
@@ -20,7 +20,8 @@ const ORDER_TABLE = "channel_order";
 export const THREADS_TABLE = "channel_threads";
 /**
  * Threads the user deleted. Pi Durable cannot delete a conversation, so its entries stay; this
- * keeps startup reconciliation from adopting the ownerless fork as a thread again.
+ * keeps startup reconciliation from adopting the ownerless fork as a thread again, and every push
+ * to the library names them (`MirrorChannel.deletedThreads`), so its copies go too.
  */
 export const DELETED_THREADS_TABLE = "channel_deleted_threads";
 /** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every channel reads. */
@@ -193,7 +194,7 @@ export class ChannelRegistry {
   async createTables(): Promise<void> {
     await this.#db.exec(`
       CREATE TABLE IF NOT EXISTS ${DELIVERIES_TABLE} (
-        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
+        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0, channel_id TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${CHANNELS_TABLE} (
         id TEXT PRIMARY KEY,
@@ -202,7 +203,8 @@ export class ChannelRegistry {
         created_at TEXT NOT NULL,
         deleted_at TEXT,
         profile TEXT,
-        folder TEXT
+        folder TEXT,
+        pause_goals INTEGER
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
         channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
@@ -217,6 +219,7 @@ export class ChannelRegistry {
       CREATE TABLE IF NOT EXISTS ${DELETED_THREADS_TABLE} (
         channel_id TEXT NOT NULL REFERENCES ${CHANNELS_TABLE}(id) ON DELETE CASCADE,
         conversation_id INTEGER NOT NULL,
+        deleted_at INTEGER,
         PRIMARY KEY (channel_id, conversation_id)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${NOTES_TABLE} (
@@ -253,9 +256,17 @@ export class ChannelRegistry {
     `);
     await this.#convertAdminChannel();
     // Earlier releases' channels had no folder of their own; each gets one when it next opens.
-    if (!(await this.#db.get(`SELECT 1 FROM pragma_table_info('${CHANNELS_TABLE}') WHERE name = 'folder'`))) {
-      await this.#db.exec(`ALTER TABLE ${CHANNELS_TABLE} ADD COLUMN folder TEXT`);
-    }
+    await this.#addColumn(CHANNELS_TABLE, "folder", "TEXT");
+    await this.#addColumn(CHANNELS_TABLE, "pause_goals", "INTEGER");
+    await this.#addColumn(DELIVERIES_TABLE, "channel_id", "TEXT");
+    // Nor did they keep when a thread was deleted: now is the latest it can have been.
+    await this.#addColumn(DELETED_THREADS_TABLE, "deleted_at", "INTEGER");
+    await this.#db.run(`UPDATE ${DELETED_THREADS_TABLE} SET deleted_at = ? WHERE deleted_at IS NULL`, Date.now());
+  }
+
+  async #addColumn(table: string, name: string, type: string): Promise<void> {
+    if (await this.#db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, name)) return;
+    await this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   }
 
   /** Records the folder made for a channel. */
@@ -343,12 +354,13 @@ export class ChannelRegistry {
 
   /**
    * False once a delivery id has been accepted. A crash before `acceptDelivery` lets the server's
-   * retry through: repeating a message is better than losing it.
+   * retry through: repeating a message is better than losing it. The claim stays with its channel,
+   * also as it moves: a report of long ago can come again after a move.
    */
-  async claimDelivery(id: string): Promise<boolean> {
+  async claimDelivery(id: string, channelId: string): Promise<boolean> {
     const now = Date.now();
     await this.#db.run(
-      `DELETE FROM ${DELIVERIES_TABLE} WHERE created_at < ?`,
+      `DELETE FROM ${DELIVERIES_TABLE} WHERE channel_id IS NULL AND created_at < ?`,
       now - DELIVERY_RETENTION_MS,
     );
     const seen = await this.#db.get<{ accepted: number }>(
@@ -357,9 +369,10 @@ export class ChannelRegistry {
     );
     if (seen?.accepted === 1) return false;
     await this.#db.run(
-      `INSERT OR IGNORE INTO ${DELIVERIES_TABLE} (id, created_at) VALUES (?, ?)`,
+      `INSERT OR IGNORE INTO ${DELIVERIES_TABLE} (id, created_at, channel_id) VALUES (?, ?, ?)`,
       id,
       now,
+      channelId,
     );
     return true;
   }
@@ -442,16 +455,27 @@ export class ChannelRegistry {
 
   /**
    * Soft delete: stamp `deleted_at`. The channel's prefixed Pi Durable tables, its thread rows and all its data stay in the
-   * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them.
+   * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them. The same update
+   * marks its goals to be paused when it next opens (`goalsToPause`): the deletion waits for nothing of the channel.
    * Returns false for an unknown or already deleted channel.
    */
   async deleteChannel(id: string, at = new Date().toISOString()): Promise<boolean> {
     const row = await this.#db.get<{ id: string }>(
-      `UPDATE ${CHANNELS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
+      `UPDATE ${CHANNELS_TABLE} SET deleted_at = ?, pause_goals = 1 WHERE id = ? AND deleted_at IS NULL RETURNING id`,
       at,
       id,
     );
     return row !== undefined;
+  }
+
+  /** Whether the channel was deleted since its goals were last paused for that. */
+  async goalsToPause(id: string): Promise<boolean> {
+    return (await this.#db.get(`SELECT 1 FROM ${CHANNELS_TABLE} WHERE id = ? AND pause_goals = 1`, id)) !== undefined;
+  }
+
+  /** The goals of a channel deleted before are paused. */
+  async goalsPaused(id: string): Promise<void> {
+    await this.#db.run(`UPDATE ${CHANNELS_TABLE} SET pause_goals = NULL WHERE id = ?`, id);
   }
 
   /** Assign a profile (undefined: the default). */
@@ -593,18 +617,31 @@ export class ChannelRegistry {
   }
 
   /**
+   * What a purge must find as it was when the library was told: when the channel was deleted, and how
+   * many of its threads were (their records only ever grow in number).
+   */
+  async deletions(id: string, db: SqliteExecutor = this.#db): Promise<string> {
+    return JSON.stringify(await db.get(
+      `SELECT deleted_at, (SELECT count(*) FROM ${DELETED_THREADS_TABLE} WHERE channel_id = b.id) AS threads FROM ${CHANNELS_TABLE} b WHERE b.id = ?`,
+      id,
+    ) ?? null);
+  }
+
+  /**
    * Permanently remove a soft-deleted channel (the user's purge), in one transaction: every schema
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
    * documents, schema version), its thread rows and its registry row (profile assignment). Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown or live channel.
+   * tables, or undefined (nothing touched) for an unknown or live channel. Throws, touching nothing,
+   * when its `deletions` are not those told.
    */
-  async purge(id: string): Promise<string[] | undefined> {
+  async purge(id: string, told: string): Promise<string[] | undefined> {
     return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ schema_prefix: string }>(
         `SELECT schema_prefix FROM ${CHANNELS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
         id,
       );
       if (!row) return undefined;
+      if ((await this.deletions(id, tx)) !== told) throw new Error("The channel changed before it was purged. Try again.");
       // Only ever the channel's own `channel_<32 hex>_` prefix, never another channel's or a shared table.
       if (row.schema_prefix !== channelPrefix(id)) {
         throw new Error(`channel ${id} has an unexpected table prefix; not purged`);
@@ -622,6 +659,7 @@ export class ChannelRegistry {
       await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE channel_id = ?`, id);
+      await tx.run(`DELETE FROM ${DELIVERIES_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${CHANNELS_TABLE} WHERE id = ?`, id);
       return tables;
     });
@@ -675,31 +713,40 @@ export class ChannelRegistry {
 
   /**
    * Remove a thread's row and remember it was deleted, in one transaction. Threads forked from it
-   * keep their own rows. Throws for an unknown thread.
+   * keep their own rows. True for one deleted before too; false for an unknown thread.
    */
-  async deleteThread(channelId: string, conversationId: number): Promise<void> {
-    await this.#db.transaction(async (tx) => {
+  async deleteThread(channelId: string, conversationId: number): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
       const row = await tx.get<{ conversation_id: number }>(
         `DELETE FROM ${THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ? RETURNING conversation_id`,
         channelId,
         conversationId,
       );
-      if (!row) throw new Error("Thread not found");
+      if (!row) {
+        const deleted = await tx.get(
+          `SELECT 1 FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ? AND conversation_id = ?`,
+          channelId,
+          conversationId,
+        );
+        return deleted !== undefined;
+      }
       await tx.run(
-        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id) VALUES (?, ?)`,
+        `INSERT OR IGNORE INTO ${DELETED_THREADS_TABLE} (channel_id, conversation_id, deleted_at) VALUES (?, ?, ?)`,
         channelId,
         conversationId,
+        Date.now(),
       );
+      return true;
     });
   }
 
-  /** The conversations of a channel's deleted threads. */
-  async deletedThreads(channelId: string): Promise<Set<number>> {
-    const rows = await this.#db.all<{ conversation_id: number }>(
-      `SELECT conversation_id FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ?`,
+  /** The conversations of a channel's deleted threads, in order, and when each was deleted. */
+  async deletedThreads(channelId: string): Promise<Map<number, number>> {
+    const rows = await this.#db.all<{ conversation_id: number; deleted_at: number }>(
+      `SELECT conversation_id, deleted_at FROM ${DELETED_THREADS_TABLE} WHERE channel_id = ? ORDER BY conversation_id`,
       channelId,
     );
-    return new Set(rows.map((row) => row.conversation_id));
+    return new Map(rows.map((row) => [row.conversation_id, row.deleted_at]));
   }
 
   /** Woven's `updateConversationTitleIfCurrent`: set the title only while it is still empty. */
