@@ -29,18 +29,41 @@ public struct ChannelTarget: Hashable, Codable, Sendable {
     self.conversationID = conversationID
     self.showsThreadBesideMain = showsThreadBesideMain
   }
+
+  /// The same main chat or thread, wherever its channel runs and however it shows.
+  func isSameChat(as other: ChannelTarget) -> Bool {
+    channelID == other.channelID && conversationID == other.conversationID
+  }
 }
 
 public struct ChatPanel: Equatable, Sendable, Identifiable {
   public let id: ChatPanelID
+  /// The view that shows the panel: a panel that becomes the primary one
+  /// keeps its view, and so the reader's place in it.
+  public private(set) var viewID: ChatPanelID
   public var conversationID: String?
   /// Mutually exclusive with `conversationID`.
   public var channelTarget: ChannelTarget?
 
   public init(id: ChatPanelID, conversationID: String?, channelTarget: ChannelTarget? = nil) {
     self.id = id
+    viewID = id
     self.conversationID = conversationID
     self.channelTarget = channelTarget
+  }
+
+  /// This panel, in its view, as the primary one.
+  func asPrimary() -> ChatPanel {
+    var panel = ChatPanel(id: .primary, conversationID: conversationID, channelTarget: channelTarget)
+    panel.viewID = viewID
+    return panel
+  }
+
+  /// The machine the panel's chat or channel runs on now. A channel may have
+  /// moved since the panel opened it, so its target's machine can be old.
+  public func machineID(ofChannel: (String) -> String?, ofChat: (String) -> String?) -> String? {
+    if let channelTarget { return ofChannel(channelTarget.channelID) }
+    return conversationID.flatMap(ofChat)
   }
 }
 
@@ -258,7 +281,11 @@ public struct ChatPanelState: Equatable, Sendable {
     return true
   }
 
-  public mutating func presentAsset() {
+  /// Shows the asset pane beside `panelID` alone, or else the active panel,
+  /// which becomes the primary one.
+  public mutating func presentAsset(beside panelID: ChatPanelID? = nil) {
+    let panelID = panelID ?? activePanelID
+    if panelID != .primary, let panel = panel(id: panelID) { primary = panel.asPrimary() }
     auxiliaryRows.removeAll()
     activePanelID = .primary
     assetPresented = true

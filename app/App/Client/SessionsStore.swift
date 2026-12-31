@@ -154,10 +154,6 @@ final class SessionsStore {
     /// Each file goes into this Mac's server's content store; a turn to another
     /// machine's session puts it into that machine's store too (`SessionStore.send`).
     func stageMessageAttachments(_ urls: [URL]) async throws -> [AgentMessageAttachmentDraft] {
-        var drafts: [AgentMessageAttachmentDraft] = []
-        for url in urls {
-            drafts.append(.file(try await MessageAttachmentStaging.stage(url, server: server)))
-        }
-        return drafts
+        try await MessageAttachmentStaging.stage(urls, server: server)
     }
 }

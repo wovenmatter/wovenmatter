@@ -1,12 +1,12 @@
-import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type EntryRecord, type Extension } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { ChannelManager } from "./channels.ts";
-import { ACCOUNT_NOTES_CHARS, REASONING } from "./config.ts";
+import { ACCOUNT_NOTES_CHARS, REASONING, SPEEDS } from "./config.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import type { ChannelListing } from "./protocol.ts";
 import type { SettingsService } from "./settings/service.ts";
 import type { ChannelRecord } from "./storage/registry.ts";
-import { displayEntry } from "./transcript.ts";
+import { displayEntry, ownSource } from "./transcript.ts";
 
 /**
  * What channel tools reach: the channel manager and settings. Late-bound, because the app opens the
@@ -186,16 +186,17 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target?.record.name ?? "that channel"}`,
             );
           }
-          const chat = await sender.chat(api.conversationId);
           const destination = args.mainChat
             ? undefined
             : args.threadID ?? (await sender.replyTo(api.conversationId, args.channelID));
-          const origin = chat?.threadTitle
+          // Last before it goes: its thread may be deleted meanwhile.
+          const chat = await sender.chat(api.conversationId);
+          const origin = chat.threadTitle
             ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
-            : chat ? ` in its main chat (conversation ${chat.id})` : "";
+            : ` in its main chat (conversation ${chat.id})`;
           const message = `[Message from channel "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`;
           const routing = args.threadID === undefined ? "reply" : "thread";
-          const fromChannel = { channelId, ...(chat ? { conversationId: chat.id } : {}) };
+          const fromChannel = { channelId, conversationId: chat.id };
           if (!target) {
             const delivered = (await elsewhere(platform, {
               type: "message.fromChannel",
@@ -217,6 +218,9 @@ function commonTools(channelId: string, platform: ChannelPlatform) {
 
 const MAX_SHOWN_CHARS = 2000;
 const SNIPPET_CHARS = 80;
+
+/** Who a transcript line is by: a timer or wake-up the channel set, or its goal, is not the user. */
+const speaker = (entry: EntryRecord, role: string) => ({ timer: "timer", wakeUp: "wake-up", goal: "goal", none: role })[ownSource(entry) ?? "none"];
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -256,7 +260,7 @@ function historyTools(channelId: string, platform: ChannelPlatform) {
             const shown = displayEntry(entry);
             if (!shown || (!shown.text.trim() && !shown.error)) continue;
             const body = shown.text.trim() || `(error: ${shown.error})`;
-            lines.push(`[${shown.id}] ${shown.role}: ${clip(body, MAX_SHOWN_CHARS)}`);
+            lines.push(`[${shown.id}] ${speaker(entry, shown.role)}: ${clip(body, MAX_SHOWN_CHARS)}`);
             if (lines.length >= limit) break;
           }
           const main = (await channel.main()).id === conversation.id;
@@ -299,7 +303,7 @@ function historyTools(channelId: string, platform: ChannelPlatform) {
                 conversationId,
                 title,
                 entryId: shown.id,
-                role: shown.role,
+                role: speaker(entry, shown.role),
                 snippet: snippet(shown.text, needle),
               });
               if (++found >= limit) break;
@@ -348,7 +352,7 @@ function setupTools(channelId: string, platform: ChannelPlatform) {
     defineTool({
       name: "settings_status",
       description:
-        "Read the current setup: which Woven Matter provider connections and search keys are available to channels (never the secrets) and every available model. Model profiles: list_profiles.",
+        "Read the current setup: which Woven Matter provider connections and search keys are available to channels (never the secrets) and every available model, with the speeds of those that offer faster ones. Model profiles: list_profiles.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () =>
@@ -365,10 +369,14 @@ function setupTools(channelId: string, platform: ChannelPlatform) {
               provider: accounts.search.provider,
               configured: accounts.search.providers.filter((p) => p.configured).map((p) => p.id),
             },
-            models: catalog.providers.map((p) => ({
-              provider: p.id,
-              models: p.models.map((m) => `${p.id}/${m.id}`),
-            })),
+            models: catalog.providers.map((p) => {
+              const speeds = p.models.flatMap((m) => (m.speeds ? [[`${p.id}/${m.id}`, m.speeds] as const] : []));
+              return {
+                provider: p.id,
+                models: p.models.map((m) => `${p.id}/${m.id}`),
+                ...(speeds.length ? { speeds: Object.fromEntries(speeds) } : {}),
+              };
+            }),
           };
         }),
     }),
@@ -395,7 +403,7 @@ function profileTools(platform: ChannelPlatform, settings: () => SettingsService
     defineTool({
       name: "list_profiles",
       description:
-        "List the model profiles (main model, its reasoning level, its ordered fallbacks, memory extraction model, model pool with optional notes, model preferences), which is the default, and which profile each channel runs.",
+        "List the model profiles (main model, its reasoning level, its speed when not standard, its ordered fallbacks, memory extraction model, model pool with optional notes, model preferences), which is the default, and which profile each channel runs.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () =>
@@ -416,7 +424,7 @@ function profileTools(platform: ChannelPlatform, settings: () => SettingsService
     }),
     defineTool({
       name: "save_profile",
-      description: `Create (create: true) or replace a model profile. main runs the main chat and threads of every channel on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the channel is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. memoryReasoning (optional; new profiles: medium) is memory extraction's reasoning level on whichever model extracts; omit it to keep the current one. Models must be listed by settings_status. Changes apply from each channel's next reply. ${confirm}`,
+      description: `Create (create: true) or replace a model profile. main runs the main chat and threads of every channel on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; speed (optional; new profiles: standard) is the speed of main and its fallbacks, each at standard where it does not offer that speed; faster speeds use up the subscription's limits sooner; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the channel is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the channel's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. memoryReasoning (optional; new profiles: medium) is memory extraction's reasoning level on whichever model extracts; omit it to keep the current one. Models must be listed by settings_status. Changes apply from each channel's next reply. ${confirm}`,
       parameters: Type.Object({
         id: Type.String({ description: "lowercase letters, digits, - and _" }),
         name: Type.String(),
@@ -425,6 +433,12 @@ function profileTools(platform: ChannelPlatform, settings: () => SettingsService
           Type.Union(
             REASONING.map((level) => Type.Literal(level)),
             { description: "Reasoning level of main and its fallbacks" },
+          ),
+        ),
+        speed: Type.Optional(
+          Type.Union(
+            SPEEDS.map((speed) => Type.Literal(speed)),
+            { description: "Speed of main and its fallbacks; one settings_status lists for main" },
           ),
         ),
         fallbacks: Type.Optional(
@@ -462,12 +476,18 @@ function profileTools(platform: ChannelPlatform, settings: () => SettingsService
           for (const entry of args.pool) service.checkModel(entry.model);
           if (args.memoryModel) service.checkModel(args.memoryModel);
           const profiles = store();
+          const current = profiles.get(args.id);
+          // One the profile has already may be what another machine's sign-in offers.
+          if (args.speed && (args.speed !== current?.speed || args.main !== current.main)) {
+            await service.checkSpeed(args.main, args.speed);
+          }
           const saved = await profiles.save(
             {
               id: args.id,
               name: args.name,
               main: args.main,
               ...(args.reasoning ? { reasoning: args.reasoning } : {}),
+              ...(args.speed ? { speed: args.speed } : {}),
               ...(args.fallbacks ? { fallbacks: args.fallbacks } : {}),
               pool: args.pool,
               ...(args.memoryModel ? { memoryModel: args.memoryModel } : {}),

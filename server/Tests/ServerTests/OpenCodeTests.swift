@@ -368,6 +368,318 @@ private let questionToolForm = try! OpenCodeSSEParser.decode(Data(#"""
   #expect(cancel.method == "DELETE" && cancel.path == "/api/session/ses_1/form/frm_1" && cancel.body == nil)
 }
 
+/// A stand-in for `opencode serve`, whose MCP servers ask for a colour. A
+/// message is `<server> <what>`: `form` and `link` ask, `late` asks once its
+/// turn is stopped, and `child` from a subagent once its turn is over. The
+/// event stream drops before `missed` asks, before `moved` goes to another
+/// folder and asks there, before `withdrawn` stops asking, and before `unseen`
+/// and `gone` start their call, which asks at the next `nudge`; `gone` also
+/// ends before that. After `missed`, OpenCode at first cannot say what is at
+/// work. `again` has the number of the call before, which then asks. Anything
+/// else only runs. An `unseen` call that is stopped does not tell its server,
+/// as a call outside a script does not.
+private let formServer = #"""
+const http = require('node:http'), fs = require('node:fs'), { normalize } = require('node:path');
+const sessions = {}, forms = {};
+let stream, count = 0, unseen, caughtUp, refuses;
+const emit = (type, directory, data) => stream?.write(`data: ${JSON.stringify({ type, location: { directory }, data })}
+
+`);
+// What happens until the runtime connects again, it is never told.
+const drop = () => { stream.end(); stream = undefined; return new Promise((resolve) => { caughtUp = resolve; }); };
+const step = (id, type, data) => emit(`session.tool.${type}`, sessions[id].directory,
+  { sessionID: id, assistantMessageID: sessions[id].message, id: sessions[id].call, ...data });
+const progress = (id, status) => step(id, 'progress', { metadata: { toolCalls: [{ tool: sessions[id].tool, status }] } });
+function call(id, tool, call = `call_${++count}`) {
+  const { directory } = sessions[id];
+  Object.assign(sessions[id], { call, tool, message: `msg_${++count}`, working: true });
+  emit('session.execution.started', directory, { sessionID: id });
+  emit('session.step.started', directory, { sessionID: id });
+  step(id, 'input.started', { name: 'execute' });
+  step(id, 'called', { input: { code: '' } });
+  progress(id, 'running');
+}
+function ask(id, field = { key: 'colour', type: 'string', required: true }) {
+  const { directory, tool } = sessions[id], [server] = tool.split('.');
+  const form = { id: `frm_${++count}`, sessionID: 'global', title: `${server} is requesting input`,
+    metadata: { kind: 'mcp-elicitation', server, message: 'Which colour?' }, fields: [field] };
+  forms[form.id] = { directory, asker: id, form };
+  emit('form.created', directory, { form });
+  return forms[form.id];
+}
+function end(id, output) {
+  const { directory, parent } = sessions[id];
+  sessions[id].working = false;
+  progress(id, 'completed');
+  step(id, 'success', { content: [{ type: 'text', text: output }] });
+  emit('session.execution.succeeded', directory, { sessionID: id });
+  if (!parent) return;
+  // A subagent's result starts its parent again.
+  emit('session.execution.started', directory, { sessionID: parent });
+  emit('session.execution.succeeded', directory, { sessionID: parent });
+}
+http.createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  body = body ? JSON.parse(body) : {};
+  const url = new URL(request.url, 'http://localhost'), [, , route, id, action, formID, reply] = url.pathname.split('/');
+  const answer = (data, status = 200) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(data)); };
+  if (route === 'event') {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    stream = response;
+    return emit('server.connected');
+  }
+  if (route !== 'session') return answer({ data: route === 'model' && id ? null : [] });
+  if (!id) {
+    const made = `ses_${++count}`;
+    // OpenCode tidies a folder's path, and keeps the links in it.
+    sessions[made] = { directory: normalize(body.location.directory) };
+    return answer({ data: { id: made } });
+  }
+  if (id === 'active') {
+    if (refuses) return answer({ message: 'Busy' }, (refuses = false) || 400);
+    answer({ data: Object.fromEntries(Object.entries(sessions).filter(([, { working }]) => working).map(([id]) => [id, {}])) });
+    return setTimeout(caughtUp, 100);
+  }
+  if (action === 'form') {
+    const form = forms[formID], directory = normalize(url.searchParams.get('location[directory]'));
+    if (id === 'global' && !formID) return answer({ data: Object.values(forms).filter((form) => form.directory === directory).map(({ form }) => form) });
+    if (id !== 'global' || form?.directory !== directory) return answer({ message: 'Form not found' }, 404);
+    if (form.fails) return answer({ message: 'Busy' }, form.fails-- && 503);
+    delete forms[formID];
+    fs.appendFileSync('forms.log', `${request.method} ${formID} ${JSON.stringify(body.answer ?? null)}
+`);
+    answer({});
+    emit(reply ? 'form.replied' : 'form.cancelled', form.directory, { id: formID, sessionID: 'global' });
+    if (!form.stopped) end(form.asker, reply ? body.answer.colour : 'cancelled');
+    return;
+  }
+  const { directory } = sessions[id];
+  if (action === 'interrupt') {
+    // The form stays open, as OpenCode leaves it.
+    for (const form of Object.values(forms)) if (form.asker === id) form.stopped = true;
+    answer({});
+    sessions[id].working = false;
+    if (!sessions[id].tool.endsWith('.unseen')) progress(id, 'interrupted');
+    step(id, 'failed', { error: { type: 'aborted', message: 'Tool execution interrupted' } });
+    emit('session.execution.interrupted', directory, { sessionID: id, reason: 'user' });
+    if (sessions[id].tool.endsWith('.late')) ask(id).stopped = true;
+    return;
+  }
+  if (action !== 'prompt') return answer({ data: { id, location: { directory } } });
+  const tool = body.text.replace(' ', '.'), what = tool.split('.')[1];
+  answer({});
+  if (what === 'child') {
+    const child = `ses_${++count}`;
+    sessions[child] = { directory, parent: id };
+    emit('session.execution.started', directory, { sessionID: id });
+    emit('session.created', directory, { sessionID: child, parentID: id });
+    call(child, tool);
+    emit('session.execution.succeeded', directory, { sessionID: id });
+    return ask(child);
+  }
+  if (what === 'unseen' || what === 'gone') unseen = { id, over: drop() };
+  if (what === 'nudge') await unseen.over;
+  const before = sessions[id].tool;
+  call(id, tool, what === 'again' ? sessions[id].call : undefined);
+  if (what === 'again') {
+    sessions[id].tool = before;
+    ask(id).stopped = true;
+    sessions[id].tool = tool;
+  }
+  if (what === 'form') ask(id);
+  if (what === 'link') ask(id, { key: 'url', type: 'external', url: 'https://example.com' }).fails = 1;
+  if (what === 'missed' || what === 'moved') {
+    drop();
+    if (what === 'moved') sessions[id].directory += '/moved';
+    else refuses = true;
+    ask(id);
+  }
+  if (what === 'withdrawn') { const { form } = ask(id); drop(); delete forms[form.id]; }
+  if (what === 'gone') sessions[id].working = false;
+  if (what === 'nudge') ask(unseen.id).stopped = !sessions[unseen.id].working;
+}).listen(0, '127.0.0.1', function () { console.log(JSON.stringify({ url: `http://127.0.0.1:${this.address().port}` })); });
+process.stdin.resume().on('end', () => process.exit());
+"""#
+
+/// OpenCode files an MCP server's form under no chat: it shows in the one
+/// calling that server in that folder, never in one that may not have asked,
+/// and none stays open unanswered.
+@Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(1)))
+func openCodeMCPFormReachesTheChatThatAsked() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-forms-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("a + b"), other = root.appendingPathComponent("other"), linked = root.appendingPathComponent("c + d")
+  for folder in [linked, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+  for link in [folder, other.appendingPathComponent("moved")] {
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: linked)
+  }
+  let script = root.appendingPathComponent("stand-in.cjs"), command = root.appendingPathComponent("stand-in")
+  try formServer.write(to: script, atomically: true, encoding: .utf8)
+  try "#!/bin/sh\nexec '\(try #require(Resources.node))' '\(script.path)'\n".write(to: command, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+  let lateness = Duration.seconds(1)
+  let runtime = OpenCodeRuntime(dataFolder: root, executable: command, lateness: lateness)
+
+  func open(_ folder: URL) async throws -> any RuntimeSession {
+    try await runtime.open(RuntimeStart(sessionID: UUID().uuidString, directory: root.path + "//" + folder.lastPathComponent, nativeHandle: nil))
+  }
+  let asking = try await open(folder), busy = try await open(folder), elsewhere = try await open(other), lost = try await open(folder)
+  var events = asking.events.makeAsyncIterator(), busyEvents = busy.events.makeAsyncIterator()
+  func prompt(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async -> Prompt? {
+    while let event = await events.next() { if case .prompt(let prompt) = event { return prompt } }
+    return nil
+  }
+  /// What else a turn does, to its end.
+  func rest(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async -> (asked: Int, closed: [String], output: String?) {
+    var asked = 0, closed: [String] = [], output: String?
+    while let event = await events.next() {
+      switch event {
+      case .prompt: asked += 1
+      case .promptResolved(let id): closed.append(id)
+      case .tool(_, let call, _): output = call.output ?? output
+      case .turnFinished: return (asked, closed, output)
+      default: break
+      }
+    }
+    return (asked, closed, output)
+  }
+  func working(_ events: inout AsyncStream<RuntimeEvent>.Iterator) async {
+    while let event = await events.next() { if case .tool = event { return } }
+  }
+  func log() -> [String] {
+    let log = try? String(contentsOf: root.appendingPathComponent("opencode/forms.log"), encoding: .utf8)
+    return (log ?? "").split(separator: "\n").map(String.init)
+  }
+  /// Waits for one more form to have been cancelled.
+  func cancelled(after count: Int) async throws -> String? {
+    for _ in 0..<400 where log().count == count { try await Task.sleep(for: .milliseconds(20)) }
+    return log().count == count + 1 && log().last?.hasPrefix("DELETE ") == true ? log().last : nil
+  }
+
+  // Two more chats are at work: one in the folder on another server, whose
+  // name starts the same, and one on the same server in another folder.
+  // Neither is asked.
+  try await busy.send(Turn(text: "probe_more busy"))
+  try await elsewhere.send(Turn(text: "probe busy"))
+  try await asking.send(Turn(text: "probe form"))
+  let form = try #require(await prompt(&events))
+  #expect(form.kind == .form && form.text == "probe is requesting input\nWhich colour?")
+  try await asking.answer(promptID: form.id, with: .values(["colour": .string("Blue")]))
+  let answered = await rest(&events)
+  #expect(answered.closed == [form.id] && answered.output == "Blue")
+
+  // A form of a turn that was stopped is cancelled, and so is one its server
+  // asks for after that.
+  try await asking.send(Turn(text: "probe form"))
+  let stopped = try #require(await prompt(&events))
+  try await asking.interrupt()
+  #expect(await rest(&events).closed == [stopped.id])
+  #expect(try await cancelled(after: 1) == "DELETE \(stopped.id) null")
+  try await asking.send(Turn(text: "probe late"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  #expect(try await cancelled(after: 2) != nil)
+
+  // A link is not a form the chat can show. Cancelling it is tried again
+  // when it fails.
+  try await asking.send(Turn(text: "probe link"))
+  let link = await rest(&events)
+  #expect(link.asked == 0 && link.output == "cancelled")
+
+  // A subagent still at work can ask once the turn that started it is over.
+  try await asking.send(Turn(text: "probe child"))
+  #expect(await rest(&events).asked == 0)
+  let childs = try #require(await prompt(&events))
+  try await asking.answer(promptID: childs.id, with: .values(["colour": .string("Green")]))
+  #expect(await rest(&events).closed == [childs.id])
+  #expect(log().last == #"POST \#(childs.id) {"colour":"Green"}"#)
+
+  // With two chats calling the server in the folder, either could be asking:
+  // neither is shown the other's form, nor one whose server asks although its
+  // turn was stopped.
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await busy.send(Turn(text: "probe busy"))
+  await working(&busyEvents)
+  try await asking.send(Turn(text: "probe form"))
+  let unclear = await rest(&events)
+  #expect(unclear.asked == 0 && unclear.output == "cancelled")
+  let before = log().count
+  try await asking.send(Turn(text: "probe busy"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await asking.send(Turn(text: "files again"))
+  #expect(try await cancelled(after: before) != nil)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await elsewhere.interrupt()
+
+  // What was asked while the event stream was down is cancelled, also when
+  // the chat was moved, and what was withdrawn closes. By then the calls
+  // stopped above can ask no more.
+  let still = log().count
+  try await elsewhere.send(Turn(text: "probe moved"))
+  #expect(try await cancelled(after: still) != nil)
+  try await asking.send(Turn(text: "probe missed"))
+  let missed = await rest(&events)
+  #expect(missed.asked == 0 && missed.output == "cancelled")
+  try await Task.sleep(for: lateness * 1.5)
+  try await asking.send(Turn(text: "probe withdrawn"))
+  let withdrawn = try #require(await prompt(&events))
+  while let event = await events.next() { if case .promptResolved(let id) = event { #expect(id == withdrawn.id); break } }
+  try await asking.interrupt()
+  #expect(await rest(&events).closed.isEmpty)
+
+  // A call the stream never told of can ask much later while it runs, and for
+  // a while once it was stopped, then or later. Another chat is not shown it.
+  try await asking.send(Turn(text: "probe unseen"))
+  try await Task.sleep(for: lateness * 1.5)
+  try await busy.send(Turn(text: "probe nudge"))
+  let unseen = await rest(&events)
+  #expect(unseen.asked == 0 && unseen.output == "cancelled")
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await asking.send(Turn(text: "probe unseen"))
+  try await Task.sleep(for: lateness * 1.5)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  let later = log().count
+  try await busy.send(Turn(text: "probe nudge"))
+  #expect(try await cancelled(after: later) != nil)
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+  try await Task.sleep(for: lateness)
+  try await lost.send(Turn(text: "probe busy"))
+  try await lost.send(Turn(text: "probe gone"))
+  let count = log().count
+  try await busy.send(Turn(text: "probe nudge"))
+  #expect(try await cancelled(after: count) != nil)
+  try await busy.interrupt()
+  #expect(await rest(&busyEvents).asked == 0)
+
+  // Once none of those can ask any more, nor a call stopped since, the only
+  // chat calling the server is asked again.
+  try await asking.send(Turn(text: "probe busy"))
+  await working(&events)
+  try await asking.interrupt()
+  #expect(await rest(&events).asked == 0)
+  try await Task.sleep(for: lateness * 1.5)
+  try await busy.send(Turn(text: "probe form"))
+  let again = try #require(await prompt(&busyEvents))
+  try await busy.answer(promptID: again.id, with: .values(["colour": .string("Grey")]))
+  #expect(await rest(&busyEvents).output == "Grey")
+
+  for session in [asking, busy, elsewhere, lost] { await session.stop() }
+  for session in [elsewhere, lost] {
+    for await event in session.events { if case .prompt = event { Issue.record("Another chat was asked.") } }
+  }
+}
+
 /// An elicitation's `enumNames` give labels apart from the values, and the
 /// answer is a value.
 @Test func elicitationChoiceIsCheckedByValue() throws {
@@ -577,6 +889,58 @@ func anOpenCodeScriptThatPublishesAVisualReplyIsSavedAsTheVisualReplyAndOneScrip
   }
 }
 
+@Test func vaultToolsOnlyReadLiveFilesAndPageWithoutSplittingUnicode() async throws {
+  let (server, ui) = try await startServer(RecordedOpenCode())
+  defer { server.stopLater() }
+  let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
+  try await namePlannersNativeSession(session.id, in: server)
+  let access = try #require(server.toolKeysForTests.access(.runtime(.openCode)))
+  let socket = try ToolSocket(access)
+  func save(_ data: Data, _ name: String, _ mime: String) async throws -> String {
+    let stored = try await ui.call(PutContent(data: data))
+    let file = SaveToVault(attachment: Attachment(name: name, mimeType: mime, digest: stored.digest, size: stored.size))
+    _ = try await ui.call(file)
+    return file.id.uuidString.lowercased()
+  }
+  func read(_ id: String, offset: Int = 0, raw: Bool = false) async throws -> JSONValue {
+    let args: JSONValue = .object(["id": .string(id), "offset": .integer(Int64(offset)), "raw": .bool(raw)])
+    return try #require(await socket.result("read_vault_file", args, session: "ses_planner"))
+  }
+  let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+  let image = try await save(Data(base64Encoded: png)!, "Photo.png", "image/png")
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: [.history]))
+  #expect(try await read(image)["isError"]?.bool == true)
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: [.vault]))
+  #expect(try await read(image)["content"]?.array?.last?["data"]?.string == png)
+  #expect(try await read(image, raw: true)["structuredContent"]?["base64"]?.string == png)
+  _ = try await ui.call(DeleteVaultItem(id: image))
+  #expect(try await read(image)["isError"]?.bool == true)
+  // A 1024 × 1024 RGB bitmap is both larger than the inline limit and
+  // outside the set of formats the model accepts.
+  var bitmap = Data(base64Encoded: "Qk02ADAAAAAAADYAAAAoAAAAAAQAAAAEAAABABgAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAA")!
+  bitmap.append(Data(repeating: 127, count: 3 << 20))
+  let large = try await save(bitmap, "Large.bmp", "image/bmp")
+  let result = try await read(large)
+  #expect(result["structuredContent"]?["mimeType"]?.string == "image/bmp")
+  #if canImport(ImageIO)
+  let preview = try #require(result["content"]?.array?.last)
+  #expect(preview["mimeType"]?.string == "image/png")
+  let encoded = try #require(preview["data"]?.string)
+  #expect(encoded.hasPrefix("iVBOR") && encoded.utf8.count <= 4 << 20)
+  #else
+  #expect(result["structuredContent"]?["nextOffset"]?.int == 48 << 10)
+  #endif
+  let raw = try await read(large, raw: true)["structuredContent"]
+  #expect(raw?["base64"]?.string == bitmap.prefix(48 << 10).base64EncodedString())
+  #expect(raw?["nextOffset"]?.int == 48 << 10)
+  let first = String(repeating: "a", count: (48 << 10) - 1)
+  let id = try await save(Data((first + "🌱").utf8), "Garden.txt", "text/plain")
+  let page = try await read(id)["structuredContent"]
+  #expect(page?["text"]?.string == first)
+  let next = try #require(page?["nextOffset"]?.int)
+  #expect(try await read(id, offset: next)["structuredContent"]?["text"]?.string == "🌱")
+}
+
 /// The pull request the tool tests watch, which `startServer`'s GitHub holds.
 private let pullRequest = "https://github.com/acme/widgets/pull/1"
 
@@ -641,14 +1005,18 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("read_artifact", .object(["artifactID": .string("missing")]), false),
     ("create_artifact", .object(["kind": .string("note"), "title": .string("Plan"), "text": .string("# Plan")]), true),
     ("edit_artifact", .object(["artifactID": .string("missing"), "basedOn": .string("x"), "title": .string("Plan")]), false),
-    ("describe_database", .object([:]), true),
-    ("query_database", .object(["databaseID": .string("missing"), "sql": .string("SELECT 1")]), false),
-    ("execute_database", .object(["databaseID": .string("missing"), "sql": .string("CREATE TABLE t (a)")]), false),
-    ("create_database", .object(["name": .string("Scores")]), true),
+    ("ask_app_data", .object(["artifactID": .string("missing"), "request": .object([:])]), false),
+    ("search_vault", .object([:]), true),
+    ("read_vault_file", .object(["id": .string("missing")]), false),
     ("list_places", .object([:]), true),
     ("search_library", .object([:]), true),
     ("list_channels", .object([:]), true),
     ("message_channel", .object(["channelID": .string("missing"), "text": .string("Hi")]), false),
+    ("list_channel_groups", .object([:]), true),
+    ("set_channel_group", .object(["channelID": .string("missing"), "ungroup": .bool(true)]), false),
+    ("create_channel_group", .object(["name": .string("Work")]), true),
+    ("rename_channel_group", .object(["groupID": .string("missing"), "name": .string("Team")]), false),
+    ("remove_channel_group", .object(["groupID": .string("missing")]), false),
     ("simulator", .object([:]), false),
     ("browser", .object(["action": .string("tabs")]), false),
     ("computer", .object(["action": .string("status")]), false),
@@ -703,6 +1071,20 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   try Data("<!doctype html><title>Plan</title><p>From a file</p>".utf8).write(to: page)
   defer { try? FileManager.default.removeItem(at: page) }
+  try await server.library.saveChannelMirror(ChannelMirror(
+    channel: ChannelMirror.Channel(id: "b1", name: "Ada", trashed: false, createdAt: Date()), chats: [], items: [],
+    checkpoint: "channel:b1", upTo: 0))
+  let stored = try await ui.call(PutContent(data: Data("Read this".utf8)))
+  let saved = SaveToVault(attachment: Attachment(name: "Readme.txt", mimeType: "text/plain", digest: stored.digest, size: stored.size))
+  _ = try await ui.call(saved)
+
+  // An app whose data script answers with the request it was given.
+  let echo = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).sh")
+  try Data("#!/bin/sh\ncat\n".utf8).write(to: echo)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: echo.path)
+  defer { try? FileManager.default.removeItem(at: echo) }
+  let linked = NoteDocument(kind: .html, html: "<p>Echo</p>", dataLink: AppDataLink(machineID: server.machineID, script: echo.path))
+  let app = try await server.library.createArtifact(kind: .html, title: "Echo", projectID: nil, body: linked.encoded())
 
   // This Mac's UI, answering as the app does: JSON text, and an image for a preview.
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -754,15 +1136,18 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("read_artifact", { .object(["artifactID": value("create_artifact", "artifactID")]) }),
     ("edit_artifact", { .object(["artifactID": value("read_artifact", "id"), "basedOn": value("read_artifact", "basedOn"),
                                  "title": .string("Week")]) }),
-    ("create_database", { .object(["name": .string("Scores")]) }),
-    ("execute_database", { .object(["databaseID": value("create_database", "databaseID"),
-                                    "sql": .string("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1)")]) }),
-    ("describe_database", { .object(["databaseID": value("create_database", "databaseID")]) }),
-    ("query_database", { .object(["databaseID": value("create_database", "databaseID"), "sql": .string("SELECT a FROM t")]) }),
+    ("ask_app_data", { .object(["artifactID": .string(app.artifact.id), "request": .object(["n": .integer(1)])]) }),
     ("list_places", { .object([:]) }),
+    ("search_vault", { .object([:]) }),
+    ("read_vault_file", { .object(["id": .string(saved.id.uuidString.lowercased())]) }),
     ("search_library", { .object([:]) }),
     ("list_channels", { .object([:]) }),
     ("message_channel", { .object(["channelID": .string("missing"), "text": .string("Hi")]) }),
+    ("create_channel_group", { .object(["name": .string("Work"), "channelIDs": .array([.string("b1")])]) }),
+    ("set_channel_group", { .object(["channelID": .string("b1"), "groupID": value("create_channel_group", "groupID")]) }),
+    ("rename_channel_group", { .object(["groupID": value("create_channel_group", "groupID"), "name": .string("Team")]) }),
+    ("list_channel_groups", { .object([:]) }),
+    ("remove_channel_group", { .object(["groupID": value("create_channel_group", "groupID")]) }),
     ("simulator", { .object([:]) }),
     ("browser", { .object(["action": .string("tabs")]) }),
     ("computer", { .object(["action": .string("status")]) }),
@@ -800,18 +1185,18 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     #expect(!text.contains(png), "\(name)")
   }
   // Values a script reads.
+  #expect(value("read_vault_file", "text").string == "Read this")
   #expect(value("list_sessions", "sessions").array?.contains { $0["id"]?.string == session.id && $0["you"] == .bool(true) } == true)
   #expect(value("read_session", "id").string == builder.id && value("read_session", "text").string?.isEmpty == false)
   #expect(value("start_session", "sessionID").string?.isEmpty == false)
   #expect(value("read_artifact", "text").string?.contains("Plan") == true)
   #expect(value("edit_artifact", "basedOn").string != value("read_artifact", "basedOn").string)
-  #expect(value("execute_database", "changes").int == 1)
-  #expect(value("query_database", "rows") == .array([.object(["a": .string("1")])]))
-  #expect(value("describe_database", "tables").array?.first?["rowCount"]?.int == 1)
+  #expect(value("ask_app_data", "answer")["n"]?.int == 1)
   #expect(value("browser", "tabs").array?.first?["tabId"]?.string == "t1")
   #expect(value("computer", "engine").string == "cua")
   #expect(value("preview_html", "contentHeight").int == 120 && value("preview_html", "missingImages") == .array([]))
   #expect(value("list_schedules", "schedules").array?.contains { $0["title"]?.string == "Weekly" } == true)
+  #expect(value("list_channel_groups", "groups").array?.first?["channels"]?.array?.first?["id"]?.string == "b1")
   #expect(value("goal_met", "cleared") == .bool(true))
   // A failure is its text alone.
   let failed = try #require(await socket.result("read_artifact", .object(["artifactID": .string("missing")]), session: "ses_planner"))

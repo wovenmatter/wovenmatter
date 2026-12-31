@@ -7,14 +7,26 @@ import WovenProtocol
 
 /// The whole catalog on a machine, in catalog order.
 func wovenToolCatalog() -> [WovenTool] {
-  secretTools + coreTools + databaseTools + placeTools + channelTools + simulatorTools + uiTools + scheduleTools + goalTools
-    + pullRequestTools
+  secretTools + coreTools + placeTools + channelTools + channelGroupTools + simulatorTools + uiTools + scheduleTools
+    + goalTools + pullRequestTools
 }
 
 // MARK: Private credentials
 
 private let secretResult = Shape(["status": Field.string, "clientRequestId": Field.string, "secretRef": Field.string, "file": Field.string,
                                   "files": Field.object], required: ["status"])
+
+private extension ToolRequest {
+  /// The chat that asks, on its own machine: the calling session, or the
+  /// channel's conversation the call came from. Nil for any other caller.
+  func secretKeeper() async throws -> (any SecretKeeper)? {
+    guard !forwarded else { return nil }
+    if caller.isChatSession, let id = caller.sessionID { return try await tools.sessions.host(for: id) }
+    guard caller.sessionID == nil, caller.machineID == tools.machineID, let channelID = caller.channelID,
+          let conversation = caller.channelConversation else { return nil }
+    return try machine.channels.cards.keeper(channelID: channelID, conversation: conversation)
+  }
+}
 
 private let secretTools: [WovenTool] = [
   WovenTool(
@@ -40,14 +52,10 @@ private let secretTools: [WovenTool] = [
       "clientRequestId": text("Optional retry key for this request within the running turn."),
       "timeoutMs": integer("Wait from 1000 to 3600000 ms. Default ten minutes.")
     ], required: ["label", "reason"]),
-    output: secretResult.schema, forChannels: false,
+    output: secretResult.schema,
     run: { call in
-      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
-        throw ToolFailure("Only the running chat can ask for a secret.")
-      }
-      let session = try await call.tools.session(id)
-      let machine = await call.tools.library.deviceName(session.machineID)
-      let host = try await call.tools.sessions.host(for: id)
+      guard let host = try await call.secretKeeper() else { throw ToolFailure("Only the running chat can ask for a secret.") }
+      let machine = await call.tools.library.deviceName(call.tools.machineID)
       let input = call.arguments
       let label = try input.string("label")
       let reason = try input.string("reason")
@@ -70,122 +78,23 @@ private let secretTools: [WovenTool] = [
       let card = SecretCard(label: label, localOnly: destination.localOnly, machine: machine,
                             reason: reason, url: url, fields: fields, disclosure: "On \(machine) · \(destination.disclosure)")
       let result = try await host.requestSecret(card: card, destination: destination, timeout: timeout,
-                                            retryKey: input.optionalString("clientRequestId"))
+                                            retryKey: input.optionalString("clientRequestId"), turn: call.channelTurn)
       return secretResult.result(result)
     }),
   WovenTool(
     name: "use_secret",
     description: "Consume a secretRef once for the exact operation approved in request_secret. Returns status only.",
     input: schema(["secretRef": text("The reference, never the password.")], required: ["secretRef"]),
-    output: secretResult.schema, forChannels: false,
+    output: secretResult.schema,
     run: { call in
-      guard call.caller.isChatSession, !call.forwarded, let id = call.caller.sessionID else {
-        throw ToolFailure("Only the requesting chat can use this reference.")
-      }
+      guard let host = try await call.secretKeeper() else { throw ToolFailure("Only the requesting chat can use this reference.") }
       do {
-        try await call.tools.sessions.host(for: id).useSecret(call.arguments.string("secretRef"))
+        try await host.useSecret(call.arguments.string("secretRef"))
       } catch is ToolFailure {
         throw ToolFailure("The reference was unavailable or the approved operation failed. Check the destination.")
       } catch { throw ToolFailure("Could not apply this credential.") }
       return secretResult.result(["status": .string("applied")])
     })
-]
-
-// MARK: Databases
-
-private let databaseItem = Shape(["id": Field.string, "name": Field.string, "machineID": Field.string, "machine": Field.string,
-                                   "description": Field.string], required: ["id"])
-private let columnShape = Shape(["name": Field.string, "type": Field.string])
-private let tableShape = Shape(["name": Field.string, "rowCount": Field.integer, "columns": Field.list(columnShape)],
-                               required: ["name"])
-
-/// `describe_database`: every database, or one database's tables.
-private let databaseShape = Shape([
-  "databases": Field.list(databaseItem), "id": Field.string, "name": Field.string, "fromCopy": Field.boolean,
-  "tables": Field.list(tableShape),
-])
-
-/// `query_database`: the rows, each an object of its columns, and whether
-/// they come from the latest copy because another machine owns the database.
-private let rowsShape = Shape(["rows": Field.list(Field.object), "fromCopy": Field.boolean], required: ["rows"])
-
-/// What `execute_database` returns: how many rows it inserted, changed or deleted.
-private let executedShape = Shape(["databaseID": Field.string, "name": Field.string, "changes": Field.integer],
-                                  required: ["databaseID", "changes"])
-private let createdDatabaseShape = Shape(["databaseID": Field.string, "name": Field.string, "machineID": Field.string],
-                                         required: ["databaseID"])
-
-private let databaseTools: [WovenTool] = [
-  WovenTool(
-    name: "describe_database",
-    description: "List every database (`databases`), or with `databaseID` describe one: its tables, columns and row counts.\nThe list gives each database's id, name, owning machine and description.",
-    input: schema(["databaseID": text("The database.")]),
-    output: databaseShape.schema,
-    readOnly: true,
-    groups: [.notes],
-    run: { call in
-      let tools = call.tools
-      guard let id = call.arguments.optionalString("databaseID") else {
-        var result: [JSONValue] = []
-        for database in try await call.machine.databaseList.list() {
-          result.append(databaseItem(["id": .string(database.id), "name": .string(database.name),
-                                      "machineID": .string(database.machineID),
-                                      "machine": .string(await tools.machineName(database.machineID)),
-                                      "description": .text(database.description)]))
-        }
-        return databaseShape.result(["databases": .array(result)])
-      }
-      let described = try await call.machine.databaseList.describe(DescribeDatabase(databaseID: id))
-      return databaseShape.result([
-        "id": .string(described.database.id), "name": .string(described.database.name), "fromCopy": .bool(described.fromCopy),
-        "tables": .array(described.tables.map { table in
-          tableShape(["name": .string(table.name), "rowCount": .count(table.rowCount),
-                      "columns": .array(table.columns.map { columnShape(["name": .string($0.name), "type": .string($0.type)]) })])
-        }),
-      ])
-    }),
-  WovenTool(
-    name: "query_database",
-    description: "Run one read-only SQL statement (SELECT) on a database and get its `rows`, each an object of its columns' values as text.\nWhen another machine owns the database, they come from its latest copy here (`fromCopy`).",
-    input: schema(["databaseID": text("The database."), "sql": text("One SQLite SELECT statement.")], required: ["databaseID", "sql"]),
-    output: rowsShape.schema,
-    readOnly: true,
-    groups: [.notes],
-    run: { call in
-      let rows = try await call.machine.databaseList.query(QueryDatabase(databaseID: try call.arguments.string("databaseID"),
-                                                                    sql: try call.arguments.string("sql")))
-      let parsed = (try? JSONDecoder().decode(JSONValue.self, from: Data(rows.json.utf8))) ?? .array([])
-      return rowsShape.result(["rows": parsed, "fromCopy": .bool(rows.fromCopy)])
-    }),
-  WovenTool(
-    name: "execute_database",
-    description: "Run SQL that changes a database: CREATE TABLE, INSERT, UPDATE, DELETE; returns the rows `changes`.\nIt is carried out by the machine that owns the database and fails while that machine is offline.",
-    input: schema(["databaseID": text("The database."), "sql": text("SQLite statements.")], required: ["databaseID", "sql"]),
-    output: executedShape.schema,
-    groups: [.notes],
-    run: { call in
-      let tools = call.tools
-      let written = try await call.machine.databaseList.execute(ExecuteDatabase(databaseID: try call.arguments.string("databaseID"),
-                                                                      sql: try call.arguments.string("sql")),
-                                                      caller: tools.localCaller)
-      return executedShape.result(["databaseID": .string(written.database.id), "name": .string(written.database.name),
-                                         "changes": .count(written.changes)])
-    }),
-  WovenTool(
-    name: "create_database",
-    description: "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
-    input: schema(["name": text("Its name."), "description": text("What it holds."),
-                   "machineID": text("The machine that owns it.")], required: ["name"]),
-    output: createdDatabaseShape.schema,
-    groups: [.notes],
-    run: { call in
-      let tools = call.tools
-      let database = try await call.machine.databaseList.create(
-        CreateDatabase(name: try call.arguments.string("name"), description: call.arguments.optionalString("description") ?? "",
-                       machineID: call.arguments.optionalString("machineID")), caller: tools.localCaller)
-      return createdDatabaseShape.result(["databaseID": .string(database.id), "name": .string(database.name),
-                                         "machineID": .string(database.machineID)])
-    }),
 ]
 
 // MARK: Machines, projects and the library
@@ -343,6 +252,8 @@ private let channelTools: [WovenTool] = [
       // Saved in the channel's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
+      } else {
+        request["outsideAgent"] = .string("an agent outside Woven Matter")
       }
       let reply = try await call.machine.channels.call(.object(request), caller: tools.localCaller)
       return channelMessageShape.result(["channelID": .string(channelID), "conversationID": reply["conversationId"]])

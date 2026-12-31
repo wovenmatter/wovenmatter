@@ -1,6 +1,6 @@
 import { chmod, mkdir, open, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
+import type { SqliteDatabase, SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import {
   type NodeSqliteDatabase,
   openNodeSqliteDatabase,
@@ -52,6 +52,19 @@ export function sharedDatabaseView(db: SqliteDatabase): SqliteDatabase {
     get: (sql, ...params) => db.get(sql, ...params),
     all: (sql, ...params) => db.all(sql, ...params),
     transaction: (callback) => db.transaction(callback),
+    close: async () => {},
+  };
+}
+
+/** An open transaction as a database: what a channel's storage does through it is part of that transaction. */
+export function transactionView(tx: SqliteExecutor): SqliteDatabase {
+  return {
+    exec: (sql) => tx.exec(sql),
+    run: (sql, ...params) => tx.run(sql, ...params),
+    runCounted: (sql, ...params) => tx.runCounted(sql, ...params),
+    get: (sql, ...params) => tx.get(sql, ...params),
+    all: (sql, ...params) => tx.all(sql, ...params),
+    transaction: (callback) => callback(tx),
     close: async () => {},
   };
 }

@@ -137,7 +137,7 @@ final class Analytics: Sendable {
   static func qualifies(_ method: String, _ params: EncodedJSON) -> Bool {
     if method == ChannelsCall.method {
       // Its type alone: a call can carry whole files.
-      return ["message.send", "channels.create"].contains((try? params.decode(ChannelsCallType.self))?.request.type ?? "")
+      return ["message.send", "conversation.goal", "channels.create"].contains((try? params.decode(ChannelsCallType.self))?.request.type ?? "")
     }
     return qualifyingMethods.contains(method)
   }

@@ -91,10 +91,20 @@ export class ServerCredentials implements CredentialStore {
   }
 
   async read(providerId: string, _options?: AuthOperationOptions): Promise<Credential | undefined> {
+    const known = this.#standing(providerId);
+    return structuredClone(known ? known.credential : await this.#fetch(providerId));
+  }
+
+  /** The credential `read` gives without asking the server; undefined: there is none, or it would ask. */
+  held(providerId: string): Credential | undefined {
+    return structuredClone(this.#standing(providerId)?.credential);
+  }
+
+  /** What the server said, unless it is to be asked again. */
+  #standing(providerId: string): Known | undefined {
     const known = this.#values.get(providerId);
     const keep = known?.credential && !expiresSoon(known.credential) ? KEEP_MS : REFETCH_AFTER_MS;
-    if (known && Date.now() - known.at <= keep) return structuredClone(known.credential);
-    return structuredClone(await this.#fetch(providerId));
+    return known && Date.now() - known.at <= keep ? known : undefined;
   }
 
   #fetch(providerId: string): Promise<Credential | undefined> {

@@ -7,7 +7,7 @@ import WovenProtocol
 private let loopback = TailnetMachine(name: "mini", host: "127.0.0.1", port: 0)
 
 /// A server that follows Tailscale for its tailnet address, as `--listen auto` does.
-private func startFollowing(name: String, tailnet: StandInTailnet, port: Int = 0,
+private func startFollowing(name: String, tailnet: any Tailnet, port: Int = 0,
                             look: Duration = .seconds(3600)) async throws -> (WovenServer, String) {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
@@ -83,6 +83,22 @@ func aServerStartedBeforeTailscaleConnectsListensOnceItDoes() async throws {
   let online = try await next(seen.events, mini.machineID) { $0?.online == true }
   #expect(online?.address == "127.0.0.1" && online?.port == address.port)
   withExtendedLifetime((own.ui, seen.ui)) {}
+}
+
+/// Two development instances on one Mac link over its loopback, without Tailscale.
+@Test(.timeLimit(.minutes(1)))
+func developmentInstancesLinkOverTheLoopback() async throws {
+  let (mini, _) = try await startFollowing(name: "Mini", tailnet: LoopbackTailnet(port: 0, peerPorts: []))
+  let port = try #require(await mini.address?.port)
+  let (studio, studioSocket) = try await startFollowing(name: "Studio", tailnet: LoopbackTailnet(port: 0, peerPorts: [port]))
+  defer { mini.stopLater(); studio.stopLater() }
+  let seen = try await machineList(at: studioSocket)
+  var linked = seen.reply.first { $0.machine.id == mini.machineID && $0.online }
+  if linked == nil { linked = try await next(seen.events, mini.machineID) { $0?.online == true } }
+  // What a device in the Simulator is told of the second instance.
+  #expect(linked?.address == "127.0.0.1" && linked?.port == port)
+  #expect(await studio.address?.host == "127.0.0.1")
+  withExtendedLifetime(seen.ui) {}
 }
 
 /// While Tailscale is disconnected nothing listens for other machines, and

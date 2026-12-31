@@ -49,6 +49,19 @@ struct SessionSlashCommand: Identifiable, Hashable, Sendable {
         self.detail = detail
         self.argumentHint = argumentHint
     }
+
+    /// Sets the goal of a chat or channel, which Woven Matter keeps on every runtime.
+    static let goal = SessionSlashCommand(name: "goal", detail: "Ask the agent to pursue a goal", argumentHint: "objective")
+
+    /// What choosing it leaves in the composer.
+    var typed: String { "/\(name) " }
+
+    /// The commands a draft that is only the start of one narrows to.
+    static func matching(_ draft: String, in commands: [Self]) -> [Self] {
+        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
+        let needle = draft.dropFirst().lowercased()
+        return commands.filter { $0.name.lowercased().hasPrefix(needle) }
+    }
 }
 
 /// One shape for a session's settings on every runtime: the chosen model,

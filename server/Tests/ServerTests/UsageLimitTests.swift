@@ -168,9 +168,8 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   let openCode = folder.appendingPathComponent("opencode")
   try FileManager.default.createDirectory(at: openCode, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: folder) }
-  try DatabaseFile.create(at: openCode.appendingPathComponent("opencode.db"))
-  let database = try DatabaseFile(url: openCode.appendingPathComponent("opencode.db"), isCopy: false)
-  _ = try database.execute("""
+  let database = try SQLiteFixture(openCode.appendingPathComponent("opencode.db"))
+  try database.execute("""
     CREATE TABLE credential (id TEXT, integration_id TEXT, value TEXT, active INTEGER, time_created INTEGER);
     INSERT INTO credential VALUES ('1', 'opencode-go', '{"type":"key","key":"go-key"}', 1, 2);
     INSERT INTO credential VALUES ('2', 'opencode', '{"type":"key","key":"zen-key"}', 1, 1);
@@ -208,6 +207,20 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   // A key the provider refuses is signed out, not an account that needs attention.
   #expect(ProviderLimits.ProviderRefusal(status: 401).signedOut && ProviderLimits.ProviderRefusal(status: 403).signedOut)
   #expect(!ProviderLimits.ProviderRefusal(status: 500).signedOut)
+}
+
+@Test func aSignedInClaudeWhoseLimitsCouldNotBeReadStaysAnAccount() throws {
+  let failed = try #require(ProviderLimits.claude(try json("""
+    {"email": "A@example.com", "organization": "Org", "plan": "Claude Max", "error": "Claude Code could not get its limits."}
+    """)))
+  let alone = UsageLimit.merged([(machineID: "air", limits: [failed])])
+  #expect(alone.map(\.limit) == [failed] && failed.error != nil && failed.plan == "Claude Max")
+  // Read on another machine, it is that account, with the reading that succeeded.
+  let read = try #require(ProviderLimits.claude(try json("""
+    {"email": "a@example.com", "organization": "Org", "plan": "Claude Max", "rateLimits": {"seven_day": {"utilization": 40}}}
+    """)))
+  let merged = UsageLimit.merged([(machineID: "air", limits: [failed]), (machineID: "mini", limits: [read])])
+  #expect(merged.count == 1 && merged[0].limit == read && merged[0].machineIDs == ["air", "mini"])
 }
 
 @Test func aReadingWithoutItsWorkspaceJoinsThePersonsOneAccount() {

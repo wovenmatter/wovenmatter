@@ -59,6 +59,16 @@ final class SettingsStore {
         values[setting.key] = setting.value
     }
 
+    /// Changes a synced setting. Where an agent's tool or another window changed it meanwhile,
+    /// `change` is made again on what it is now (`.null`: unset).
+    func change(_ key: String, _ change: (WovenProtocol.JSONValue) throws -> WovenProtocol.JSONValue) async throws {
+        guard let setting = try await SetSetting.change(key, from: values[key] ?? .null, change, send: { request in
+            guard let server, server.isConnected else { throw ClientError.notConnected }
+            return try await server.call(request)
+        }) else { throw ClientError.keptChanging }
+        values[setting.key] = setting.value
+    }
+
     private func bool(_ key: String) -> Bool? {
         if case .bool(let value) = values[key] { value } else { nil }
     }

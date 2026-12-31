@@ -7,13 +7,21 @@ enum ClientError: LocalizedError, Equatable {
     case notConnected
     /// The command concerns another machine, whose server the UI is not connected to.
     case machineNotConnected(String)
+    /// Something else kept changing the setting while it was being saved.
+    case keptChanging
 
     var errorDescription: String? {
         switch self {
         case .notConnected: "Not connected to the Woven server."
         case .machineNotConnected(let name): "\(name) is not connected."
+        case .keptChanging: "This kept changing while it was being saved. Try again."
         }
     }
+}
+
+/// The server's own message for a refused request.
+func serverMessage(_ error: any Error) -> String {
+    (error as? ProtocolError)?.message ?? error.localizedDescription
 }
 
 /// The root of the client layer. It owns the connection to this Mac's server,
@@ -58,8 +66,8 @@ final class ApplicationModel {
     let workspace = WorkspaceStore()
     let sessions = SessionsStore()
     let documents = DocumentsStore()
-    let databases = DatabasesStore()
     let library = LibraryItemsStore()
+    let vault = VaultStore()
     let scheduledTasks = ScheduledTasksStore()
     let channels = ChannelsStore()
     let usage = UsageStore()
@@ -134,13 +142,12 @@ final class ApplicationModel {
         self.server = server
         let machineConnections = MachineConnections(local: server)
         self.machineConnections = machineConnections
-        // The schedules' last runs and the databases' owners are read from each
-        // owner while it is connected: a machine that connects after the first
+        // The schedules' last runs are read from each owner while it is connected: a machine that connects after the first
         // read, as one on the tailnet usually does, has them read again.
         machineConnections.whenChanged { [weak self, weak machineConnections] in
             guard let self, let machineConnections else { return }
             let connected = Set(machineConnections.remotes.filter { $0.value.isConnected }.map(\.key))
-            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules", "databases"], sessions: []) }
+            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules"], sessions: []) }
             connectedRemotes = connected
         }
         machines.attach(machineConnections)
@@ -159,9 +166,9 @@ final class ApplicationModel {
         #endif
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
-        databases.attach(server, machines: machines)
         library.attach(server)
-        documents.attach(server, machines: machines, devices: devices, databases: databases)
+        vault.attach(server)
+        documents.attach(server, machines: machines, devices: devices)
         channels.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
@@ -177,6 +184,7 @@ final class ApplicationModel {
                 #if os(macOS)
                 self?.reportOpened(server)
                 #endif
+                self?.vault.importShares()
                 self?.requestReload(event.tables, sessions: event.sessions)
             }, event: { [weak self] event in
                 self?.requestReload(event.tables, sessions: event.sessions)
@@ -220,7 +228,7 @@ final class ApplicationModel {
         // The machines and the projects and chats under them are read together.
         let readsMachines = any("machines")
         let readsWorkspace = any("machines", "sessions", "projects", "project_joins", "folders", "folder_references",
-                                 "session_items", "artifacts", "pull_requests")
+                                 "session_titles", "session_items", "artifacts", "pull_requests")
         let readsOnlyChats = !any("machines", "projects", "project_joins", "folders", "folder_references", "artifacts")
             && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.
@@ -232,11 +240,13 @@ final class ApplicationModel {
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
         if any("sessions", "session_items") { await self.sessions.synced(sessions) }
-        if any("channels", "channel_chats") { await channels.loadSavedChats() }
+        // Skip a full channel list read for an ordinary chat's new title.
+        let channelTitle = any("session_titles") && (sessions?.contains { workspace.conversation(id: $0) == nil } ?? true)
+        if any("channels", "channel_chats") || channelTitle { await channels.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
-        if any("databases") { await databases.refresh() }
         if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
+        if any("vault") { vault.revision += 1 }
         if any("usage_hours") { usage.usageChanged() }
         if any("model_servers", "model_server_keys", "model_catalogs", "model_limits") {
             connections.modelServersChanged()
@@ -246,7 +256,9 @@ final class ApplicationModel {
         // After the settings, which say whether sign-ins are shared.
         if any("browser_cookies", "settings") { await workspaceAssets.reloadSignIns() }
         #endif
-        if any("sessions", "session_items", "projects", "project_joins", "folders", "channel_chats") { library.libraryChanged() }
+        if any("sessions", "session_titles", "session_items", "projects", "project_joins", "folders", "channel_chats") {
+            library.libraryChanged()
+        }
     }
 
     #if os(macOS)

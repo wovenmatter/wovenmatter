@@ -16,6 +16,8 @@ Changing either menu after the first message moves the chat. See
 A chat starts with the first words of your message. With **Generate titles**
 enabled in **Settings → General → Conversation titles**, Codex on the chat’s
 machine suggests a shorter title. If unavailable, the first words stay.
+If you rename a chat, your title takes priority even when another device
+is still generating one.
 
 ## Models, thinking and permissions
 
@@ -55,8 +57,8 @@ the reply stays.
 
 ## Woven tools
 
-Woven MCP lets agents work with notes, apps, databases and Library, manage
-sessions, message channels and schedule tasks and timers. Choose tools in
+Woven MCP lets agents work with notes, apps and Library, manage
+sessions, message and group channels, and schedule tasks and timers. Choose tools in
 **Settings → MCP → Woven MCP**.
 
 Browser Use lets agents and channels use your connection and sign-ins in
@@ -108,8 +110,11 @@ its reply has not handed you the file; ask it to send the file instead.
 ## Attachments
 
 Use the plus button to **Upload photos or files**, or drop files onto the
-composer or paste a screenshot. Attachments stay drafts until you send.
+composer or paste a screenshot. On a Mac, **Attach note** and **Attach
+conversation** give the agent a copy of a note or of another chat as it is when
+you send. Attachments stay drafts until you send.
 Files you send to a chat on another machine are copied to that machine.
+Channels and their threads take the same attachments.
 Typing a Mac path in a message does not copy that file anywhere.
 
 ## Work across sessions
@@ -119,8 +124,8 @@ side by side in panels while others keep running. Open a note beside a chat to
 work on it with your agent. Answer questions and permission requests in the
 conversation; the choices come from the harness.
 
-**Recents** in the sidebar returns you to recent work. Right-click a chat to
-**Rename** it.
+**Recents** in the sidebar returns you to recent chats, channels, threads and
+notes. Right-click a chat to **Rename** it.
 
 ### Subagents
 

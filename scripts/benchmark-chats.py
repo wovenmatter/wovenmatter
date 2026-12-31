@@ -12,6 +12,9 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   scroll5 the same with five long chats side by side
   steady  scrolling one long chat up a trackpad step at a time, before and
           after the window narrows: how far what shows moves beyond each step
+  panes   reading the middle of a long chat while a link opens the browser
+          beside it, and the browser fills the window, goes back and closes:
+          how far each moves the line at the top; the same from a second panel
   history switch away and back, then reach the first message via the scroll view
   load    the main thread and switching while ten chats stream turns
   stress  clicking down the sidebar every 100 ms, then flicking the last
@@ -52,6 +55,8 @@ BUDGETS = {
     "scroll5.hitches": 3,
     "steady.maxMovePt": 1,
     "steady.resized.maxMovePt": 1,
+    "panes.maxMovePt": 1,
+    "panes.second.maxMovePt": 1,
     "load.idle.longestStallMs": 50,
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
@@ -267,6 +272,12 @@ def summarize(results):
         if name in results:
             flat[f"{label}.maxMovePt"] = results[name]["maxMove"]
             flat[f"{label}.steps"] = results[name]["steps"]
+    for name, label in (("panes", "panes"), ("panesSecond", "panes.second")):
+        if name in results:
+            steps = results[name]["steps"]
+            # A line that is gone, in a transcript made again elsewhere, has no measure: over budget.
+            flat[f"{label}.maxMovePt"] = None if any(s["move"] < 0 for s in steps) else max(s["move"] for s in steps)
+            flat[f"{label}.longestStallMs"] = max(s["longestStallMs"] for s in steps)
     if "history" in results:
         history = results["history"]
         flat["history.failed"] = int(not history["complete"])
@@ -316,7 +327,7 @@ def main():
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
     parser.add_argument("--history-wheel", action="store_true",
                         help="use wheel gestures with momentum for the history benchmark")
-    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load,history,stress")
+    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,panes,load,history,stress")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
@@ -381,6 +392,9 @@ def main():
         if "steady" in only and longs:
             results["steady"] = measure("steady", lambda: app.bench("steady", longs[0], "300", timeout=600))
             results["steadyResized"] = measure("steady", lambda: app.bench("steady", longs[0], "300", "resize", timeout=600))
+        if "panes" in only and len(longs) > 1:
+            results["panes"] = measure("panes", lambda: app.bench("panes", longs[0], "100", timeout=120))
+            results["panesSecond"] = measure("panes", lambda: app.bench("panes", ",".join(longs[1::-1]), "100", timeout=120))
         if "load" in only and len(shorts) >= 34:
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
             results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))

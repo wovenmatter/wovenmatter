@@ -46,6 +46,9 @@ public struct Hello: Codable, Sendable, Hashable {
 /// Every frame on a connection is one of these, as one JSON text message:
 /// an object whose one member is its kind.
 public enum Message: Sendable {
+  /// The largest message either side accepts. Sync pages stay well below it.
+  public static let maximumSize = 64 << 20
+
   case hello(Hello)
   case request(id: String, method: String, params: EncodedJSON)
   case reply(id: String, result: Result<EncodedJSON, ProtocolError>)

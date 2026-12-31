@@ -14,11 +14,10 @@ FIELDS = {
     'get_desktop_state': {'max_image_dimension'},
     'click': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'capture_id', 'button', 'count'},
     'type_text': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'text'},
-    'press_key': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'key'},
-    'hotkey': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'keys'},
+    'press_key': {'target', 'delivery_mode', 'element_token', 'x', 'y', 'key', 'modifiers'},
     'scroll': {'target', 'delivery_mode', 'x', 'y', 'direction', 'amount'},
     'drag': {'target', 'delivery_mode', 'from_x', 'from_y', 'to_x', 'to_y'},
-    'move_cursor': {'target', 'delivery_mode', 'x', 'y'},
+    'hover': {'target', 'delivery_mode', 'x', 'y'},
 }
 
 

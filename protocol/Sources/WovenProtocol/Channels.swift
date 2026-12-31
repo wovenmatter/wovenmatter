@@ -15,8 +15,12 @@ import Foundation
 /// (profiles, models, extraction…) with the person's `userName` and
 /// `accountNotes`. Written by the runtimes; each applies a change at once.
 public let channelsSettingsSetting = "channels.settings"
-/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the app.
+/// The sidebar's channel groups and order: a `ChannelsLayout`. Written by the
+/// app, and by any server for its agents' channel group tools.
 public let channelsLayoutSetting = "channels.layout"
+/// The synced setting that holds the icon the person gave a channel: a Lucide
+/// icon's name, such as `rocket`. Without one the channel shows `bot`.
+public func channelIconSetting(_ channelID: String) -> String { "channels.icon.\(channelID)" }
 /// The setting that says which channels may use the Woven tools, and which
 /// groups of them: a `ChannelsWovenTools`.
 public let channelsWovenToolsSetting = "channels.wovenTools"
@@ -134,6 +138,30 @@ public struct ChannelsLayout: Codable, Sendable, Hashable {
     order = (try? container.decodeIfPresent([String].self, forKey: .order)) ?? []
     groupOf = (try? container.decodeIfPresent([String: String].self, forKey: .groupOf)) ?? [:]
   }
+
+  /// Whether reading `value` as a layout loses none of its parts: each is left out or as written.
+  /// Writing back one that is not would drop what could not be read.
+  public static func reads(_ value: JSONValue) -> Bool {
+    guard let parts = value.objectValue else { return false }
+    func reads<T: Decodable>(_ key: CodingKeys, _ type: T.Type) -> Bool {
+      guard let part = parts[key.rawValue], part != .null else { return true }
+      return (try? part.decode(type)) != nil
+    }
+    return reads(.groups, [Group].self) && reads(.order, [String].self) && reads(.groupOf, [String: String].self)
+  }
+
+  /// The channel's group; nil when it has none, or one that is gone.
+  public func group(of channelID: String) -> Group? {
+    groupOf[channelID].flatMap { id in groups.first { $0.id == id } }
+  }
+
+  /// `channels` in the sidebar's order: those it orders, then the rest, oldest first.
+  public func ordered(_ channels: [SavedChannel]) -> [SavedChannel] {
+    let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    return channels.sorted { lhs, rhs in
+      (place[lhs.id] ?? .max, lhs.createdAt, lhs.id) < (place[rhs.id] ?? .max, rhs.createdAt, rhs.id)
+    }
+  }
 }
 
 /// What a machine's channels runtime is doing.
@@ -195,10 +223,45 @@ public struct ChannelsOpened: Codable, Sendable, Hashable {
   public var status: ChannelsStatus
   /// The runtime's reply to `open`, when the runtime is ready.
   public var opened: JSONValue?
+  /// Without `open`: the chats of this machine's channels that wait on the person now.
+  public var prompts: [ChannelPrompts]?
 
-  public init(status: ChannelsStatus, opened: JSONValue? = nil) {
+  public init(status: ChannelsStatus, opened: JSONValue? = nil, prompts: [ChannelPrompts]? = nil) {
     self.status = status
     self.opened = opened
+    self.prompts = prompts
+  }
+}
+
+/// The private cards one of a channel's chats has open, none once they are
+/// answered or closed. Live state of the server of the channel's machine: the
+/// runtime never hears of it. A change goes to everyone who follows the
+/// channels, as a message of type `prompts.changed`.
+public struct ChannelPrompts: Codable, Sendable, Hashable {
+  public var channelID: String
+  public var conversationID: Int
+  /// The channel's main chat, rather than a thread.
+  public var main: Bool
+  public var prompts: [Prompt]
+
+  public init(channelID: String, conversationID: Int, main: Bool, prompts: [Prompt]) {
+    self.channelID = channelID
+    self.conversationID = conversationID
+    self.main = main
+    self.prompts = prompts
+  }
+
+  private static let changed = "prompts.changed"
+
+  /// The change as a message says it.
+  public func message() throws -> JSONValue {
+    .object(["type": .string(Self.changed), "chat": try JSONValue(encoding: self)])
+  }
+
+  /// Nil for any other message.
+  public init?(message: JSONValue) {
+    guard message["type"]?.string == Self.changed, let chat = try? message["chat"]?.decode(ChannelPrompts.self) else { return nil }
+    self = chat
   }
 }
 

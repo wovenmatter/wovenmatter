@@ -9,7 +9,7 @@ import WovenProtocol
 /// 25 items a page, newest first, with the Mac's
 /// pager. A link opens in the browser, an image or file in a preview with its
 /// share button, and each item's menu opens the chat it came from. As the
-/// Library tab, Scheduled Tasks and Databases sit above it.
+/// Library tab, Vault and Scheduled Tasks sit above it.
 struct LibraryPage: View {
     @Bindable var model: MobileModel
     /// The Library tab's root, rather than a page pushed onto a stack.
@@ -57,11 +57,11 @@ struct LibraryPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if root {
+                    place(.container, "Vault", identifier: "library-vault") { model.push(.vault) }
                     place(.calendarClock, "Scheduled Tasks", identifier: "library-scheduled-tasks") {
                         model.push(.scheduledTasks)
                     }
-                    place(.database, "Databases", identifier: "library-databases") { model.push(.databases) }
-                        .padding(.bottom, 10)
+                    .padding(.bottom, 10)
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     WovenSearchField(text: Bindable(library).query.search, prompt: "Search Library")
