@@ -234,6 +234,11 @@ struct CloudConversation: View {
                                 DebugBenchmark.shared.transcriptScrollView(chatID: conversation?.id, scrollView)
                                 #endif
                             })
+                            .background(ConversationReadingPlace(follows: { followsBottom }) { y in
+                                // The reader's own scroll, or a page-in holding their row, places the view.
+                                guard !isUserScrolling, !isPrependingHistory else { return }
+                                scroll { $0.scrollTo(y: y) }
+                            })
                             .id(chatEndID)
                     }
                     #if DEBUG

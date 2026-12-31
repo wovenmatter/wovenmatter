@@ -1,9 +1,9 @@
 {
   "package": "lucide-static",
-  "version": "1.97.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.97.0.tgz",
-  "integrity": "sha512-7wm+LtQyc8zgtUk8aLjsEizjAj1wEwOjz1wPXkyJulrKFEcWXuvub2DvKUCyAvXqKhMCb/FEA9XST538kpDM7A==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.97.0",
+  "version": "1.98.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.98.0.tgz",
+  "integrity": "sha512-YNi1OLXN9j9iYeM/m+FjxvgR/JAij/WTh6VSvyer1ELrvx3bNG+FzeRrqzDLucpE+2k5MLRY5e14YeUK9jtvAg==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.98.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
     "app/App/SharedAssets.xcassets/Lucide/lucide-activity-s15.imageset/lucide-activity-s15.svg": {
@@ -537,6 +537,10 @@
     "app/App/SharedAssets.xcassets/Lucide/lucide-cupcake-s15.imageset/lucide-cupcake-s15.svg": {
       "upstream": "cupcake.svg",
       "sha256": "984e7ed87f1ddfdcf08eba36d36f8cabe160635dcd80cd3b44a6f521f4250ac2"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-database-s15.imageset/lucide-database-s15.svg": {
+      "upstream": "database.svg",
+      "sha256": "57e48cb0e9816a4b074cd44fe06baa00b5a5e151cd2bc0628a5187b07fb13165"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-diamond-s15.imageset/lucide-diamond-s15.svg": {
       "upstream": "diamond.svg",
