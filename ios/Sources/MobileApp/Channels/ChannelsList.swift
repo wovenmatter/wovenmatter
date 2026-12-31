@@ -123,10 +123,7 @@ struct ChannelsList: View {
                                   selected: selected?.channelID == channel.id && selected?.conversationID == thread.conversationId,
                                   onOpen: { onOpen(target) })
                     .contextMenu {
-                        Button(thread.isPinned ? "Unpin thread" : "Pin thread") {
-                            Task { await channels.setPinned(channelID: channel.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
-                        }
-                        .disabled(!channels.isLive(channel.id))
+                        menus.threadPin(target, title: thread.label, isPinned: thread.isPinned)
                         menus.thread(target, title: thread.label)
                     }
                     .accessibilityIdentifier("channels-thread-\(channel.id)-\(thread.conversationId)")
@@ -137,18 +134,23 @@ struct ChannelsList: View {
 
     /// As the Mac's row says it.
     @MainActor static func statusLabel(_ channel: ChannelSummary, channels: ChannelsStore) -> String? {
+        if let moving = movingLabel(channel, channels: channels) { return moving }
+        return switch channel.modelStatus?.kind {
+        case .paused: "Out of usage"
+        case .fallback: "Fallback"
+        case .returned, nil: nil
+        }
+    }
+
+    /// How far a channel is on its way to another machine; nil while it isn't.
+    @MainActor static func movingLabel(_ channel: ChannelSummary, channels: ChannelsStore) -> String? {
         if let move = channels.moving(channel.id) {
             if let sent = move.bytesSent, let total = move.bytesTotal, total > 0 {
                 return "Moving \(Int(Double(sent) / Double(total) * 100))%"
             }
             return "Moving…"
         }
-        if channel.moving { return "Moving…" }
-        return switch channel.modelStatus?.kind {
-        case .paused: "Out of usage"
-        case .fallback: "Fallback"
-        case .returned, nil: nil
-        }
+        return channel.moving ? "Moving…" : nil
     }
 
     private func toggle(_ id: String) {

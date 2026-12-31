@@ -130,6 +130,11 @@ run_swift_tests() (
         -o "$products/check-channel-cards"
       "$products/check-channel-cards"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/Types/{ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
+        ios/Sources/MobileApp/Channels/ChannelPermission.swift scripts/test-support/ChannelPermissionTests.swift \
+        -o "$products/check-channel-permission"
+      "$products/check-channel-permission"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/ChannelsWireMapping.swift \
         app/App/Client/Types/{Channels,ChatPanelLayout,DropPlacement,Machine,Workspace}.swift \
         scripts/test-support/ChannelProfileSpeedTests.swift \

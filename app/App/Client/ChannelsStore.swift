@@ -766,14 +766,18 @@ final class ChannelsStore {
     // MARK: Sidebar commands
 
     /// Makes a channel on `machineID`, starting the channels there when none run yet.
-    func createChannel(name: String, on machineID: String, first: Bool = false) async -> ChannelSummary? {
+    /// A failure goes to `onError`, or shows in `notice` without one.
+    func createChannel(name: String, on machineID: String, first: Bool = false,
+                       onError: ((String) -> Void)? = nil) async -> ChannelSummary? {
         var created: ChannelSummary?
-        await attempt {
+        do {
             var fields: [String: JSONValue] = ["name": .string(name)]
             if first { fields["first"] = .bool(true) }
             let channel = try await createCall(on: machineID, fields)
             if first { firstChannelMachineID = machineID }
             created = ChannelSummary(channel, machineID: machineID)
+        } catch {
+            if let onError { onError(error.localizedDescription) } else { notice = error.localizedDescription }
         }
         await loadChannels(on: machineID)
         if first { await refreshOnboarding() }

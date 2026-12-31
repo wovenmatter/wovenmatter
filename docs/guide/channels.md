@@ -13,9 +13,11 @@ memory and a folder. Give it ongoing work, like tracking a project.
    connect a provider for the channel’s machine. In the channel’s setup
    screen, pick the default model and choose **Use this model**.
 
-On Mac, right-click a channel and choose **Move to**. Its chats, memory
+On Mac, right-click a channel and choose **Move to**. On iPhone and iPad,
+open the channel and use its **…** menu. Its chats, memory
 and folder move together. Other channels keep running. Check subscription
-sign-ins on the destination before moving.
+sign-ins on the destination before moving. Both machines should run the
+same release.
 
 Channels run as you. Their shell and file tools start in the channel’s
 folder and can reach anything you can on that machine. They use its
@@ -27,11 +29,13 @@ model profiles sync across machines.
 Start a thread from a reply to work separately. A channel can create
 another on its own machine, rename channels and choose their profiles.
 On Mac, right-click a channel to rename, reorder, group, move, export or
-delete it. Right-click a thread to pin or export it.
+delete it. Right-click a thread to pin or export it. On iPhone and iPad, the
+**…** menu of an open channel renames, moves or deletes it.
 Restore deleted channels in **Settings → Channels → Channels**.
 
 To rename or delete a thread, right-click it on Mac or touch and hold it
-on iPhone and iPad, in Channels, Recents or the Inbox. The channel’s machine must be
+on iPhone and iPad, in Channels, Recents or the Inbox, or use the open thread’s
+**…** menu. The channel’s machine must be
 online. A deleted thread can’t be restored.
 
 Drag channels to reorder or group them. The order syncs across machines.
