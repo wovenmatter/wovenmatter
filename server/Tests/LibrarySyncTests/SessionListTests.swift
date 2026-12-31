@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import WovenLibrary
+@testable import WovenLibrary
 import WovenProtocol
 
 @Test func sessionListShowsTheLastMessageAndIsUnreadOnlyAfterSomethingNotThePersonsOwn() async throws {
@@ -230,4 +230,47 @@ import WovenProtocol
   #expect(try await preview(after: "[Message from me]\nHello", from: ada, isReply: true) == "[Message from me] Hello")
   // What the session itself says shows, whatever its words.
   #expect(try await preview(after: report, from: ItemAuthor(channelID: nil, name: "Tests", sessionID: "s-1")) == report)
+}
+
+@Test func onlyTheChatsWrittenSinceAreNamed() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-changed-\(UUID().uuidString)"), machineName: "a")
+  let first = try await library.createSession(runtime: .codex, title: "First")
+  let second = try await library.createSession(runtime: .claudeCode, title: "Second")
+  _ = try await library.appendItem(sessionID: first.id, content: .userMessage(text: "One"))
+
+  let read = library.changed
+  #expect(try await library.sessionsChanged(after: read, limit: 8) == [])
+  _ = try await library.appendItem(sessionID: second.id, content: .userMessage(text: "Two"))
+  _ = try await library.appendItem(sessionID: second.id, content: .assistantMessage(text: "Three"))
+  #expect(try await library.sessionsChanged(after: read, limit: 8) == [second.id])
+  _ = try await library.updateSession(first.id, pinned: true)
+  #expect(try await library.sessionsChanged(after: read, limit: 8).map(Set.init) == [first.id, second.id])
+  #expect(try await library.sessionsChanged(after: read, limit: 2)?.count == 2)
+  // More than were asked for: none are named.
+  #expect(try await library.sessionsChanged(after: read, limit: 1) == nil)
+
+  // A chat's generated title and its rename are two rows, and one chat of the limit.
+  let titled = library.changed
+  try await library.setAutomaticTitle("Generated", for: first.id)
+  _ = try await library.updateSession(first.id, title: "Renamed")
+  #expect(try await library.tablesChanged(after: titled) == ["session_titles"])
+  #expect(try await library.sessionsChanged(after: titled, limit: 1) == [first.id])
+  try await library.setAutomaticTitle("Generated", for: second.id)
+  #expect(try await library.sessionsChanged(after: titled, limit: 2).map(Set.init) == [first.id, second.id])
+  #expect(try await library.sessionsChanged(after: titled, limit: 1) == nil)
+
+  let linked = library.changed
+  _ = try await library.linkPullRequest(sessionID: first.id, kind: .pullRequest, repository: "example/project", number: 1,
+                                        url: "https://github.com/example/project/pull/1", watching: false)
+  #expect(try await library.sessionsChanged(after: linked, limit: 8) == [first.id])
+
+  // Asked as they change, so it reads what changed and never a whole table.
+  let plan = try await library.read { db in
+    try db.query("EXPLAIN QUERY PLAN " + Library.changedSessions, [.integer(0), .integer(9)]).compactMap { $0.text("detail") }
+  }
+  for table in ["session_items", "sessions", "session_titles", "pull_requests"] {
+    #expect(plan.contains { $0.hasPrefix("SEARCH \(table) USING") && $0.contains("\(table)_changed") }, "\(plan)")
+    #expect(!plan.contains { $0.hasPrefix("SCAN \(table) ") }, "\(plan)")
+  }
 }
