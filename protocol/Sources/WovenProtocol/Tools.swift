@@ -212,7 +212,7 @@ public struct UIToolCall: Codable, Sendable, Hashable, Identifiable {
   /// `browser`, `computer` or `preview_html`.
   public var tool: String
   public var arguments: JSONValue
-  /// The session that made the call, when a session did.
+  /// The calling session, or for a channel browser call, its chat’s strip key.
   public var sessionID: String?
   /// The machine a browser tab the call opens belongs to: its localhost is
   /// that machine's own. Nil for this machine's, and for a channel's.

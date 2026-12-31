@@ -3,25 +3,30 @@ import WovenProtocol
 
 /// Carries out the Woven MCP's `browser` and `computer` tools, which this Mac's
 /// server asks its UI to do because macOS ties those permissions to the app
-/// (ARCHITECTURE: the Woven MCP). One call runs at a time.
+/// (ARCHITECTURE: the Woven MCP). Different chats can drive separate pages at the same time.
 @MainActor
 final class WovenAutomationHost {
     static let maximumResultBytes = 1_048_576
 
     private let assets: WorkspaceAssetSession
     private let computer = WovenComputerAutomation()
-    private var busy = false
+    private var activeBrowsers: Set<String> = []
+    private var usingComputer = false
 
     init(assets: WorkspaceAssetSession) {
         self.assets = assets
     }
 
     func handle(_ call: UIToolCall) async -> ToolResult {
-        guard !busy else { return .error("Another agent is using the browser or computer. Wait for it to finish, then inspect fresh state.") }
-        busy = true
-        defer { busy = false }
-        // Each session gets its own Cua connection, closed when it goes idle.
         let caller = call.sessionID ?? "woven"
+        let browserCall = call.tool == "browser"
+        guard !usingComputer, browserCall ? !activeBrowsers.contains(caller) : activeBrowsers.isEmpty else {
+            return .error("Another agent is using the browser or computer. Wait for it to finish, then inspect fresh state.")
+        }
+        if browserCall { activeBrowsers.insert(caller) } else { usingComputer = true }
+        defer {
+            if browserCall { activeBrowsers.remove(caller) } else { usingComputer = false }
+        }
         let task = Task { @MainActor [self] () -> ToolResult in
             do {
                 let result: JSONValue
@@ -83,19 +88,21 @@ final class WovenAutomationHost {
         try Task.checkCancellation()
         // Browser input and desktop input never run together.
         if !["tabs", "snapshot", "screenshot", "downloads", "read-download"].contains(action) { computer.revokeAll() }
-        if action == "tabs" { return .array(assets.automationTabs) }
+        guard let session else { throw WorkspaceToolError.invalid("Open the browser from a chat.") }
+        let owner = ChatAssetStrips.Owner.chat(session)
+        if action == "tabs" { return .array(assets.automationTabs(for: owner)) }
         if action == "open" {
             let url = args["url"]?.string ?? "about:blank"
             guard let destination = BrowserAddress.destination(for: url) else { throw WorkspaceToolError.invalid("Use an HTTP(S) browser URL.") }
-            guard let page = assets.openBrowser(url: destination.absoluteString, machine: machine, session: session), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
+            guard let page = assets.openBrowser(url: destination.absoluteString, machine: machine, for: owner), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
             return .object(["tabId": .string(id.uuidString.lowercased())])
         }
-        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), assets.tabs.browserIDs.contains(id) else {
+        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), assets.browserIDs(for: owner).contains(id) else {
             let failure = args["tabId"]?.string.flatMap(UUID.init(uuidString:)).flatMap(assets.failureReason(forTab:))
             throw WorkspaceToolError.invalid(failure ?? "Choose a current tabId from tabs or open.")
         }
         if action == "close" { assets.close(.browser(id)); return .object(["closed": .bool(true)]) }
-        if action == "focus" { assets.focusAutomationBrowser(id); return .object(["focused": .bool(true)]) }
+        if action == "focus" { assets.focusAutomationBrowser(id, for: owner); return .object(["focused": .bool(true)]) }
         guard let page = assets.activate(id), !page.closed else {
             throw WorkspaceToolError.invalid(assets.failureReason(forTab: id) ?? assets.notice ?? "Choose a current tabId from tabs or open.")
         }

@@ -11,7 +11,12 @@ public struct BrowserTab: Codable, Sendable, Hashable, Identifiable {
   public var title: String
   /// The machine whose loopback the tab's `localhost` is.
   public var machineID: String
-  /// The session whose agent opened it, if one did.
+  /// A channel and its threads have separate strips, even before their first send.
+  public static func channelOwner(_ channelID: String, thread: Int?) -> String {
+    "channel:\(channelID):\(thread.map(String.init) ?? "main")"
+  }
+
+  /// The chat whose strip holds the tab. Older tabs can be unassigned.
   public var sessionID: String?
   /// The Mac whose page last reported the tab's address; the server sets it.
   public var shownOn: String

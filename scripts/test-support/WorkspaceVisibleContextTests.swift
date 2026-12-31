@@ -4,7 +4,46 @@ import WovenProtocol
 /// The composer's "shared on send" counts what the message carries, in chats and channels.
 @main
 struct WorkspaceVisibleContextTests {
+    static func checkChatStrips() throws {
+        var strips = ChatAssetStrips()
+        let first = ChatAssetStrips.Owner.chat("first"), second = ChatAssetStrips.Owner.chat("second")
+        let a = UUID(), b = UUID(), c = UUID()
+        strips.current = first
+        try strips[first].open(.browser(a))
+        try strips[first].open(.browser(b))
+        try strips[first].open(.note("note"))
+        let original = strips[first]
+        strips.current = second
+        precondition(strips[strips.current] == WorkspaceAssetTabs())
+        try strips[second].open(.browser(c))
+        strips[second].hide()
+        precondition(strips[first] == original && strips.owner(of: c) == second)
+        strips[first].select(.browser(a))
+        precondition(!strips[strips.current].isPresented && strips[second].browserIDs == [c])
+        strips.current = first
+        precondition(strips[first].isPresented && strips[first].selected == .browser(a))
+        precondition(strips[first].tabs == original.tabs)
+        strips.removeEverywhere(.browser(c))
+        precondition(strips[second].tabs.isEmpty && strips[first].browserIDs == [a, b])
+
+        let old = UUID(), draft = UUID(), early = UUID()
+        strips.restore(old, to: .unassigned)
+        strips.restore(old, to: second)
+        precondition(strips[.unassigned].tabs.isEmpty && !strips[second].isPresented)
+        try strips[.draft].open(.browser(draft))
+        try strips[.draft].open(.note("note"))
+        try strips[.chat("new")].open(.browser(early))
+        let moved = strips.startChat("new")
+        precondition(moved == [draft] && strips[.draft].tabs.isEmpty && strips.current == first)
+        precondition(strips[.chat("new")].browserIDs == [draft, early])
+        precondition(strips[.chat("new")].selected == .browser(early))
+        strips.removeEverywhere(.note("note"))
+        precondition(!strips.contains(.note("note")))
+        precondition(BrowserTab.channelOwner("x", thread: nil) != BrowserTab.channelOwner("x", thread: 1))
+    }
+
     static func main() throws {
+        try checkChatStrips()
         func artifact(_ id: Int, active: Bool = false) -> WorkspaceVisibleContext.Artifact {
             .init(id: "note-\(id)", title: "Note \(id)", revision: "", active: active, kind: nil)
         }

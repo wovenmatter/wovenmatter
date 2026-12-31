@@ -16,8 +16,10 @@ An app is a live HTML document, such as a dashboard or calculator. It keeps what
 you type into its controls, and it can show and change [live data](#live-data). Open **Apps**
 in a project or **All projects**, choose **New**, then describe the app in chat.
 
-Notes, apps, browser pages and document previews share one tab strip beside the
-chat. Closing a tab keeps the saved item.
+Each chat has its own tabs for notes, apps, browser pages and document previews.
+Switch chats to see a different set. Switch back to pick up where you left off.
+An agent can keep working in its chat’s browser tabs while you’re away. Closing
+a tab keeps the saved item.
 
 Agents work with notes and apps through the Woven tools: they can find, read,
 create and edit both. You see their changes in the editor.
@@ -104,7 +106,10 @@ PDFs open in the tab. Use the viewer toolbar to change pages, zoom or rotate
 the document. If the site sends a PDF as an attachment, you choose where to
 save it.
 
-Your browser tabs are the same on every Mac. A tab opened on another Mac, by
+To move a browser tab saved without a chat into an existing chat, hide the tabs,
+then right-click **Show tabs** or **Open browser** and choose the tab.
+
+Each chat’s browser tabs are the same on every Mac. A tab opened on another Mac, by
 you or an agent, shows in the tab strip here too; choose it and it opens here
 at the address it was on, and an agent can keep working in it from this Mac.
 Closing a tab closes it on every Mac.

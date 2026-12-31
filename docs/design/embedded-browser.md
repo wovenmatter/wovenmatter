@@ -6,15 +6,19 @@ are in [Mac access](../MAC_ACCESS.md).
 
 ## Ownership
 
-`WorkspaceAssetSession` owns the browser tabs, independently of chats, so
-switching chats, resizing or hiding the pane never destroys a page. `AssetPane`
+`WorkspaceAssetSession` keeps a tab strip per primary chat and owns the pages
+above the view hierarchy. Switching chats, resizing or hiding the pane never
+destroys a page. Selection and visibility stay with each strip on this Mac. `AssetPane`
 draws the tab strip and toolbar; `DesktopNotePane` supplies the note editor.
-Up to ten browser tabs can be open. Popups open as tabs in the same strip.
+Each chat can open up to ten browser tabs. Popups follow the opening page,
+even if another chat is on screen. The primary draft keeps its own strip until
+its first send succeeds, when its tabs join the new chat.
 
 The browser tabs are one set on every Mac, in the synced table `browser_tabs`
 (ARCHITECTURE: the in-app browser): each tab's address, title, the machine
-whose localhost it reaches, the session that opened it, and the Mac whose page
-last reported its address. Every Mac's strip shows every native tab. The
+whose localhost it reaches, the chat it belongs to, and the Mac whose page
+last reported its address. Each Mac shows the tabs of the chosen chat.
+Older unassigned tabs stay separate until the person chooses a chat for them. The
 localhost destination appears in its menu. A tab opens its page on a Mac only once it
 is chosen there or an agent uses it there; a page already open, and not
 loading, goes where another Mac went since it last followed. Native tab sync
@@ -155,10 +159,11 @@ The Woven MCP's `browser` and `computer` tools are defined once in the server
 (`server/Sources/WovenServerKit/Tools/MachineCatalog.swift`). For native window
 actions the selected Mac's server hands the call to its connected UI and
 waits up to 90 seconds for the answer.
-`WovenAutomationHost` carries out one call at a time, stops an action after 25
-seconds and refuses results over 1 MiB.
+`WovenAutomationHost` carries out one browser call per chat at a time. Computer
+use stays exclusive. It stops an action after 25 seconds and refuses results
+over 1 MiB.
 
-- **browser** drives the tabs in that Mac's window; the person sees them. For
+- **browser** drives the calling chat's tabs, even when another chat is on screen. For
   each action the app runs the bundled Node with `browser-runtime.mjs` from
   `default-agent/`, which drives the one page with Playwright over CDP that the
   app relays to CEF. The helper gets only that page. Agent downloads go to a

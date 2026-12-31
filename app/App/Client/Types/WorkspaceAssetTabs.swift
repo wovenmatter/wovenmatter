@@ -1,6 +1,59 @@
 import Foundation
 
-/// Window/workspace state only. Never persisted or associated with a chat.
+/// The primary panel shows one strip at a time. A page can keep working in
+/// another strip without changing which strip the window shows.
+struct ChatAssetStrips {
+  enum Owner: Hashable {
+    case draft, chat(String), unassigned
+
+    init(savedSession: String?) {
+      self = savedSession.map(Self.chat) ?? .unassigned
+    }
+
+    var sessionID: String? {
+      if case .chat(let id) = self { return id }
+      return nil
+    }
+  }
+
+  var current = Owner.draft
+  private var strips: [Owner: WorkspaceAssetTabs] = [:]
+  subscript(owner: Owner) -> WorkspaceAssetTabs {
+    get { strips[owner] ?? WorkspaceAssetTabs() }
+    set { strips[owner] = newValue.tabs.isEmpty ? nil : newValue }
+  }
+
+  func owner(of id: UUID) -> Owner? {
+    strips.first { $0.value.tabs.contains(.browser(id)) }?.key
+  }
+
+  func contains(_ tab: WorkspaceAssetTabs.Tab) -> Bool {
+    strips.values.contains { $0.tabs.contains(tab) }
+  }
+
+  mutating func removeEverywhere(_ tab: WorkspaceAssetTabs.Tab) {
+    for owner in strips.keys where self[owner].tabs.contains(tab) { self[owner].close(tab) }
+  }
+
+  mutating func restore(_ id: UUID, to owner: Owner) {
+    if self[owner].tabs.contains(.browser(id)) { return }
+    if let previous = self.owner(of: id) { self[previous].close(.browser(id)) }
+    self[owner].add(.browser(id))
+  }
+
+  /// The agent may already have opened pages by the time startChat returns.
+  mutating func startChat(_ id: String) -> [UUID] {
+    guard var draft = strips.removeValue(forKey: .draft) else { return [] }
+    let browsers = draft.browserIDs
+    let opened = self[.chat(id)]
+    for tab in opened.tabs { draft.add(tab) }
+    if opened.isPresented, let selected = opened.selected { draft.select(selected) }
+    self[.chat(id)] = draft
+    return browsers
+  }
+}
+
+/// Tab order, selection and visibility for one chat on this Mac.
 public struct WorkspaceAssetTabs: Equatable, Sendable {
   public enum Tab: Hashable, Identifiable, Sendable {
     case note(String)

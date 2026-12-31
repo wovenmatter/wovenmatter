@@ -333,17 +333,23 @@ func browserTabsAreOneSetOnEveryMac() async throws {
   try await untilLinked(onA, to: b.server.machineID)
   let id = UUID().uuidString.lowercased()
   let opened = BrowserTab(id: id, url: "http://me:pw@localhost:5173/app#token", title: "App",
-                          machineID: b.server.machineID, sessionID: "s1", openedAt: 1)
+                          machineID: b.server.machineID, openedAt: 1)
   // Once A's library has B's row.
   try await until { (try? await onA.call(SaveBrowserTab(tab: opened))) != nil }
   try await until { try await onB.call(ListBrowserTabs()).first?.shownOn == a.server.machineID }
+  var claimed = opened
+  claimed.sessionID = "s1"
+  _ = try await onA.call(SaveBrowserTab(tab: claimed))
+  try await until { try await onB.call(ListBrowserTabs()).first?.sessionID == "s1" }
   let tab = try #require(try await onB.call(ListBrowserTabs()).first)
   #expect(tab.url == "http://localhost:5173/app" && tab.machineID == b.server.machineID && tab.sessionID == "s1")
 
   var moved = tab
+  moved.sessionID = "s2"
   moved.url = "http://localhost:5173/settings"
   _ = try await onB.call(SaveBrowserTab(tab: moved))
   try await until { try await onA.call(ListBrowserTabs()).first?.shownOn == b.server.machineID }
+  #expect(try await onA.call(ListBrowserTabs()).first?.sessionID == "s1")
   #expect(try await onA.call(ListBrowserTabs()).map(\.url) == ["http://localhost:5173/settings"])
 
   _ = try await onA.call(CloseBrowserTab(id: id))

@@ -3,6 +3,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WovenProtocol
 
+private extension ChatPanelState {
+    /// An agent opening a tab must not collapse a split chat layout.
+    func showsAssets(_ tabs: WorkspaceAssetTabs) -> Bool {
+        !hasAuxiliaryPanels && tabs.isPresented
+    }
+}
+
+private extension ChatPanel {
+    var assetOwner: ChatAssetStrips.Owner {
+        if let target = channelTarget {
+            return .chat(BrowserTab.channelOwner(target.channelID, thread: target.conversationID))
+        }
+        return conversationID.map(ChatAssetStrips.Owner.chat) ?? .draft
+    }
+}
+
 final class ScrollHoverCoordinator: @unchecked Sendable {
     var isScrolling = false
     var hoveredToken: String?
@@ -145,7 +161,12 @@ struct WorkspaceView: View {
     /// after its start.
     @State private var startingChats: [String: StartingChat] = [:]
     @State private var chatPanels = ChatPanelState() {
-        didSet { sidebarSelection.select(chatPanels.activeConversationID) }
+        didSet {
+            sidebarSelection.select(chatPanels.activeConversationID)
+            // Like selection, change the strip synchronously: the next action
+            // (opening a link, for example) already belongs to the new chat.
+            assets.owner = chatPanels.primary.assetOwner
+        }
     }
     /// The chat shown, for the sidebar's rows; set with the panels, in the same pass.
     @State private var sidebarSelection = SidebarSelection()
@@ -399,7 +420,7 @@ struct WorkspaceView: View {
 
     private func reconcileNotes(oldIDs: [String], ids: [String]) {
         let removed: Set<String> = Set(oldIDs).subtracting(ids)
-        for id in removed { assets.close(.note(id)) }
+        for id in removed { assets.removeNote(id) }
     }
 
     private var workspaceNavigation: some View {
@@ -451,7 +472,10 @@ struct WorkspaceView: View {
 
     private var workspaceSurface: some View {
         workspaceNavigation
-        .onChange(of: assets.tabs.isPresented) { _, presented in
+        .onChange(of: assets.owner) { _, _ in
+            noteFocusMode = false
+        }
+        .onChange(of: chatPanels.showsAssets(assets.tabs)) { _, presented in
             if !presented {
                 compactWorkspacePane = .chat
                 noteFocusMode = false
@@ -718,7 +742,7 @@ struct WorkspaceView: View {
         onLeftRail: @escaping () -> Void,
         onRightRail: @escaping () -> Void
     ) -> some View {
-        let presentsAssets = destination == .workspace && assets.tabs.isPresented
+        let presentsAssets = destination == .workspace && chatPanels.showsAssets(assets.tabs)
         return ZStack(alignment: .top) {
             Group {
                 switch destination {
@@ -806,7 +830,7 @@ struct WorkspaceView: View {
                         action: onLeftRail)
                 }
                 Spacer()
-                if destination == .workspace && !assets.tabs.isPresented {
+                if destination == .workspace && !chatPanels.showsAssets(assets.tabs) {
                     Button {
                         let opened: Bool
                         if let existing = assets.tabs.selected ?? assets.tabs.tabs.first {
@@ -816,6 +840,7 @@ struct WorkspaceView: View {
                             opened = assets.openBrowser() != nil
                         }
                         if opened {
+                            chatPanels.presentAsset()
                             compactWorkspacePane = .note
                         }
                     } label: {
@@ -824,6 +849,18 @@ struct WorkspaceView: View {
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
+                    .contextMenu {
+                        if assets.owner.sessionID != nil, !assets.unassigned.isEmpty {
+                            Section("Move a previous tab to this chat") {
+                                ForEach(assets.unassigned, id: \.self) { id in
+                                    Button(assets.title(for: .browser(id), notes: [])) {
+                                        assets.bringHere(id)
+                                        if assets.tabs.selected == .browser(id) { chatPanels.presentAsset() }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .help(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
                     .accessibilityLabel(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
                 }
@@ -935,7 +972,8 @@ struct WorkspaceView: View {
         let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
             && url.host.map(isLoopbackHost) == true
         guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
-              assets.openBrowser(url: url.absoluteString, fallback: elsewhere ? nil : url, machine: machine) != nil else {
+              assets.openBrowser(url: url.absoluteString, fallback: elsewhere ? nil : url,
+                                 machine: machine, for: panel?.assetOwner) != nil else {
             // This Mac's default browser would reach this Mac's localhost instead.
             return elsewhere ? .handled : .systemAction
         }
@@ -1260,7 +1298,7 @@ struct WorkspaceView: View {
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToProject(projectID))
                 case .moveToTrash:
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToTrash)
-                    assets.close(.note(note.id))
+                    assets.removeNote(note.id)
                     showNotice("Note moved to Trash.")
                 case .export(let format):
                     let export = try await model.workspace.exportNote(id: note.id, format: format)
@@ -1446,7 +1484,7 @@ struct WorkspaceView: View {
         let key = NewChatDraft.draftKey(panelID)
         guard let pending = beginSend(key) else { return }
         let draft = newChatDraft(in: panelID)
-        let capturedWorkspace = panelID == .primary
+        let capturedWorkspace = panelID == .primary && !chatPanels.hasAuxiliaryPanels && assets.owner == .draft
             ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
             : nil
         Task { @MainActor in
@@ -1460,6 +1498,7 @@ struct WorkspaceView: View {
                 let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
                     text: pending.message, attachments: pending.attachments, visibleWorkspace: capturedWorkspace))
                 if !model.workspace.isRemoteDevice(draft.machineID) { NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID) }
+                if panelID == .primary { assets.startChat(conversationID) }
                 // Keep whatever was typed during setup with the chat it was for.
                 draftsByConversationID[conversationID] = draftsByConversationID.removeValue(forKey: key)
                 attachmentDraftsByConversation[conversationID] = attachmentDraftsByConversation.removeValue(forKey: key)
@@ -1532,11 +1571,8 @@ struct WorkspaceView: View {
             newPanelID: newPanelID,
             conversationID: conversationID
         ) else { return }
-        if assets.tabs.isPresented {
-            assets.tabs.hide()
-            compactWorkspacePane = .chat
-            noteFocusMode = false
-        }
+        compactWorkspacePane = .chat
+        noteFocusMode = false
         synchronizeSelectionToActivePanel()
     }
 
@@ -1564,7 +1600,7 @@ struct WorkspaceView: View {
             let conversationID = selectedConversation.id
             let session = model.sessions.session(for: conversationID)
             guard let pending = beginSend(conversationID, session: session) else { return }
-            let capturedWorkspace = panelID == .primary
+            let capturedWorkspace = panelID == .primary && !chatPanels.hasAuxiliaryPanels && assets.owner == .chat(conversationID)
                 ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
                 : nil
             Task { @MainActor in
@@ -1751,7 +1787,7 @@ struct WorkspaceSurface: View {
     var body: some View {
         GeometryReader { geometry in
             let splitCompact = geometry.size.width < WovenMetrics.splitBreakpoint
-            if assets.tabs.isPresented {
+            if chatPanels.showsAssets(assets.tabs) {
                 if splitCompact {
                     if compactPane == .note {
                         assetPane(compact: true)
@@ -1801,7 +1837,7 @@ struct WorkspaceSurface: View {
             reservesTrailingRailControlSpace: reservesTrailingRailControlSpace,
             newlyCreatedNoteID: newlyCreatedNoteID, onNewNoteFocusHandled: onNewNoteFocusHandled,
             onBack: { compactPane = .chat }
-        )
+        ).id(assets.owner)
     }
 
     private func splitSeparator(totalWidth: CGFloat) -> some View {
@@ -1815,7 +1851,7 @@ struct WorkspaceSurface: View {
     /// The open artifacts and browser tabs a message sent from the panel now
     /// shares: a chat's composer says so, and a channel's also sends them.
     private func sharedWorkspace(for panelID: ChatPanelID) -> WorkspaceVisibleContext? {
-        guard panelID == .primary else { return nil }
+        guard panelID == .primary, !chatPanels.hasAuxiliaryPanels, assets.owner == chatPanels.primary.assetOwner else { return nil }
         _ = assets.pageRevision
         return assets.snapshot(notes: model.workspace.workspaceOverview?.notes ?? [], title: \.title)
     }
@@ -1840,8 +1876,8 @@ struct WorkspaceSurface: View {
         if showNoteButton {
             return ChannelHeaderInsets(left: reservesLeadingRailControlSpace ? 44 : 0, right: 128)
         }
-        let reachesLeadingEdge = panelID == .primary && !(assets.tabs.isPresented && noteOnLeft)
-        let reachesTrailingEdge = panelID == .primary ? !chatPanels.hasAuxiliaryPanels && !(assets.tabs.isPresented && !noteOnLeft) : true
+        let reachesLeadingEdge = panelID == .primary && !(chatPanels.showsAssets(assets.tabs) && noteOnLeft)
+        let reachesTrailingEdge = panelID == .primary ? !chatPanels.hasAuxiliaryPanels && !(chatPanels.showsAssets(assets.tabs) && !noteOnLeft) : true
         return ChannelHeaderInsets(
             left: reachesLeadingEdge && reservesLeadingRailControlSpace ? 44 : 0,
             right: !reachesTrailingEdge ? 0 : (reservesTrailingRailControlSpace ? 88 : 44)
@@ -2024,7 +2060,8 @@ struct WorkspaceSurface: View {
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
             newChat: conversation == nil && starting == nil ? newChat(panelID) : nil,
-            attachedNoteTitle: setsGoal ? nil : sharedWorkspace(for: panelID)?.sharedLabel,
+            attachedNoteTitle: setsGoal || conversation?.id != chatPanels.primary.conversationID
+                ? nil : sharedWorkspace(for: panelID)?.sharedLabel,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
             citations: citationsByConversation[draftKey] ?? [],

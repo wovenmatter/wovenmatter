@@ -10,8 +10,8 @@ rest. The tab's toolbar offers **Reveal in Finder** and **Open in [app]**.
 Editing happens in the other app. Spreadsheets are not recalculated; Quick Look
 shows the workbook's saved results.
 
-Up to eight document tabs can be open, alongside up to ten note and ten browser
-tabs. Opening a file that already has a tab selects it. Hiding the pane and
+Each chat can have up to eight document tabs alongside up to ten note and ten
+browser tabs. Opening a file that already has a tab selects it. Hiding the pane and
 switching chats keep the tabs; closing one never deletes the file. Tabs are not
 restored after the app restarts.
 
