@@ -479,7 +479,8 @@ package actor SessionManager {
 
   /// The installer finishing does not yet make the changed lists available.
   /// Wait for a read begun after the installation, even if one was in flight.
-  func install(_ runtime: any Runtime, intent: InstallRuntime.Intent? = nil, installation: String? = nil) async throws -> RuntimeStatus {
+  func install(_ runtime: any Runtime, intent: InstallRuntime.Intent? = nil,
+               installation: RuntimeInstallation.Identity? = nil) async throws -> RuntimeStatus {
     let kind = runtime.kind
     guard !closing, installing.withLock({ $0.insert(kind).inserted }) else {
       throw ProtocolError(.busy, "This harness is already being installed or the server is stopping.")

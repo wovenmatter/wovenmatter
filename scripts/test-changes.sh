@@ -90,6 +90,11 @@ run_swift_tests() (
   # A shell started by Woven inherits the installed app's resource path.
   # Exercise the harness files in this checkout.
   unset WOVEN_RESOURCES
+  # Stand-in CLIs never count as uses of the person's own.
+  local uses
+  uses="$(mktemp -d)"
+  trap 'rm -rf "$uses"' EXIT
+  export WOVEN_CLI_UPDATES="$uses/cli-updates"
   if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
     # Several Swift tests silently skip when the Node runtime is missing.
     if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then

@@ -17,8 +17,8 @@ struct CLIInstallation: Equatable, Sendable {
   enum Owner: Equatable, Sendable {
     /// The vendor's own installer.
     case vendor
-    /// `tap` is the one Homebrew recorded; nil when it recorded none.
-    case homebrew(prefix: String, name: String, cask: Bool, tap: String?)
+    /// `tap` is the one Homebrew recorded.
+    case homebrew(prefix: String, name: String, cask: Bool, tap: String)
     case npm(prefix: String, package: String)
     case unknown
   }
@@ -43,12 +43,14 @@ struct CLIInstallation: Equatable, Sendable {
   var updater: Updater?
   /// Why there is no updater, and what to do instead.
   var guidance: String?
+  /// Where its new releases come from (`RuntimeInstallation.channel`).
+  var channel: String?
   /// The same command elsewhere on the search path, leading to other files.
   var others: [String] = []
-
-  /// An update puts the new release beside the running one (the vendors'
-  /// installers), rather than replacing the files it runs from.
-  var keepsRunningFiles: Bool { owner == .vendor }
+  /// An update leaves the files of whatever runs in place, whoever started
+  /// it. Only Codex's installer is known to: it puts each release in a folder
+  /// of its own and removes an old one only once nothing has it open.
+  var keepsRunningFiles = false
 
   /// What the wire says of it.
   var report: RuntimeInstallation {
@@ -58,7 +60,7 @@ struct CLIInstallation: Equatable, Sendable {
     case .npm(_, let package): (.npm, package)
     case .unknown: (.unknown, nil)
     }
-    return RuntimeInstallation(owner: owner, path: path, package: package, canUpdate: updater != nil,
+    return RuntimeInstallation(owner: owner, path: path, package: package, root: root, channel: channel, canUpdate: updater != nil,
                                command: updater?.shown, guidance: guidance, others: others)
   }
 
@@ -76,11 +78,16 @@ struct CLIInstallation: Equatable, Sendable {
       }
     }
 
-    if let brew = homebrew(target) {
-      found.owner = brew.owner
+    if isInHomebrew(target) {
+      guard let brew = homebrew(harness, command, target) else {
+        found.guidance = "The \(name) at \(path) is in Homebrew's folders, but Homebrew's own records there don't show that it installed it, so Woven Matter leaves it alone. Update it the way you installed it."
+        return found
+      }
+      found.owner = .homebrew(prefix: brew.prefix, name: brew.name, cask: brew.cask, tap: brew.tap)
       found.root = brew.root
+      found.channel = brew.tap
       let executable = brew.prefix + "/bin/brew"
-      let named = brew.tap.flatMap { ["homebrew/core", "homebrew/cask"].contains($0) ? nil : "\($0)/\(brew.name)" } ?? brew.name
+      let named = ["homebrew/core", "homebrew/cask"].contains(brew.tap) ? brew.name : "\(brew.tap)/\(brew.name)"
       let arguments = ["upgrade", brew.cask ? "--cask" : "--formula", named]
       let shown = "brew " + arguments.joined(separator: " ")
       if !FileManager.default.isExecutableFile(atPath: executable) {
@@ -113,6 +120,7 @@ struct CLIInstallation: Equatable, Sendable {
         return found
       }
       found.owner = .npm(prefix: npm.prefix, package: npm.package)
+      found.channel = channel
       found.root = npm.root
       let own = npm.prefix + "/bin/npm"
       let tool = FileManager.default.isExecutableFile(atPath: own) ? own : ChildProcess.find("npm", path: environment["PATH"])
@@ -120,12 +128,13 @@ struct CLIInstallation: Equatable, Sendable {
       if channel == nil {
         found.guidance = "This \(name)'s settings follow an update channel Woven Matter doesn't know. Update it the way you installed it."
       } else if tool == nil {
-        found.guidance = "npm installed this \(name), but there is no npm command here now. Install Node.js again, then run: \(shown)"
+        found.guidance = "npm installed this \(name), but there is no npm command here now. Install Node.js with npm, then run: \(shown)"
       } else if !folders.allSatisfy(writable) {
         found.guidance = "npm installed this \(name) for the whole machine, so updating it needs an administrator. Run: sudo \(shown)"
       } else if let tool {
-        // npm is a script run with the `node` beside it.
-        let bins = [npm.prefix + "/bin", (tool as NSString).deletingLastPathComponent].joined(separator: ":")
+        // npm is a script run with the `node` beside it. A prefix can have a Node and no npm, as an older one
+        // the Linux install unpacked does, and another npm may not run on that Node.
+        let bins = [(tool as NSString).deletingLastPathComponent, npm.prefix + "/bin"].joined(separator: ":")
         found.updater = Updater(executable: tool, arguments: ["install", "--global", "--prefix", npm.prefix, wanted],
                                 environment: ["PATH": bins + ":" + ChildProcess.searchPath(environment["PATH"])], shown: shown)
       }
@@ -140,6 +149,12 @@ struct CLIInstallation: Equatable, Sendable {
       }
       found.owner = .vendor
       found.root = root
+      found.channel = switch RuntimeKind(rawValue: harness.runtime) {
+      case .claudeCode: claudeChannel(home: home, environment: environment)
+      case .grokBuild: grokSetting("channel", home: home) ?? "stable"
+      default: "latest"
+      }
+      found.keepsRunningFiles = harness.runtime == RuntimeKind.codex.rawValue
       guard let update = harness.update, let arguments = update.arguments else { return found }
       var environment: [String: String] = [:]
       if harness.runtime == RuntimeKind.codex.rawValue {
@@ -176,21 +191,42 @@ struct CLIInstallation: Equatable, Sendable {
 
   private static func writable(_ path: String) -> Bool { access(path, W_OK) == 0 }
 
-  /// `<prefix>/Caskroom/<cask>/…` or `<prefix>/Cellar/<formula>/<version>/…`,
-  /// with the tap in the receipt Homebrew left there.
-  private static func homebrew(_ target: String)
-    -> (owner: Owner, prefix: String, name: String, cask: Bool, tap: String?, root: String)? {
+  private static func isInHomebrew(_ target: String) -> Bool { target.contains("/Caskroom/") || target.contains("/Cellar/") }
+
+  /// The cask or formula that installed `target`, in `<prefix>/Caskroom/<cask>/<version>/…`
+  /// or `<prefix>/Cellar/<formula>/<version>/…`. Nil unless Homebrew's receipt
+  /// there can be read, the package is one that is this CLI, and the package
+  /// itself put the command that leads to `target` in place. A folder's name
+  /// alone proves nothing: Homebrew's `grok`, say, is another program.
+  private static func homebrew(_ harness: Harness, _ command: String, _ target: String)
+    -> (prefix: String, name: String, cask: Bool, tap: String, root: String)? {
     for (folder, cask) in [("/Caskroom/", true), ("/Cellar/", false)] {
       guard let range = target.range(of: folder) else { continue }
-      let parts = target[range.upperBound...].split(separator: "/")
-      guard parts.count > 2 else { continue }
-      let prefix = String(target[..<range.lowerBound]), name = String(parts[0])
-      let root = prefix + folder + name
-      let receipt = cask ? root + "/.metadata/INSTALL_RECEIPT.json" : root + "/\(parts[1])/INSTALL_RECEIPT.json"
-      let tap = json(receipt)?["source"]?["tap"]?.string
-      return (.homebrew(prefix: prefix, name: name, cask: cask, tap: tap), prefix, name, cask, tap, root)
+      let parts = target[range.upperBound...].split(separator: "/").map(String.init)
+      guard parts.count > 2, harness.homebrew?.contains(parts[0]) == true else { return nil }
+      let prefix = String(target[..<range.lowerBound]), name = parts[0]
+      let root = prefix + folder + name, release = root + "/" + parts[1]
+      guard let receipt = json(cask ? root + "/.metadata/INSTALL_RECEIPT.json" : release + "/INSTALL_RECEIPT.json"),
+            let tap = receipt["source"]?["tap"]?.string, !tap.isEmpty else { return nil }
+      if cask {
+        // The receipt names the release and each command the cask links.
+        guard receipt["source"]?["version"]?.string == parts[1], real("\(prefix)/bin/\(command)") == target,
+              (receipt["uninstall_artifacts"]?.array ?? []).contains(where: { links($0["binary"]?.array ?? [], command, to: target) })
+        else { return nil }
+      } else {
+        // The keg's own command, in the release Homebrew has in use.
+        guard real("\(release)/bin/\(command)") == target, real("\(prefix)/opt/\(name)") == release else { return nil }
+      }
+      return (prefix, name, cask, tap, root)
     }
     return nil
+  }
+
+  /// A cask's `binary` (`[file, {"target": name}]`) is `command`, leading to `target`.
+  private static func links(_ binary: [JSONValue], _ command: String, to target: String) -> Bool {
+    func last(_ path: String?) -> String? { path.map { ($0 as NSString).lastPathComponent } }
+    guard let file = last(binary.first?.string) else { return false }
+    return last(binary.dropFirst().first?["target"]?.string) ?? file == command && file == last(target)
   }
 
   /// The release folder's name, which is the version Homebrew installed.

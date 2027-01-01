@@ -81,6 +81,11 @@ public struct RuntimeInstallation: Codable, Sendable, Hashable {
   public var path: String
   /// The Homebrew cask or formula, or npm package, that owns it.
   public var package: String?
+  /// The folder an update of it changes. Nil when its owner is unknown.
+  public var root: String?
+  /// Where its new releases come from: the channel its settings follow, its
+  /// npm tag or its Homebrew tap. Nil when that is not known.
+  public var channel: String?
   /// `InstallRuntime` can update it. Otherwise `guidance` says what to do.
   public var canUpdate: Bool
   /// The command that updates it, for people.
@@ -90,11 +95,25 @@ public struct RuntimeInstallation: Codable, Sendable, Hashable {
   /// Other installations of the same command on this machine, which sessions do not run.
   public var others: [String]
 
-  public init(owner: Owner, path: String, package: String? = nil, canUpdate: Bool, command: String? = nil,
-              guidance: String? = nil, others: [String] = []) {
+  /// What makes it this installation and no other. A release looked up for
+  /// one, and an update asked for one, count for no other.
+  public struct Identity: Codable, Sendable, Hashable {
+    public var owner: Owner
+    public var path: String
+    public var package: String?
+    public var root: String?
+    public var channel: String?
+  }
+
+  public var identity: Identity { Identity(owner: owner, path: path, package: package, root: root, channel: channel) }
+
+  public init(owner: Owner, path: String, package: String? = nil, root: String? = nil, channel: String? = nil,
+              canUpdate: Bool, command: String? = nil, guidance: String? = nil, others: [String] = []) {
     self.owner = owner
     self.path = path
     self.package = package
+    self.root = root
+    self.channel = channel
     self.canUpdate = canUpdate
     self.command = command
     self.guidance = guidance
@@ -319,14 +338,14 @@ public struct InstallRuntime: Request {
   }
 
   public var runtime: RuntimeKind
-  /// Nil from a UI that does not say: installs what is missing, and updates
-  /// only when nothing is.
+  /// Nil from a UI that does not say. It may be out of date and mean an
+  /// install, so a CLI that is there is left as it is.
   public var intent: Intent?
-  /// The `RuntimeInstallation.path` the person was shown. An update is refused
-  /// when the machine runs another one now.
-  public var installation: String?
+  /// The installation the person was shown, which an update needs: it is
+  /// refused when the machine runs another one now.
+  public var installation: RuntimeInstallation.Identity?
 
-  public init(runtime: RuntimeKind, intent: Intent? = nil, installation: String? = nil) {
+  public init(runtime: RuntimeKind, intent: Intent? = nil, installation: RuntimeInstallation.Identity? = nil) {
     self.runtime = runtime
     self.intent = intent
     self.installation = installation

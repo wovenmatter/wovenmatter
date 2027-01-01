@@ -37,6 +37,18 @@ struct UpdateCheckTests {
         precondition(!UpdateCheck.canReuse(age: 30, unavailable: false))
         precondition(!UpdateCheck.canReuse(age: 10, unavailable: true))
 
+        // A release found for one installation is no update of the one that took its place.
+        struct Installation: Hashable { var owner: String, path: String, channel: String? }
+        let vendor = Installation(owner: "vendor", path: "/bin/claude", channel: "latest")
+        let found = UpdateCheck.Release(version: "1.1", installation: vendor)
+        precondition(found.covers(vendor))
+        for other in [Installation(owner: "npm", path: "/bin/claude", channel: "latest"),
+                      Installation(owner: "vendor", path: "/opt/bin/claude", channel: "latest"),
+                      Installation(owner: "vendor", path: "/bin/claude", channel: "stable")] {
+            precondition(!found.covers(other))
+        }
+        precondition(!found.covers(nil) && UpdateCheck.Release<Installation>(version: "1.1", installation: nil).covers(nil))
+
         struct Status: Equatable { let kind: String, version: String }
         let old = Status(kind: "codex", version: "1.0")
         let installed = Status(kind: "codex", version: "1.1")

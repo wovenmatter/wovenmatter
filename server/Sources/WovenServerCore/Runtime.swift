@@ -147,14 +147,14 @@ public struct Turn: Sendable, Hashable {
 /// What `InstallRuntime` asks of a runtime.
 public struct RuntimeInstall: Sendable {
   public var intent: InstallRuntime.Intent?
-  /// The path of the CLI the person was shown.
-  public var installation: String?
+  /// The CLI the person was shown.
+  public var installation: RuntimeInstallation.Identity?
   /// Asked once new starts are held, before anything is replaced: ends the
   /// runtime's idle processes, whose sessions resume with their next message,
   /// and returns how many sessions are at work and were left alone.
   public var release: @Sendable () async -> Int
 
-  public init(intent: InstallRuntime.Intent? = nil, installation: String? = nil,
+  public init(intent: InstallRuntime.Intent? = nil, installation: RuntimeInstallation.Identity? = nil,
               release: @escaping @Sendable () async -> Int = { 0 }) {
     self.intent = intent
     self.installation = installation

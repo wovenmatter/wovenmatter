@@ -1,6 +1,7 @@
-import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { chmod, lstat, mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { useClaude } from "./use.ts";
 
 /**
  * The Claude Agent SDK runtime: where Claude Code runs and with which environment. It runs the
@@ -61,28 +62,6 @@ export function claudeExecutable(path = process.env.PATH ?? ""): string {
   throw new Error("Claude Code is not installed on this machine.");
 }
 
-/**
- * Whether a Woven Matter server here is replacing Claude Code now: it leaves its process id in this
- * file while it does (`CLIUpdates` in the server). One left by a server that died counts for nothing.
- */
-function claudeUpdating(folder: string | undefined): boolean {
-  if (!folder) return false;
-  const mark = join(folder, "claude.updating");
-  try {
-    const pid = Number(readFileSync(mark, "utf8"));
-    if (!(pid > 0) || Date.now() - statSync(mark).mtimeMs > 900_000) return false;
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Waits for that to end, so no request starts Claude Code from files half replaced. */
-export async function claudeReady(folder = process.env.WOVEN_CLI_UPDATES): Promise<void> {
-  while (claudeUpdating(folder)) await new Promise((resolve) => setTimeout(resolve, 250));
-}
-
 async function privateDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
@@ -131,15 +110,30 @@ export class ClaudeAgentRuntime {
     };
   }
 
+  /** Uses Claude Code until the query is closed, which every caller does. */
   async query(params: Parameters<ClaudeSdkQuery>[0]): Promise<ReturnType<ClaudeSdkQuery>> {
     if (this.options.query) return this.options.query(params);
     const sdk = await loadClaudeAgentSDK();
-    await claudeReady();
-    const options = { ...params.options, pathToClaudeCodeExecutable: claudeExecutable(), mcpServersDelivery: "argv" };
-    return sdk.query({
-      prompt: params.prompt,
-      options,
-    } as unknown as Parameters<typeof sdk.query>[0]) as unknown as ReturnType<ClaudeSdkQuery>;
+    const end = await useClaude();
+    try {
+      const options = { ...params.options, pathToClaudeCodeExecutable: claudeExecutable(), mcpServersDelivery: "argv" };
+      const session = sdk.query({
+        prompt: params.prompt,
+        options,
+      } as unknown as Parameters<typeof sdk.query>[0]) as unknown as ReturnType<ClaudeSdkQuery>;
+      const close = session.close?.bind(session);
+      session.close = () => {
+        try {
+          close?.();
+        } finally {
+          end();
+        }
+      };
+      return session;
+    } catch (error) {
+      end();
+      throw error;
+    }
   }
 }
 

@@ -10,6 +10,18 @@ enum UpdateCheck: Hashable, Sendable {
         else { self = !updateAvailable ? .current : canUpdate ? .available : .manual }
     }
 
+    /// The newest release found in a check, and the installation it was looked up for. It says
+    /// nothing of another one: a CLI that Homebrew, npm or its own installer now owns instead, or
+    /// that follows another channel, has to be checked again.
+    struct Release<Installation: Hashable & Sendable>: Hashable, Sendable {
+        /// Nil when the check could not find one.
+        var version: String?
+        /// Nil when the machine named none.
+        var installation: Installation?
+
+        func covers(_ other: Installation?) -> Bool { installation == other }
+    }
+
     static func canReuse(age: Double?, unavailable: Bool) -> Bool {
         guard let age, !unavailable else { return false }
         return (0..<30).contains(age)

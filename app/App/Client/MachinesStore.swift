@@ -245,7 +245,7 @@ final class MachinesStore {
     var pendingHarnessSetupMachineIDs: Set<String> = []
 
     /// A machine has an entry only after a release check. Missing releases then mean lookup failed.
-    var latestVersions: [String: [AgentRuntimeKind: String]] = [:]
+    var latestVersions: [String: [AgentRuntimeKind: UpdateCheck.Release<RuntimeInstallation.Identity>]] = [:]
     /// Install or update attempts that failed in a row, per machine and harness.
     var harnessFailures: [String: [AgentRuntimeKind: Int]] = [:]
     /// Machines whose runtimes have been read.

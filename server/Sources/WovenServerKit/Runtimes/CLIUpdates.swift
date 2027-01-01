@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenProtocol
 import WovenServerCore
 #if canImport(Darwin)
@@ -9,21 +10,30 @@ import Glibc
 import Musl
 #endif
 
-/// Which harness CLIs are being installed or replaced on this machine now. A
-/// CLI is the person's, shared by every Woven Matter server here (an installed
-/// app, a development instance), by their sessions, and by Pi Durable and
-/// channels, which run Claude Code themselves. So this is kept in files all of
-/// them see, one pair per command in `folder`:
+/// Who runs each harness CLI on this machine now, and which are being
+/// installed or replaced. A CLI is the person's, shared by every Woven Matter
+/// server here (an installed app, a development instance), by their sessions,
+/// and by Pi Durable and channels, which run Claude Code themselves. So this
+/// is kept in files all of them see, in `folder`:
 ///
-/// - `<command>.lock`, held locked by the server that changes the CLI;
-/// - `<command>.updating`, there while it does, with that server's process
-///   id. Whatever is about to start the CLI waits until it is gone
-///   (`claudeReady` in `default-agent/src/claude.mjs` and
-///   `channels/src/claude/runtime.ts` read it too).
+/// - `<command>.use.<process id>.<id>`, one for each use, from before the CLI
+///   is looked up until the process that runs it has ended;
+/// - `<command>.updating`, there while a server changes the CLI, with that
+///   server's process id;
+/// - `<command>.lock`, held locked by that server.
+///
+/// A start leaves its use and then looks for the mark; a change leaves the
+/// mark and then looks for uses. So of a start and a change at the same
+/// moment at least one sees the other: the start takes its use back and waits,
+/// or the change is refused. Only a start ever waits for the other, holding
+/// nothing, so the two can't wait for each other. `claude-use.mjs` in
+/// `default-agent/src` and `use.ts` in `channels/src/claude` do the same.
 struct CLIUpdates: Sendable {
-  /// What Pi Durable and channels find `folder` by.
+  /// What Pi Durable and channels find `folder` by, and tests give their own.
   static let variable = "WOVEN_CLI_UPDATES"
-  static let shared = CLIUpdates(folder: SocketFolder.shared("cli-updates"))
+  static let shared = CLIUpdates(folder: ProcessInfo.processInfo.environment[variable].flatMap {
+    $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil
+  } ?? SocketFolder.shared("cli-updates"))
   /// A mark older than any update takes was left by a server that died.
   static let longest: TimeInterval = 900
 
@@ -42,10 +52,82 @@ struct CLIUpdates: Sendable {
     }
   }
 
+  /// One use of a CLI, which no update replaces until `end`, or until nothing holds this any more.
+  final class Use: Sendable {
+    /// Nil when it could not be left. Then no update can begin either: it needs the same folder.
+    private let file: String?
+    private let ended = Mutex(false)
+    private let keeping: Task<Void, Never>?
+
+    fileprivate init(file: String?) {
+      self.file = file
+      // Temporary folders are cleared of what has not changed for days, and a chat can stay open longer.
+      keeping = file.map { file in
+        Task {
+          while (try? await Task.sleep(for: .seconds(12 * 3600))) != nil { utimes(file, nil) }
+        }
+      }
+    }
+
+    func end() {
+      guard ended.withLock({ ended in defer { ended = true }; return !ended }) else { return }
+      keeping?.cancel()
+      if let file { unlink(file) }
+    }
+
+    deinit { end() }
+  }
+
   private func file(_ command: String, _ kind: String) -> String { folder.appendingPathComponent("\(command).\(kind)").path }
 
+  // MARK: Using
+
+  /// A use of `command`, once it is not being changed. Ask for it before
+  /// looking the CLI up, and end it when what was started has ended.
+  func use(_ command: String) async throws -> Use {
+    while true {
+      if let use = useNow(command) { return use }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+  }
+
+  /// The same, or nil while `command` is being changed.
+  func useNow(_ command: String) -> Use? {
+    let name = file(command, "use.\(getpid()).\(UUID().uuidString.lowercased())")
+    var left: String?
+    if (try? SocketFolder.prepare(folder)) != nil {
+      let descriptor = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+      if descriptor >= 0 {
+        close(descriptor)
+        left = name
+      }
+    }
+    let use = Use(file: left)
+    guard isUpdating(command) else { return use }
+    use.end()
+    return nil
+  }
+
+  /// The processes that use `command` now, or nil when they can't be read.
+  /// What a process that is gone left behind is removed.
+  func users(_ command: String) -> [Int32]? {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+    let prefix = command + ".use."
+    return names.compactMap { name in
+      guard name.hasPrefix(prefix), let pid = Int32(name.dropFirst(prefix.count).prefix { $0 != "." }), pid > 0 else { return nil }
+      let path = folder.appendingPathComponent(name).path
+      guard kill(pid, 0) == 0 || errno != ESRCH else { unlink(path); return nil }
+      // The process id may be another process's by now: one that started after the use was left.
+      if let left = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+         let started = RunningProgram.started(pid), started.timeIntervalSince(left) > 5 { unlink(path); return nil }
+      return pid
+    }
+  }
+
+  // MARK: Changing
+
   /// Holds `command` for this server, and every new start of it, or says that
-  /// it is being changed already.
+  /// it is being changed already. What runs it is asked of `users` after.
   func begin(_ command: String, name: String) throws -> Hold {
     try SocketFolder.prepare(folder)
     let descriptor = open(file(command, "lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -71,62 +153,5 @@ struct CLIUpdates: Sendable {
           let written = (try? FileManager.default.attributesOfItem(atPath: mark))?[.modificationDate] as? Date,
           Date().timeIntervalSince(written) < Self.longest else { return false }
     return kill(pid, 0) == 0 || errno != ESRCH
-  }
-
-  /// Returns once `command` is not being changed, so nothing starts from
-  /// files that are half replaced.
-  func ready(_ command: String) async throws {
-    while isUpdating(command) { try await Task.sleep(for: .milliseconds(250)) }
-  }
-}
-
-/// One program running on this machine.
-struct RunningProgram: Equatable, Sendable {
-  var pid: Int32
-  var parent: Int32
-  /// The file it runs, with links followed.
-  var path: String
-
-  /// This user's programs, or nil when they could not be listed. Only
-  /// process ids and the files they run are read, never their arguments.
-  static func all() async -> [RunningProgram]? {
-    let result = await ChildProcess.run("/bin/ps", ["-A", "-o", "pid=,ppid="], timeout: .seconds(5))
-    guard result.status == 0, result.output.utf8.count < 65536 else { return nil }
-    return result.output.split(separator: "\n").compactMap { line in
-      let pair = line.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
-      guard pair.count == 2, let path = file(pair[0]) else { return nil }
-      return RunningProgram(pid: pair[0], parent: pair[1], path: path)
-    }
-  }
-
-  private static func file(_ pid: Int32) -> String? {
-    #if canImport(Darwin)
-    var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
-    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-    return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
-    #else
-    guard let path = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/exe") else { return nil }
-    return path.hasSuffix(" (deleted)") ? String(path.dropLast(10)) : path
-    #endif
-  }
-
-  /// Those in `list` that run from `folder`, apart by whether `server` or something it started started them.
-  static func using(_ folder: String, in list: [RunningProgram], server: Int32 = getpid())
-    -> (ours: [RunningProgram], others: [RunningProgram]) {
-    let parents = Dictionary(list.map { ($0.pid, $0.parent) }, uniquingKeysWith: { first, _ in first })
-    func isOurs(_ program: RunningProgram) -> Bool {
-      var pid = program.parent, steps = 0
-      while pid > 1, steps < 100 {
-        if pid == server { return true }
-        guard let parent = parents[pid] else { return false }
-        (pid, steps) = (parent, steps + 1)
-      }
-      return false
-    }
-    var ours: [RunningProgram] = [], others: [RunningProgram] = []
-    for program in list where CLIInstallation.inside(program.path, folder) {
-      if isOurs(program) { ours.append(program) } else { others.append(program) }
-    }
-    return (ours, others)
   }
 }

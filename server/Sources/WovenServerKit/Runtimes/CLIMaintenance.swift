@@ -29,9 +29,8 @@ struct CLIMaintenance: Sendable {
           (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
     return data
   }
-  var programs: @Sendable () async -> [RunningProgram]? = { await RunningProgram.all() }
-  /// How long a program that is ending, or a start that had already passed
-  /// the mark, is given before the CLI counts as in use.
+  var programs: @Sendable () -> [RunningProgram]? = { RunningProgram.all() }
+  /// How long what is ending is given before the CLI counts as in use.
   var patience: Duration = .seconds(5)
 
   /// The same machine, finding CLIs with `find`.
@@ -47,12 +46,19 @@ struct CLIMaintenance: Sendable {
     CLIInstallation.read(harness, at: path, home: home, environment: environment)
   }
 
-  /// Waits while `harness`'s CLI is being changed on this machine.
-  func ready(_ harness: Harness) async throws { try await updates.ready(command(harness)) }
+  /// A use of `harness`'s CLI, for whatever is about to find and start it, once it is not being changed.
+  func use(_ harness: Harness) async throws -> CLIUpdates.Use { try await updates.use(command(harness)) }
+
+  /// What is known of a CLI that could not be asked, as it was being changed for longer than the caller waits.
+  static func beingChanged(_ kind: RuntimeKind, _ name: String) -> RuntimeStatus {
+    var status = RuntimeStatus(runtime: kind, name: name, installed: false, detail: "It is being installed or updated.")
+    status.statusTimedOut = true
+    return status
+  }
 
   // MARK: Status
 
-  /// Adds whose installation the CLI at `path` is and whether it has what Woven runs it through.
+  /// Adds whose installation the CLI at `path`, which the caller uses, is and whether it has what Woven runs it through.
   func describe(_ status: inout RuntimeStatus, _ harness: Harness, at path: String) async {
     status.installation = installation(harness, at: path).report
     if status.version != nil { status.incompatible = await missing(harness, at: path) }
@@ -61,18 +67,29 @@ struct CLIMaintenance: Sendable {
   /// What its help says it lacks, asked once for each release installed.
   private static let asked = Mutex<[String: (files: RuntimeFiles, missing: String?)]>([:])
 
-  /// Why this CLI cannot serve Woven Matter, from its own help. Nil when it
-  /// can, or gave no answer, which proves nothing.
+  /// Why this CLI cannot serve Woven Matter, from its own words: help that
+  /// does not list what is needed, or an error that says it does not know it.
+  /// Nil when it can. Any other failure proves nothing, and is asked again.
   private func missing(_ harness: Harness, at path: String) async -> String? {
     guard let needs = harness.needs else { return nil }
     let files = RuntimeFiles([path])
     if let known = Self.asked.withLock({ $0[path] }), known.files == files { return known.missing }
     let help = await run(path, needs.arguments, [:], .seconds(20))
-    guard help.status >= 0, !help.output.isEmpty else { return nil }
-    let missing = help.output.contains(needs.shows) ? nil
+    let has = help.status == 0 && help.output.contains(needs.shows)
+    guard has || Self.lacks(needs, help.status, help.output) else { return nil }
+    let missing = has ? nil
       : "This \(harness.displayName) has no \(needs.name), which Woven Matter runs it through. Update \(harness.displayName)."
     Self.asked.withLock { $0[path] = (files, missing) }
     return missing
+  }
+
+  private static func lacks(_ needs: Harness.Needs, _ status: Int32, _ output: String) -> Bool {
+    if status == 0 { return output.range(of: #"\busage\b"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    let words = needs.arguments.filter { $0 != "--help" } + [needs.shows]
+    return output.split(separator: "\n").contains { line in
+      line.range(of: #"\b(unknown|unrecogni[sz]ed|unexpected|invalid|no such)\b.*\b(command|subcommand|option|argument|flag)s?\b"#,
+                 options: [.regularExpression, .caseInsensitive]) != nil && words.contains { line.contains($0) }
+    }
   }
 
   private func version(_ path: String) async -> String? {
@@ -82,18 +99,22 @@ struct CLIMaintenance: Sendable {
 
   // MARK: The newest release
 
-  /// The newest release an update of this machine's installation would bring:
-  /// the one published where its owner gets it, on the channel it follows.
-  /// Nil when either is not known for certain.
-  func newestRelease(_ harness: Harness) async -> String? {
+  /// The newest release an update of this machine's installation would bring,
+  /// and which installation that is.
+  func newestRelease(_ harness: Harness) async -> NewestRelease? {
+    guard let use = try? await use(harness) else { return nil }
+    defer { use.end() }
     guard let path = find(command(harness)) else { return nil }
-    return await newestRelease(harness, installation(harness, at: path), installed: await version(path))
+    let installation = installation(harness, at: path)
+    return await newestRelease(harness, installation, installed: await version(path))
+      .map { NewestRelease(version: $0, installation: installation.report.identity) }
   }
 
+  /// The one published where its owner gets it, on the channel it follows.
+  /// Nil when either is not known for certain.
   func newestRelease(_ harness: Harness, _ installation: CLIInstallation, installed: String?) async -> String? {
-    guard let installed else { return nil }
+    guard let installed, let channel = installation.channel else { return nil }
     let prerelease = installed.contains("-")
-    let kind = RuntimeKind(rawValue: harness.runtime)
     switch installation.owner {
     case .unknown: return nil
     case .homebrew(_, let name, let cask, let tap):
@@ -104,21 +125,18 @@ struct CLIMaintenance: Sendable {
       return Self.release(version.map { String($0.prefix { $0 != "," }) })
     case .npm(_, let package):
       // npm keeps no record of the tag something was installed with.
-      guard !prerelease, let channel = kind == .claudeCode
-        ? CLIInstallation.claudeChannel(home: home, environment: environment) : "latest" else { return nil }
+      guard !prerelease else { return nil }
       return Self.release(await json("https://registry.npmjs.org/\(package)/\(channel)")?["version"]?.string)
     case .vendor:
-      switch kind {
+      switch RuntimeKind(rawValue: harness.runtime) {
       case .codex:
         // The updater follows `latest`, whatever prerelease was installed by hand.
         guard !prerelease, let tag = await json("https://releases.openai.com/codex/channels/latest")?["tag_name"]?.string,
               tag.hasPrefix("rust-v") else { return nil }
         return Self.release(String(tag.dropFirst(6)))
       case .claudeCode:
-        guard let channel = CLIInstallation.claudeChannel(home: home, environment: environment) else { return nil }
         return Self.release(await text("https://downloads.claude.ai/claude-code-releases/\(channel)"))
       case .grokBuild:
-        let channel = CLIInstallation.grokSetting("channel", home: home) ?? "stable"
         guard ["stable", "alpha", "enterprise"].contains(channel) else { return nil }
         return Self.release(await text("https://x.ai/cli/\(channel)"))
       case .openCode:
@@ -146,13 +164,10 @@ struct CLIMaintenance: Sendable {
 
   // MARK: Installing and updating
 
-  /// What `InstallRuntime` asks of a harness that is its CLI alone.
+  /// What `InstallRuntime` asks. Only a request that says so updates: one
+  /// that does not say may be a page's, out of date, that meant to install.
   func change(_ harness: Harness, _ request: RuntimeInstall) async throws {
-    if request.intent == .update || (request.intent == nil && find(command(harness)) != nil) {
-      try await update(harness, request)
-    } else {
-      try await install(harness)
-    }
+    if request.intent == .update { try await update(harness, request) } else { try await install(harness) }
   }
 
   /// Installs a missing CLI with its vendor's installer. One that is there by now is left alone.
@@ -172,8 +187,9 @@ struct CLIMaintenance: Sendable {
   }
 
   /// Updates the CLI this machine's sessions run with what owns it, and only
-  /// that one. While it is replaced nothing new starts it, and nothing that
-  /// runs it is interrupted: with work under way the update is refused.
+  /// that one, to a release known beforehand. While it is replaced nothing
+  /// new starts it, and nothing that runs it is interrupted: with work under
+  /// way the update is refused. Without a newer release it does nothing.
   func update(_ harness: Harness, _ request: RuntimeInstall) async throws {
     let name = harness.displayName, command = command(harness)
     guard find(command) != nil else {
@@ -184,24 +200,28 @@ struct CLIMaintenance: Sendable {
 
     // Everything is read under the hold: what the page showed may be old.
     guard let path = find(command) else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
-    if let shown = request.installation, shown != path {
-      throw ProtocolError(.failed, "This machine now runs the \(name) at \(path), not \(shown). Check for updates again first.")
-    }
     let before = installation(harness, at: path)
+    guard let shown = request.installation, shown == before.report.identity else {
+      throw ProtocolError(.failed, "The \(name) this machine runs, at \(path), is not the one the update was for. Check for updates again first.")
+    }
     guard let updater = before.updater, let root = before.root else {
       throw ProtocolError(.failed, before.guidance ?? "Woven Matter can't update this \(name).")
     }
+    guard let installed = await version(path) else {
+      throw RuntimeError.failed("The \(name) at \(path) does not run, so it can't be updated. Install it again the way you installed it.")
+    }
+    guard let newest = await newestRelease(harness, before, installed: installed) else {
+      throw ProtocolError(.failed, "Woven Matter can't tell which release comes after \(name) \(installed) here, so it was left as it is. To update it yourself, run: \(updater.shown)")
+    }
+    guard RuntimeStatus.isNewer(newest, than: installed) else { return }
     let working = await request.release()
     guard working == 0 else {
       throw ProtocolError(.busy, "\(name) is at work in \(working == 1 ? "a chat" : "\(working) chats") on this machine. Update it once \(working == 1 ? "that is" : "they are") done.")
     }
-    try await unused(before, root: root, name: name)
-
-    let installed = await version(path)
-    let newest = await newestRelease(harness, before, installed: installed)
-    // Homebrew stays on its own cask or formula; the other updaters would leave a prerelease for the released line.
-    if let installed, installed.contains("-"), newest == nil, before.homebrewVersion == nil {
-      throw ProtocolError(.failed, "\(name) \(installed) is a prerelease, and Woven Matter can't tell which channel it follows, so it was left as it is. Update it the way you installed it.")
+    try await unused(before, root: root, command: command, name: name, by: updater)
+    // A terminal or another program can have changed it meanwhile.
+    guard find(command) == path, installation(harness, at: path) == before else {
+      throw ProtocolError(.failed, "\(name) changed on this machine as its update began, so it was left as it is. Check for updates again first.")
     }
     let result = await run(updater.executable, updater.arguments, updater.environment, .seconds(600))
 
@@ -218,54 +238,58 @@ struct CLIMaintenance: Sendable {
     guard let now, let after, let updated else {
       throw RuntimeError.failed("\(updater.shown) finished, but \(name) does not run now. Install it again the way you installed it.")
     }
-    guard now == path, after.owner.sameInstallation(as: before.owner) else {
+    guard now == path, after.report.identity == shown else {
       throw RuntimeError.failed("\(updater.shown) finished, but this machine now runs another \(name), at \(now). Remove the one you don't use.")
     }
+    guard !RuntimeStatus.isNewer(installed, than: updated) else {
+      throw RuntimeError.failed("\(updater.shown) finished, but \(name) went back from \(installed) to \(updated). The newest release is \(newest).\n\(Self.tail(result.output))")
+    }
+    guard !RuntimeStatus.isNewer(newest, than: updated) else {
+      let state = updated == installed ? "without changing anything: \(name) is still on \(updated)" : "but \(name) is only on \(updated)"
+      throw RuntimeError.failed("\(updater.shown) finished \(state), and \(newest) is out.\n\(Self.tail(result.output))")
+    }
     if let missing = await missing(harness, at: now) { throw RuntimeError.failed(missing) }
-    if updated == installed, let newest, RuntimeStatus.isNewer(newest, than: updated) {
-      throw RuntimeError.failed("\(updater.shown) finished without changing anything: \(name) is still on \(updated), and \(newest) is out.\n\(Self.tail(result.output))")
+  }
+
+  /// Returns once nothing uses the CLI. No start of Woven Matter's can begin
+  /// any more, and those that had are in `CLIUpdates.users`: every server's
+  /// chats, checks and sign-ins, Pi Durable's and channels' requests. A
+  /// terminal, an agent's own call or an earlier release's server leaves
+  /// nothing there, so the running programs are read too.
+  private func unused(_ installation: CLIInstallation, root: String, command: String, name: String,
+                      by updater: CLIInstallation.Updater) async throws {
+    let clock = ContinuousClock(), deadline = clock.now + patience
+    while true {
+      guard let busy = try inUse(installation, root: root, command: command, name: name, by: updater) else { return }
+      guard clock.now < deadline else { throw ProtocolError(.busy, busy) }
+      try await Task.sleep(for: min(patience / 10, .milliseconds(500)))
     }
   }
 
-  /// Returns once nothing that this update would disturb runs the CLI.
-  /// Sessions of its harness have been let go. What is left is Pi Durable's
-  /// or channels' requests to Claude Code, a sign-in, an agent's own call, or
-  /// another program of the person's.
-  private func unused(_ installation: CLIInstallation, root: String, name: String) async throws {
-    // A start that looked before the mark was there has become a program by the second look.
-    let clock = ContinuousClock(), deadline = clock.now + patience
-    var clear = 0
-    while true {
-      guard let list = await programs() else {
-        throw RuntimeError.failed("Woven Matter could not see whether \(name) is in use, so it was left as it is.")
+  /// What uses the CLI now, for people.
+  private func inUse(_ installation: CLIInstallation, root: String, command: String, name: String,
+                     by updater: CLIInstallation.Updater) throws -> String? {
+    let unseen = RuntimeError.failed("Woven Matter could not see whether \(name) is in use, so it was left as it is.")
+    guard let users = updates.users(command) else { throw unseen }
+    if let user = users.first {
+      return "\(name) is in use by Woven Matter on this machine (process \(user)): a chat, Pi Durable, channels, a check or a sign-in. Update it once that is done."
+    }
+    if installation.keepsRunningFiles { return nil }
+    guard let programs = programs() else { throw unseen }
+    var unsure: RunningProgram?
+    for program in programs {
+      switch program.runs(from: root) {
+      case true?: return "\(name) is running on this machine (process \(program.pid)) from the files an update replaces. Quit it there, then update."
+      case false?: continue
+      case nil: unsure = unsure ?? program
       }
-      let using = RunningProgram.using(root, in: list)
-      // The vendors' installers leave the files of what runs in place.
-      let others = installation.keepsRunningFiles ? [] : using.others
-      clear = using.ours.isEmpty && others.isEmpty ? clear + 1 : 0
-      if clear == 2 { return }
-      if clear == 0, clock.now >= deadline {
-        if using.ours.isEmpty, let other = others.first {
-          throw ProtocolError(.busy, "\(name) is also running outside Woven Matter (process \(other.pid)), from the files an update replaces. Quit it there, then update.")
-        }
-        throw ProtocolError(.busy, "\(name) is in use by Woven Matter on this machine: Pi Durable, channels, a sign-in or another agent is running it. Update it once that is done.")
-      }
-      try await Task.sleep(for: min(patience / 10, .milliseconds(500)))
+    }
+    return unsure.map {
+      "Process \($0.pid) (\($0.name)) may be running \(name) from the files an update replaces, and Woven Matter can't tell. Quit it, then update. If it is something else, update \(name) yourself with: \(updater.shown)"
     }
   }
 
   private static func tail(_ output: String) -> String {
     String(output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2000))
-  }
-}
-
-extension CLIInstallation.Owner {
-  /// The same owner in the same place.
-  fileprivate func sameInstallation(as other: Self) -> Bool {
-    switch (self, other) {
-    case (.homebrew(let prefix, let name, let cask, _), .homebrew(let otherPrefix, let otherName, let otherCask, _)):
-      prefix == otherPrefix && name == otherName && cask == otherCask
-    default: self == other
-    }
   }
 }

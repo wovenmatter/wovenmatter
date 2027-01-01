@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { claudeExecutable, claudeModelName, claudeReady, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
+import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
+import { useClaude } from '../src/claude-use.mjs';
 import { newestFirst } from '../src/models.mjs';
 import { startAgent } from './fixtures/client.mjs';
 
@@ -140,23 +141,32 @@ test('Claude runs the first executable claude on PATH, or says it is not install
   assert.throws(() => claudeExecutable([none, plain].join(delimiter)), { message: 'Claude Code is not installed on this machine.' });
 });
 
-test('a request waits while a server here replaces Claude Code, and its sign-in reads as no answer', async t => {
+test('a use of Claude Code shows while it lasts, and waits while a server here replaces it', async t => {
   const { cwd } = await folders(t);
-  const mark = join(cwd, 'claude.updating');
-  await claudeReady(cwd);
+  const folder = join(cwd, 'updates'), mark = join(folder, 'claude.updating');
+  const uses = async () => (await readdir(folder)).filter(name => name.startsWith(`claude.use.${process.pid}.`));
+  const first = await useClaude(folder), second = await useClaude(folder);
+  assert.equal((await uses()).length, 2);
+  first(); first();
+  assert.equal((await uses()).length, 1);
+  second();
   await writeFile(mark, `${process.pid}\n`);
-  process.env.WOVEN_CLI_UPDATES = cwd;
+  process.env.WOVEN_CLI_UPDATES = folder;
   t.after(() => { delete process.env.WOVEN_CLI_UPDATES; });
   assert.deepEqual(await claudeStatus(), {});
-  let started = false;
-  const start = claudeReady(cwd).then(() => { started = true; });
+  let end;
+  const start = useClaude(folder).then(ended => { end = ended; });
   await new Promise(resolve => setTimeout(resolve, 400));
-  assert.equal(started, false);
+  assert.equal(end, undefined);
+  // One that waits holds nothing the server would wait for.
+  assert.deepEqual(await uses(), []);
   await rm(mark);
   await start;
-  // One left by a server that is gone holds nothing.
+  assert.equal((await uses()).length, 1);
+  end();
+  // A mark left by a server that is gone holds nothing.
   await writeFile(mark, '999999999\n');
-  await claudeReady(cwd);
+  (await useClaude(folder))();
 });
 
 test("Claude's sign-in is what Claude Code reports: signed in, signed out, or no answer", async t => {

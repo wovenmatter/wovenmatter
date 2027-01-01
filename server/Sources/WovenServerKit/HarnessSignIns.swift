@@ -53,7 +53,7 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
         let method = harness.authentication?.methods?.first(where: { $0.id == request.signInMethod }) else {
     throw ProtocolError(.badRequest, "\(request.runtime?.rawValue ?? request.provider) has no such sign-in.")
   }
-  guard !CLIUpdates.shared.isUpdating(harness.cliCommand ?? harness.command) else {
+  guard let use = CLIUpdates.shared.useNow(harness.cliCommand ?? harness.command) else {
     throw ProtocolError(.busy, "\(harness.displayName) is being installed or updated on this machine. Sign in once that is done.")
   }
   guard let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
@@ -61,7 +61,7 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
   }
   var environment = harnessEnvironment(cli: cli)
   if let login = method.appServerLogin {
-    return codexAppServerSignIn(login, cli: cli, environment: environment, name: harness.displayName, runtime: runtime,
+    return codexAppServerSignIn(login, cli: cli, environment: environment, name: harness.displayName, runtime: runtime, use: use,
                                 deviceCode: method.id == HarnessCredentials.Provider.chatGPT.signInMethod)
   }
   var command = method.command
@@ -75,7 +75,7 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
   }
   let marker = "woven-sign-in-exit"
   let process = try ChildProcess(executable: "/bin/sh", arguments: ["-c", "\(command) 2>&1; woven_status=$?; echo; echo \"\(marker) $woven_status\""],
-                                 directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment)
+                                 directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment, use: use)
   let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
   let name = harness.displayName
   let reader = Task {
@@ -123,6 +123,7 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
 /// sign-in is abandoned. Codex applies its own settings, such as a forced
 /// sign-in method or where it keeps the sign-in.
 func codexAppServerSignIn(_ login: String, cli: String, environment: [String: String], name: String, runtime: RuntimeKind,
+                          use: CLIUpdates.Use? = nil,
                           deviceCode: Bool, patience: Duration = .seconds(60), limit: Duration = .seconds(20 * 60))
   -> AsyncThrowingStream<SignInEvent, any Error> {
   let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
@@ -132,7 +133,7 @@ func codexAppServerSignIn(_ login: String, cli: String, environment: [String: St
     let child: ChildProcess
     do {
       child = try ChildProcess(executable: cli, arguments: ["app-server", "-c", "model_provider=openai"],
-                               directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment)
+                               directory: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment, use: use)
     } catch {
       continuation.yield(.failed(message: "\(name) could not start its sign-in: \(error)"))
       continuation.finish()
@@ -218,8 +219,10 @@ func chatGPTDeviceCodeFailure(_ output: String) -> String? {
 /// OpenCode, removes one saved account (`credential` is "integration credential").
 func harnessSignOut(_ runtime: RuntimeKind, credential: String?,
                     locate: (String) -> String? = { ChildProcess.find($0) }) async throws {
-  guard let harness = Harness.named(runtime),
-        let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
+  guard let harness = Harness.named(runtime) else { throw ProtocolError(.failed, "\(runtime.rawValue) is not installed on this machine.") }
+  let use = try await CLIUpdates.shared.use(harness.cliCommand ?? harness.command)
+  defer { use.end() }
+  guard let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
     throw ProtocolError(.failed, "\(runtime.rawValue) is not installed on this machine.")
   }
   let result: (status: Int32, output: String, errors: String)

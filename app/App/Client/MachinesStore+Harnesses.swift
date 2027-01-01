@@ -126,15 +126,20 @@ extension MachinesStore {
             return
         }
         guard harnessOperations[machineID]?[kind] == nil else { return }
+        // The server refuses an update of another installation than the one named here.
+        let installation = operation == .update ? harness(kind, on: machineID)?.installation?.identity : nil
+        if operation == .update, latestVersions[machineID]?[kind]?.covers(installation) != true {
+            harnessErrors[machineID, default: [:]][kind] = "\(kind.displayName) changed on that machine since it was checked. Check for updates again."
+            return
+        }
         harnessOperations[machineID, default: [:]][kind] = operation
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
             var status = try await server.call(InstallRuntime(runtime: kind.runtime, intent: operation == .update ? .update : .install,
-                                                              installation: operation == .update
-                                                                  ? harness(kind, on: machineID)?.installation?.path : nil))
+                                                              installation: installation))
             releasesReadAt[machineID] = nil
-            status.latestVersion = latestVersions[machineID]?[kind]
+            status.latestVersion = release(kind, of: status, on: machineID)?.version
             if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
                 harnessFailures[machineID, default: [:]][kind, default: 0] += 1
                 harnessErrors[machineID, default: [:]][kind] =
@@ -176,10 +181,10 @@ extension MachinesStore {
                 self.runtimesReadAt[machineID] = Date()
                 if self.harnessInventoryUnavailable.contains(machineID) { self.harnessInventoryUnavailable.remove(machineID) }
                 if checkForUpdates {
-                    var releases: [AgentRuntimeKind: String] = [:]
+                    var releases: [AgentRuntimeKind: UpdateCheck.Release<RuntimeInstallation.Identity>] = [:]
                     for status in reported {
                         guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-                        releases[kind] = status.latestVersion
+                        releases[kind] = .init(version: status.latestVersion, installation: status.installation?.identity)
                     }
                     self.latestVersions[machineID] = releases
                     let incomplete = reported.contains {
@@ -202,17 +207,25 @@ extension MachinesStore {
         if runtimeReads[machineID] == read { runtimeReads[machineID] = nil }
     }
 
+    /// The release found for the installation `status` is of, nil when that one has not been checked.
+    private func release(_ kind: AgentRuntimeKind, of status: RuntimeStatus, on machineID: String)
+        -> UpdateCheck.Release<RuntimeInstallation.Identity>? {
+        latestVersions[machineID]?[kind].flatMap { $0.covers(status.installation?.identity) ? $0 : nil }
+    }
+
     /// Projects a machine's runtime statuses into its harness and sign-in rows.
     func applyRuntimes(on machineID: String) {
         var installations: [AgentRuntimeKind: HarnessInstallation] = [:]
         var signIns: [AgentRuntimeKind: AgentSignInStatus] = [:]
         for status in machineRuntimes[machineID] ?? [] {
             guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-            let releases = latestVersions[machineID]
+            let release = release(kind, of: status, on: machineID)
+            // Another installation, or its channel: what was found before says nothing of it.
+            if release == nil { releasesReadAt[machineID] = nil }
             var withLatest = status
-            withLatest.latestVersion = releases?[kind]
+            withLatest.latestVersion = release?.version
             let check: UpdateCheck = status.statusTimedOut == true ? .unavailable
-                : UpdateCheck(checked: releases != nil, installed: status.version,
+                : UpdateCheck(checked: release != nil, installed: status.version,
                               latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable,
                               canUpdate: status.installation?.canUpdate ?? true)
             let failures = harnessFailures[machineID]?[kind] ?? 0

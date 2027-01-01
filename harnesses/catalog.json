@@ -8,6 +8,9 @@
       "command": "codex-acp",
       "arguments": [],
       "cliCommand": "codex",
+      "homebrew": [
+        "codex"
+      ],
       "needs": {
         "arguments": [
           "app-server",
@@ -86,6 +89,10 @@
       "command": "claude-agent-acp",
       "arguments": [],
       "cliCommand": "claude",
+      "homebrew": [
+        "claude-code",
+        "claude-code@latest"
+      ],
       "needs": {
         "arguments": [
           "--help"
@@ -160,6 +167,9 @@
         "stdio"
       ],
       "cliCommand": "grok",
+      "homebrew": [
+        "grok-build"
+      ],
       "needs": {
         "arguments": [
           "agent",
@@ -249,14 +259,16 @@
       "command": "opencode",
       "arguments": [],
       "cliCommand": "opencode",
+      "homebrew": [
+        "opencode"
+      ],
       "needs": {
         "arguments": [
-          "auth",
-          "list",
+          "serve",
           "--help"
         ],
-        "shows": "--standalone",
-        "name": "private server mode (--standalone)"
+        "shows": "--stdio",
+        "name": "private server (opencode serve --stdio)"
       },
       "install": {
         "kind": "official-script",

@@ -32,7 +32,8 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
-    if let harness { try await maintenance.ready(harness) }
+    guard let harness else { throw RuntimeError.failed("OpenCode is not in the harness catalog.") }
+    let use = try await maintenance.use(harness)
     guard let executable else { throw RuntimeError.failed("OpenCode is not installed.") }
     let files = RuntimeFiles([executable.path])
     let host = current.withLock { current in
@@ -41,7 +42,7 @@ public final class OpenCodeRuntime: Runtime {
       current = (files, host)
       return host
     }
-    let (client, generation) = try await host.acquire(executable: executable, tools: start.tools)
+    let (client, generation) = try await host.acquire(executable: executable, tools: start.tools, use: use)
     do {
       let handle: String
       if let resumed = start.nativeHandle {
@@ -91,7 +92,8 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func status() async -> RuntimeStatus {
-    if let harness { try? await maintenance.ready(harness) }
+    guard let harness, let use = try? await maintenance.use(harness) else { return CLIMaintenance.beingChanged(kind, "OpenCode") }
+    defer { use.end() }
     guard let executable else {
       return RuntimeStatus(runtime: kind, name: "OpenCode", installed: false, detail: "OpenCode is not installed.")
     }
@@ -117,7 +119,7 @@ public final class OpenCodeRuntime: Runtime {
       }
     }
     var status = RuntimeStatus(runtime: kind, name: "OpenCode", installed: true, version: version, signedIn: signedIn, accounts: accounts)
-    if let harness { await maintenance.describe(&status, harness, at: executable.path) }
+    await maintenance.describe(&status, harness, at: executable.path)
     return status
   }
 
@@ -214,14 +216,15 @@ actor OpenCodeHost {
   }
 
   /// The running server, started if there is none; the caller is one more
-  /// user until it calls `release`.
-  func acquire(executable: URL, tools: ToolAccess? = nil) async throws -> (OpenCodeClient, Int) {
+  /// user until it calls `release`. One that starts takes over `use`, the
+  /// caller's of OpenCode, until it has ended.
+  func acquire(executable: URL, tools: ToolAccess? = nil, use: CLIUpdates.Use? = nil) async throws -> (OpenCodeClient, Int) {
     if let tools { self.tools = tools }
     if let server, starting == nil {
       users += 1
       return (server.client, server.generation)
     }
-    let task = starting ?? Task { try await start(executable: executable) }
+    let task = starting ?? Task { try await start(executable: executable, use: use) }
     starting = task
     defer { starting = nil }
     let started = try await task.value
@@ -270,7 +273,7 @@ actor OpenCodeHost {
     }
   }
 
-  private func start(executable: URL) async throws -> Server {
+  private func start(executable: URL, use: CLIUpdates.Use?) async throws -> Server {
     try FileManager.default.createDirectory(at: folder.appending(path: "state"), withIntermediateDirectories: true)
     let log = folder.appending(path: "server.log")
     FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -292,6 +295,7 @@ actor OpenCodeHost {
     let errors = try FileHandle(forWritingTo: log)
     process.standardError = errors
     process.terminationHandler = { [weak self] _ in
+      use?.end()
       Task { await self?.exited(generation: current) }
     }
     defer { try? errors.close() }

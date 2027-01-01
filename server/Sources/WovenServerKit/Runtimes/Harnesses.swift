@@ -105,10 +105,9 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
   let incomplete = "This copy of Woven Matter is missing its \(name) adapter. Install Woven Matter again."
   @Sendable func cliPath() -> String? { harness?.cliCommand.flatMap(findCLI) }
   return ACPRuntime(kind: kind, profile: { start in
-    if let harness { try await maintenance.ready(harness) }
-    guard let harness, let cli = cliPath() else {
-      throw RuntimeError.failed("\(name) is not installed on this machine.")
-    }
+    guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
+    let use = try await maintenance.use(harness)
+    guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     guard let adapter = BundledAdapter(harness, in: adapters) else { throw RuntimeError.failed(incomplete) }
     guard let node = Resources.node else { throw RuntimeError.failed("\(name) needs Node, which is not on this machine.") }
     var variables = environment(start)
@@ -126,10 +125,11 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     #endif
     return ACPProfile(kind: kind, executable: node, arguments: [adapter.entry.path] + harness.arguments, environment: variables,
                       launchFiles: { RuntimeFiles([adapter.entry.path, cliPath() ?? ""]) },
-                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
+                      isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools, use: use)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
-    try? await maintenance.ready(harness)
+    guard let use = try? await maintenance.use(harness) else { return CLIMaintenance.beingChanged(kind, name) }
+    defer { use.end() }
     let cli = cliPath(), adapter = BundledAdapter(harness, in: adapters)
     var status = await cliStatus(kind, harness, cli: cli, signIns: signIns?.current, maintenance: maintenance,
                                  missing: cli == nil ? "\(harness.cliCommand ?? harness.command) is not installed."
@@ -157,10 +157,9 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
   let name = harness?.displayName ?? "Grok Build"
   let modes = (harness?.permissionModes ?? []).map { SessionOption(id: $0.id, name: $0.name) }
   return ACPRuntime(kind: kind, profile: { start in
-    if let harness { try await maintenance.ready(harness) }
-    guard let harness, let grok = ChildProcess.find(harness.command) else {
-      throw RuntimeError.failed("\(name) is not installed on this machine.")
-    }
+    guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
+    let use = try await maintenance.use(harness)
+    guard let grok = ChildProcess.find(harness.command) else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     // Grok takes its permission mode as a launch flag.
     let permission = start.choices.permission.flatMap { choice in modes.contains { $0.id == choice } ? choice : nil }
       ?? harness.defaultPermission ?? "auto"
@@ -168,10 +167,11 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
     return ACPProfile(kind: kind, executable: grok, arguments: grokFlags(start, permission: permission) + harness.arguments,
                       environment: ["GROK_ASK_USER_QUESTION": "0"], launchFiles: { RuntimeFiles([ChildProcess.find(harness.command) ?? ""]) },
                       launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
-                      logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
+                      logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools, use: use)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
-    try? await maintenance.ready(harness)
+    guard let use = try? await maintenance.use(harness) else { return CLIMaintenance.beingChanged(kind, name) }
+    defer { use.end() }
     let cli = ChildProcess.find(harness.command)
     return await cliStatus(kind, harness, cli: cli, signIns: signIns.current, maintenance: maintenance, missing: cli == nil ? "grok is not installed." : nil)
   }, installer: { request in
@@ -179,7 +179,9 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
     try await maintenance.change(harness, request)
   }, forget: { handle, directory in
     // Grok keeps a session from its start; it is deleted from Grok's history.
-    guard let harness, let grok = ChildProcess.find(harness.command) else { return }
+    guard let harness, let use = try? await maintenance.use(harness) else { return }
+    defer { use.end() }
+    guard let grok = ChildProcess.find(harness.command) else { return }
     await ChildProcess.run(grok, ["sessions", "delete", handle], directory: directory, timeout: .seconds(20))
   }, signIns: signIns)
 }
@@ -247,7 +249,7 @@ func versionNumber(_ text: String) -> String? {
 
 /// The newest release of a runtime's CLI: the one its own installation would
 /// update to. Nil for what comes with Woven Matter.
-func latestRelease(_ kind: RuntimeKind) async -> String? {
+func latestRelease(_ kind: RuntimeKind) async -> NewestRelease? {
   guard let harness = Harness.named(kind), harness.cliCommand != nil else { return nil }
   let maintenance = CLIMaintenance()
   return await (kind == .openCode ? maintenance.finding { _ in OpenCodeRuntime.find() } : maintenance).newestRelease(harness)

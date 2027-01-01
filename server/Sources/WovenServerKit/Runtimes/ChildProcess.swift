@@ -51,9 +51,10 @@ final class ChildProcess: Sendable {
   static let maximumLine = 64 << 20
 
   /// Starts `executable` with `arguments` in `directory`, with
-  /// `ChildProcess.environment(environment)`.
+  /// `ChildProcess.environment(environment)`. `use` is the harness CLI's it
+  /// runs, which ends when the process does.
   init(executable: String, arguments: [String], directory: String, environment: [String: String],
-       logFile: URL? = nil) throws {
+       logFile: URL? = nil, use: CLIUpdates.Use? = nil) throws {
     let process = Process()
     // Foundation cannot put a child in its own process group; a shell that
     // turns on job control and then execs the command can.
@@ -70,7 +71,11 @@ final class ChildProcess: Sendable {
     } else {
       process.standardError = FileHandle.nullDevice
     }
-    try process.run()
+    if let use { process.terminationHandler = { _ in use.end() } }
+    do { try process.run() } catch {
+      use?.end()
+      throw error
+    }
     self.process = process
     self.pid = process.processIdentifier
     self.input = stdin.fileHandleForWriting

@@ -1010,14 +1010,18 @@ func anUpdateNeverReplacesACLIUnderWorkAndHoldsNewStarts() async throws {
   let gate = StandInRuntime.Gate()
   let replaced = Mutex(0)
   let runtime = ACPRuntime(kind: .codex, profile: { _ in
-    try await updates.ready("codex")
+    let use = try await updates.use("codex")
     return ACPProfile(kind: .codex, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path],
-                      launchFiles: { RuntimeFiles([executable]) })
+                      launchFiles: { RuntimeFiles([executable]) }, use: use)
   }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: { request in
     let hold = try updates.begin("codex", name: "Codex")
     defer { hold.end() }
     guard await request.release() == 0 else { throw ProtocolError(.busy, "At work.") }
+    // The idle session's process gives up its use as it ends, and the message sent meanwhile takes none.
+    for _ in 0..<250 where updates.users("codex") != [] { try await Task.sleep(for: .milliseconds(20)) }
+    guard updates.users("codex") == [] else { throw ProtocolError(.busy, "In use.") }
     await gate.wait()
+    guard updates.users("codex") == [] else { throw ProtocolError(.failed, "Started under the update.") }
     replaced.withLock { $0 += 1 }
   })
   let machine = try await TestMachine.start(runtime: runtime)
@@ -1026,6 +1030,7 @@ func anUpdateNeverReplacesACLIUnderWorkAndHoldsNewStarts() async throws {
   let chat = try await client.call(CreateSession(runtime: .codex, title: "Updating"))
   try await turn(client, chat.id, "one")
   let handle = try #require(try await machine.server.library.nativeSession(for: chat.id)?.handle)
+  #expect(updates.users("codex")?.isEmpty == false)
 
   let subscription = try await client.subscribe(SubscribeSession(sessionID: chat.id))
   _ = try await client.call(SendTurn(sessionID: chat.id, text: "needs permission"))

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +8,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { getSystemMessageText, renderSystemMessageUpdate } from '@earendil-works/pi-ai/utils/text';
 import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
+import { useClaude, useClaudeNow } from './claude-use.mjs';
 import { humanMessage } from './rpc.mjs';
 
 // The Claude subscription is the Claude Code sign-in on this machine, used
@@ -46,24 +47,6 @@ export function claudeExecutable(path = process.env.PATH ?? '') {
   throw new Error('Claude Code is not installed on this machine.');
 }
 
-// Whether a Woven Matter server here is replacing Claude Code now: it leaves its process id in this
-// file while it does (`CLIUpdates` in the server). One left by a server that died counts for nothing.
-export function claudeUpdating(folder = process.env.WOVEN_CLI_UPDATES) {
-  if (!folder) return false;
-  const mark = join(folder, 'claude.updating');
-  try {
-    const pid = Number(readFileSync(mark, 'utf8'));
-    if (!(pid > 0) || Date.now() - statSync(mark).mtimeMs > 900000) return false;
-    process.kill(pid, 0);
-    return true;
-  } catch (error) { return error.code === 'EPERM'; }
-}
-
-// Waits for that to end, so no request starts Claude Code from files half replaced.
-export async function claudeReady(folder) {
-  while (claudeUpdating(folder)) await new Promise(resolve => setTimeout(resolve, 250));
-}
-
 // The caller's environment, without anything that would switch Claude away from its own sign-in.
 function claudeEnvironment(extra = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANTHROPIC_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|CLAUDE_CODE_OAUTH_TOKEN$)/.test(key)));
@@ -78,11 +61,17 @@ function limitsEnvironment() {
   return env;
 }
 
+// Uses Claude Code until the query is closed, which every caller does.
 async function sdkQuery(options) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
-  await claudeReady();
-  const pathToClaudeCodeExecutable = claudeExecutable();
-  return query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });
+  const end = await useClaude();
+  try {
+    const pathToClaudeCodeExecutable = claudeExecutable();
+    const session = query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });
+    const close = session.close?.bind(session);
+    session.close = () => { try { close?.(); } finally { end(); } };
+    return session;
+  } catch (error) { end(); throw error; }
 }
 
 // Whether Claude Code on this machine is signed in with a Claude subscription. `signedIn` is
@@ -91,15 +80,16 @@ async function sdkQuery(options) {
 // it is signed in another way (an API key or the Anthropic Console), which is not the subscription.
 export async function claudeStatus() {
   let executable, stdout;
-  if (claudeUpdating()) return {};
-  try { executable = claudeExecutable(); } catch { return { signedIn: false, installed: false }; }
+  const end = useClaudeNow();
+  if (!end) return {};
+  try { executable = claudeExecutable(); } catch { end(); return { signedIn: false, installed: false }; }
   try {
     ({ stdout } = await execute(executable, ['auth', 'status', '--json'], { env: claudeEnvironment(), timeout: 10000, maxBuffer: 65536 }));
   } catch (error) {
     // Signed out, it exits 1 and still prints its status.
     if (!error.stdout) return {};
     stdout = error.stdout;
-  }
+  } finally { end(); }
   try {
     const value = JSON.parse(stdout);
     const signedIn = value.loggedIn === true && value.authMethod === 'claude.ai';

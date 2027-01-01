@@ -1,9 +1,10 @@
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claudeAgentProvider, claudeRequest, MAX_EXTRA_BODY } from "../src/claude/provider.ts";
-import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable, claudeReady } from "../src/claude/runtime.ts";
+import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../src/claude/runtime.ts";
+import { useClaude } from "../src/claude/use.ts";
 import { NATIVE_KEY, ServerCredentials } from "../src/host/credentials.ts";
 import { FileModelsStore, newestFirst } from "../src/model-catalog.ts";
 import { claudeFacts, claudeModelName } from "../src/claude/window.ts";
@@ -30,21 +31,29 @@ describe("the installed Claude Code", () => {
     expect(() => claudeExecutable([none, plain].join(delimiter))).toThrow("Claude Code is not installed on this machine.");
   });
 
-  it("is not started while a server here replaces it", async () => {
-    const mark = join(dir.path, "claude.updating");
-    await claudeReady(dir.path);
+  it("shows each use while it lasts, and waits while a server here replaces it", async () => {
+    const folder = join(dir.path, "updates");
+    const mark = join(folder, "claude.updating");
+    const uses = async () => (await readdir(folder)).filter((name) => name.startsWith(`claude.use.${process.pid}.`));
+    const first = await useClaude(folder);
+    expect(await uses()).toHaveLength(1);
+    first();
+    expect(await uses()).toEqual([]);
     await writeFile(mark, `${process.pid}\n`);
-    let started = false;
-    const start = claudeReady(dir.path).then(() => {
-      started = true;
+    let end: (() => void) | undefined;
+    const start = useClaude(folder).then((ended) => {
+      end = ended;
     });
     await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(started).toBe(false);
+    expect(end).toBeUndefined();
+    expect(await uses()).toEqual([]);
     await rm(mark);
     await start;
-    // One left by a server that is gone holds nothing.
+    expect(await uses()).toHaveLength(1);
+    end?.();
+    // A mark left by a server that is gone holds nothing.
     await writeFile(mark, "999999999\n");
-    await claudeReady(dir.path);
+    (await useClaude(folder))();
   });
 });
 

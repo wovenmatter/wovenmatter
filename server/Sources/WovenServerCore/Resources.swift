@@ -69,6 +69,8 @@ package struct Harness: Decodable, Sendable {
   package var install: Install?
   package var update: Install?
   package var needs: Needs?
+  /// The Homebrew casks and formulae that are this CLI: others share its name.
+  package var homebrew: [String]?
   package var authentication: Authentication?
   package var permissionModes: [Mode]?
   package var defaultPermission: String?
