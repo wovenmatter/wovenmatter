@@ -263,9 +263,7 @@ describe("profile speeds", () => {
     let library = first;
     const profiles = new ProfileStore(first, {
       speeds: (ref) => speeds.known(ref),
-      persist: async ({ previous: _, ...set }) => {
-        library = set;
-      },
+      persist: async (change) => (library = change(library)),
     });
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     const edits = Promise.all([
@@ -276,7 +274,7 @@ describe("profile speeds", () => {
     await settle();
     const remote = { ...first, profiles: [...first.profiles, profile({ id: "c", name: "From the other machine" })] };
     library = remote;
-    void profiles.replace(remote);
+    void profiles.replace(() => remote);
     await settle();
     expect(profiles.snapshot()).toEqual(remote);
     // The list has not come, and every edit is done: the speed is kept while it is not known.
@@ -374,13 +372,15 @@ describe("profile speeds", () => {
   it.each(["save", "setDefaultMain"])("gives overlapping edits the result they have one after the other (%s)", async (how) => {
     const settle = () => new Promise((resolve) => setImmediate(resolve));
     let persisted = (): void => {};
-    const profiles = new ProfileStore(
-      { defaultId: "a", profiles: [profile({})] },
-      {
-        speeds: () => ["standard", "fast"],
-        persist: () => new Promise((resolve) => { persisted = resolve; }),
+    let saved: ProfileSet = { defaultId: "a", profiles: [profile({})] };
+    const profiles = new ProfileStore(saved, {
+      speeds: () => ["standard", "fast"],
+      persist: async (change) => {
+        saved = change(saved);
+        await new Promise<void>((resolve) => { persisted = resolve; });
+        return saved;
       },
-    );
+    });
     const astra = `${CODEX}/astra`;
     const faster = profiles.save({ id: "a", name: "A", main: `${CODEX}/sol`, speed: "fast" });
     const switched = how === "save" ? profiles.save({ id: "a", name: "A", main: astra }) : profiles.setDefaultMain(astra);

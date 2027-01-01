@@ -219,7 +219,11 @@
         "status": "pending"
       }
     ],
-    "goal": "Get the build to pass."
+    "goal": "Get the build to pass.",
+    "waiting": [
+      "m-2"
+    ],
+    "revision": 7
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -456,6 +460,18 @@
           }
         ]
       }
+    }
+  },
+  "message.event.waiting": {
+    "type": "event",
+    "channelId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "conversationId": 4,
+    "event": {
+      "kind": "waiting",
+      "waiting": [
+        "m-2"
+      ],
+      "revision": 7
     }
   },
   "message.event.plan": {
@@ -1007,6 +1023,10 @@
       }
     ],
     "goal": "Get the build to pass.",
+    "waiting": [
+      "m-2"
+    ],
+    "revision": 7,
     "beforeEntryId": 13
   },
   "reply.conversation.history": {
@@ -1250,6 +1270,11 @@
   "reply.message.send.duplicate": {
     "duplicate": true
   },
+  "reply.message.send.again": {
+    "duplicate": true,
+    "entry": 12,
+    "revision": 7
+  },
   "host.credentials": {
     "type": "host",
     "id": "h-credentials",
@@ -1476,13 +1501,19 @@
       "settings": {
         "userName": "Sam",
         "accountNotes": ""
-      }
+      },
+      "replacing": null
     }
   },
   "host.settings.write.result": {
     "type": "host.result",
     "id": "h-settings.write",
-    "data": {}
+    "data": {
+      "settings": {
+        "userName": "Sam",
+        "accountNotes": ""
+      }
+    }
   },
   "host.layout.carry": {
     "type": "host",

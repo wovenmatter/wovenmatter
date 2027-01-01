@@ -2,7 +2,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -156,6 +156,89 @@ describe("the library copy", () => {
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
     expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("still tells the library of a purge after a restart, from its own note alone", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await server.close();
+    await app.close();
+    library.failPurge = false;
+    // Nothing the library says points to it.
+    library.checkpoints.channels = {};
+    app = await startTestRuntime(dir.path, { models: echoModels().models, mirror: { debounceMs: 10, sweepMs: 60_000 } });
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => library.purged.length === 1);
+    expect(library.purged).toEqual([channel.id]);
+    // Told: not again.
+    await expect.poll(() => app.manager.registry.purged()).toEqual([]);
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("tells the library of a purge it could not take at the next sweep, on the same connection", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([]);
+    library.failPurge = false;
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("does not take in a moved channel that was purged here", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const out = join(dir.path, "out");
+    await mkdir(out);
+    await server.request("channels.suspend", { channelId: channel.id });
+    await server.request("channels.export", { channelId: channel.id, dir: out });
+    await server.request("channels.resume", { channelId: channel.id });
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await expect(server.request("channels.import", { dir: out })).rejects.toThrow("deleted for good");
+    const { registry } = app.manager;
+    const nowhere = async () => [...(await registry.list()), ...(await registry.listDeleted())].map(({ id }) => id);
+    expect(await nowhere()).toEqual([]);
+    // What the server does with a move it gives back: nothing is left, and the purge is still to be told.
+    await server.request("channels.remove", { channelId: channel.id });
+    expect(await nowhere()).toEqual([]);
+    library.failPurge = false;
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("never takes a channel for purged that is restored meanwhile, or that it does not have", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Back" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.channels.get(channel.id)?.at(-1)?.channel.deleted === true);
+    await server.close();
+
+    // The person restores it just after the look for a live one.
+    const { registry } = app.manager;
+    const get = registry.get.bind(registry);
+    vi.spyOn(registry, "get").mockImplementation(async (id) => {
+      const found = await get(id);
+      if (id === channel.id && !found) await registry.restore(id);
+      return found;
+    });
+    // As after a lost or empty database, or one an import has not filled yet.
+    library.checkpoints.channels["0190a000-0000-4000-8000-000000000001"] = 7;
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => server.calls("mirror.checkpoints").length > 0);
+    await app.mirror.sweep();
+    await registry.restore(channel.id);
+    await app.mirror.sweep();
+    expect(await get(channel.id)).toBeDefined();
+    expect(library.purged).toEqual([]);
   });
 
   it("purges a channel only once the library has the threads deleted just before", async () => {
@@ -348,6 +431,65 @@ describe("a channel's turns in the library", () => {
     const live = new Map(server.messages.flatMap((message) =>
       message.type === "event" && message.event.kind === "entry" ? [[message.event.entry.id, message.event.entry] as const] : []));
     expect(names([...live.values()])).toEqual(names(entries));
+  });
+
+  it("adds a message its app sends again once, and again when a stop withdrew it", async () => {
+    const { id: channelId } = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const send = (text: string, clientId: string) => server.request("message.send", { channelId, text, clientId });
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    const waiting = () => server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "waiting" ? [message.event.waiting] : []);
+    const revision = () => server.messages.reduce((newest, message) =>
+      message.type === "event" && message.event.kind === "waiting" ? message.event.revision : newest, 0);
+    const before = (await open()).revision;
+    try {
+      const straight = await send("look it up", "a") as { revision: number };
+      await server.until(() => server.calls("tools.call").length > 0);
+      // It never waited, which a list as new as it says.
+      await server.until(() => revision() >= straight.revision);
+      expect(waiting()).toEqual([[]]);
+      // Already said, and then one that waits for the running tool: each answer says which.
+      const said = await send("look it up", "a");
+      const { entries: [entry] } = await open();
+      expect(said).toMatchObject({ duplicate: true, entry: entry?.id });
+      const first = await send("again", "b");
+      expect(first).toMatchObject({ revision: expect.any(Number) });
+      const queued = await send("again", "b");
+      expect(queued).toMatchObject({ duplicate: true });
+      expect(queued).not.toHaveProperty("entry");
+      // The same words on purpose.
+      await send("again", "c");
+      await server.until(() => waiting().at(-1)?.length === 2);
+      expect(waiting().at(-1)).toEqual(["b", "c"]);
+      // A list as new as the answer names the message, and one from before it says so.
+      const { revision: taken } = first as { revision: number };
+      expect(before).toBeLessThan(taken);
+      expect(revision()).toBeGreaterThanOrEqual(taken);
+      const again = await open();
+      expect(again.waiting).toEqual(["b", "c"]);
+      expect(again.revision).toBeGreaterThanOrEqual(taken);
+      // Another device stops the reply: neither will come, and everyone who has the chat open hears of it.
+      const stopped = server.request("conversation.abort", { channelId });
+      await server.until(() => waiting().at(-1)?.length === 0);
+      gate.resolve();
+      await stopped;
+    } finally {
+      gate.resolve();
+    }
+    // Sent again after all, it is there once.
+    await send("again", "b");
+    expect(await send("again", "b")).toMatchObject({ duplicate: true });
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    const { entries, waiting: left } = await open();
+    expect(entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.clientId]))
+      .toEqual([["look it up", "a"], ["again", "b"]]);
+    expect(left).toEqual([]);
   });
 
   it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {

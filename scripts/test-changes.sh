@@ -108,6 +108,12 @@ run_swift_tests() (
         app/App/Client/Types/{MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/ChannelTurnTests.swift \
         -o "$products/check-channel-turns"
       "$products/check-channel-turns"
+      # Optimized, as it plays thousands of orders.
+      swiftc -O -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/{ChannelChatStore,ChannelGoals}.swift \
+        app/App/Client/Types/{ChannelTurns,ConversationHTMLRender,MessageAttachments,WorkspaceAssetTabs,WorkspaceVisibleContext}.swift \
+        scripts/test-support/ChannelChatStoreTests.swift -o "$products/check-channel-chat-store"
+      "$products/check-channel-chat-store"
       swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
         app/App/Client/Types/{ChannelChatKey,DropPlacement,Machine,SubagentStatus,Workspace}.swift scripts/test-support/InboxActivityTests.swift \
         -o "$products/check-inbox-activity"

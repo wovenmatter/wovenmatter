@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ConfigError, type RawSettings, settingsSchema } from "../config.ts";
 
@@ -16,20 +17,36 @@ export function parseSettings(input: unknown, source = "settings"): RawSettings 
 }
 
 /**
+ * Saves the settings in the library, only while it still holds `replacing` (null: none), and returns
+ * what it holds then.
+ */
+export type PersistSettings = (value: unknown, replacing: unknown) => Promise<unknown>;
+
+/** How many times a change is made again, so settings others never stop changing hold nothing up. */
+const ATTEMPTS = 20;
+
+/**
  * The settings every machine's channels share, as the library holds them (`channels.settings`): read
  * from the runtime's config at start, then every change is a serialized read-modify-write that
  * `persist` saves in the library before it applies, so concurrent edits (profiles, context windows)
- * never lose each other here. A change made on another machine arrives with `replace`. Without
- * `persist` (tests) the settings live in memory only.
+ * never lose each other. One from another machine that reached the library first stays: the change is
+ * made again on top of it. It is told of otherwise with `replace`. Without `persist` (tests) the
+ * settings live in memory only.
  */
 export class SettingsStore {
-  #current: RawSettings;
-  readonly #persist: ((value: RawSettings) => Promise<void>) | undefined;
+  /**
+   * The settings, and the library's value they were read from or saved as (null for none), which the next
+   * save is compared with. Only ever replaced together: a save compared with a value newer than the
+   * settings it was made on would overwrite it.
+   */
+  #held: { readonly settings: RawSettings; readonly stored: unknown };
+  readonly #persist: PersistSettings | undefined;
   readonly #listeners = new Set<(next: RawSettings, previous: RawSettings) => void | Promise<void>>();
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(current: RawSettings, persist?: (value: RawSettings) => Promise<void>) {
-    this.#current = current;
+  /** `stored`: what the library holds, when `settings` was read from it. */
+  constructor(settings: RawSettings, persist?: PersistSettings, stored: unknown = null) {
+    this.#held = { settings, stored: stored ?? null };
     this.#persist = persist;
   }
 
@@ -38,21 +55,29 @@ export class SettingsStore {
   }
 
   get current(): RawSettings {
-    return this.#current;
+    return this.#held.settings;
   }
 
+  /** `change` is made on the newest settings the library has, so it may be called more than once. */
   update(change: (current: RawSettings) => RawSettings): Promise<RawSettings> {
-    const run = this.#queue.then(async () => {
-      const next = parseSettings(change(this.#current));
-      await this.#persist?.(next);
-      this.#current = next;
-      return next;
+    return this.#inTurn(async () => {
+      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const { settings, stored } = this.#held;
+        const next = parseSettings(change(settings));
+        // As it travels, to compare with what comes back. Saved also when nothing seems to change: only the library knows.
+        const value: unknown = JSON.parse(JSON.stringify(next));
+        const now = this.#persist ? ((await this.#persist(value, stored)) ?? null) : value;
+        if (isDeepStrictEqual(now, value)) {
+          this.#held = { settings: next, stored: now };
+          return next;
+        }
+        await this.#take(now, parseSettings(now ?? {}, "shared settings"));
+      }
+      throw new Error("The shared settings kept changing. Try again.");
     });
-    this.#queue = run.catch(() => {});
-    return run;
   }
 
-  /** Called after a change from another machine, with the settings before it. */
+  /** Called after a change from another machine, also one found by `update`, with the settings before it. */
   onReplace(listener: (next: RawSettings, previous: RawSettings) => void | Promise<void>): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -63,14 +88,19 @@ export class SettingsStore {
    * it unless it is what this store holds already; returns whether it did.
    */
   replace(input: unknown): Promise<boolean> {
-    const run = this.#queue.then(async () => {
-      const next = parseSettings(input);
-      if (JSON.stringify(next) === JSON.stringify(this.#current)) return false;
-      const previous = this.#current;
-      this.#current = next;
-      for (const listener of this.#listeners) await listener(next, previous);
-      return true;
-    });
+    return this.#inTurn(() => this.#take(input, parseSettings(input)));
+  }
+
+  async #take(stored: unknown, settings: RawSettings): Promise<boolean> {
+    const previous = this.#held.settings;
+    this.#held = { settings, stored: stored ?? null };
+    if (JSON.stringify(settings) === JSON.stringify(previous)) return false;
+    for (const listener of this.#listeners) await listener(settings, previous);
+    return true;
+  }
+
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(work);
     this.#queue = run.catch(() => {});
     return run;
   }

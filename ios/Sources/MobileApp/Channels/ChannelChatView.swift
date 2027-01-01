@@ -34,7 +34,7 @@ struct ChannelChatView: View {
     private var thread: ChannelThread? { threads.first { $0.conversationId == (controller.viewedID ?? conversationID) } }
     private var isThread: Bool { conversationID != nil }
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
-    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
+    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && controller.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { isThread && isEmpty }
     private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
@@ -80,7 +80,7 @@ struct ChannelChatView: View {
     }
 
     @ViewBuilder private func transcript(_ proxy: ScrollViewProxy) -> some View {
-        if controller.loading && entries.isEmpty && state.pending.isEmpty {
+        if controller.loading && entries.isEmpty && controller.pending.isEmpty {
             Text("Loading…").font(.callout).foregroundStyle(WovenPalette.mutedForeground)
                 .frame(maxWidth: .infinity).padding(.top, 40)
         } else if isEmpty, startingMessage != nil {
@@ -120,8 +120,8 @@ struct ChannelChatView: View {
                     }
                     .id(turn.id)
                 }
-                ForEach(state.pending) { item in ChannelPendingRow(message: item) }
-                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                ForEach(controller.pending) { item in ChannelPendingRow(message: item) }
+                if !controller.pending.isEmpty && !state.running && state.streaming == nil && channels.isLive(key.channelID) {
                     ChannelPendingWork()
                 }
             }
@@ -185,23 +185,7 @@ struct ChannelChatView: View {
     }
 
     private func send() {
-        let draft = channels.drafts[key]
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
-        following = true
-        // Cleared on the way out so typing keeps working; put back if the channel refuses it.
-        channels.drafts[key] = ChannelDraftStore.Draft()
-        let drafts = channels.drafts
-        let key = key
-        let controller = controller
-        Task {
-            if !(await controller.send(text: text, attachments: draft.attachments, context: nil)) {
-                var restored = drafts[key]
-                restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
-                restored.attachments = draft.attachments + restored.attachments
-                drafts[key] = restored
-            }
-        }
+        if controller.send(context: nil) != nil { following = true }
     }
 
     private func startThread(from entry: ChannelDisplayEntry) {

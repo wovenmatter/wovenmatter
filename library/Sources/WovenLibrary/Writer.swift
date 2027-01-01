@@ -105,7 +105,7 @@ final class Writer {
       columns["id"] = .text(id)
       try insert(table.name, columns, replacing: false)
       try derive(table.name, id: id, values: columns)
-      if table.name == Self.deletedThreadsTable { try deleteSessions(ofThread: id) }
+      if table.name == Self.deletedThreadsTable { try deleteSessions(recorded: id) }
     } else {
       let names = Array(columns.keys)
       try db.run("UPDATE \(table.name) SET \(names.map { "\($0) = ?" }.joined(separator: ", ")) WHERE id = ?",
@@ -264,7 +264,7 @@ final class Writer {
     if let seen { columns[Seen.column] = seen.value }
     try insert(table.name, columns, replacing: true)
     try derive(table.name, id: incoming.id, values: incoming.deleted ? nil : columns)
-    if table.name == Self.deletedThreadsTable, !incoming.deleted { try deleteSessions(ofThread: incoming.id) }
+    if table.name == Self.deletedThreadsTable, !incoming.deleted { try deleteSessions(recorded: incoming.id) }
     if table.name == "sessions" {
       // A remote start and a permanent deletion can sync in either order.
       if incoming.deleted, columns["tree_deleted"] == .integer(1) {
@@ -335,25 +335,45 @@ final class Writer {
 
   private static let deletedThreadsTable = "deleted_channel_threads"
 
-  /// The deletion of channel `channelID`'s thread `conversationID` is recorded here: no copy of it
-  /// is saved again, under any machine's session.
+  /// The deletion of channel `channelID`'s thread `conversationID`, or of the whole channel, is
+  /// recorded here: no copy of it is saved again, under any machine's session.
   func isDeletedThread(_ channelID: String, _ conversationID: Int) throws -> Bool {
-    try row(Self.deletedThreadsTable, Library.deletedThreadID(channelID, conversationID)) != nil
+    try isDeletedChannel(channelID) || row(Self.deletedThreadsTable, Library.deletedThreadID(channelID, conversationID)) != nil
   }
 
-  /// `session` holds such a thread. A channel chat's session id, `channel:<stint>:<channel>:<conversation>`,
+  /// Channel `channelID` was deleted for good.
+  func isDeletedChannel(_ channelID: String) throws -> Bool {
+    try row(Self.deletedThreadsTable, channelID) != nil
+  }
+
+  /// Records channel `channelID` deleted for good. Every chat of it still here goes.
+  func recordDeletedChannel(_ channelID: String) throws {
+    guard try !isDeletedChannel(channelID) else { return }
+    try put(Self.deletedThreadsTable, id: channelID, ["deleted_at": .integer(Self.now())])
+  }
+
+  /// `session` holds such a chat. A channel chat's session id, `channel:<stint>:<channel>:<conversation>`,
   /// says so by itself, whichever of its rows are here.
   private func isDeletedThread(session: String) throws -> Bool {
-    guard session.hasPrefix("channel:") else { return false }
-    return try row(Self.deletedThreadsTable, session.split(separator: ":").suffix(2).joined(separator: ":")) != nil
+    guard let ids = Self.deletionIDs(session: session) else { return false }
+    return try ids.contains { try row(Self.deletedThreadsTable, $0) != nil }
   }
 
-  /// Every session that holds a deleted thread goes, on whichever machine it was.
-  private func deleteSessions(ofThread id: String) throws {
+  /// The records that delete a channel chat's session: its thread's and its channel's.
+  private static func deletionIDs(session: String) -> [String]? {
+    let parts = session.split(separator: ":")
+    guard parts.first == "channel", parts.count > 3 else { return nil }
+    return [parts.suffix(2).joined(separator: ":"), String(parts[parts.count - 2])]
+  }
+
+  /// Every session that holds a chat the record `id` deletes goes, on whichever machine it was.
+  private func deleteSessions(recorded id: String) throws {
     for session in try db.query("""
-      SELECT id FROM sessions WHERE id > 'channel:' AND id < 'channel;' AND substr(id, -length(?1) - 1) = ':' || ?1 AND deleted = 0
+      SELECT id FROM sessions WHERE id > 'channel:' AND id < 'channel;' AND instr(id, ':' || ?) > 0 AND deleted = 0
       """, [.text(id)]) {
-      if let session = session.text("id") { try delete("sessions", id: session) }
+      if let session = session.text("id"), Self.deletionIDs(session: session)?.contains(id) == true {
+        try delete("sessions", id: session)
+      }
     }
   }
 

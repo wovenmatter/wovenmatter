@@ -127,6 +127,8 @@ const snapshot = {
     { text: "Run the build", status: "pending" },
   ],
   goal: "Get the build to pass.",
+  waiting: ["m-2"],
+  revision: 7,
 } satisfies ConversationSnapshot;
 
 const profile = {
@@ -213,6 +215,7 @@ const pushes = {
   "message.event.assistant_start": event({ kind: "assistant_start", text: "Looking" }),
   "message.event.delta": event({ kind: "delta", text: " at the log" }),
   "message.event.entry": event({ kind: "entry", entry: failedEntry }),
+  "message.event.waiting": event({ kind: "waiting", waiting: ["m-2"], revision: 7 }),
   "message.event.plan": event({ kind: "plan", plan: snapshot.plan }),
   "message.event.goal": event({ kind: "goal", goal: "Get the build to pass." }),
   "message.event.goal.cleared": event({ kind: "goal" }),
@@ -276,6 +279,7 @@ const replies = {
 /** The other variants of replies that have two. */
 const replyVariants = {
   "reply.message.send.duplicate": { duplicate: true },
+  "reply.message.send.again": { duplicate: true, entry: 12, revision: 7 },
 } satisfies Record<string, Replies["message.send"]>;
 
 const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"], data: HostMethods[M]["data"]) => ({
@@ -351,7 +355,11 @@ const hostCalls = {
   ),
   ...host("sessions.owed", { channelId: ADA, conversationId: 4 }, { owed: true }),
   ...host("mirror.purge", { channelId: MAX }, {}),
-  ...host("settings.write", { settings: { userName: "Sam", accountNotes: "" } }, {}),
+  ...host(
+    "settings.write",
+    { settings: { userName: "Sam", accountNotes: "" }, replacing: null },
+    { settings: { userName: "Sam", accountNotes: "" } },
+  ),
   ...host(
     "layout.carry",
     { groups: [{ id: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f", name: "Research" }], order: [ADA, MAX], groupOf: { [ADA]: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f" } },

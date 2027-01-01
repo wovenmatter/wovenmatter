@@ -956,6 +956,52 @@ private struct MovingChannel {
   }
 }
 
+/// A channel deleted for good stays deleted in every library: the chats only a machine that was away
+/// still holds, its main chat too, go whether its copy or the deletion arrives first.
+@Test(arguments: [true, false]) func aChannelDeletedForGoodNeverComesBack(copyFirst: Bool) async throws {
+  let a = try await makeLibrary("a"), away = try await makeLibrary("w"), other = try await makeLibrary("o")
+  let channel = MovingChannel(threads: [7])
+  // The chats of an earlier stint, which only the machine away has heard of.
+  try await channel.save(on: away, as: "old")
+  _ = try await away.appendItem(sessionID: channel.session("old", 1), content: .userMessage(text: "Hi", attachments: []))
+  try await channel.save(on: a, as: "a")
+  try await a.purgeChannel("b1")
+  try await sync(other, from: copyFirst ? away : a)
+  try await sync(other, from: copyFirst ? a : away)
+  try await sync(a, from: away)
+  try await sync(away, from: a)
+  for library in [a, away, other] {
+    let saved = try await library.savedChannels()
+    #expect(saved.channels.isEmpty && saved.chats.isEmpty)
+    for conversation in [1, 7] { #expect(try await library.session(channel.session("old", conversation)) == nil) }
+    #expect(try await library.items(sessionID: channel.session("old", 1)).isEmpty)
+    // With its row gone, a move under way cannot switch it to another machine.
+    await #expect(throws: LibraryError.self) { try await library.setChannelHost("b1", library.machineID) }
+  }
+  // Nor does a late push of the machine it ran on bring anything of it back.
+  try await channel.save(on: a, as: "late")
+  #expect(try await a.savedChannels().chats.isEmpty)
+}
+
+/// Only its own machine deletes a channel for good. One in the Trash keeps every chat, and a machine that
+/// drops what an unfinished move left there, before it knows whose channel it is, deletes nothing elsewhere.
+@Test func neitherTheTrashNorAMoveDeletesAChannelForGood() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  let channel = MovingChannel(threads: [7])
+  try await channel.save(on: a, as: "a")
+  let left = ChannelMirror.Chat(sessionID: channel.session("b", 1), channelID: "b1", conversationID: 1, kind: .main,
+                                parentConversationID: nil, title: "Ada", pinned: false, createdAt: Date())
+  try await b.saveChannelMirror(ChannelMirror(channel: nil, chats: [left], items: [], checkpoint: "channel:b1", upTo: 1))
+  try await b.purgeChannel("b1")
+  try await a.saveChannelMirror(ChannelMirror(channel: .init(id: "b1", name: "Ada", trashed: true, createdAt: Date(timeIntervalSince1970: 1)),
+                                              chats: [], items: [], checkpoint: "channel:b1", upTo: 1))
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] {
+    #expect(Set(try await library.savedChannels().chats.map(\.session.id)) == [channel.session("a", 1), channel.session("a", 7)])
+  }
+}
+
 /// A thread's session whose thread was never saved where it began still passes to the main chat of the
 /// machine the channel moved to, once the thread is deleted there.
 @Test func aThreadMovedBeforeItWasSavedStillPassesItsSessionsOn() async throws {
@@ -1148,4 +1194,18 @@ private func saveChannelChat(_ library: Library) async throws -> String {
   // Nor does the timer go when that machine does.
   try await laptop.delete("machines", id: mac.machineID)
   #expect(try await laptop.runnableSchedules(held: []).map(\.entry.id) == [id])
+}
+
+/// A save made only over what is stored writes nothing when that is what it says already, so it never
+/// counts as newer than an edit another machine made meanwhile.
+@Test func aSaveOverTheSameValueIsNoNewerEdit() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  try await a.setSetting("theme", to: .string("dark"))
+  try await sync(b, from: a)
+  try await b.setSetting("theme", to: .string("light"))
+  try await Task.sleep(for: .milliseconds(5))
+  #expect(try await a.setSetting("theme", to: .string("dark"), replacing: .string("dark")).value == .string("dark"))
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] { #expect(try await library.setting("theme")?.value == .string("light")) }
 }

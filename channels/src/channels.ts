@@ -87,6 +87,12 @@ export class Channel {
   /** The record as of opening, with the name kept current on rename. */
   record: ChannelRecord;
   readonly harness: Harness;
+  /**
+   * Grows with each message taken from an app. What the channel says is queued carries it as it was then, and the
+   * answer to a send as that message made it, so the app knows whether the one can be from before the other. It
+   * starts at the time, to go on growing when the channel is opened again.
+   */
+  revision = Date.now();
   readonly #registry: ChannelRegistry;
   readonly #titles: ThreadTitles | undefined;
   readonly #note: () => string | undefined;
@@ -267,7 +273,10 @@ export class Channel {
       readonly fromMachine?: string;
       /** Reads the files the person attached: what the model gets, and the references the entry keeps. */
       readonly files?: () => Promise<MessageFiles>;
-      /** The app's own name for the message, kept in its entry. */
+      /**
+       * The app's own name for the message, kept in its entry. Sent again with it, as when the reply to the
+       * first was lost, it is the one already there or queued. One a stop withdrew is not there: it is sent.
+       */
       readonly clientId?: string;
     } = {},
   ) {
@@ -297,7 +306,6 @@ export class Channel {
           ? [...(words ? [{ type: "text" as const, text: words }] : []), ...files.images, ...files.blocks]
           : words,
         whenBusy: options.whenBusy ?? "steer",
-        ...(options.requestId ? { requestId: options.requestId } : {}),
         // Hidden inputs reach the model but never the chat (transcript.ts).
         entry: {
           kind: "channel.input",
@@ -313,18 +321,28 @@ export class Channel {
         },
       };
       // What decides whether it is sent is read in the commit that sends it, however long that waited.
-      const { id, repeated } = await conversation.commit(async (tx) => {
-        const sent = options.requestId ? await tx.submissionByRequest(conversation.id, options.requestId) : undefined;
-        if (sent) return { id: sent.id, repeated: true };
+      const { id, repeated, entry, revision } = await conversation.commit(async (tx) => {
+        let requestId = options.requestId ?? options.clientId;
+        while (requestId) {
+          const sent = await tx.submissionByRequest(conversation.id, requestId);
+          if (!sent) break;
+          const withdrawn = sent.status === "unanswered" && sent.entry === undefined;
+          if (options.requestId || !withdrawn) {
+            return { id: sent.id, repeated: true, entry: sent.entry, revision: ++this.revision };
+          }
+          // A request id is taken for good, so sent again after that, it gets the next.
+          requestId += "+";
+        }
         await options.check?.();
         // Last: what comes before can take a while.
         if (options.expiresAt !== undefined && Date.now() > options.expiresAt) throw new MessageExpired();
-        const id = await conversation.admit(tx, draft);
+        const id = await conversation.admit(tx, { ...draft, ...(requestId ? { requestId } : {}) });
         await messageSent(tx, conversation.id, round === 0 && !options.from && !options.fromChannel && !options.hidden);
         // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
         if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
         else this.#sendingMachines.delete(conversation.id);
-        return { id, repeated: false };
+        // Before the commit, so nothing that sees the message says less.
+        return { id, repeated: false, entry: undefined, revision: ++this.revision };
       }, ctx);
       const acceptedAt = options.requestId
         ? await conversation.commit(async (tx) => {
@@ -336,7 +354,7 @@ export class Channel {
       if (!submission) throw new Error(`no submission ${id} on channel ${this.id}`);
       const main = await this.main();
       if (!repeated && conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
-      return { conversation, submission, repeated, acceptedAt };
+      return { conversation, submission, repeated, entry, revision, acceptedAt };
     });
   }
 

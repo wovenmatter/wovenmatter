@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { channelPrefix } from "./storage/registry.ts";
+import { channelPrefix, PURGED_TABLE } from "./storage/registry.ts";
 
 /**
  * Moving one channel to another machine's runtime. Its rows are written out to a database of their
@@ -122,7 +122,8 @@ export async function exportChannel(database: string, channelId: string, out: st
 
 /**
  * Reads a channel written by `exportChannel` into the runtime database `database`, replacing any
- * copy of it already there. Returns the channel's id.
+ * copy of it already there. Returns the channel's id. Refused for a channel purged here that the library
+ * has not been told of: its chats would go with that.
  */
 export function importChannel(database: string, file: string): string {
   const db = open(database);
@@ -137,6 +138,9 @@ export function importChannel(database: string, file: string): string {
       channelId = row.id;
       const prefix = channelPrefix(channelId);
       if (row.schema_prefix !== prefix) throw new Error(`channel ${channelId} has an unexpected table prefix`);
+      if (hasTable(db, "main", PURGED_TABLE) && db.prepare(`SELECT 1 FROM main.${PURGED_TABLE} WHERE id = ?`).get(channelId)) {
+        throw new Error(`channel ${channelId} was deleted for good`);
+      }
       dropChannel(db, channelId, prefix);
       copyObjects(db, "move", prefix);
       for (const { table, moved, columns } of SHARED) {

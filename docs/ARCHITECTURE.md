@@ -1675,7 +1675,11 @@ keeps it for all its channels.
 - What every channel shares is the library's, not a machine's: the runtime's
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
-  write. Profiles and the name apply at once; the rest at a runtime's next
+  write. A runtime saves a change only over the value it was made on
+  (`replacing` of `settings.write`): when the library has a newer one, the
+  change is made again on that. It is one synced setting, so of changes made on
+  machines that have not synced, all of the later save stays and the earlier
+  one is lost, also where they touch different profiles. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open. A profile's speed is kept as the person set
   it on every machine, and each runtime applies it where its own machine's
   sign-in offers it, read as Pi Durable's chats read it: to the main model or
@@ -1757,7 +1761,23 @@ keeps it for all its channels.
   deletion of its thread, also drops a message whose files are still being read.
 - The app gives each message it sends an id (`clientId` of `message.send`), which the
   message's entry carries. It shows the message faded, with its files, until that entry comes:
-  while the channel works, once its running tools finish.
+  while the channel works, once its running tools finish. What shows follows from what the channel says, never
+  from what the app did or when: a message is faded while it is on its way, while the channel has not spoken of it
+  since it took it, and while the runtime's list of queued messages (`waiting`, as the chat is opened and whenever
+  it changes) names it. The list and the answer to a send each carry a `revision`, so the app knows when a list
+  that lacks a message is newer than it: the message then came too long ago to be on the page, or a stop on any
+  device withdrew it. The app's own stop clears nothing itself. While the channel's machine is away the last list
+  stands, and of an opening that another replaced nothing counts.
+- A message has one id for life, and only by it does the app know it again, never by what it says.
+  One whose answer was lost goes back to the composer and keeps its id while nobody touches it there and
+  its text and attachments are the same, the contents of attached notes and chats included. What the app
+  adds by itself, such as the context, does not count: the first to arrive stands with its own. Sent again, it
+  shows by that id at once, and a new id is only ever one nothing was sent by. The runtime finds it by its id in
+  the channel's own tables and adds it once; its answer names the entry of one that waits no more. Only its entry
+  says that a message whose send failed was delivered: one that is queued can still be withdrawn by a stop. So
+  the composer holds it until then, and while it does the message is not shown faded as well. When the entry
+  comes it leaves the composer, if untouched. A press of Send that fails before the message goes out, as when a
+  file cannot be read, always puts the draft back to stay, as its note can say something else by now.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever
@@ -1846,7 +1866,14 @@ keeps it for all its channels.
   the thread: those it has go, and one that comes later, from the runtime, a move
   or another machine, is not saved. A channel chat's session id ends with its
   channel and conversation, so this needs no other row and the order does not
-  matter. Purging the channel keeps the record; the runtime first saves what the
+  matter. Purging the channel keeps the record and adds one for the whole channel, under its
+  id alone, which does the same for its main chat and every thread, so a chat only a machine that was
+  away still holds does not return. Only the machine that runs the channel makes it, never a move or
+  the Trash, and only for a purge the person asked for: the runtime notes it in the same transaction
+  and tells the library until that has it. A channel the runtime merely lacks is never taken for one.
+  A move does not bring such a channel back: the runtime refuses to read in one it has such a note of, the
+  target's server does not begin to take one its library has the record of, and the switch finds the channel's
+  row gone. The runtime first saves what the
   library lacks, and refuses the purge when it cannot or when the channel's
   deletions changed meanwhile. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that

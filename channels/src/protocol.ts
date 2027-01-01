@@ -180,7 +180,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     text: z.string().max(100_000),
     /** Files the person attached, in the content store of the channel's machine. */
     attachments: messageAttachments.optional(),
-    /** The app's own name for the message, which its entry carries: the app shows it as waiting until that entry comes. */
+    /**
+     * The app's own name for the message, which its entry carries: the app shows it as waiting until that entry comes.
+     * Sent again with the same name, a message that is there or still waits is not added again.
+     */
     clientId: z.string().min(1).max(128).optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
@@ -376,6 +379,10 @@ export type ConversationSnapshot = ConversationHistory & {
   plan?: PlanItem[];
   /** The goal the conversation works toward, until it is met or cleared. */
   goal?: string;
+  /** The messages queued behind the running reply, by the name their app gave them (`clientId`). */
+  waiting: string[];
+  /** How new that list is, against the `revision` in the answer to a `message.send`. */
+  revision: number;
 };
 
 export type StreamEvent =
@@ -387,6 +394,11 @@ export type StreamEvent =
   | { kind: "plan"; plan: PlanItem[] }
   /** The conversation's goal was set, met or cleared: without `goal` it has none. */
   | { kind: "goal"; goal?: string }
+  /**
+   * The queued messages, whole each time. One that was taken by this `revision`, and is neither named here nor came
+   * as an entry before this event, will not come.
+   */
+  | { kind: "waiting"; waiting: string[]; revision: number }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
@@ -505,13 +517,14 @@ export type Replies = {
   "conversation.goal": { conversationId: number; goal?: string };
   /**
    * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
-   * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
+   * already accepted, then. For a message with a `clientId`, `revision` is that of the first list of queued messages that
+   * can name it, and `entry` that of a repeated one which waits no more. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
    * timer's message is refused, as the channel does not run here now: it is stopped for a move, in the Trash or not
    * on this machine. `pending`: a timer's message sent before with the same id still waits.
    */
   "message.send":
-    | { conversationId: number; submissionId: number; acceptedAt?: number }
-    | { duplicate: true; acceptedAt?: number }
+    | { conversationId: number; submissionId: number; revision?: number; acceptedAt?: number }
+    | { duplicate: true; entry?: number; revision?: number; acceptedAt?: number }
     | { busy: true }
     | { expired: true }
     | { notRunning: "moving" | "deleted" | "unknown" }
@@ -746,7 +759,11 @@ export type HostMethods = {
   "mirror.channel": { params: MirrorChannel; data: Empty };
   "mirror.purge": { params: { channelId: string }; data: Empty };
   /** Saves the shared settings (`channels.settings`) in the library, for every machine's channels. */
-  "settings.write": { params: { settings: unknown }; data: Empty };
+  /**
+   * Saves the shared settings, only while the library still holds `replacing` (null: none). Replies with
+   * what it holds then: `settings` when they were saved, else what another machine saved meanwhile.
+   */
+  "settings.write": { params: { settings: unknown; replacing: unknown }; data: { settings: unknown } };
   /** Earlier sidebar groups and order, kept in the library unless it has its own already. */
   "layout.carry": { params: CarriedLayout; data: Empty };
   /** The person's live channels on every machine. */

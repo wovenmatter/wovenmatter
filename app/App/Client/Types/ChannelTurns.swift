@@ -179,14 +179,24 @@ struct ChannelDisplayEntry: Equatable, Identifiable, Sendable {
 
 /// What one open channel conversation shows.
 struct ChannelConversationState: Equatable, Sendable {
+    /// A message sent from here.
     struct Pending: Equatable, Identifiable, Sendable {
-        /// The name it was sent with (`clientId`), which its entry carries.
-        let id: String
+        /// The name it is sent with (`clientId`), which its entry carries.
+        var id = UUID().uuidString.lowercased()
         let text: String
         /// The files, notes and chats attached to it.
         var attachments: [AgentMessageAttachmentDraft] = []
         /// The same as its entry will have them, once they are on the channel's machine.
         var files: [Attachment]?
+        /// What the person sent, without what the app adds, once it went out.
+        var content: [String: JSONValue]?
+        /// The last press of Send got as far as sending it.
+        var isSent = false
+        /// An earlier press did, and its entry came.
+        var hasEntry = false
+        /// It waits, named or not, until the channel's list is of this revision.
+        var until = Self.onItsWay
+        static let onItsWay = Int.max, failed = -1
     }
 
     var entries: [ChannelDisplayEntry] = []
@@ -199,8 +209,14 @@ struct ChannelConversationState: Equatable, Sendable {
     var plan: [PlanEntry] = []
     /// What the channel works toward here until it is met or deleted.
     var goal: String?
-    /// Sent messages not yet recorded as entries, queued behind a running reply.
-    var pending: [Pending] = []
+    /// The messages sent from here whose entry has not come, nor word that it will not.
+    var sent: [Pending] = []
+    /// What is queued there, as the channel last said, and how new that is.
+    var queued: Set<String> = []
+    var revision = 0
+
+    /// The messages shown faded: queued, or not spoken of yet.
+    var pending: [Pending] { sent.filter { queued.contains($0.id) || $0.until > revision } }
 }
 
 extension ChannelReplyIssue {
@@ -366,9 +382,9 @@ extension ChannelConversationState {
         return next
     }
 
-    /// The state an open starts from. Nothing carries over from before but messages still on
-    /// their way: a run may have ended and the history window moved meanwhile.
-    init(snapshot: ChannelsWire.ConversationSnapshot, pending: [Pending]) {
+    /// The state an open starts from. Nothing carries over from before but the messages sent from
+    /// here: a run may have ended and the history window moved meanwhile.
+    init(snapshot: ChannelsWire.ConversationSnapshot, sent: [Pending]) {
         self.init()
         entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
         running = snapshot.running
@@ -377,7 +393,19 @@ extension ChannelConversationState {
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
         let recorded = Set(snapshot.entries.compactMap(\.clientId))
-        self.pending = pending.filter { !recorded.contains($0.id) }
+        self.sent = sent.filter { !recorded.contains($0.id) }
+        apply(.waiting(snapshot.waiting ?? [], revision: snapshot.revision ?? 0))
+    }
+
+    /// What is kept of `previous` while its channel is away.
+    init(away previous: Self) {
+        self.init()
+        (sent, queued, revision) = (previous.sent, previous.queued, previous.revision)
+    }
+
+    /// Saves what became of a sent message, unless its entry came meanwhile.
+    mutating func update(_ message: Pending) {
+        if let index = sent.firstIndex(where: { $0.id == message.id }) { sent[index] = message }
     }
 
     mutating func apply(_ event: ChannelsWire.StreamEvent) {
@@ -393,13 +421,18 @@ extension ChannelConversationState {
             streaming = (streaming ?? "") + text
         case .entry(let wire):
             let entry = ChannelDisplayEntry(wire)
-            if let id = wire.clientId { pending.removeAll { $0.id == id } }
+            if let id = wire.clientId { sent.removeAll { $0.id == id } }
             entries = Self.merge(entries, [entry])
             if !entry.isUser, !entry.isNotice { streaming = nil }
         case .plan(let entries):
             plan = entries
         case .goal(let goal):
             self.goal = goal
+        case .waiting(let ids, let revision):
+            queued = Set(ids)
+            self.revision = revision
+            // One it took by then and does not name came before this page, or a stop withdrew it.
+            sent.removeAll { (0...revision).contains($0.until) && !queued.contains($0.id) }
         case .error:
             break
         }

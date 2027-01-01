@@ -891,11 +891,15 @@ func theChannelsShareTheirSettingsAndLayoutThroughTheLibrary() async throws {
 
   // A runtime saves a change; the library holds it, and each runtime is told.
   let settings = json(#"{"userName": "Sam", "accountNotes": "", "profiles": {}}"#)
-  _ = try await runtimeA.host("settings.write", .object(["settings": settings]))
+  _ = try await runtimeA.host("settings.write", .object(["settings": settings, "replacing": .null]))
   #expect(try await onA.call(ListSettings()).first { $0.key == channelsSettingsSetting }?.value == settings)
   while !runtimeA.received.contains(where: { $0["type"]?.string == "settings.changed" && $0["settings"] == settings }) {
     try await Task.sleep(for: .milliseconds(10))
   }
+  // One made on settings another machine has changed since is not saved: the runtime gets those instead.
+  let late = try await runtimeA.host("settings.write", .object(["settings": json(#"{"userName": "Max"}"#), "replacing": .null]))
+  #expect(late["settings"] == settings)
+  #expect(try await onA.call(ListSettings()).first { $0.key == channelsSettingsSetting }?.value == settings)
   // An earlier release's groups and order are kept once, unless the library has a layout.
   let carried = json(#"{"groups": [{"id": "g1", "name": "Work"}], "order": ["b1"], "groupOf": {"b1": "g1"}}"#)
   _ = try await runtimeA.host("layout.carry", carried)
@@ -1129,6 +1133,23 @@ func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
   #expect(channelFiles(b).isEmpty)
   #expect(StandInChannelsRuntime.pushes(b.folder.appendingPathComponent("channels")).isEmpty)
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("channels-incoming").path))
+}
+
+/// A channel this library knows was deleted for good does not come back by a move. The machine it was on goes on as
+/// after any failed move.
+@Test(.timeLimit(.minutes(1)))
+func aMoveBringsNoChannelBackThatWasDeletedForGood() async throws {
+  let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)])
+  defer { machines.finishLater() }
+  let (a, b) = (machines.a, machines.b)
+  try await b.server.library.write { try $0.recordDeletedChannel("b1") }
+  let refused = await #expect(throws: ProtocolError.self) { try await bounded { try await move(machines.onA, "b1", to: b) } }
+  #expect(refused?.message.contains("deleted for good") == true, "\(String(describing: refused))")
+  #expect(!machines.runtimeB.received.contains { $0["type"]?.string == "channels.import" })
+  #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
+  #expect(machines.runtimeA.received.contains { $0["type"]?.string == "channels.resume" && $0["channelId"]?.string == "b1" })
+  #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
+  #expect(channelFiles(b).isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -14,7 +14,7 @@ struct ChannelTurnTests {
             {"channelId":"a","conversationId":4,"mainConversationId":1,"entries":[\(entries.joined(separator: ","))],"running":\(running)}
             """
             let snapshot = try JSONDecoder().decode(ChannelsWire.ConversationSnapshot.self, from: Data(json.utf8))
-            return ChannelConversationState(snapshot: snapshot, pending: [])
+            return ChannelConversationState(snapshot: snapshot, sent: [])
         }
         var chat = try state([input], running: true)
         func rows() -> [ChannelTurn] {
@@ -192,7 +192,7 @@ struct ChannelTurnTests {
             {"channelId":"a","conversationId":4,"mainConversationId":1,"entries":[],"running":true,
              "plan":[{"text":"Read","status":"completed"},{"text":"Fix","status":"inProgress"}]}
             """#.utf8))
-        chat = ChannelConversationState(snapshot: opened, pending: [])
+        chat = ChannelConversationState(snapshot: opened, sent: [])
         precondition(chat.plan == plan)
         try receive(first)
         precondition(chat.plan == plan)
@@ -213,7 +213,7 @@ struct ChannelTurnTests {
         }
         let queued = [waiting("a", "", ["a.pdf"]), waiting("b", "", ["b.pdf"]), waiting("c", "Check"), waiting("d", "Check")]
         chat = try state([input], running: true)
-        chat.pending = queued
+        chat.sent = queued
         // Someone else's message, or one sent earlier.
         try receive(#"{"id":2,"conversationId":4,"role":"user","text":"Check","createdAt":2000,"clientId":"other"}"#)
         try receive(#"{"id":3,"conversationId":4,"role":"user","text":"","createdAt":2000}"#)
@@ -226,7 +226,7 @@ struct ChannelTurnTests {
             {"channelId":"a","conversationId":4,"mainConversationId":1,"running":true,"entries":[\#(input),
              {"id":6,"conversationId":4,"role":"user","text":"","createdAt":4000,"clientId":"a"}]}
             """#.utf8))
-        precondition(ChannelConversationState(snapshot: again, pending: chat.pending).pending == [queued[2]])
+        precondition(ChannelConversationState(snapshot: again, sent: chat.sent).pending == [queued[2]])
 
         // The library can split a tool round across pages. Thinking on its own isn't a call.
         func item(_ n: Int, _ key: String, _ content: ItemContent) -> SessionItem {

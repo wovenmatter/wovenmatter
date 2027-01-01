@@ -394,6 +394,7 @@ extension ChannelsHost {
     guard caller.hello.role == .server, source != thisMachine, host == nil || host == source else {
       throw ProtocolError(.refused, "Only the channel's machine sends it.")
     }
+    if try await library.isDeletedChannel(request.channelID) { throw ProtocolError(.refused, "That channel was deleted for good.") }
     await ending?.value
     if let incoming {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That move has begun.") }

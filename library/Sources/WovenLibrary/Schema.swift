@@ -200,7 +200,9 @@ public enum Schema {
     ], parents: [Parent(column: "session_id", table: "sessions")]),
     // A channel's thread the person deleted; `id` is `<channel>:<conversation>`. Its machine saves
     // it. Not the thread's session, which is another on each machine the channel moves to. It stays
-    // when the channel is purged, so a copy a machine that was away still has does not return.
+    // when the channel is purged, so a copy a machine that was away still has does not return. A
+    // purged channel has a row of its own here, whose `id` is the channel's alone: it covers the
+    // main chat and every thread, also those its last machine's library never heard of.
     Table("deleted_channel_threads", .newestWins, [
       .integer("deleted_at", 0),
     ]),

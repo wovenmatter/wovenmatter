@@ -346,7 +346,7 @@ private struct ChannelConversationPane: View {
     private var fromThread: Bool { thread.map { $0.parentConversationId != controller.mainID } ?? false }
     private var entries: [ChannelDisplayEntry] { controller.visibleEntries }
     private var state: ChannelConversationState { controller.state }
-    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && state.pending.isEmpty && !state.running && state.streaming == nil }
+    private var isEmpty: Bool { !controller.hasEarlier && entries.isEmpty && controller.pending.isEmpty && !state.running && state.streaming == nil }
     private var isNewThread: Bool { key.conversationID != nil && isEmpty }
     private var startingMessage: ChannelDisplayEntry? {
         guard isThread else { return nil }
@@ -601,7 +601,7 @@ private struct ChannelConversationPane: View {
     }
 
     @ViewBuilder private var transcriptContent: some View {
-        if controller.loading && entries.isEmpty && state.pending.isEmpty {
+        if controller.loading && entries.isEmpty && controller.pending.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Loading…").font(.system(size: 13)).foregroundStyle(WovenPalette.mutedForeground)
@@ -665,10 +665,10 @@ private struct ChannelConversationPane: View {
                         }
                     }
                 }
-                ForEach(state.pending) { item in
+                ForEach(controller.pending) { item in
                     ChannelPendingMessage(message: item)
                 }
-                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                if !controller.pending.isEmpty && !state.running && state.streaming == nil && channels.isLive(key.channelID) {
                     ChannelPendingWork()
                 }
             }
@@ -874,24 +874,7 @@ private struct ChannelConversationPane: View {
     }
 
     private func send() {
-        let draft = channels.drafts[key]
-        let text = ConversationCitation.message(draft.text, citing: draft.citations).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
-        following = true
-        // Cleared on the way out so typing keeps working; put back if the server refuses it.
-        channels.drafts[key] = ChannelDraftStore.Draft()
-        let drafts = channels.drafts
-        let key = key
-        Task {
-            let sent = await controller.send(text: text, attachments: draft.attachments, context: context?.promptContext)
-            if !sent {
-                var restored = drafts[key]
-                restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
-                restored.attachments = draft.attachments + restored.attachments
-                restored.citations = draft.citations + restored.citations
-                drafts[key] = restored
-            }
-        }
+        if controller.send(context: context?.promptContext) != nil { following = true }
     }
 
     private func stop() {

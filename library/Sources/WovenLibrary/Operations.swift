@@ -671,7 +671,8 @@ extension Library {
     return try await write { writer in
       if let replacing {
         let current = try Self.setting(key, writer.db) ?? Setting(key: key, value: .null)
-        guard current.value == replacing else { return current }
+        // Nothing to write: a write would count as newer than another machine's edit.
+        guard current.value == replacing, current.value != value else { return current }
       }
       if value == .null {
         try writer.delete("settings", id: key)
