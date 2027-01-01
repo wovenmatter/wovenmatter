@@ -7,10 +7,13 @@ import WovenProtocol
 
 /// A folder for the marks and one for a stand-in updater to work in.
 private struct Place {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-updates-\(UUID().uuidString)")
+  let root: URL
   var updates: CLIUpdates { CLIUpdates(folder: root.appendingPathComponent("shared/updates")) }
 
-  init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+  init(_ root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("woven-updates-\(UUID().uuidString)")) throws {
+    self.root = root
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  }
 
   /// Ends what the stand-in updaters, which write their group's id to `groups`, may have left running, however the test ended.
   func clean() {
@@ -244,6 +247,13 @@ private enum AtFork {
 func anUpdaterIsGivenNothingElseTheServerHasOpen() async throws {
   let place = try Place()
   defer { place.clean() }
+  // In a process of its own, where nothing but the updater is started: another test's would use up `AtFork`.
+  await #expect(processExitsWith: .success) { [root = place.root.path as String] in
+    try await startWithOpenPipes(Place(URL(fileURLWithPath: root)))
+  }
+}
+
+private func startWithOpenPipes(_ place: Place) async throws {
   let hold = try place.updates.begin("claude", name: "Claude Code"), root = place.root.path
   let early = try OpenPipe()
   #if os(Linux)
