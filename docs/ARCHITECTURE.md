@@ -54,8 +54,8 @@ These hold everywhere. A change that breaks one is wrong even if it works.
     the ACP adapters and every other package Node runs are the ones locked,
     audited and shipped with the release, and an installed machine never installs or
     updates a package. The harness CLIs are the person's own: none ships, and
-    only the person asks for one to be installed or updated, with its vendor's
-    own installer or updater.
+    only the person asks for one to be installed, with its vendor's installer,
+    or updated, with whatever owns it.
 
 ## Layout
 
@@ -434,24 +434,38 @@ behind one adapter interface in the server and are treated alike:
   shares a process per installation while older sessions finish.
 - The CLIs are the person's; adapters, Pi Durable and channels are Woven's.
   The server installs a missing CLI with its vendor's installer and updates
-  one that is there only when the person asks, and a request to install
-  never updates. It reads who owns the CLI its sessions run from where that
-  command's links lead and from the package manager's own records
-  (`CLIInstallation`), and runs that owner's updater on that installation
-  alone: the vendor's, Homebrew's or npm's. Anything it cannot prove it
+  one that is there only when the person asks. A request that does not say it
+  is an update installs, and installing leaves a CLI that is there alone. The
+  server reads who owns the CLI its sessions run from where that command's
+  links lead and from the package manager's own records (`CLIInstallation`),
+  and runs that owner's updater on that installation alone: the vendor's,
+  Homebrew's or npm's. Homebrew owns it only with a readable receipt and a
+  package that put this command in place. Anything the server cannot prove it
   leaves alone and says how to update by hand. The newest release is the one
   published where that owner gets it, on the channel the installation
-  follows; when either is not certain, it is unknown, never "up to date".
+  follows; when either is not certain, it is unknown, never "up to date", and
+  there is no update. A release that was looked up belongs to the installation
+  it was looked up for, and an update names that installation: another owner,
+  place or channel needs a new check.
+- Whether a CLI can serve Woven Matter comes from the CLI itself: its own help
+  without what the catalog's `needs` names, or its own error that it does not
+  know it. Any other failure proves nothing and is not remembered.
 - A CLI is shared: by sessions, by Pi Durable and channels, which run Claude
   Code themselves, by other Woven servers on the machine and by the person's
-  terminals. An update (`CLIMaintenance`) holds the CLI with a lock and a
-  mark every Woven server of the user reads (`CLIUpdates`), so nothing new starts
-  it, and lets the idle sessions' processes go. It is refused, having changed
-  nothing, while a session works with the CLI, also beyond its turn, while
-  anything the server started runs it, or while another program runs files
-  the update would replace. Afterwards the installation and its version are
-  read again: an update that changed nothing with a newer release out, left
-  the CLI unable to run, or changed which one is found, is a failure.
+  terminals. Whatever of Woven Matter's starts a CLI, a version check included,
+  first leaves a use of it in a folder all the user's servers share
+  (`CLIUpdates`), then looks for an update's mark, and keeps the use until the
+  process has ended. An update (`CLIMaintenance`) leaves its mark first, then
+  looks for uses, so one of the two always sees the other. Only starts wait,
+  and they hold nothing while they do. An update lets the idle sessions'
+  processes go. It is refused, having changed nothing, while a use is left or
+  while another program runs from the files it would replace, such as a
+  terminal's, also as a script Node runs. A program that hides what it runs
+  counts as running them. Only Codex's own installer keeps the files of what
+  still runs, so only its installation skips that last look.
+- The installation is read again right before its updater runs, and with its
+  version afterwards. An update that ends below the newest release, goes back,
+  leaves the CLI unable to run, or changes which one is found, is a failure.
 - While a turn runs, the server streams text and tool activity to subscribed
   clients as it arrives.
 - A message sent while a turn runs steers that turn: it goes to the runtime

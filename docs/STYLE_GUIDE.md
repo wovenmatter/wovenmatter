@@ -360,6 +360,7 @@ when an intentional design change is accepted.
   each: "Codex CLI is yours, installed with Homebrew at …", "Codex ACP adapter is
   managed by Woven Matter." Name the installer only when it is proven. Give the
   command to run when Woven Matter can't update a CLI or check for its updates.
+  A CLI without what Woven Matter runs it through says so there as an error.
 - **Chat defaults:** use Defaults for new chats on every harness page. Group
   thinking level and permissions together, with one short explanation.
 - **Agent pages:** one page with no area switcher: the harness's account ("Codex

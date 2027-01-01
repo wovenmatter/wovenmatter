@@ -68,7 +68,7 @@ struct SettingsRemoteHarnessAccountView: View {
     private func harnessButtons(_ harness: HarnessInstallation, status: AgentSignInStatus?) -> some View {
         let methods = HarnessSignInFlow.methods(runtimeKind)
         if harness.needsAdapter {
-            // Its Software row installs the adapter.
+            // Its Software row says the adapter is missing; it comes with Woven Matter.
             EmptyView()
         } else if !harness.isInstalled {
             Text("Install the harness first").font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)

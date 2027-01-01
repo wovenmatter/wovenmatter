@@ -43,7 +43,8 @@ the row says **Couldn’t check**. You can still update the other harnesses.
 If Woven Matter can't tell what installed a harness, or another tool such as
 mise manages it, it leaves the harness alone. Its row says how to update it, here
 and under **Software** on the harness's page in **Settings → Agents**. **Update
-by hand** means a newer release is known to be out.
+by hand** means a newer release is known to be out. If you reinstall a harness
+another way or change its channel, check for updates again before updating it.
 
 Machines on different releases stay online to each other. When a release
 changes the library they can't sync until they match, so update them all.
@@ -57,8 +58,11 @@ own installations and update separately.
 
 Finish active chats before updating a harness they use. While one is working,
 Woven Matter doesn't start the update and says so. Pi Durable and channels
-count too when they use your Claude subscription, and so does a Homebrew or npm
-harness running in Terminal. Messages sent during an update wait for it to end.
+count too when they use your Claude subscription, and so does a harness running
+in Terminal, except a Codex installed with its own installer. When Woven Matter
+can't tell what a running Node program is, it leaves the harness alone and names
+the program. Messages sent during an update wait for it to end. Don't start the
+harness in Terminal until the update has finished.
 Updating Woven Matter on a machine restarts its server, which stops the work running there.
 
 Next: [Troubleshooting](troubleshooting.md).
