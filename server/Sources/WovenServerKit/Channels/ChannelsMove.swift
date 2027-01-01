@@ -394,6 +394,7 @@ extension ChannelsHost {
     guard caller.hello.role == .server, source != thisMachine, host == nil || host == source else {
       throw ProtocolError(.refused, "Only the channel's machine sends it.")
     }
+    try await refuseDeleted(request.channelID)
     await ending?.value
     if let incoming {
       guard incoming.id != request.transferID else { throw ProtocolError(.badRequest, "That move has begun.") }
@@ -479,6 +480,11 @@ extension ChannelsHost {
     guard incoming?.id == id else { throw ProtocolError(.failed, "The move was given up.") }
   }
 
+  /// The deletion can arrive here at any time before the switch, which checks it again as it writes.
+  private func refuseDeleted(_ channelID: String) async throws {
+    if try await library.isDeletedChannel(channelID) { throw ProtocolError(.refused, "That channel was deleted for good.") }
+  }
+
   private func install(_ move: IncomingMove) async throws {
     let id = move.id, channelID = move.channelID
     for file in move.files {
@@ -510,6 +516,8 @@ extension ChannelsHost {
     let deadline = ContinuousClock.now + Self.installLimit
     while true {
       try stillCurrent(id)
+      // Its chats would never be all here.
+      try await refuseDeleted(channelID)
       if isReady, try await library.channelsTransferMissing(move.expected, sessions: sessions) == nil { break }
       try stillCurrent(id)
       guard ContinuousClock.now < deadline else {

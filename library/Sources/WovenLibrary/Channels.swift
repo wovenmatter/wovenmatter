@@ -149,6 +149,11 @@ extension Library {
     }
   }
 
+  /// Channel `channelID` was deleted for good: nothing brings it back, a move under way neither.
+  public func isDeletedChannel(_ channelID: String) async throws -> Bool {
+    try await read { db in try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ?", [.text(channelID)]).isEmpty }
+  }
+
   static func deletedThreadID(_ channelID: String, _ conversationID: Int) -> String { "\(channelID):\(conversationID)" }
 
   /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`,
@@ -255,6 +260,7 @@ extension Library {
       guard let row = try writer.row("channels", channelID), !row.bool("deleted") else {
         throw LibraryError(.notFound, "No channel \(channelID).")
       }
+      guard try !writer.isDeletedChannel(channelID) else { throw LibraryError(.notFound, "That channel was deleted for good.") }
       try Self.putChanged("channels", id: channelID, ["machine_id": .text(machineID)], writer)
       if let timers { Self.receive(timers, writer) }
     }

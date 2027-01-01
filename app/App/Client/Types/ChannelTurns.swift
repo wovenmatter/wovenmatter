@@ -371,8 +371,9 @@ extension ChannelConversationState {
     }
 
     /// The state an open starts from. Nothing carries over from before but messages still on
-    /// their way: a run may have ended and the history window moved meanwhile.
-    init(snapshot: ChannelsWire.ConversationSnapshot, pending: [Pending]) {
+    /// their way: a run may have ended and the history window moved meanwhile. `taken`: those the channel
+    /// had as the opening began. The snapshot can be from before any other, so it says nothing of those it lacks.
+    init(snapshot: ChannelsWire.ConversationSnapshot, pending: [Pending], taken: Set<String> = []) {
         self.init()
         entries = Self.merge([], snapshot.entries.map(ChannelDisplayEntry.init))
         running = snapshot.running
@@ -382,8 +383,8 @@ extension ChannelConversationState {
         plan = snapshot.plan ?? []
         let recorded = Set(snapshot.entries.compactMap(\.clientId))
         waiting = snapshot.waiting.map(Set.init)
-        // One the channel took that is not queued any more came before this page, or a stop withdrew it.
-        self.pending = pending.filter { !recorded.contains($0.id) && (!$0.isTaken || waiting?.contains($0.id) != false) }
+        // One it had that is not queued any more came before this page, or a stop withdrew it.
+        self.pending = pending.filter { !recorded.contains($0.id) && (!taken.contains($0.id) || waiting?.contains($0.id) != false) }
     }
 
     /// The channel answered that it has the message `id`: it waits for its entry, unless that is there already.

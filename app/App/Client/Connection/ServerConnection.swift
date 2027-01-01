@@ -182,6 +182,7 @@ final class ServerConnection {
     /// `event` each event, `failure` a refusal (it is tried again later).
     func follow<S: Subscription>(
         _ request: S,
+        opening: @MainActor () -> Void = {},
         reply: @MainActor (S.Reply) -> Void,
         event: @MainActor (S.Event) -> Void,
         stopOnUnknownMethod: Bool = false,
@@ -192,6 +193,7 @@ final class ServerConnection {
         while !Task.isCancelled {
             guard let (client, current) = await connection(newerThan: used) else { return }
             do {
+                opening()
                 let subscription = try await client.subscribe(request)
                 reply(subscription.reply)
                 do {

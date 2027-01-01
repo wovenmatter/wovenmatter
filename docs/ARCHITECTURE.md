@@ -1764,7 +1764,9 @@ keeps it for all its channels.
   while the channel works, once its running tools finish. The runtime names the messages
   queued behind the running turn (`waiting`, as the chat is opened and whenever they change),
   so one that came too long ago to be on the page is not left faded, and one a stop on any
-  device withdrew goes. While the channel's machine is away it stays.
+  device withdrew goes. While the channel's machine is away it stays. An answer settles only what was
+  outstanding when its request began: that of a stop the messages sent before it, that of an opening those the
+  channel already had. A failed send counts as delivered only once the channel has named the message.
 - A message has one id for life, and only by it does the app know it again, never by what it says.
   One whose answer was lost goes back to the composer and keeps its id while nobody touches it there and
   its text and attachments are the same, the contents of attached notes and chats included. What the app
@@ -1863,7 +1865,9 @@ keeps it for all its channels.
   id alone, which does the same for its main chat and every thread, so a chat only a machine that was
   away still holds does not return. Only the machine that runs the channel makes it, never a move or
   the Trash, and only for a purge the person asked for: the runtime notes it in the same transaction
-  and tells the library until that has it. A channel the runtime merely lacks is never taken for one. The runtime first saves what the
+  and tells the library until that has it. A channel the runtime merely lacks is never taken for one.
+  A move does not bring such a channel back: the runtime refuses to read in one it has such a note of, and the
+  target's server one its library has the record of, up to the switch itself. The runtime first saves what the
   library lacks, and refuses the purge when it cannot or when the channel's
   deletions changed meanwhile. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that

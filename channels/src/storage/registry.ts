@@ -25,7 +25,7 @@ export const THREADS_TABLE = "channel_threads";
  */
 export const DELETED_THREADS_TABLE = "channel_deleted_threads";
 /** Channels the user purged that the library has not been told of yet. */
-const PURGED_TABLE = "channel_purged";
+export const PURGED_TABLE = "channel_purged";
 /** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every channel reads. */
 export const NOTES_TABLE = "channel_notes";
 /** The `channel_notes` records of what channels call the user and of the account notes, as earlier releases kept them. */

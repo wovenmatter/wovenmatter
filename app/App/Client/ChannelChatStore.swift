@@ -27,6 +27,10 @@ final class ChannelChatStore {
     private(set) var stopping = false
     /// How often the person pressed Stop, so a message whose files are still on their way then is not sent.
     @ObservationIgnored private var stops = 0
+    /// The messages the channel had as the opening under way began, the only ones its answer can settle.
+    @ObservationIgnored private var takenBeforeOpening: Set<String> = []
+    /// The messages the channel named, by an entry or as queued, since the one on its way was sent.
+    @ObservationIgnored private var named: Set<String> = []
     /// Ends the wait for a message's files. The one on its way goes on, and no other starts.
     @ObservationIgnored private var stopUpload: (() -> Void)?
     var error: String?
@@ -121,7 +125,10 @@ final class ChannelChatStore {
             var request: [String: JSONValue] = ["type": .string("conversation.open"), "channelId": .string(key.channelID)]
             if let conversationID = key.conversationID { request["conversationId"] = .integer(Int64(conversationID)) }
             following = Task { [weak self] in
-                await server.follow(SubscribeChannels(open: .object(request)), reply: { [weak self] opened in
+                await server.follow(SubscribeChannels(open: .object(request)), opening: { [weak self] in
+                    guard let self else { return }
+                    takenBeforeOpening = Set(state.pending.filter(\.isTaken).map(\.id))
+                }, reply: { [weak self] opened in
                     self?.opened(opened)
                 }, event: { [weak self] event in
                     self?.receive(event)
@@ -169,7 +176,7 @@ final class ChannelChatStore {
             origin = snapshot.threadOrigin.map(ChannelDisplayEntry.init)
             viewedID = snapshot.conversationId
             mainID = snapshot.mainConversationId
-            state = ChannelConversationState(snapshot: snapshot, pending: state.pending)
+            state = ChannelConversationState(snapshot: snapshot, pending: state.pending, taken: takenBeforeOpening)
             noticeArrival(among: snapshot.entries.compactMap(\.clientId) + (snapshot.waiting ?? []))
             isLive = true
             loading = false
@@ -207,6 +214,7 @@ final class ChannelChatStore {
     /// A message whose reply was lost, put back in the composer, did reach the channel: it leaves the
     /// composer, unless the person touched it, and waits in the chat while it is queued.
     private func noticeArrival(among ids: [String]) {
+        named.formUnion(ids)
         guard var message = channels?.drafts.arrived(among: ids, in: key) else { return }
         error = nil
         guard state.waiting?.contains(message.id) == true else { return }
@@ -352,6 +360,7 @@ final class ChannelChatStore {
         state.pending.append(message)
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)), "text": .string(text)]
         let stops = stops
+        named = []
         var unanswered = again
         do {
             let files = attachments.isEmpty ? [] : try await upload(attachments, with: channels)
@@ -374,8 +383,8 @@ final class ChannelChatStore {
             }
         } catch {
             if stops == self.stops {
-                // Only the answer was lost: its entry came, or it waits there.
-                if state.waiting?.contains(message.id) == true || !state.pending.contains(where: { $0.id == message.id }) {
+                // Only the answer was lost: the channel itself named the message. That it does not show proves nothing.
+                if named.contains(message.id) {
                     state.took(message.id, hasEntry: false)
                     return .delivered
                 }
@@ -412,10 +421,11 @@ final class ChannelChatStore {
         stopUpload?()
         defer { stopping = false }
         error = nil
+        let waited = Set(state.pending.map(\.id))
         do {
             _ = try await channels.call("conversation.abort", ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID))])
-            // Queued follow-ups went with the reply: they never become entries.
-            state.pending = []
+            // Queued follow-ups went with the reply: they never become entries. One sent since did not.
+            state.pending.removeAll { waited.contains($0.id) }
         } catch {
             self.error = error.localizedDescription
         }

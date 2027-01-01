@@ -2,7 +2,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -158,7 +158,7 @@ describe("the library copy", () => {
     expect(library.purged).toEqual([channel.id]);
   });
 
-  it("still tells the library of a purge after a restart", async () => {
+  it("still tells the library of a purge after a restart, from its own note alone", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
     await say(channel.id, "hello", "echo: hello (n1)");
     await server.request("channels.delete", { channelId: channel.id });
@@ -167,14 +167,50 @@ describe("the library copy", () => {
     await server.close();
     await app.close();
     library.failPurge = false;
+    // Nothing the library says points to it.
+    library.checkpoints.channels = {};
     app = await startTestRuntime(dir.path, { models: echoModels().models, mirror: { debounceMs: 10, sweepMs: 60_000 } });
     server = await FakeServer.open(app.socket, library.handlers());
     await server.until(() => library.purged.length === 1);
     expect(library.purged).toEqual([channel.id]);
     // Told: not again.
-    await server.close();
-    server = await FakeServer.open(app.socket, library.handlers());
-    await server.until(() => server.calls("mirror.checkpoints").length > 0);
+    await expect.poll(() => app.manager.registry.purged()).toEqual([]);
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("tells the library of a purge it could not take at the next sweep, on the same connection", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([]);
+    library.failPurge = false;
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("does not take in a moved channel that was purged here", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    const out = join(dir.path, "out");
+    await mkdir(out);
+    await server.request("channels.suspend", { channelId: channel.id });
+    await server.request("channels.export", { channelId: channel.id, dir: out });
+    await server.request("channels.resume", { channelId: channel.id });
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await expect(server.request("channels.import", { dir: out })).rejects.toThrow("deleted for good");
+    const { registry } = app.manager;
+    const nowhere = async () => [...(await registry.list()), ...(await registry.listDeleted())].map(({ id }) => id);
+    expect(await nowhere()).toEqual([]);
+    // What the server does with a move it gives back: nothing is left, and the purge is still to be told.
+    await server.request("channels.remove", { channelId: channel.id });
+    expect(await nowhere()).toEqual([]);
+    library.failPurge = false;
     await app.mirror.sweep();
     expect(library.purged).toEqual([channel.id]);
   });

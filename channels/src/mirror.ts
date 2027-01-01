@@ -208,11 +208,12 @@ export class LibraryMirror {
     this.#timers.set(key, timer);
   }
 
-  /** Every channel (deleted ones too). */
+  /** Every channel (deleted ones too), and the purges the library has not been told of. */
   async sweep(): Promise<void> {
     const registry = this.#manager.registry;
-    // Read even with no channels here: it tells of the channels purged while the server was away.
-    if (!this.#closed && this.#host.connected) await this.#loadCheckpoints().catch(() => {});
+    if (!this.#closed && this.#host.connected) {
+      for (const id of await registry.purged().catch(() => [])) await this.purged(id);
+    }
     const ids = [
       ...(await registry.list().catch(() => [])),
       ...(await registry.listDeleted().catch(() => [])),
@@ -237,7 +238,7 @@ export class LibraryMirror {
 
   /**
    * The user purged a channel: the server drops its copy, and every library keeps its chats out for good. Only
-   * what the purge itself noted is told, never that a channel is missing here. A failure is retried on the next connection.
+   * what the purge itself noted is told, never that a channel is missing here. A failure is retried at the next sweep.
    */
   async purged(channelId: string): Promise<void> {
     try {
@@ -299,8 +300,6 @@ export class LibraryMirror {
     this.#checkpoints ??= (async () => {
       const reply = await this.#host.call("mirror.checkpoints", {});
       const channels = new Map(Object.entries(reply.channels ?? {}).map(([id, at]) => [id, Number(at) || 0]));
-      // Purged while the server was away.
-      for (const id of await this.#manager.registry.purged()) void this.purged(id);
       return { channels };
     })();
     const pending = this.#checkpoints;

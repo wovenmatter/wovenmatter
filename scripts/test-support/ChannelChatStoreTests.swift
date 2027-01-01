@@ -29,6 +29,15 @@ final class ServerConnection {
     var losesAnswer = false
     /// The next message does not get there.
     var losesMessage = false
+    /// The next stop's answer, or the next opening's, is on its way until this opens: it says how things were as it was asked.
+    var holdsStop = false
+    var holdsOpening = false
+    private var answers: [() -> Void] = []
+    func answer() {
+        let held = answers
+        answers = []
+        for answer in held { answer() }
+    }
     /// What it was sent with.
     private(set) var contents: [[String: JSONValue]] = []
     /// Events that are behind the answers.
@@ -38,17 +47,33 @@ final class ServerConnection {
     /// The connection dropped, until the chat is opened on it again.
     private var dropped = false
     private var opens = 0
+    private var ended = false
+    private(set) var isOpening = false
+    func endFollowing() { ended = true }
     var isFollowed: Bool { follower != nil }
     private var next = 1
     private var follower: (opened: (ChannelsOpened) -> Void, event: (ChannelsEvent) -> Void)?
 
-    func follow(_ request: SubscribeChannels, reply: @escaping @MainActor (ChannelsOpened) -> Void, event: @escaping @MainActor (ChannelsEvent) -> Void,
+    func follow(_ request: SubscribeChannels, opening: @MainActor () -> Void, reply: @escaping @MainActor (ChannelsOpened) -> Void, event: @escaping @MainActor (ChannelsEvent) -> Void,
                 stopOnNotFound: Bool, failure: @MainActor (ProtocolError) -> Void) async {
-        follower = (reply, event)
         opens += 1
-        open()
         let mine = opens
-        while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+        follower = (reply, event)
+        opening()
+        open()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(1))
+            guard ended, !Task.isCancelled else { continue }
+            // As the real one does when the server ends it on a live connection.
+            ended = false
+            opening()
+            let snapshot = snapshot()
+            isOpening = true
+            holdsOpening = false
+            await withCheckedContinuation { answered in answers.append { answered.resume() } }
+            isOpening = false
+            reply(snapshot)
+        }
         if opens == mine { follower = nil }
     }
 
@@ -68,10 +93,14 @@ final class ServerConnection {
     /// What a page of the newest entries shows. `saying`: the queue as it was a moment ago.
     func open(saying queued: [String]? = nil) {
         dropped = false
+        follower?.opened(snapshot(saying: queued))
+    }
+
+    private func snapshot(saying queued: [String]? = nil) -> ChannelsOpened {
         let page = entries.suffix(window).map(wire).joined(separator: ",")
-        follower?.opened(ChannelsOpened(status: ChannelsStatus(machineID: "m", state: .ready), opened: decode("""
+        return ChannelsOpened(status: ChannelsStatus(machineID: "m", state: .ready), opened: decode("""
             {"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\(page)],"running":\(running),"waiting":\(queued == nil ? waiting : "[]")}
-            """)))
+            """))
     }
 
     func disconnect() { live = false; follower = nil }
@@ -129,6 +158,14 @@ final class ServerConnection {
         push(#"{"kind":"run","state":"end"}"#)
     }
 
+    /// The same, asked by this app.
+    func stopAsked() async {
+        stop()
+        guard holdsStop else { return }
+        holdsStop = false
+        await withCheckedContinuation { answered in answers.append { answered.resume() } }
+    }
+
     /// Later messages, from elsewhere.
     func say(_ count: Int, _ text: String = "later") {
         for _ in 0..<count { entries.append((next, text, "other-\(next)")); next += 1 }
@@ -164,7 +201,7 @@ final class ChannelsStore {
         guard server.live else { throw ClientError.notConnected }
         switch type {
         case "message.send": return try server.send(fields)
-        case "conversation.abort": server.stop(); return .object([:])
+        case "conversation.abort": await server.stopAsked(); return .object([:])
         default: throw ClientError.notConnected
         }
     }
@@ -225,6 +262,8 @@ struct ChannelChatStoreTests {
         await lostWithTheSameWordsThere()
         await repeatedWhileQueued()
         await goneWhenItWillNotCome()
+        await stopAnsweredLate()
+        await openedFromBefore()
     }
 
     /// The same draft sent again after its answer was lost is there once; a changed one is another message, and so are the same words on purpose.
@@ -412,5 +451,62 @@ struct ChannelChatStoreTests {
             test.chat.attach()
             await test.until { test.chat.isReady && test.faded.isEmpty }
         }
+    }
+
+    /// The answer to a stop settles what waited as it was asked, never a message sent since.
+    static func stopAnsweredLate() async {
+        for arrives in [true, false] {
+            let test = await opened()
+            await test.send("Before")
+            test.server.holdsStop = true
+            let stopping = Task { await test.chat.stop() }
+            await test.until { test.chat.stopping && !test.server.running }
+            if arrives {
+                await test.send("After")
+                test.server.answer()
+                await stopping.value
+                precondition(test.faded == (test.server.queue.isEmpty ? [] : ["After"]) && test.composer.isEmpty)
+            } else {
+                // The answer comes while the message is on its way, which then fails.
+                test.channels.beforeSending = { [server = test.server] in
+                    server.answer()
+                    await stopping.value
+                    server.losesMessage = true
+                }
+                await test.send("After")
+                precondition(test.server.entries.isEmpty && test.faded.isEmpty)
+                precondition(test.composer == "After" && test.chat.error != nil)
+            }
+        }
+        // One taken meanwhile, behind another turn, stays until its entry comes.
+        let test = await opened()
+        test.server.holdsStop = true
+        let stopping = Task { await test.chat.stop() }
+        await test.until { test.chat.stopping && !test.server.running }
+        test.server.running = true
+        await test.send("After")
+        test.server.answer()
+        await stopping.value
+        precondition(test.faded == ["After"])
+        test.server.receive()
+        precondition(test.faded.isEmpty && test.shown == ["After"])
+    }
+
+    /// A chat opened again on the same connection, as its server asks, can show it as it was before a message
+    /// that was taken meanwhile.
+    static func openedFromBefore() async {
+        let test = await opened()
+        await test.send("Before")
+        test.server.holdsOpening = true
+        test.server.endFollowing()
+        await test.until { !test.server.holdsOpening }
+        test.server.receive()
+        await test.send("Meanwhile")
+        precondition(test.faded.contains("Meanwhile"))
+        test.server.answer()
+        await test.until { !test.server.isOpening }
+        precondition(test.faded.contains("Meanwhile"))
+        test.server.receive()
+        precondition(!test.faded.contains("Meanwhile") && test.shown.contains("Meanwhile"))
     }
 }
