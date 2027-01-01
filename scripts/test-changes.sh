@@ -238,6 +238,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/WovenAppLink.swift \
           scripts/test-support/WovenAppLinkTests.swift -o "$scratch/check-app-links"
         "$scratch/check-app-links"
+        swiftc -swift-version 6 app/App/Views/{HTMLArtifactDocument,WovenColors,ArtifactStateScript,AppPagePanels}.swift \
+          app/App/Documents/{ArtifactStateJavaScript,AppDataJavaScript}.swift scripts/test-support/AppRuntimeTests.swift -o "$scratch/check-app-runtime"
+        "$scratch/check-app-runtime"
         swiftc -swift-version 6 app/App/Client/Types/ChatPanelLayout.swift \
           scripts/test-support/ChatPanelMachineTests.swift -o "$scratch/check-panel-machine"
         "$scratch/check-panel-machine"
