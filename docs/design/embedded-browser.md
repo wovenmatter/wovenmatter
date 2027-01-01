@@ -18,8 +18,13 @@ The browser tabs are one set on every Mac, in the synced table `browser_tabs`
 (ARCHITECTURE: the in-app browser): each tab's address, title, the machine
 whose localhost it reaches, the chat it belongs to, and the Mac whose page
 last reported its address. Each Mac shows the tabs of the chosen chat.
-Older unassigned tabs stay separate until the person chooses a chat for them. The
-localhost destination appears in its menu. A tab opens its page on a Mac only once it
+Permanently deleting a chat releases its tabs: the live pages close locally,
+and their addresses join older unassigned tabs. A missing chat alone is not
+proof of deletion: the chat and its tabs can sync in either order. Only after
+the server accepts a claim does the tab join its new chat. Authorized outside
+MCP clients share a separate strip, not a chat’s or the unassigned tabs.
+
+The localhost destination appears in its menu. A tab opens its page on a Mac only once it
 is chosen there or an agent uses it there; a page already open, and not
 loading, goes where another Mac went since it last followed. Native tab sync
 carries no pixels or page

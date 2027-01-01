@@ -11,6 +11,9 @@ public struct BrowserTab: Codable, Sendable, Hashable, Identifiable {
   public var title: String
   /// The machine whose loopback the tab's `localhost` is.
   public var machineID: String
+  /// Native browser tabs belonging to authorized agents outside Woven.
+  public static let outsideOwner = "outside-browser"
+
   /// A channel and its threads have separate strips, even before their first send.
   public static func channelOwner(_ channelID: String, thread: Int?) -> String {
     "channel:\(channelID):\(thread.map(String.init) ?? "main")"

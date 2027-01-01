@@ -6,15 +6,33 @@ import WovenProtocol
 struct ArtifactArrivals {
   private var seen: Set<String> = []
   private var loaded = false
+  private let started: Date
+
+  init(started: Date = Date()) { self.started = started }
 
   mutating func newTabs(in artifacts: [Artifact]) -> [(id: String, chat: String)] {
     defer { loaded = true }
     // The list is newest first. Select the newest creation last.
     return artifacts.reversed().compactMap { artifact in
-      guard seen.insert(artifact.id).inserted, loaded, let chat = artifact.creatorChat else { return nil }
+      guard seen.insert(artifact.id).inserted, loaded, artifact.createdAt >= started,
+            !artifact.trashed, let chat = artifact.creatorChat else { return nil }
       return (artifact.id, chat)
     }
   }
+}
+
+/// A browser action holds just its strip, but desktop input needs the Mac
+/// to itself. A rejected action never releases a running action’s slot.
+struct AutomationAccess {
+  enum Target: Hashable { case browser(ChatAssetStrips.Owner), computer }
+  private var active: Set<Target> = []
+
+  mutating func begin(_ target: Target) -> Bool {
+    guard !active.contains(.computer), target != .computer || active.isEmpty else { return false }
+    return active.insert(target).inserted
+  }
+
+  mutating func end(_ target: Target) { active.remove(target) }
 }
 
 /// The primary panel shows one strip at a time. A page can keep working in
@@ -22,6 +40,14 @@ struct ArtifactArrivals {
 struct ChatAssetStrips {
   enum Owner: Hashable {
     case draft, chat(String), unassigned
+
+    /// Agents outside Woven have no chat. They share a dedicated browser,
+    /// never a chat's tabs, the draft, or the person's unassigned tabs.
+    static let outside = Self.chat(BrowserTab.outsideOwner)
+
+    init(caller: String?) {
+      self = caller.map(Self.chat) ?? .outside
+    }
 
     init(savedSession: String?) {
       self = savedSession.map(Self.chat) ?? .unassigned
@@ -40,8 +66,15 @@ struct ChatAssetStrips {
     set { strips[owner] = newValue.tabs.isEmpty ? nil : newValue }
   }
 
-  mutating func openNote(_ id: String, for target: Owner) throws {
-    try self[target].open(.note(id))
+  mutating func openNote(_ id: String, for target: Owner, automatic: Bool = false) throws {
+    // Don't interrupt the person working in an open tab. A hidden chat
+    // still selects its new document for their return.
+    if automatic, target == current, self[target].isPresented {
+      guard self[target].noteIDs.count < WorkspaceAssetTabs.maximumNotes else { throw WorkspaceAssetTabs.Capacity.notes }
+      self[target].add(.note(id))
+    } else {
+      try self[target].open(.note(id))
+    }
   }
 
   func owner(of id: UUID) -> Owner? {

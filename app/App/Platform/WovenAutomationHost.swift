@@ -10,8 +10,7 @@ final class WovenAutomationHost {
 
     private let assets: WorkspaceAssetSession
     private let computer = WovenComputerAutomation()
-    private var activeBrowsers: Set<String> = []
-    private var usingComputer = false
+    private var access = AutomationAccess()
 
     init(assets: WorkspaceAssetSession) {
         self.assets = assets
@@ -19,14 +18,11 @@ final class WovenAutomationHost {
 
     func handle(_ call: UIToolCall) async -> ToolResult {
         let caller = call.sessionID ?? "woven"
-        let browserCall = call.tool == "browser"
-        guard !usingComputer, browserCall ? !activeBrowsers.contains(caller) : activeBrowsers.isEmpty else {
+        let target: AutomationAccess.Target = call.tool == "browser" ? .browser(.init(caller: call.sessionID)) : .computer
+        guard access.begin(target) else {
             return .error("Another agent is using the browser or computer. Wait for it to finish, then inspect fresh state.")
         }
-        if browserCall { activeBrowsers.insert(caller) } else { usingComputer = true }
-        defer {
-            if browserCall { activeBrowsers.remove(caller) } else { usingComputer = false }
-        }
+        defer { access.end(target) }
         let task = Task { @MainActor [self] () -> ToolResult in
             do {
                 let result: JSONValue
@@ -88,8 +84,7 @@ final class WovenAutomationHost {
         try Task.checkCancellation()
         // Browser input and desktop input never run together.
         if !["tabs", "snapshot", "screenshot", "downloads", "read-download"].contains(action) { computer.revokeAll() }
-        guard let session else { throw WorkspaceToolError.invalid("Open the browser from a chat.") }
-        let owner = ChatAssetStrips.Owner.chat(session)
+        let owner = ChatAssetStrips.Owner(caller: session)
         if action == "tabs" { return .array(assets.automationTabs(for: owner)) }
         if action == "open" {
             let url = args["url"]?.string ?? "about:blank"

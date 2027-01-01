@@ -108,8 +108,14 @@ PDFs open in the tab. Use the viewer toolbar to change pages, zoom or rotate
 the document. If the site sends a PDF as an attachment, you choose where to
 save it.
 
-To move a browser tab saved without a chat into an existing chat, hide the tabs,
-then right-click **Show tabs** or **Open browser** and choose the tab.
+Permanently deleting a chat closes its live pages but keeps the tab addresses.
+To move one of these or an older unassigned tab into another chat, hide the
+tabs, then right-click **Show tabs** or **Open browser**. You can also close a
+previous tab there.
+
+Outside agents with browser access share their own tabs, separate from your
+chats. Choose **Outside agents’ browser** in the same menu or use the globe
+in the tab strip to see them.
 
 Each chat’s browser tabs are the same on every Mac. A tab opened on another Mac, by
 you or an agent, shows in the tab strip here too; choose it and it opens here

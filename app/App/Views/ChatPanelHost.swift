@@ -14,7 +14,7 @@ extension EnvironmentValues {
 /// pass of the window refreshes: the window's closures change on every pass,
 /// and a panel must not be rebuilt for that.
 @MainActor final class ChatPanelWindowActions {
-    var openDocumentPreview: (@MainActor (URL, String?) -> Void)?
+    var captureDocumentPreview: CaptureDocumentPreview?
     var openImageViewer: (@MainActor (ImageViewerRequest) -> Void)?
     var openWorkspaceConversation: (String) -> Void = { _ in }
     /// Where the window opens a link clicked in the panel.
@@ -32,10 +32,10 @@ extension EnvironmentValues {
         }
     }
     /// One closure for the panel's life that calls the newest
-    /// `openDocumentPreview`, for the panel's environment: one made on each
+    /// `captureDocumentPreview`, for the panel's environment: one made on each
     /// pass would change the environment of everything in the panel.
-    private(set) lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
-        self?.openDocumentPreview?(url, identity)
+    private(set) lazy var forwardedCaptureDocumentPreview: CaptureDocumentPreview = { [weak self] source in
+        self?.captureDocumentPreview?(source) ?? { _, _ in }
     }
     /// One closure for the panel's life that calls the newest `openImageViewer`.
     private(set) lazy var forwardedOpenImageViewer: @MainActor (ImageViewerRequest) -> Void = { [weak self] request in
@@ -136,7 +136,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
 
     @Environment(\.wovenTheme) private var theme
     @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openDocumentPreview) private var openDocumentPreview
+    @Environment(\.captureDocumentPreview) private var captureDocumentPreview
     @Environment(\.openImageViewer) private var openImageViewer
     @Environment(\.openWorkspaceConversation) private var openWorkspaceConversation
     @Environment(\.openURL) private var openURL
@@ -167,7 +167,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
 
     func updateNSView(_ container: Container, context: Context) {
         let window = context.coordinator.window
-        window.openDocumentPreview = openDocumentPreview
+        window.captureDocumentPreview = captureDocumentPreview
         window.openImageViewer = openImageViewer
         window.openWorkspaceConversation = openWorkspaceConversation
         window.openURL = openURL
@@ -196,7 +196,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     private var shown: Shown { shown(inputs) }
 
     private func shown(_ inputs: Inputs) -> Shown {
-        Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil,
+        Shown(inputs: inputs, theme: theme, previewsDocuments: captureDocumentPreview != nil,
               showsImages: openImageViewer != nil, isEnabled: isEnabled)
     }
 
@@ -230,7 +230,7 @@ struct ChatPanelRoot<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Command and an arrow key move between panels from inside one, as from the window.
             .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down, action: window.navigationKeyAction)
-            .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
+            .environment(\.captureDocumentPreview, previewsDocuments ? window.forwardedCaptureDocumentPreview : nil)
             .environment(\.openImageViewer, showsImages ? window.forwardedOpenImageViewer : nil)
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
             // Links open where the window opens them, beside the panel they came from.
@@ -301,6 +301,7 @@ struct ChatPanelGridLayout: Layout {
 
 /// What a chat panel shows: a panel is made again only when this changes.
 struct ConversationPanelInputs: Equatable {
+    let previewChatID: String?
     let panelID: ChatPanelID
     let agent: WorkspaceAgent?
     let conversation: WorkspaceConversationRecord?

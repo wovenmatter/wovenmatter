@@ -83,6 +83,7 @@ struct ConversationResponse: View {
     @Environment(\.conversationCite) private var cite
     /// The reader's selection in the text while it can be cited.
     @State private var citeSelection: ConversationCiteSelection?
+    private var capturePreview = PanelPreviewAction()
     /// The last file a link in the text asked to open.
     @State private var fileOpenRequest: ConversationFileOpenRequest?
     #endif
@@ -191,7 +192,7 @@ struct ConversationResponse: View {
         ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
                                  onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
                                  openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
-                                 onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) },
+                                 onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0, preview: capturePreview()) },
                                  onCiteSelection: cite == nil || style == .plainReasoning ? nil : { citeSelection = $0 }) { url in
             openURL(url)
         }
