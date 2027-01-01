@@ -445,21 +445,35 @@ describe("a channel's turns in the library", () => {
     };
     const waiting = () => server.messages.flatMap((message) =>
       message.type === "event" && message.event.kind === "waiting" ? [message.event.waiting] : []);
-    await open();
+    const revision = () => server.messages.reduce((newest, message) =>
+      message.type === "event" && message.event.kind === "waiting" ? message.event.revision : newest, 0);
+    const before = (await open()).revision;
     try {
-      await send("look it up", "a");
+      const straight = await send("look it up", "a") as { revision: number };
       await server.until(() => server.calls("tools.call").length > 0);
+      // It never waited, which a list as new as it says.
+      await server.until(() => revision() >= straight.revision);
+      expect(waiting()).toEqual([[]]);
       // Already said, and then one that waits for the running tool: each answer says which.
       const said = await send("look it up", "a");
-      expect(said).toMatchObject({ duplicate: true });
-      expect(said).not.toHaveProperty("waiting");
-      await send("again", "b");
-      expect(await send("again", "b")).toMatchObject({ duplicate: true, waiting: true });
+      const { entries: [entry] } = await open();
+      expect(said).toMatchObject({ duplicate: true, entry: entry?.id });
+      const first = await send("again", "b");
+      expect(first).toMatchObject({ revision: expect.any(Number) });
+      const queued = await send("again", "b");
+      expect(queued).toMatchObject({ duplicate: true });
+      expect(queued).not.toHaveProperty("entry");
       // The same words on purpose.
       await send("again", "c");
       await server.until(() => waiting().at(-1)?.length === 2);
       expect(waiting().at(-1)).toEqual(["b", "c"]);
-      expect((await open()).waiting).toEqual(["b", "c"]);
+      // A list as new as the answer names the message, and one from before it says so.
+      const { revision: taken } = first as { revision: number };
+      expect(before).toBeLessThan(taken);
+      expect(revision()).toBeGreaterThanOrEqual(taken);
+      const again = await open();
+      expect(again.waiting).toEqual(["b", "c"]);
+      expect(again.revision).toBeGreaterThanOrEqual(taken);
       // Another device stops the reply: neither will come, and everyone who has the chat open hears of it.
       const stopped = server.request("conversation.abort", { channelId });
       await server.until(() => waiting().at(-1)?.length === 0);

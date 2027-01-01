@@ -975,6 +975,8 @@ private struct MovingChannel {
     #expect(saved.channels.isEmpty && saved.chats.isEmpty)
     for conversation in [1, 7] { #expect(try await library.session(channel.session("old", conversation)) == nil) }
     #expect(try await library.items(sessionID: channel.session("old", 1)).isEmpty)
+    // With its row gone, a move under way cannot switch it to another machine.
+    await #expect(throws: LibraryError.self) { try await library.setChannelHost("b1", library.machineID) }
   }
   // Nor does a late push of the machine it ran on bring anything of it back.
   try await channel.save(on: a, as: "late")
@@ -1192,16 +1194,6 @@ private func saveChannelChat(_ library: Library) async throws -> String {
   // Nor does the timer go when that machine does.
   try await laptop.delete("machines", id: mac.machineID)
   #expect(try await laptop.runnableSchedules(held: []).map(\.entry.id) == [id])
-}
-
-/// Nor does a move's switch bring one back, when the deletion is known here before the channel's row goes.
-@Test func aChannelDeletedForGoodGetsNoNewMachine() async throws {
-  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
-  try await MovingChannel(threads: [7]).save(on: a, as: "a")
-  try await sync(b, from: a)
-  try await b.write { try $0.recordDeletedChannel("b1") }
-  await #expect(throws: LibraryError.self) { try await b.setChannelHost("b1", b.machineID) }
-  #expect(try await b.channelHost("b1") == a.machineID)
 }
 
 /// A save made only over what is stored writes nothing when that is what it says already, so it never

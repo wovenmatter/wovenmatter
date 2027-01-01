@@ -222,7 +222,8 @@
     "goal": "Get the build to pass.",
     "waiting": [
       "m-2"
-    ]
+    ],
+    "revision": 7
   },
   "ProfilesList": {
     "defaultId": "default",
@@ -469,7 +470,8 @@
       "kind": "waiting",
       "waiting": [
         "m-2"
-      ]
+      ],
+      "revision": 7
     }
   },
   "message.event.plan": {
@@ -1024,6 +1026,7 @@
     "waiting": [
       "m-2"
     ],
+    "revision": 7,
     "beforeEntryId": 13
   },
   "reply.conversation.history": {
@@ -1267,9 +1270,10 @@
   "reply.message.send.duplicate": {
     "duplicate": true
   },
-  "reply.message.send.waiting": {
+  "reply.message.send.again": {
     "duplicate": true,
-    "waiting": true
+    "entry": 12,
+    "revision": 7
   },
   "host.credentials": {
     "type": "host",

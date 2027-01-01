@@ -1761,18 +1761,21 @@ keeps it for all its channels.
   deletion of its thread, also drops a message whose files are still being read.
 - The app gives each message it sends an id (`clientId` of `message.send`), which the
   message's entry carries. It shows the message faded, with its files, until that entry comes:
-  while the channel works, once its running tools finish. The runtime names the messages
-  queued behind the running turn (`waiting`, as the chat is opened and whenever they change),
-  so one that came too long ago to be on the page is not left faded, and one a stop on any
-  device withdrew goes. While the channel's machine is away it stays. An answer settles only what was
-  outstanding when its request began: that of a stop the messages sent before it, that of an opening those the
-  channel already had. A failed send counts as delivered only once the channel has named the message.
+  while the channel works, once its running tools finish. What shows follows from what the channel says, never
+  from what the app did or when: a message is faded while it is on its way, while the channel has not spoken of it
+  since it took it, and while the runtime's list of queued messages (`waiting`, as the chat is opened and whenever
+  it changes) names it. The list and the answer to a send each carry a `revision`, so the app knows when a list
+  that lacks a message is newer than it: the message then came too long ago to be on the page, or a stop on any
+  device withdrew it. The app's own stop clears nothing itself. While the channel's machine is away the last list
+  stands, and of an opening that another replaced nothing counts.
 - A message has one id for life, and only by it does the app know it again, never by what it says.
   One whose answer was lost goes back to the composer and keeps its id while nobody touches it there and
   its text and attachments are the same, the contents of attached notes and chats included. What the app
-  adds by itself, such as the context, does not count: the first to arrive stands with its own. The runtime
-  finds it by that id in the channel's own tables and adds it once, and its answer says whether it still
-  waits. When the app hears before then that the channel has it, it leaves the composer, if untouched.
+  adds by itself, such as the context, does not count: the first to arrive stands with its own. Sent again, it
+  shows by that id at once, and a new id is only ever one nothing was sent by. The runtime finds it by its id in
+  the channel's own tables and adds it once; its answer names the entry of one that waits no more. A failed send
+  counts as delivered only if the channel has the message then. When the app hears later that it has, the
+  message leaves the composer, if untouched.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever
@@ -1866,8 +1869,9 @@ keeps it for all its channels.
   away still holds does not return. Only the machine that runs the channel makes it, never a move or
   the Trash, and only for a purge the person asked for: the runtime notes it in the same transaction
   and tells the library until that has it. A channel the runtime merely lacks is never taken for one.
-  A move does not bring such a channel back: the runtime refuses to read in one it has such a note of, and the
-  target's server one its library has the record of, up to the switch itself. The runtime first saves what the
+  A move does not bring such a channel back: the runtime refuses to read in one it has such a note of, the
+  target's server does not begin to take one its library has the record of, and the switch finds the channel's
+  row gone. The runtime first saves what the
   library lacks, and refuses the purge when it cannot or when the channel's
   deletions changed meanwhile. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that

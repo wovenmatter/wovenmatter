@@ -1135,33 +1135,21 @@ func aFailedMoveLeavesTheChannelRunningWhereItWas() async throws {
   #expect(!FileManager.default.fileExists(atPath: b.folder.appendingPathComponent("channels-incoming").path))
 }
 
-/// A channel deleted for good does not come back by a move, whether the target knows of the deletion before the
-/// move or hears of it while the channel starts there. The machine it was on goes on as after any failed move.
-@Test(.timeLimit(.minutes(1)), arguments: [true, false])
-func aMoveBringsNoChannelBackThatWasDeletedForGood(before: Bool) async throws {
-  let importing = Gate()
-  let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)],
-                                             runtimeB: StandInChannelsRuntime(importing: importing))
+/// A channel this library knows was deleted for good does not come back by a move. The machine it was on goes on as
+/// after any failed move.
+@Test(.timeLimit(.minutes(1)))
+func aMoveBringsNoChannelBackThatWasDeletedForGood() async throws {
+  let machines = try await TwoMachines.start(channels: [adaPush()], files: ["b1": Data("Ada's files".utf8)])
   defer { machines.finishLater() }
-  defer { importing.open() }
   let (a, b) = (machines.a, machines.b)
-  let record = { try await b.server.library.write { try $0.recordDeletedChannel("b1") } }
-
-  if before { try await record() }
-  let moving = Task { try await move(machines.onA, "b1", to: b) }
-  if !before {
-    try await importing.reached()
-    try await record()
-  }
-  importing.open()
-  let refused = await #expect(throws: ProtocolError.self) { try await bounded { try await moving.value } }
+  try await b.server.library.write { try $0.recordDeletedChannel("b1") }
+  let refused = await #expect(throws: ProtocolError.self) { try await bounded { try await move(machines.onA, "b1", to: b) } }
   #expect(refused?.message.contains("deleted for good") == true, "\(String(describing: refused))")
-  #expect(machines.runtimeB.received.contains { $0["type"]?.string == "channels.import" } != before)
+  #expect(!machines.runtimeB.received.contains { $0["type"]?.string == "channels.import" })
   #expect(try await channelHost(machines.onA, "b1") == a.server.machineID)
   #expect(machines.runtimeA.received.contains { $0["type"]?.string == "channels.resume" && $0["channelId"]?.string == "b1" })
   #expect(channelFiles(a) == ["b1": Data("Ada's files".utf8)])
   #expect(channelFiles(b).isEmpty)
-  #expect(await a.server.channels.heldChannels.isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -294,6 +294,8 @@ public enum ChannelsWire {
     public var plan: [PlanEntry]?
     /// The messages queued behind the running reply, by the name their app gave them (`clientId`).
     public var waiting: [String]?
+    /// How new that list is, against the `revision` in the answer to a `message.send`.
+    public var revision: Int?
   }
 
   public enum StreamEvent: Codable, Sendable, Hashable {
@@ -305,11 +307,12 @@ public enum ChannelsWire {
     case plan([PlanEntry])
     /// The conversation's goal, set, met or cleared; nil when it has none.
     case goal(String?)
-    /// The queued messages changed, whole each time. One that left without an entry, before this event, will not come.
-    case waiting([String])
+    /// The queued messages, whole each time. One that was taken by this `revision`, and is neither named here nor
+    /// came as an entry before this event, will not come.
+    case waiting([String], revision: Int)
     case error(message: String)
 
-    private enum Key: String, CodingKey { case kind, state, text, entry, plan, goal, waiting, message }
+    private enum Key: String, CodingKey { case kind, state, text, entry, plan, goal, waiting, revision, message }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -325,7 +328,7 @@ public enum ChannelsWire {
       case "entry": self = .entry(try container.decode(DisplayEntry.self, forKey: .entry))
       case "plan": self = .plan(try container.decode([PlanEntry].self, forKey: .plan))
       case "goal": self = .goal(try container.decodeIfPresent(String.self, forKey: .goal))
-      case "waiting": self = .waiting(try container.decode([String].self, forKey: .waiting))
+      case "waiting": self = .waiting(try container.decode([String].self, forKey: .waiting), revision: try container.decode(Int.self, forKey: .revision))
       case "error": self = .error(message: try container.decode(String.self, forKey: .message))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown stream event \(other)")
@@ -353,9 +356,10 @@ public enum ChannelsWire {
       case .goal(let goal):
         try container.encode("goal", forKey: .kind)
         try container.encodeIfPresent(goal, forKey: .goal)
-      case .waiting(let waiting):
+      case .waiting(let waiting, let revision):
         try container.encode("waiting", forKey: .kind)
         try container.encode(waiting, forKey: .waiting)
+        try container.encode(revision, forKey: .revision)
       case .error(let message):
         try container.encode("error", forKey: .kind)
         try container.encode(message, forKey: .message)

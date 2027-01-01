@@ -381,6 +381,8 @@ export type ConversationSnapshot = ConversationHistory & {
   goal?: string;
   /** The messages queued behind the running reply, by the name their app gave them (`clientId`). */
   waiting: string[];
+  /** How new that list is, against the `revision` in the answer to a `message.send`. */
+  revision: number;
 };
 
 export type StreamEvent =
@@ -392,8 +394,11 @@ export type StreamEvent =
   | { kind: "plan"; plan: PlanItem[] }
   /** The conversation's goal was set, met or cleared: without `goal` it has none. */
   | { kind: "goal"; goal?: string }
-  /** The queued messages changed, whole each time. One that left without an entry, before this event, will not come. */
-  | { kind: "waiting"; waiting: string[] }
+  /**
+   * The queued messages, whole each time. One that was taken by this `revision`, and is neither named here nor came
+   * as an entry before this event, will not come.
+   */
+  | { kind: "waiting"; waiting: string[]; revision: number }
   | { kind: "error"; message: string };
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
@@ -512,13 +517,14 @@ export type Replies = {
   "conversation.goal": { conversationId: number; goal?: string };
   /**
    * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
-   * already accepted, then, and `waiting` when it is still queued, so its entry is yet to come. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
+   * already accepted, then. For a message with a `clientId`, `revision` is that of the first list of queued messages that
+   * can name it, and `entry` that of a repeated one which waits no more. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
    * timer's message is refused, as the channel does not run here now: it is stopped for a move, in the Trash or not
    * on this machine. `pending`: a timer's message sent before with the same id still waits.
    */
   "message.send":
-    | { conversationId: number; submissionId: number; acceptedAt?: number }
-    | { duplicate: true; waiting?: true; acceptedAt?: number }
+    | { conversationId: number; submissionId: number; revision?: number; acceptedAt?: number }
+    | { duplicate: true; entry?: number; revision?: number; acceptedAt?: number }
     | { busy: true }
     | { expired: true }
     | { notRunning: "moving" | "deleted" | "unknown" }

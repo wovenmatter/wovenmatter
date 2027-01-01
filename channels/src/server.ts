@@ -202,9 +202,6 @@ export function streamEvents(
   if (live?.run && plan) out.push({ kind: "plan", plan });
   const goal = goalText(current.docs);
   if (goal !== goalText(previous.docs)) out.push({ kind: "goal", ...(goal ? { goal } : {}) });
-  // After the entries: one that left the queue for the chat has come by now.
-  const waiting = waitingMessages(current.docs);
-  if (JSON.stringify(waiting) !== JSON.stringify(waitingMessages(previous.docs))) out.push({ kind: "waiting", waiting });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
@@ -568,7 +565,7 @@ class Connection {
             ? { ...request.from, ...(request.report ? { source: "subagent", outcome: request.report } : {}) }
             : request.outsideAgent ? { name: request.outsideAgent } : undefined;
           const submit = async () => {
-            const { conversation, submission, repeated, waiting, acceptedAt } = await target.send(
+            const { conversation, submission, repeated, entry, revision: taken, acceptedAt } = await target.send(
               request.text,
               request.conversationId,
               0,
@@ -587,8 +584,9 @@ class Connection {
                 ...(request.clientId ? { clientId: request.clientId } : {}),
               },
             );
-            if (repeated) return { duplicate: true as const, ...(waiting ? { waiting: true as const } : {}), acceptedAt };
-            return { conversationId: conversation.id, submissionId: submission.id, acceptedAt };
+            const revision = request.clientId ? { revision: taken } : {};
+            if (repeated) return { duplicate: true as const, ...(request.clientId && entry ? { entry } : {}), ...revision, acceptedAt };
+            return { conversationId: conversation.id, submissionId: submission.id, ...revision, acceptedAt };
           };
           // A timer always goes to the same conversation, which knows its id.
           return await (request.deliveryId && request.expiresAt === undefined
@@ -672,6 +670,7 @@ class Connection {
 
     // Watch first, then read history: events after the snapshot are never missed, and the
     // client de-duplicates entries by id.
+    let revision = target.revision;
     const stream = await conversation.watch(ctx, { min: HISTORY_LIMIT, max: HISTORY_LIMIT * 2 });
     if (this.#socket.readyState !== WebSocket.OPEN) {
       await stream.stop();
@@ -731,6 +730,7 @@ class Connection {
           return;
         }
         let current = call.value;
+        const now = target.revision;
         const last = previous.entries.at(-1)?.id;
         // Recover entries skipped when a slow listener falls behind the window.
         if (current.before !== undefined && (last === undefined || current.before > last)) {
@@ -755,6 +755,13 @@ class Connection {
         for (const event of streamEvents(previous, current)) {
           this.send({ type: "event", channelId, conversationId, event });
         }
+        // After the entries: one that left the queue for the chat has come by now. Also unchanged after a message
+        // was taken, which can have come and gone since the last time.
+        const waiting = waitingMessages(current.docs);
+        if (now !== revision || JSON.stringify(waiting) !== JSON.stringify(waitingMessages(previous.docs))) {
+          this.send({ type: "event", channelId, conversationId, event: { kind: "waiting", waiting, revision: now } });
+        }
+        revision = now;
         previous = call.value;
       });
     });
@@ -779,7 +786,8 @@ class Connection {
       ...(streaming ? { streaming } : {}),
       ...(plan?.length ? { plan } : {}),
       ...(goal ? { goal } : {}),
-      waiting: waitingMessages(stream.value.docs),
+      waiting: waitingMessages(previous.docs),
+      revision,
     };
   }
 }

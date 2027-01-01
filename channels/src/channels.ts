@@ -87,6 +87,12 @@ export class Channel {
   /** The record as of opening, with the name kept current on rename. */
   record: ChannelRecord;
   readonly harness: Harness;
+  /**
+   * Grows with each message taken from an app. What the channel says is queued carries it as it was then, and the
+   * answer to a send as that message made it, so the app knows whether the one can be from before the other. It
+   * starts at the time, to go on growing when the channel is opened again.
+   */
+  revision = Date.now();
   readonly #registry: ChannelRegistry;
   readonly #titles: ThreadTitles | undefined;
   readonly #note: () => string | undefined;
@@ -315,13 +321,15 @@ export class Channel {
         },
       };
       // What decides whether it is sent is read in the commit that sends it, however long that waited.
-      const { id, repeated, waiting } = await conversation.commit(async (tx) => {
+      const { id, repeated, entry, revision } = await conversation.commit(async (tx) => {
         let requestId = options.requestId ?? options.clientId;
         while (requestId) {
           const sent = await tx.submissionByRequest(conversation.id, requestId);
           if (!sent) break;
           const withdrawn = sent.status === "unanswered" && sent.entry === undefined;
-          if (options.requestId || !withdrawn) return { id: sent.id, repeated: true, waiting: sent.entry === undefined && !withdrawn };
+          if (options.requestId || !withdrawn) {
+            return { id: sent.id, repeated: true, entry: sent.entry, revision: ++this.revision };
+          }
           // A request id is taken for good, so sent again after that, it gets the next.
           requestId += "+";
         }
@@ -333,7 +341,8 @@ export class Channel {
         // Before the turn can call a tool. One that is not sent leaves it: the running turn still answers the message before.
         if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
         else this.#sendingMachines.delete(conversation.id);
-        return { id, repeated: false, waiting: false };
+        // Before the commit, so nothing that sees the message says less.
+        return { id, repeated: false, entry: undefined, revision: ++this.revision };
       }, ctx);
       const acceptedAt = options.requestId
         ? await conversation.commit(async (tx) => {
@@ -345,7 +354,7 @@ export class Channel {
       if (!submission) throw new Error(`no submission ${id} on channel ${this.id}`);
       const main = await this.main();
       if (!repeated && conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
-      return { conversation, submission, repeated, waiting, acceptedAt };
+      return { conversation, submission, repeated, entry, revision, acceptedAt };
     });
   }
 

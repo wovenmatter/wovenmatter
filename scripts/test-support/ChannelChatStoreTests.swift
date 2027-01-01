@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import WovenProtocol
 
-// The chat store of both apps, run against a stand-in channel that queues, loses answers and goes away.
+// The chat store of both apps, run against a stand-in channel: first through every order of what can happen to a
+// message, then the cases that are about what it says.
 
 struct AgentRunPlanEntry { let content: String, status: String }
 struct ConversationTaskProgress {
@@ -18,63 +19,91 @@ struct ChannelThread {
 struct ChannelMessageTarget { let entry: Int?, sequence: Int }
 enum ClientError: Error { case notConnected }
 
-/// The conversation as its channel's machine holds it, and the one connection to it.
+/// Something asked of the channel, which waits for the test to bring it there and its answer back.
+@MainActor
+final class Asked {
+    enum Kind { case files, send([String: JSONValue]), stop, open }
+    let kind: Kind
+    /// What the channel answered, once it got there.
+    var answer: JSONValue?
+    private var waiting: CheckedContinuation<Bool, Never>?
+    private var outcome: Bool?
+    init(_ kind: Kind) { self.kind = kind }
+
+    func end(_ arrived: Bool) {
+        outcome = arrived
+        waiting?.resume(returning: arrived)
+        waiting = nil
+    }
+    /// Its answer, or that it was lost.
+    func result() async throws -> JSONValue {
+        let arrived = if let outcome { outcome } else { await withCheckedContinuation { waiting = $0 } }
+        guard arrived, let answer else { throw ClientError.notConnected }
+        return answer
+    }
+}
+
+/// The conversation as its channel's machine holds it, and the one connection to it. It answers as `channels/src`
+/// does: what is queued comes whole, after the entries, with the revision it is of.
 @MainActor
 final class ServerConnection {
+    struct Message { let id: Int, text: String, name: String, digest: String? }
     var live = true
-    var entries: [(id: Int, text: String, name: String)] = []
-    var queue: [(text: String, name: String)] = []
-    var running = true
-    /// The next answer is lost with its connection.
-    var losesAnswer = false
-    /// The next message does not get there.
-    var losesMessage = false
-    /// The next stop's answer, or the next opening's, is on its way until this opens: it says how things were as it was asked.
-    var holdsStop = false
-    var holdsOpening = false
-    private var answers: [() -> Void] = []
-    func answer() {
-        let held = answers
-        answers = []
-        for answer in held { answer() }
-    }
-    /// What it was sent with.
+    /// One of an earlier release says nothing of its queue.
+    var isOld = false
+    /// The thread was deleted.
+    var isGone = false
+    private(set) var entries: [Message] = []
+    private(set) var queue: [Message] = []
+    private(set) var withdrawn: Set<String> = []
+    private(set) var running = true
+    private(set) var revision = 1
     private(set) var contents: [[String: JSONValue]] = []
-    /// Events that are behind the answers.
-    private var held: [String]?
-    let window = 200
-    private(set) var sends = 0
-    /// The connection dropped, until the chat is opened on it again.
-    private var dropped = false
-    private var opens = 0
-    private var ended = false
-    private(set) var isOpening = false
-    func endFollowing() { ended = true }
-    var isFollowed: Bool { follower != nil }
+    private(set) var asked: [Asked] = []
+    /// The chat's own subscription, and what was pushed to it and is not there yet.
+    private(set) var follower: Asked?
+    private(set) var events: [[String]] = []
+    private var told = 0
+    private var wasQueued: [String] = []
+    private var deliver: ((ChannelsEvent) -> Void)?
+    /// The subscription is over, and the chat asks for it again on the same connection.
+    private var ended: CheckedContinuation<Void, Never>?
     private var next = 1
-    private var follower: (opened: (ChannelsOpened) -> Void, event: (ChannelsEvent) -> Void)?
 
-    func follow(_ request: SubscribeChannels, opening: @MainActor () -> Void, reply: @escaping @MainActor (ChannelsOpened) -> Void, event: @escaping @MainActor (ChannelsEvent) -> Void,
-                stopOnNotFound: Bool, failure: @MainActor (ProtocolError) -> Void) async {
-        opens += 1
-        let mine = opens
-        follower = (reply, event)
-        opening()
-        open()
+    // MARK: The app's side
+
+    /// Every name a message was sent by.
+    private(set) var names: Set<String> = []
+
+    func ask(_ kind: Asked.Kind) -> Asked {
+        if case .send(let fields) = kind, let name = fields["clientId"]?.string { names.insert(name) }
+        let request = Asked(kind)
+        asked.append(request)
+        return request
+    }
+
+    func follow(_ request: SubscribeChannels, reply: @MainActor (ChannelsOpened) -> Void,
+                event: @escaping @MainActor (ChannelsEvent) -> Void, stopOnNotFound: Bool,
+                failure: @MainActor (ProtocolError) -> Void) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(1))
-            guard ended, !Task.isCancelled else { continue }
-            // As the real one does when the server ends it on a live connection.
-            ended = false
-            opening()
-            let snapshot = snapshot()
-            isOpening = true
-            holdsOpening = false
-            await withCheckedContinuation { answered in answers.append { answered.resume() } }
-            isOpening = false
-            reply(snapshot)
+            let asked = ask(.open)
+            follower = asked
+            deliver = nil
+            events = []
+            guard let value = try? await asked.result() else { return }
+            if isGone { return failure(ProtocolError(.notFound, "No such thread.")) }
+            reply(ChannelsOpened(status: ChannelsStatus(machineID: "m", state: .ready), opened: value))
+            if Task.isCancelled { return }
+            deliver = event
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { if Task.isCancelled { $0.resume() } else { ended = $0 } }
+            } onCancel: { Task { @MainActor in self.end() } }
         }
-        if opens == mine { follower = nil }
+    }
+
+    private func end() {
+        ended?.resume()
+        ended = nil
     }
 
     func call(_ request: SessionItems) async throws -> [SessionItem] {
@@ -84,91 +113,123 @@ final class ServerConnection {
         }
     }
 
-    private func wire(_ entry: (id: Int, text: String, name: String)) -> String {
-        #"{"id":\#(entry.id),"conversationId":1,"role":"user","text":"\#(entry.text)","createdAt":1000,"clientId":"\#(entry.name)"}"#
-    }
-    private var waiting: String { "[" + queue.map { "\"\($0.name)\"" }.joined(separator: ",") + "]" }
-    private func decode<T: Decodable>(_ json: String) -> T { try! JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+    // MARK: What happens
 
-    /// What a page of the newest entries shows. `saying`: the queue as it was a moment ago.
-    func open(saying queued: [String]? = nil) {
-        dropped = false
-        follower?.opened(snapshot(saying: queued))
-    }
+    /// The first of a kind that is under way: the connection keeps the order of its requests.
+    func first(_ check: (Asked) -> Bool) -> Asked? { asked.first(where: check) }
 
-    private func snapshot(saying queued: [String]? = nil) -> ChannelsOpened {
-        let page = entries.suffix(window).map(wire).joined(separator: ",")
-        return ChannelsOpened(status: ChannelsStatus(machineID: "m", state: .ready), opened: decode("""
-            {"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\(page)],"running":\(running),"waiting":\(queued == nil ? waiting : "[]")}
-            """))
-    }
-
-    func disconnect() { live = false; follower = nil }
-
-    private func push(_ event: String) {
-        guard !dropped else { return }
-        if held != nil { held?.append(event); return }
-        follower?.event(.message(decode(#"{"type":"event","channelId":"c","conversationId":1,"event":\#(event)}"#)))
-    }
-
-    func holdEvents() { held = [] }
-    func releaseEvents() {
-        let events = held ?? []
-        held = nil
-        for event in events { push(event) }
-    }
-
-    func send(_ fields: [String: JSONValue]) throws -> JSONValue {
-        let text = fields["text"]?.string ?? "", name = fields["clientId"]?.string ?? ""
-        sends += 1
-        if losesMessage {
-            losesMessage = false
-            throw ClientError.notConnected
+    func arrive(_ request: Asked) {
+        switch request.kind {
+        case .files: request.answer = .object([:])
+        case .send(let fields): request.answer = send(fields)
+        case .stop:
+            stop()
+            request.answer = .object([:])
+        case .open:
+            request.answer = decode(snapshot())
+            if request === follower {
+                events = []
+                (told, wasQueued) = (revision, queue.map(\.name))
+            }
         }
-        let again = queue.contains { $0.name == name } || entries.contains { $0.name == name }
-        let lost = losesAnswer
-        losesAnswer = false
-        if lost { dropped = true }
-        if !again {
-            contents.append(fields)
-            queue.append((text, name))
-            if running { push(#"{"kind":"waiting","waiting":\#(waiting)}"#) } else { receive() }
+    }
+
+    func answer(_ request: Asked, lost: Bool = false) {
+        asked.removeAll { $0 === request }
+        request.end(!lost)
+    }
+
+    func deliverNext() {
+        for event in events.removeFirst() {
+            deliver?(.message(decode(#"{"type":"event","channelId":"c","conversationId":1,"event":\#(event)}"#)))
         }
-        if lost { throw ClientError.notConnected }
-        guard again else { return .object([:]) }
-        return .object(["duplicate": .bool(true)].merging(queue.contains { $0.name == name } ? ["waiting": .bool(true)] : [:]) { $1 })
+    }
+    var canDeliver: Bool { deliver != nil && !events.isEmpty }
+    var canEnd: Bool { ended != nil }
+    /// The chat has asked for its subscription, or has it.
+    var isSettled: Bool { !live || isGone || ended != nil || asked.contains { $0 === follower } }
+    /// The chat is about to open again.
+    func leave() {
+        follower = nil
+        end()
+    }
+    /// The server ends the subscription on a live connection.
+    func endFollowing() {
+        deliver = nil
+        events = []
+        leave()
+    }
+
+    func disconnect() {
+        live = false
+        deliver = nil
+        events = []
+        for request in asked { answer(request, lost: true) }
+    }
+
+    private func send(_ fields: [String: JSONValue]) -> JSONValue {
+        let name = fields["clientId"]?.string ?? ""
+        revision += 1
+        let entry = entries.first { $0.name == name }
+        if entry != nil || queue.contains(where: { $0.name == name }) {
+            var answer: [String: JSONValue] = ["duplicate": .bool(true), "revision": .integer(Int64(revision))]
+            if let entry { answer["entry"] = .integer(Int64(entry.id)) } else { answer["waiting"] = .bool(true) }
+            return .object(answer)
+        }
+        contents.append(fields)
+        queue.append(Message(id: 0, text: fields["text"]?.string ?? "", name: name, digest: Self.digest(fields)))
+        if running { commit() } else { running = true; receive() }
+        return .object(isOld ? [:] : ["revision": .integer(Int64(revision))])
+    }
+    static func digest(_ fields: [String: JSONValue]) -> String? {
+        try? fields["attachments"]?.decode([Attachment].self).first?.digest
     }
 
     /// The running turn takes what waits.
     func receive() {
-        for message in queue {
-            entries.append((next, message.text, message.name))
-            next += 1
-            push(#"{"kind":"entry","entry":\#(wire(entries.last!))}"#)
-        }
+        let news = queue.map { add($0.text, $0.name, $0.digest) }
         queue = []
-        push(#"{"kind":"waiting","waiting":[]}"#)
+        commit(news)
     }
 
     /// Stop, on any device.
     func stop() {
+        withdrawn.formUnion(queue.map(\.name))
         queue = []
         running = false
-        push(#"{"kind":"waiting","waiting":[]}"#)
-        push(#"{"kind":"run","state":"end"}"#)
+        commit([#"{"kind":"run","state":"end"}"#])
     }
 
-    /// The same, asked by this app.
-    func stopAsked() async {
-        stop()
-        guard holdsStop else { return }
-        holdsStop = false
-        await withCheckedContinuation { answered in answers.append { answered.resume() } }
+    /// Messages from elsewhere.
+    func say(_ count: Int, _ text: String) {
+        commit((0..<count).map { _ in add(text, "other-\(next)", nil) })
     }
 
-    /// Later messages, from elsewhere.
-    func say(_ count: Int, _ text: String = "later") {
-        for _ in 0..<count { entries.append((next, text, "other-\(next)")); next += 1 }
+    private func add(_ text: String, _ name: String, _ digest: String?) -> String {
+        entries.append(Message(id: next, text: text, name: name, digest: digest))
+        next += 1
+        return #"{"kind":"entry","entry":\#(wire(entries.last!))}"#
+    }
+
+    /// Tells what is new, and then of the queue when it changed or a message was taken since.
+    private func commit(_ news: [String] = []) {
+        var news = news
+        if !isOld, told != revision || wasQueued != queue.map(\.name) {
+            news.append(#"{"kind":"waiting","waiting":\#(waiting),"revision":\#(revision)}"#)
+        }
+        (told, wasQueued) = (revision, queue.map(\.name))
+        if !news.isEmpty { events.append(news) }
+    }
+
+    private func wire(_ entry: Message) -> String {
+        #"{"id":\#(entry.id),"conversationId":1,"role":"user","text":"\#(entry.text)","createdAt":1000,"clientId":"\#(entry.name)"}"#
+    }
+    private var waiting: String { "[" + queue.map { "\"\($0.name)\"" }.joined(separator: ",") + "]" }
+    private func decode<T: Decodable>(_ json: String) -> T { try! JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+    /// With a page of the newest entries.
+    private func snapshot() -> String {
+        #"{"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\#(entries.suffix(200).map(wire).joined(separator: ","))],"#
+            + #""running":\#(running)"# + (isOld ? "}" : #","waiting":\#(waiting),"revision":\#(revision)}"#)
     }
 }
 
@@ -187,25 +248,45 @@ final class ChannelsStore {
     /// What the attached note says now.
     var note = "first"
     func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
-        drafts.map { _ in Attachment(name: "Note.md", mimeType: "text/markdown", digest: note, size: 1) }
+        let digest = note
+        _ = try await server.ask(.files).result()
+        return drafts.map { _ in Attachment(name: "Note.md", mimeType: "text/markdown", digest: digest, size: 1) }
     }
     func savedChat(channelID: String, conversationID: Int?) -> SavedChannelChat? {
         SavedChannelChat(session: Session(id: "s", machineID: "m", runtime: .channels, title: "Ada", folderID: nil, archived: false,
                                           goal: nil, createdAt: Date()), channelID: channelID,
                          conversationID: 1, kind: .main, parentConversationID: nil)
     }
-    /// Runs once, as the next message goes out.
-    var beforeSending: (() async -> Void)?
     func call(_ type: String, _ fields: [String: JSONValue]) async throws -> JSONValue {
-        if type == "message.send", let before = beforeSending { beforeSending = nil; await before() }
         guard server.live else { throw ClientError.notConnected }
         switch type {
-        case "message.send": return try server.send(fields)
-        case "conversation.abort": await server.stopAsked(); return .object([:])
+        case "message.send": return try await server.ask(.send(fields)).result()
+        case "conversation.abort": return try await server.ask(.stop).result()
         default: throw ClientError.notConnected
         }
     }
     func call<T: Decodable>(_ type: String, _ fields: [String: JSONValue], as: T.Type) async throws -> T { try await call(type, fields).decode(T.self) }
+}
+
+// MARK: - Every order
+
+/// One thing that happens, to the person, the connection or the channel.
+enum Step: String, CaseIterable {
+    case send, filesRead, sendArrives, sendAnswered, sendLost
+    case eventArrives, turnTakesQueue
+    case stopHere, stopArrives, stopAnswered, stopElsewhere
+    case disconnect, reconnect, subscriptionEnds, openArrives, openAnswered, oldOpenAnswered, leaveAndReturn
+    case noteChanges
+
+    /// How much longer it makes an order. What can happen at any time weighs more, so it happens a few times in one.
+    var weight: Int {
+        switch self {
+        case .noteChanges, .subscriptionEnds: 4
+        case .stopHere, .stopElsewhere, .disconnect: 3
+        case .leaveAndReturn: 2
+        default: 1
+        }
+    }
 }
 
 @main
@@ -221,292 +302,329 @@ struct ChannelChatStoreTests {
 
     init() { chat = ChannelChatStore(key: key, channels: channels) }
 
-    /// A chat on screen whose channel is in a turn (`running`).
-    static func opened(running: Bool = true) async -> Self {
+    /// Lets everything that can go on without the channel go on.
+    func settle() async {
+        for turn in 0..<20_000 {
+            // Not `Task.yield`, which goes by way of another thread.
+            await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+            if turn > 1, server.isSettled, !chat.loading || server.live, !chat.sending || server.first({ isSend($0) || isFiles($0) }) != nil,
+               !chat.stopping || server.first(isStop) != nil { return }
+        }
+        Self.check(false, "It does not settle: asked \(server.asked.map(\.kind)), sending \(chat.sending), stopping \(chat.stopping), open \(server.isSettled)")
+    }
+
+    /// A chat on screen whose channel is in a turn.
+    static func opened(old: Bool = false, saying text: String? = nil) async -> Self {
         let test = Self()
-        test.server.running = running
+        test.server.isOld = old
+        if let text { test.server.say(1, text) }
         test.chat.attach()
-        await test.until { test.chat.isReady }
+        await test.quiet()
+        check(test.chat.isReady)
         return test
     }
 
-    func until(_ line: Int = #line, _ check: () -> Bool) async {
-        for _ in 0..<2000 where !check() { try? await Task.sleep(for: .milliseconds(1)) }
-        precondition(check(), "line \(line): faded \(faded), shown \(shown.suffix(5)), composer \(composer)")
+    /// Everything under way gets there, and the answers and the news come back.
+    func quiet() async {
+        for _ in 0..<60 {
+            await settle()
+            if let request = server.first({ $0.answer == nil }) { server.arrive(request) }
+            else if let request = server.first({ _ in true }) { server.answer(request) }
+            else if server.canDeliver { server.deliverNext() }
+            else if !chat.sending { return }
+        }
+        Self.check(false, "It never ends: \(server.asked.map(\.kind)), \(server.events), sending \(chat.sending)")
     }
 
-    /// As each app's Send button does.
-    func send(_ text: String? = nil, context: String? = nil) async {
-        if let text { channels.drafts[key].text = text }
-        await chat.send(context: context)?.value
+    private func isSend(_ request: Asked) -> Bool { if case .send = request.kind { true } else { false } }
+    private func isFiles(_ request: Asked) -> Bool { if case .files = request.kind { true } else { false } }
+    private func isStop(_ request: Asked) -> Bool { if case .stop = request.kind { true } else { false } }
+    private func isOpen(_ request: Asked) -> Bool { if case .open = request.kind { true } else { false } }
+
+    /// What can happen next, or nil when `step` cannot.
+    private func action(_ step: Step) -> (() async -> Void)? {
+        func once(_ check: @escaping (Asked) -> Bool, arrived: Bool, _ then: @escaping (Asked) -> Void) -> (() async -> Void)? {
+            server.first { check($0) && ($0.answer != nil) == arrived }.map { request in { then(request) } }
+        }
+        switch step {
+        case .send:
+            guard chat.isReady, !chat.sending else { return nil }
+            if composer.isEmpty {
+                guard server.names.count < 2 else { return nil }
+                return {
+                    channels.drafts[key].text = Self.words
+                    channels.drafts[key].attachments = [.reference(.init(kind: .note, resourceID: "n", titleSnapshot: "Note"))]
+                    _ = chat.send(context: nil)
+                    // Only the files of one sent again are worth waiting for: until then it may be there.
+                    await settle()
+                    if let files = server.first(isFiles) { server.arrive(files); server.answer(files) }
+                }
+            }
+            return { _ = chat.send(context: nil) }
+        case .filesRead: return once(isFiles, arrived: false) { server.arrive($0); server.answer($0) }
+        case .sendArrives: return once(isSend, arrived: false, server.arrive)
+        case .sendAnswered: return once(isSend, arrived: true) { server.answer($0) }
+        case .sendLost: return server.first(isSend).map { request in { server.answer(request, lost: true) } }
+        case .eventArrives: return server.canDeliver ? { server.deliverNext() } : nil
+        case .turnTakesQueue: return server.queue.isEmpty ? nil : { server.receive() }
+        case .stopHere: return chat.stopping || !chat.isReady ? nil : { Task { await chat.stop() } }
+        case .stopArrives: return once(isStop, arrived: false, server.arrive)
+        case .stopAnswered: return once(isStop, arrived: true) { server.answer($0) }
+        case .stopElsewhere: return server.queue.isEmpty ? nil : { server.stop() }
+        case .disconnect: return !server.live ? nil : { server.disconnect(); chat.reopen() }
+        case .reconnect: return server.live ? nil : { server.leave(); server.live = true; chat.reopen() }
+        case .subscriptionEnds: return !server.canEnd ? nil : { server.endFollowing() }
+        case .openArrives: return once(isOpen, arrived: false, server.arrive)
+        case .openAnswered: return once({ $0 === server.follower }, arrived: true) { server.answer($0) }
+        // One the chat left for a newer, whenever its answer comes.
+        case .oldOpenAnswered: return once({ isOpen($0) && $0 !== server.follower }, arrived: true) { server.answer($0) }
+        case .leaveAndReturn:
+            return !server.live ? nil : { chat.detach(); server.leave(); chat.attach() }
+        case .noteChanges: return channels.note == "second" || server.names.isEmpty ? nil : { channels.note = "second" }
+        }
     }
 
-    func disconnect() async {
-        server.disconnect()
-        chat.reopen()
-        await until { !chat.loading }
+    /// The same words each time, which someone else said before: only ids tell messages apart.
+    private static let words = "Hello"
+
+    /// What is wrong now, if anything: a message the person sent is in the composer, faded, in the chat or withdrawn by
+    /// a stop, and nowhere twice. `written`: how many they wrote.
+    private func fault(written: Int, quiet: Bool) -> String? {
+        let names = server.entries.map(\.name) + server.queue.map(\.name)
+        if Set(names).count != names.count { return "the channel has a message twice" }
+        let waiting = chat.state.pending.map(\.id)
+        if Set(waiting).count != waiting.count { return "a message is faded twice" }
+        // What the saved copy has, one that still shows as waiting there can have too.
+        guard server.live, !chat.loading else { return nil }
+        let inChat = shown.count { $0 == Self.words } - 1
+        let places = (composer.isEmpty ? 0 : composer.split(separator: "\n").count) + waiting.count + inChat
+        if places + server.withdrawn.count < written { return "a message is lost" }
+        // One whose note changed before it was sent again is another, beside the one the channel has.
+        if places > written + (channels.note == "first" ? 0 : 1) { return "a message shows twice" }
+        guard quiet else { return nil }
+        if Set(waiting) != Set(server.queue.map(\.name)) { return "faded is not what the channel has queued" }
+        if inChat != server.entries.count - 1 { return "an entry does not show" }
+        return nil
     }
 
-    func reconnect() async {
-        server.live = true
-        chat.reopen()
-        await until { chat.isReady }
+    /// What tells one state of everything from another.
+    private func print() -> [[Substring]] {
+        var parts = ["\(chat.state.pending.map(\.id))", "\(server.entries.map(\.name))", "\(server.queue.map(\.name))",
+                     "\(server.withdrawn) \(server.running) \(server.live) \(server.events)", "\(composer) \(channels.note) \(shown.count)",
+                     "\(chat.loading) \(chat.isReady)"]
+        // Everything the store itself remembers, whatever it is called, but not when.
+        for child in [Mirror(reflecting: chat), Mirror(reflecting: chat.state), Mirror(reflecting: channels.drafts)].flatMap(\.children) {
+            guard let label = child.label, !["key", "channels", "_channels", "following", "paging", "_state", "startedAt", "entries", "_drafts",
+                                             "_$observationRegistrar"].contains(label) else { continue }
+            parts.append("\(label) \(child.value)")
+        }
+        for request in server.asked {
+            parts.append("\(request.kind) \(request.answer.map { "\($0)" } ?? "-") \(request === server.follower)")
+        }
+        // Ids are numbered as they come, and sets and dictionaries print in any order.
+        let separators = Array(" ,:()[]{}\"\\".utf8)
+        var numbers: [Substring: Substring] = [:]
+        return parts.map { part in
+            part.utf8.split(whereSeparator: separators.contains).map { word in
+                let word = Substring(word)
+                guard word.utf8.count == 36 else { return word }
+                if numbers[word] == nil { numbers[word] = "#\(numbers.count)" }
+                return numbers[word]!
+            }.sorted()
+        }
+    }
+
+    /// The steps of one order, and what came of it.
+    private struct Order {
+        var steps: [Step] = [], isNew = true, fault: String?
+        var description: String { "\(fault ?? ""): \(steps.map(\.rawValue).joined(separator: " "))" }
+        var length: Int { steps.reduce(0) { $0 + $1.weight } }
+    }
+
+    /// The states the orders reached.
+    private static var seen: Set<[[Substring]]> = []
+
+    /// Plays `steps`, or nil when the last cannot follow on the others, and lets everything under way end from a new state.
+    private static func play(_ steps: [Step]) async -> Order? {
+        let test = await opened(saying: words)
+        var order = Order(), written = 0
+        for step in steps {
+            guard let action = test.action(step) else { return nil }
+            if step == .send, test.composer.isEmpty { written += 1 }
+            await action()
+            await test.settle()
+            order.steps.append(step)
+        }
+        order.fault = test.fault(written: written, quiet: false)
+        order.isNew = seen.insert(test.print()).inserted
+        guard order.fault == nil, order.isNew else { return order }
+        if let reconnect = test.action(.reconnect) { await reconnect() }
+        await test.quiet()
+        order.fault = test.fault(written: written, quiet: true).map { "in the end, " + $0 }
+        return order
+    }
+
+    /// Every order up to `length`, going on once from each state they reach. After each step, and once everything
+    /// under way has ended from there, no message may be lost or doubled.
+    static func everyOrder(upTo length: Int) async {
+        var tried = 0, faults: [String: Order] = [:]
+        // By length, so a state is gone on from where most can still follow.
+        var waiting = [[Order()]] + Array(repeating: [Order](), count: length)
+        for at in 0..<length {
+            let next = waiting[at].flatMap { order in Step.allCases.map { order.steps + [$0] } }
+            // Many at once wake this thread less often.
+            for batch in stride(from: 0, to: next.count, by: 64).map({ next[$0..<min($0 + 64, next.count)] }) {
+                let plays = batch.map { steps in Task { await play(steps) } }
+                for play in plays {
+                    guard let order = await play.value else { continue }
+                    tried += 1
+                    if let fault = order.fault {
+                        if faults[fault] == nil { faults[fault] = order }
+                    } else if order.isNew, order.length < length {
+                        waiting[order.length].append(order)
+                    }
+                }
+            }
+        }
+        Swift.print("\(tried) orders into \(seen.count) states")
+        check(faults.isEmpty, faults.values.map(\.description).sorted().joined(separator: "\n"))
+    }
+
+    /// Says what is wrong, which an optimized `precondition` does not.
+    static func check(_ holds: Bool, _ fault: String = "", line: Int = #line) {
+        if holds { return }
+        Swift.print("line \(line): \(fault)")
+        exit(1)
     }
 
     static func main() async {
-        await sentAgain()
-        await onlyWhatWasSent()
-        await onlyUntouched()
-        await keptWhileAway()
-        await neverByItsWords()
-        await lostWithTheSameWordsThere()
-        await repeatedWhileQueued()
-        await goneWhenItWillNotCome()
-        await stopAnsweredLate()
-        await openedFromBefore()
+        // With steps to play, only those, as a fault names them.
+        let steps = CommandLine.arguments.dropFirst().map { Step(rawValue: $0)! }
+        if !steps.isEmpty {
+            guard let order = await play(steps) else { return check(false, "These steps do not follow on each other.") }
+            return check(order.fault == nil, order.description)
+        }
+        await everyOrder(upTo: 11)
+        await editedBeforeSentAgain()
+        await sentAgainAsItWas()
+        await longAgo()
+        await whileAway()
+        await onAnEarlierRelease()
+        await inADeletedThread()
     }
 
-    /// The same draft sent again after its answer was lost is there once; a changed one is another message, and so are the same words on purpose.
-    static func sentAgain() async {
-        for running in [true, false] {
-            // Sent again before the app hears that it arrived.
-            var test = await opened(running: running)
-            test.server.losesAnswer = true
-            await test.send("Hello")
-            precondition(test.composer == "Hello" && test.faded.isEmpty && test.chat.error != nil)
-            await test.send()
-            test.server.receive()
-            test.server.open()
-            precondition(test.server.sends == 2 && test.server.entries.map(\.text) == ["Hello"] && test.composer.isEmpty)
-            precondition(test.faded.isEmpty && test.shown == ["Hello"])
-            await test.send("Hello")
-            test.server.receive()
-            precondition(test.shown == ["Hello", "Hello"] && test.faded.isEmpty)
+    // MARK: - What it says
 
-            // Changed first.
-            test = await opened(running: running)
-            test.server.losesAnswer = true
-            await test.send("Hello")
-            await test.send("Hello again")
-            test.server.receive()
-            precondition(test.server.entries.map(\.text) == ["Hello", "Hello again"])
-
-            // Heard of once connected again: it leaves the composer, and waits in the chat or is there.
-            test = await opened(running: running)
-            test.server.losesAnswer = true
-            await test.send("Hello")
-            await test.disconnect()
-            await test.reconnect()
-            precondition(test.composer.isEmpty && test.chat.error == nil)
-            precondition(test.faded == (running ? ["Hello"] : []) && test.shown == (running ? [] : ["Hello"]))
-
-            // What the person wrote since stays.
-            test = await opened(running: running)
-            test.server.losesAnswer = true
-            await test.send("Hello")
-            test.channels.drafts[test.key].text = "Hello there"
-            await test.disconnect()
-            await test.reconnect()
-            precondition(test.composer == "Hello there")
-        }
-        // Received long ago, out of the page's reach: sent again it neither posts nor waits.
-        let test = await opened(running: false)
-        test.server.losesAnswer = true
-        await test.send("Hello")
-        test.server.say(300)
-        await test.disconnect()
-        await test.reconnect()
-        await test.send()
-        precondition(test.server.entries.filter { $0.text == "Hello" }.count == 1 && test.faded.isEmpty && test.composer.isEmpty)
+    /// As each app's Send button does, up to where the answer is lost if it is to be.
+    private func send(_ text: String? = nil, context: String? = nil, lost: Bool = false) async {
+        if let text { channels.drafts[key].text = text }
+        _ = chat.send(context: context)
+        await settle()
+        if let files = server.first(isFiles) { server.arrive(files); server.answer(files); await settle() }
+        guard let request = server.first(isSend) else { return }
+        server.arrive(request)
+        server.answer(request, lost: lost)
+        // The news is late, so the draft is back before the app hears that its message is there.
+        await settle()
     }
 
-    /// Sent again with anything else in it, it is another message, however alike the draft looks.
-    static func onlyWhatWasSent() async {
-        for edited in [true, false] {
+    /// A draft put back is the same message only while nobody touched it, whatever it says.
+    private static func editedBeforeSentAgain() async {
+        for edited in ["Yes ", " Yes", "Yes", "Yes, please"] {
             let test = await opened()
-            test.channels.drafts[test.key].attachments = [.reference(.init(kind: .note, resourceID: "n", titleSnapshot: "Note"))]
-            test.server.losesAnswer = true
-            await test.send("Read this")
-            precondition(test.channels.drafts[test.key].attachments.count == 1)
-            if edited { test.channels.note = "second" }
-            await test.send()
-            let digests = test.server.contents.map { try? $0["attachments"]?.decode([Attachment].self).first?.digest }
-            precondition(digests == (edited ? ["first", "second"] : ["first"]), "\(digests)")
-            precondition(test.faded == ["Read this"])
-            test.server.open()
-            test.server.receive()
-            precondition(test.faded.isEmpty && test.shown.count == (edited ? 2 : 1))
-        }
-        // What the app adds by itself makes no other message: the first stands as it came, and one that did not come goes as things are now.
-        for arrived in [true, false] {
-            let test = await opened()
-            if arrived { test.server.losesAnswer = true } else { test.server.losesMessage = true }
-            await test.send("Sum this up", context: "Plan A")
-            test.channels.thisMachineID = "other"
-            await test.send(context: "Plan B")
-            precondition(test.server.sends == 2 && test.server.contents.map { $0["context"]?.string } == [arrived ? "Plan A" : "Plan B"])
-            precondition(test.faded == ["Sum this up"] && test.composer.isEmpty)
-        }
-    }
-
-    /// The draft put back is the same message only while nobody touched it, whatever it says.
-    static func onlyUntouched() async {
-        func lost() async -> Self {
-            let test = await opened()
-            test.server.losesAnswer = true
-            await test.send("Yes")
-            return test
-        }
-        // Cleared and written again on purpose: it stays when the first is heard of, and is sent beside it.
-        var test = await lost()
-        test.channels.drafts[test.key].text = ""
-        test.channels.drafts[test.key].text = "Yes"
-        await test.disconnect()
-        await test.reconnect()
-        precondition(test.composer == "Yes" && test.faded == ["Yes"])
-        await test.send()
-        test.server.receive()
-        precondition(test.shown == ["Yes", "Yes"] && test.faded.isEmpty)
-
-        for changed in ["Yes ", " Yes", "Yes"] {
-            test = await lost()
+            await test.send("Yes", lost: true)
+            check(test.composer == "Yes" && test.faded.isEmpty && test.chat.error != nil)
             test.channels.drafts[test.key].text = ""
-            test.channels.drafts[test.key].text = changed
+            test.channels.drafts[test.key].text = edited
+            // It stays when the first is heard of, and is sent beside it.
+            await test.quiet()
+            check(test.composer == edited && test.faded == ["Yes"])
             await test.send()
-            precondition(test.server.queue.count == 2, changed)
+            check(test.server.queue.count == 2, edited)
         }
         // An editor that writes back what it shows touches nothing.
-        test = await lost()
+        let test = await opened()
+        await test.send("Yes", lost: true)
         test.channels.drafts[test.key].text = "Yes"
         await test.send()
-        precondition(test.server.queue.count == 1)
+        check(test.server.queue.count == 1 && test.faded == ["Yes"])
+        // Nor does anything keep the same words from being sent twice on purpose.
+        await test.send("Yes")
+        check(test.server.queue.count == 2 && test.faded == ["Yes", "Yes"])
     }
 
-    /// A waiting message stays faded while its machine is away, until it is known to have arrived.
-    static func keptWhileAway() async {
-        let test = await opened()
-        await test.send("Hello")
-        await test.send("Hello")
-        precondition(test.faded == ["Hello", "Hello"])
-        await test.disconnect()
-        precondition(test.faded == ["Hello", "Hello"])
-        await test.reconnect()
-        precondition(test.faded == ["Hello", "Hello"])
-        test.server.receive()
-        precondition(test.faded.isEmpty && test.shown == ["Hello", "Hello"])
-    }
-
-    /// Only its own id says that a message arrived, never the same words from another device.
-    static func neverByItsWords() async {
-        let test = await opened()
-        await test.send("Hello")
-        test.server.say(1, "Hello")
-        await test.disconnect()
-        precondition(test.shown == ["Hello"] && test.faded == ["Hello"])
-        await test.reconnect()
-        precondition(test.faded == ["Hello"])
-    }
-
-    /// Nor do they keep a draft that never got there from coming back.
-    static func lostWithTheSameWordsThere() async {
-        let test = await opened()
-        test.server.say(1, "Hello")
-        test.channels.beforeSending = { [chat = test.chat, server = test.server] in
-            server.disconnect()
-            chat.reopen()
-            while chat.loading { try? await Task.sleep(for: .milliseconds(1)) }
-        }
-        await test.send("Hello")
-        precondition(test.composer == "Hello" && test.faded.isEmpty)
-    }
-
-    /// The answer to a repeat can be ahead of the news that it is queued.
-    static func repeatedWhileQueued() async {
-        let test = await opened()
-        test.server.losesAnswer = true
-        await test.send("Hello")
-        test.server.open(saying: [])
-        test.server.holdEvents()
-        await test.send()
-        precondition(test.faded == ["Hello"])
-        test.server.releaseEvents()
-        precondition(test.faded == ["Hello"])
-        test.server.receive()
-        precondition(test.faded.isEmpty && test.shown == ["Hello"])
-    }
-
-    /// It is gone once a stop on any device withdrew it, and when it came long before the chat is opened again.
-    static func goneWhenItWillNotCome() async {
-        var test = await opened()
-        await test.send("Hello")
-        test.server.stop()
-        precondition(test.faded.isEmpty && test.composer.isEmpty)
-
-        for stopped in [true, false] {
-            test = await opened()
-            await test.send("Hello")
-            test.chat.detach()
-            await test.until { !test.server.isFollowed }
-            if stopped { test.server.stop() } else { test.server.receive(); test.server.say(300) }
-            test.chat.attach()
-            await test.until { test.chat.isReady && test.faded.isEmpty }
-        }
-    }
-
-    /// The answer to a stop settles what waited as it was asked, never a message sent since.
-    static func stopAnsweredLate() async {
-        for arrives in [true, false] {
+    /// An attached note goes as it is now, in a message of its own once it changed. What the app adds by itself makes no
+    /// other message: the first stands as it came.
+    private static func sentAgainAsItWas() async {
+        for changed in [true, false] {
             let test = await opened()
-            await test.send("Before")
-            test.server.holdsStop = true
-            let stopping = Task { await test.chat.stop() }
-            await test.until { test.chat.stopping && !test.server.running }
-            if arrives {
-                await test.send("After")
-                test.server.answer()
-                await stopping.value
-                precondition(test.faded == (test.server.queue.isEmpty ? [] : ["After"]) && test.composer.isEmpty)
-            } else {
-                // The answer comes while the message is on its way, which then fails.
-                test.channels.beforeSending = { [server = test.server] in
-                    server.answer()
-                    await stopping.value
-                    server.losesMessage = true
-                }
-                await test.send("After")
-                precondition(test.server.entries.isEmpty && test.faded.isEmpty)
-                precondition(test.composer == "After" && test.chat.error != nil)
-            }
+            test.channels.drafts[test.key].attachments = [.reference(.init(kind: .note, resourceID: "n", titleSnapshot: "Note"))]
+            await test.send("Read this", context: "Plan A", lost: true)
+            if changed { test.channels.note = "second" }
+            test.channels.thisMachineID = "other"
+            await test.send(context: "Plan B")
+            await test.quiet()
+            check(test.server.queue.map(\.digest) == (changed ? ["first", "second"] : ["first"]))
+            check(test.server.contents.map { $0["context"]?.string } == (changed ? ["Plan A", "Plan B"] : ["Plan A"]))
+            check(test.faded.count == test.server.queue.count && test.composer.isEmpty && test.chat.error == nil)
         }
-        // One taken meanwhile, behind another turn, stays until its entry comes.
-        let test = await opened()
-        test.server.holdsStop = true
-        let stopping = Task { await test.chat.stop() }
-        await test.until { test.chat.stopping && !test.server.running }
-        test.server.running = true
-        await test.send("After")
-        test.server.answer()
-        await stopping.value
-        precondition(test.faded == ["After"])
-        test.server.receive()
-        precondition(test.faded.isEmpty && test.shown == ["After"])
     }
 
-    /// A chat opened again on the same connection, as its server asks, can show it as it was before a message
-    /// that was taken meanwhile.
-    static func openedFromBefore() async {
+    /// One received before the page that is loaded neither waits nor is posted again.
+    private static func longAgo() async {
+        for lost in [true, false] {
+            let test = await opened()
+            await test.send("Hello", lost: lost)
+            test.server.disconnect()
+            test.chat.reopen()
+            test.server.receive()
+            test.server.say(300, "later")
+            await test.action(.reconnect)?()
+            await test.quiet()
+            check(test.faded.isEmpty && test.composer == (lost ? "Hello" : ""))
+            if lost { await test.send() }
+            await test.quiet()
+            check(test.server.contents.count == 1 && test.faded.isEmpty && test.composer.isEmpty)
+        }
+    }
+
+    /// While its machine is away a message goes on waiting, whatever the saved copy has with the same words.
+    private static func whileAway() async {
+        let test = await opened(saying: "Hello")
+        await test.send("Hello")
+        await test.quiet()
+        test.server.disconnect()
+        test.chat.reopen()
+        await test.settle()
+        check(!test.chat.isReady && test.faded == ["Hello"] && test.shown == ["Hello"])
+    }
+
+    /// A channel's machine with an earlier release does not say what is queued: one a stop withdrew waits until the
+    /// chat is opened again.
+    private static func onAnEarlierRelease() async {
+        let test = await opened(old: true)
+        await test.send("Hello")
+        await test.quiet()
+        check(test.faded == ["Hello"])
+        test.server.receive()
+        await test.quiet()
+        check(test.faded.isEmpty && test.shown == ["Hello"])
+        await test.send("Stop")
+        test.server.stop()
+        await test.quiet()
+        check(test.faded == ["Stop"])
+        await test.action(.leaveAndReturn)?()
+        await test.quiet()
+        check(test.faded.isEmpty && test.composer.isEmpty)
+    }
+
+    private static func inADeletedThread() async {
         let test = await opened()
-        await test.send("Before")
-        test.server.holdsOpening = true
+        await test.send("Hello")
+        await test.quiet()
+        test.server.isGone = true
         test.server.endFollowing()
-        await test.until { !test.server.holdsOpening }
-        test.server.receive()
-        await test.send("Meanwhile")
-        precondition(test.faded.contains("Meanwhile"))
-        test.server.answer()
-        await test.until { !test.server.isOpening }
-        precondition(test.faded.contains("Meanwhile"))
-        test.server.receive()
-        precondition(!test.faded.contains("Meanwhile") && test.shown.contains("Meanwhile"))
+        await test.quiet()
+        check(test.faded.isEmpty && test.chat.error == nil)
     }
 }

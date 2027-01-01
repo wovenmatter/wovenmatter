@@ -40,7 +40,7 @@ private let unread: Set<String> = [
   "reply.settings.changed", "reply.message.fromChannel",
   "reply.thread.setPinned", "reply.thread.delete", "reply.thread.setTitle", "reply.onboarding.setMainModel",
   "reply.conversation.abort", "reply.conversation.goal", "reply.conversation.close",
-  "reply.message.send", "reply.message.send.duplicate", "reply.message.send.waiting",
+  "reply.message.send", "reply.message.send.duplicate", "reply.message.send.again",
   "reply.tools.refresh", "reply.localServers.changed", "reply.models.setContextWindow",
 ]
 
