@@ -250,6 +250,13 @@ private final class ProcessGroup {
     posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
     posix_spawn_file_actions_adddup2(&actions, output, 1)
     posix_spawn_file_actions_adddup2(&actions, output, 2)
+    #if !canImport(Darwin)
+    // As `closing` has it on a Mac: one that goes on without this server keeps none of its sockets or files
+    // open. One that is closed by now does no harm here.
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
+      if let open = Int32(name), open > 2 { posix_spawn_file_actions_addclose(&actions, open) }
+    }
+    #endif
     // What this server ignores or blocks, the command does not.
     var none = sigset_t(), usual = sigset_t()
     sigemptyset(&none)

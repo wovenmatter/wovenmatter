@@ -466,7 +466,8 @@ behind one adapter interface in the server and are treated alike:
   process has ended. An update (`CLIMaintenance`) leaves its mark first, then
   looks for uses, so one of the two always sees the other. Only starts wait,
   and they hold nothing while they do; a request given up on stops waiting. The
-  updater runs in a process group of its own, which has a mark too, for as long
+  updater is given none of the server's open files or connections, and
+  runs in a process group of its own, which has a mark too, for as long
   as anything in it runs. On Linux what has ended and only waits for its parent
   to ask, which a container's first process may never do, does not count
   (`ProcessLife`); what can't be told does. So the CLI stays held when the server dies

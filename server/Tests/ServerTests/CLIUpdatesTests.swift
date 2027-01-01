@@ -39,6 +39,21 @@ private struct Place {
   }
 }
 
+/// What an update that asks for the CLI now is told, or nil when it may begin. Either way it holds nothing after.
+private func refusal(_ updates: CLIUpdates) -> ProtocolError.Code? {
+  do { try updates.begin("claude", name: "Claude Code").end() } catch { return (error as? ProtocolError)?.code }
+  return nil
+}
+
+/// A process that has ended and been asked how.
+private func ended() throws -> Int32 {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+  try process.run()
+  process.waitUntilExit()
+  return process.processIdentifier
+}
+
 /// A process list as Linux shows it, with the state and group of each process in it.
 private func processes(in folder: URL, _ listed: [(id: Int32, state: String, group: Int32, threads: Int)]) throws -> String {
   try? FileManager.default.removeItem(at: folder)
@@ -57,7 +72,7 @@ func onlyWhatHasEndedCountsAsEnded() async throws {
   let place = try Place()
   defer { place.clean() }
   // A group that is there, of which the list below says what it likes.
-  let child = try ChildProcess(executable: "/bin/sleep", arguments: ["20"], directory: "/", environment: [:])
+  let child = try ChildProcess(executable: "/bin/sleep", arguments: ["60"], directory: "/", environment: [:])
   for _ in 0..<200 where getpgid(child.pid) != child.pid { try await Task.sleep(for: .milliseconds(10)) }
   let id = child.pid, folder = place.root.appendingPathComponent("proc"), other = id + 1, another = id + 2
   #expect(ProcessLife.runs(id) && ProcessLife.runs(-id))
@@ -80,8 +95,12 @@ func onlyWhatHasEndedCountsAsEnded() async throws {
   let path = try processes(in: folder, [(id, "Z", id, 1)])
   try FileManager.default.removeItem(atPath: path + "/1")
   #expect(ProcessLife.runs(-id, in: path) && ProcessLife.runs(-id, in: path + "/missing"))
+  // One that is gone is not looked for.
+  let gone = try ended()
+  #expect(!ProcessLife.runs(gone, in: path) && !ProcessLife.runs(-gone, in: path))
+  // `stop` can return with its last signal only just sent.
   await child.stop()
-  #expect(!ProcessLife.runs(-id) && !ProcessLife.runs(-id, in: path))
+  try await place.wait("The end of the group") { !ProcessLife.runs(-id) }
 }
 
 /// Names no process could have left are told from none, and crash nothing.
@@ -96,7 +115,7 @@ func onlyWhatHasEndedCountsAsEnded() async throws {
       try Data().write(to: file)
       if kind == "updating" {
         #expect(updates.isUpdating("claude") && updates.useNow("claude") == nil, "\(holder)")
-        #expect(throws: ProtocolError.self, "\(holder)") { try updates.begin("claude", name: "Claude Code") }
+        #expect(refusal(updates) == .busy, "\(holder)")
       } else {
         #expect(updates.users("claude") == nil && !updates.isUpdating("claude"), "\(holder)")
       }
@@ -111,15 +130,11 @@ func onlyWhatHasEndedCountsAsEnded() async throws {
 func aServerThatDiesAsItHandsOverNeverFreesTheCLI() async throws {
   let place = try Place()
   defer { place.clean() }
-  let updater = try ChildProcess(executable: "/bin/sleep", arguments: ["20"], directory: "/", environment: [:])
+  let updater = try ChildProcess(executable: "/bin/sleep", arguments: ["60"], directory: "/", environment: [:])
   for _ in 0..<200 where getpgid(updater.pid) != updater.pid { try await Task.sleep(for: .milliseconds(10)) }
-  let server = Process()
-  server.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-  try server.run()
-  server.waitUntilExit()
   var updates = place.updates
   try updates.begin("claude", name: "Claude Code").end()
-  let marks = updates.folder, dead = "claude.updating.\(server.processIdentifier).a", group = "claude.updating.-\(updater.pid).a"
+  let marks = updates.folder, dead = "claude.updating.\(try ended()).a", group = "claude.updating.-\(updater.pid).a"
   updates.list = { folder in
     let names = try? FileManager.default.contentsOfDirectory(atPath: folder)
     // After the first look.
@@ -135,9 +150,10 @@ func aServerThatDiesAsItHandsOverNeverFreesTheCLI() async throws {
   try handOver()
   #expect(updates.useNow("claude") == nil)
   try handOver()
-  #expect(throws: ProtocolError.self) { try updates.begin("claude", name: "Claude Code") }
+  #expect(refusal(updates) == .busy)
+  // `stop` can return with its last signal only just sent.
   await updater.stop()
-  #expect(!place.updates.isUpdating("claude"))
+  try await place.wait("The end of the updater") { !place.updates.isUpdating("claude") }
 }
 
 /// The server is killed while its updater works, and the updater's own process
@@ -151,13 +167,19 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
     Task {
       await hold.run("/bin/sh", ["-c", """
         cd "$1"; echo $$ >> groups
-        ( : > working; i=0; while [ ! -e go ] && [ $i -lt 400 ]; do i=$((i + 1)); echo changing; sleep 0.05; done; echo new > cli; sleep 0.3; : > finished ) &
-        i=0; while [ ! -e working ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
-        """, "updater", root], environment: [:], timeout: .seconds(20))
+        ( i=0; while [ ! -e go ]; do i=$((i + 1)); [ $i -lt 1200 ] || exit 1; echo changing; sleep 0.05; done; echo new > cli; sleep 0.3; : > finished ) &
+        : > working
+        """, "updater", root], environment: [:], timeout: .seconds(60))
     }
-    for _ in 0..<500 where !FileManager.default.fileExists(atPath: root + "/working") { try await Task.sleep(for: .milliseconds(20)) }
-    // Its own process has ended by now, or is about to.
-    try await Task.sleep(for: .milliseconds(200))
+    // Its own process has ended, and the server has asked how.
+    var leader: Int32?
+    for _ in 0..<1000 where leader.map({ kill($0, 0) == 0 }) ?? true {
+      try await Task.sleep(for: .milliseconds(20))
+      guard FileManager.default.fileExists(atPath: root + "/working") else { continue }
+      leader = Int32(try String(contentsOfFile: root + "/groups", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let id = try #require(leader)
+    try #require(kill(id, 0) != 0 && kill(-id, 0) == 0)
     kill(getpid(), SIGKILL)
     // The signal can come a moment after this call.
     try await Task.sleep(for: .seconds(30))
@@ -165,8 +187,7 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
   let other = place.updates
   for _ in 0..<3 {
     #expect(other.isUpdating("claude") && other.useNow("claude") == nil && !other.isUpdating("codex"))
-    let refused = #expect(throws: ProtocolError.self) { try other.begin("claude", name: "Claude Code") }
-    #expect(refused?.code == .busy)
+    #expect(refusal(other) == .busy)
     if let node = Resources.node { #expect(try await place.node(node) == "held") }
     try await Task.sleep(for: .milliseconds(100))
   }
@@ -182,10 +203,39 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
     return use != nil
   }
   #expect(place.has("finished") && place.has("cli"))
-  use?.end()
+  try #require(use).end()
   if let node = Resources.node { #expect(try await place.node(node) == "free") }
   try other.begin("claude", name: "Claude Code").end()
   #expect(place.marks.isEmpty)
+}
+
+/// One that goes on without its server would keep the server's connections open and its addresses taken.
+@Test(.timeLimit(.minutes(1)))
+func anUpdaterIsGivenNothingElseTheServerHasOpen() async throws {
+  let place = try Place()
+  defer { place.clean() }
+  // The two ends of a pipe that any program started now would be given too.
+  var ends: [Int32] = [-1, -1]
+  try #require(pipe(&ends) == 0)
+  let (reading, writing) = (ends[0], ends[1])
+  defer { close(reading) }
+  _ = fcntl(reading, F_SETFL, O_NONBLOCK)
+  let hold = try place.updates.begin("claude", name: "Claude Code"), root = place.root.path
+  let run = Task {
+    await hold.run("/bin/sh", ["-c", #"cd "$1"; echo $$ >> groups; : > working; i=0; while [ ! -e go ] && [ $i -lt 1200 ]; do i=$((i + 1)); sleep 0.05; done"#,
+                               "updater", root], environment: [:], timeout: .seconds(60))
+  }
+  try await place.wait("The updater") { place.has("working") }
+  close(writing)
+  // Its end shows once nobody has the other one.
+  try await place.wait("The end of the pipe") {
+    var byte: UInt8 = 0
+    return read(reading, &byte, 1) == 0
+  }
+  #expect(place.updates.isUpdating("claude") && !place.has("go"))
+  try Data().write(to: place.root.appendingPathComponent("go"))
+  #expect(await run.value.status == 0)
+  hold.end()
 }
 
 /// An updater is done when all it started is, and one that takes too long is
@@ -202,13 +252,13 @@ func anUpdaterEndsWithAllItStarted() async throws {
   #expect(late.status == 7 && late.output == "said\nlast\n" && place.has("late"), "\(late)")
   #expect(await run("kill -TERM $$", .seconds(20)).status == 128 + SIGTERM)
 
-  let stuck = await run("trap '' TERM; (trap '' TERM; i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> beats; sleep 0.05; done) & wait", .milliseconds(600))
+  let stuck = await run("trap '' TERM; (trap '' TERM; i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> beats; sleep 0.05; done) & wait", .seconds(2))
   #expect(stuck.status == -1)
   let beats = place.size("beats")
   try await Task.sleep(for: .milliseconds(400))
   #expect(beats > 0 && place.size("beats") == beats)
   // The command's own process has ended, and what it left is too late.
-  let left = await run("(i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> left; sleep 0.05; done) & exit 0", .milliseconds(600))
+  let left = await run("(i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> left; sleep 0.05; done) & exit 0", .seconds(2))
   let after = place.size("left")
   try await Task.sleep(for: .milliseconds(300))
   #expect(left.status == -1 && after > 0 && place.size("left") == after)
@@ -258,12 +308,11 @@ func aProbeGivenUpOnKeepsItsUseUntilItHasEnded() async throws {
   #expect(place.updates.users("codex") == [getpid()])
   // As `ListRuntimes` gives up on one that is slow.
   ended.cancel()
-  let cancelled = ContinuousClock.now
   // It ignores the first signal. However long that takes, its use goes last.
   try await place.wait("The end of its use") { place.updates.users("codex") == [] }
-  // By itself it would go on for twenty seconds.
-  #expect(ContinuousClock.now - cancelled < .seconds(10))
   let beats = place.size("beats")
+  // It was ended, and not at its own end.
+  #expect(beats < 400 * "x\n".utf8.count)
   try await Task.sleep(for: .milliseconds(300))
   #expect(place.size("beats") == beats)
   #expect(await ended.value?.version == nil)
