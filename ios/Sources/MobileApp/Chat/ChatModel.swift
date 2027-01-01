@@ -59,6 +59,12 @@ final class ChatModel {
         show(sessionID)
     }
 
+    func startChatOnThisDevice() {
+        projectToJoin = nil
+        newChat = deviceDraft
+        show(nil)
+    }
+
     func startChat(in project: ProjectRecord?) {
         let folder = project.flatMap(startingFolder)
         projectToJoin = folder == nil ? project?.id : nil
@@ -86,9 +92,13 @@ final class ChatModel {
 
     // MARK: The new chat
 
+    private var deviceDraft: NewChatDraft {
+        NewChatDraft(folder: nil, thisMachineID: thisDeviceID, harness: { _ in .piDurable })
+    }
+
     /// What the new chat is now. One whose folder was removed is in no project.
     var draft: NewChatDraft {
-        guard var draft = newChat else { return NewChatDraft(folder: nil, thisMachineID: thisDeviceID, harness: { _ in .piDurable }) }
+        guard var draft = newChat else { return deviceDraft }
         // A draft opened before this device's core answered.
         if draft.machineID.isEmpty { draft.machineID = thisDeviceID }
         // A model removed in Settings while this draft was open can't be

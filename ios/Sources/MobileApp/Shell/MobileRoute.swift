@@ -12,7 +12,7 @@ enum MobileRoute: Hashable {
     /// The channels.
     case channels
     case settings(SettingsPage)
-    case vault, scheduledTasks
+    case scheduledTasks, library, vault
     /// One scheduled task, by its entry's id.
     case scheduledTask(String)
     // Pages that hide it.
@@ -24,7 +24,8 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allProjects, .project, .trash, .channels, .settings, .vault, .scheduledTasks, .scheduledTask: false
+        case .allProjects, .project, .trash, .channels, .settings, .scheduledTasks, .scheduledTask,
+             .library, .vault: false
         case .chat, .channel, .artifact: true
         }
     }
@@ -43,6 +44,7 @@ struct MobileRoutePage: View {
         case .trash: TrashPage(model: model).mobileBarInset()
         case .channels: ChannelsPage(model: model).mobilePageSurface().mobileBarInset()
         case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
+        case .library: LibraryPage(model: model).mobileBarInset()
         case .vault:
             VaultSurface(vault: model.app.vault, ask: model.askAboutVaultItem).mobilePageSurface().mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()

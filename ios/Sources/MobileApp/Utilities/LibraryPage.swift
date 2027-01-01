@@ -2,18 +2,15 @@ import QuickLook
 import SwiftUI
 import WovenProtocol
 
-/// The Mac's Library page on a device: one stream of the links, images and
+/// Vault above the Mac's History stream of links, images and
 /// files exchanged in chats, read from the device's own library (its core
 /// keeps the index as a Mac's server does). Order and the sender, project,
 /// agent, type and time filters share one menu in the bar.
 /// 25 items a page, newest first, with the Mac's
 /// pager. A link opens in the browser, an image or file in a preview with its
-/// share button, and each item's menu opens the chat it came from. As the
-/// Library tab, Vault and Scheduled Tasks sit above it.
+/// share button, and each item's menu opens the chat it came from.
 struct LibraryPage: View {
     @Bindable var model: MobileModel
-    /// The Library tab's root, rather than a page pushed onto a stack.
-    var root = false
     @Environment(\.wovenTheme) private var theme
     @State private var preview: URL?
     /// The message an item came from, for a chat the device no longer lists.
@@ -25,11 +22,10 @@ struct LibraryPage: View {
     var body: some View {
         stream
             .mobilePageSurface()
-            .mobilePageTitle("Library", root: root) { LibraryFilterMenu(model: model) }
+            .mobilePageTitle("Library", root: false) { LibraryFilterMenu(model: model) }
             .task(id: LoadKey(query: query, revision: library.revision, page: library.page,
                               connected: model.deviceID != nil)) {
                 try? await Task.sleep(for: .milliseconds(150))
-                // As a tab it is there from launch, so it reads once the device's core is connected.
                 guard !Task.isCancelled, model.deviceID != nil else { return }
                 await library.load(query: query)
             }
@@ -56,13 +52,12 @@ struct LibraryPage: View {
     private var stream: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if root {
-                    place(.container, "Vault", identifier: "library-vault") { model.push(.vault) }
-                    place(.calendarClock, "Scheduled Tasks", identifier: "library-scheduled-tasks") {
-                        model.push(.scheduledTasks)
-                    }
-                    .padding(.bottom, 10)
+                Button { model.push(.vault) } label: {
+                    HomeRowLabel(title: "Vault") { HomeGlyph(glyph: .container) }
                 }
+                .buttonStyle(HomeRowButtonStyle())
+                .accessibilityIdentifier("library-vault")
+                .padding(.bottom, 10)
                 VStack(alignment: .leading, spacing: 10) {
                     WovenSearchField(text: Bindable(library).query.search, prompt: "Search Library")
                         .submitLabel(.search)
@@ -99,16 +94,6 @@ struct LibraryPage: View {
         .refreshable { await library.load(query: query) }
         // A new page opens at its top.
         .id(library.page)
-    }
-
-    /// A row for a page the Library tab holds, as Home's Channels row.
-    private func place(_ glyph: LucideGlyph, _ title: String, identifier: String,
-                       action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HomeRowLabel(title: title) { HomeGlyph(glyph: glyph) }
-        }
-        .buttonStyle(HomeRowButtonStyle())
-        .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder private var content: some View {
