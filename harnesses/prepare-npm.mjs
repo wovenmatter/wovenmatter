@@ -49,7 +49,15 @@ export async function prepareNPM({ prefix, node, bootstrap, securityGraph = join
       await rm(destination, { force: true, recursive: true }); await cp(join(repairs, 'node_modules', name), destination, { recursive: true });
     }
     const require = createRequire(join(stage, 'lib/node_modules/npm/bin/npm-cli.js'));
-    if (typeof require('undici').request !== 'function' || typeof require('ip-address').Address6 !== 'function' || typeof require('minimatch').minimatch !== 'function') throw new Error('Private npm security API verification failed.');
+    if (typeof require('undici').request !== 'function' ||
+        typeof require('ip-address').Address6 !== 'function' ||
+        typeof require('minimatch').minimatch !== 'function' ||
+        typeof require('glob').glob !== 'function' ||
+        typeof require('glob').globSync !== 'function' ||
+        typeof require('postcss-selector-parser') !== 'function' ||
+        typeof require('tar').Unpack?.prototype?.write !== 'function') {
+      throw new Error('Private npm security API verification failed.');
+    }
     await symlink(node, join(stage, 'bin/node'));
     if (!await verified(stage)) throw new Error('Private npm selection failed verification.');
     await rm(file); await rm(join(repairs, 'node_modules'), { recursive: true, force: true });
