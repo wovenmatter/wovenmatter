@@ -126,18 +126,25 @@ extension MachinesStore {
             return
         }
         guard harnessOperations[machineID]?[kind] == nil else { return }
+        if runtimeStatus(kind, on: machineID) == nil { await readRuntimes(on: machineID, checkForUpdates: false) }
+        // Only what the server there has said it can do is asked of it, which one of an earlier release never has.
+        guard let status = runtimeStatus(kind, on: machineID), status.followsIntent == true else {
+            harnessErrors[machineID, default: [:]][kind] = runtimeStatus(kind, on: machineID) == nil
+                ? "That machine didn’t say what is installed. Check again." : HarnessInstallation.updateWovenFirst(kind)
+            return
+        }
         // The server refuses an update of another installation than the one named here.
-        let installation = operation == .update ? harness(kind, on: machineID)?.installation?.identity : nil
-        if operation == .update, latestVersions[machineID]?[kind]?.covers(installation) != true {
+        guard let request = status.request(operation == .update ? .update : .install),
+              operation == .install || latestVersions[machineID]?[kind]?.covers(request.installation) == true else {
             harnessErrors[machineID, default: [:]][kind] = "\(kind.displayName) changed on that machine since it was checked. Check for updates again."
             return
         }
+        guard harnessOperations[machineID]?[kind] == nil else { return }
         harnessOperations[machineID, default: [:]][kind] = operation
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
-            var status = try await server.call(InstallRuntime(runtime: kind.runtime, intent: operation == .update ? .update : .install,
-                                                              installation: installation))
+            var status = try await server.call(request)
             releasesReadAt[machineID] = nil
             status.latestVersion = release(kind, of: status, on: machineID)?.version
             if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
@@ -207,6 +214,10 @@ extension MachinesStore {
         if runtimeReads[machineID] == read { runtimeReads[machineID] = nil }
     }
 
+    private func runtimeStatus(_ kind: AgentRuntimeKind, on machineID: String) -> RuntimeStatus? {
+        machineRuntimes[machineID]?.first { $0.runtime == kind.runtime }
+    }
+
     /// The release found for the installation `status` is of, nil when that one has not been checked.
     private func release(_ kind: AgentRuntimeKind, of status: RuntimeStatus, on machineID: String)
         -> UpdateCheck.Release<RuntimeInstallation.Identity>? {
@@ -227,7 +238,7 @@ extension MachinesStore {
             let check: UpdateCheck = status.statusTimedOut == true ? .unavailable
                 : UpdateCheck(checked: release != nil, installed: status.version,
                               latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable,
-                              canUpdate: status.installation?.canUpdate ?? true)
+                              canUpdate: status.request(.update) != nil)
             let failures = harnessFailures[machineID]?[kind] ?? 0
             var components = [HarnessComponent(
                 id: kind.rawValue,
@@ -250,6 +261,7 @@ extension MachinesStore {
             installations[kind] = HarnessInstallation(
                 runtimeKind: kind, state: state, components: components, isInstalled: status.isReady,
                 installation: status.installation, incompatible: status.incompatible,
+                needsWovenUpdate: kind != .defaultAgent && status.followsIntent != true,
                 versionCheck: check,
                 failureCount: failures,
                 diagnostic: failures > 0 ? harnessErrors[machineID]?[kind] : nil)

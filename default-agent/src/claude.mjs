@@ -61,10 +61,11 @@ function limitsEnvironment() {
   return env;
 }
 
-// Uses Claude Code until the query is closed, which every caller does.
-async function sdkQuery(options) {
+// Uses Claude Code until the query is closed, which every caller does. Once its abort signal has
+// fired no query is made, also while it waits for an update of Claude Code.
+export async function sdkQuery(options) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
-  const end = await useClaude();
+  const end = await useClaude({ signal: options.options.abortController?.signal });
   try {
     const pathToClaudeCodeExecutable = claudeExecutable();
     const session = query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });

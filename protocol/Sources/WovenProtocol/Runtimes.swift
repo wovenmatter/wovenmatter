@@ -35,6 +35,10 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
   /// The installed CLI lacks something Woven Matter runs it through, in words
   /// for people. Nil when it has it or could not be asked.
   public var incompatible: String?
+  /// The server does what `InstallRuntime.intent` says and no more. Nil from
+  /// one of an earlier release, which updates a CLI that is there whatever is
+  /// asked, and whichever it is: ask it for neither (`request`).
+  public var followsIntent: Bool?
 
   public init(runtime: RuntimeKind, name: String, installed: Bool, adapterInstalled: Bool? = nil,
               adapterVersion: String? = nil, installingAdapter: Bool = false, version: String? = nil, signedIn: Bool? = nil,
@@ -54,6 +58,15 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
 
   /// A session can start with it: the CLI and, where it has one, the adapter are here.
   public var isReady: Bool { installed && adapterInstalled != false }
+
+  /// What asks this machine's server to install this CLI, or to update the
+  /// installation this names. Nil when the server has not said that it can do just that.
+  public func request(_ intent: InstallRuntime.Intent) -> InstallRuntime? {
+    guard followsIntent == true else { return nil }
+    guard intent == .update else { return InstallRuntime(runtime: runtime, intent: intent) }
+    guard installed, let installation, installation.canUpdate else { return nil }
+    return InstallRuntime(runtime: runtime, intent: intent, installation: installation.identity)
+  }
 }
 
 /// The person's own installation of a harness CLI: the one this machine's

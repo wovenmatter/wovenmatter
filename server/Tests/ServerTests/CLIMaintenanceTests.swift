@@ -110,9 +110,11 @@ private final class Fixture: Sendable {
     maintenance.programs = { self.state.withLock { $0.programs } }
     maintenance.run = { executable, arguments, environment, _ in
       if arguments == ["--version"] {
-        return self.state.withLock { $0.versions[executable] }.map { (0, $0) } ?? (127, "cannot run")
+        return self.state.withLock { $0.versions[executable] }.map { (0, $0, "") } ?? (127, "", "cannot run")
       }
-      if arguments.last == "--help" { return self.state.withLock { $0.help } }
+      return self.state.withLock { ($0.help.status, $0.help.output, "") }
+    }
+    maintenance.change = { _, executable, arguments, environment, _ in
       self.state.withLock { $0.ran.append([executable] + arguments); $0.environments.append(environment) }
       return self.state.withLock { $0.updater }?() ?? (0, "")
     }
@@ -144,9 +146,6 @@ private func harness(_ kind: RuntimeKind) throws -> Harness { try #require(Harne
     }
   }
   #expect(!RuntimeStatus.isNewer("2.0", than: "2.0.0") && !RuntimeStatus.isNewer("2.0.0+a", than: "2.0.0"))
-  #expect(versionNumber("codex-cli 0.181.0-alpha.34\n") == "0.181.0-alpha.34")
-  #expect(versionNumber("grok 1.0.122 (6601fc1d2a9d) [stable]") == "1.0.122")
-  #expect(versionNumber("opencode v2.7.0") == "2.7.0" && versionNumber("2.1.358 (Claude Code)") == "2.1.358")
 }
 
 @Test func anOldPeersStatusAndInstallRequestStillRead() throws {
@@ -218,48 +217,64 @@ private func harness(_ kind: RuntimeKind) throws -> Harness { try #require(Harne
 
 /// On Linux a command someone installed with the npm of an earlier release's
 /// Node is found through the link the release makes to it, for an older Node
-/// and for the same version. It is still npm's, where it is, and the account's own npm
-/// updates it: the npm and Node that earlier release left are never run.
-@Test(arguments: ["22.1.0", "24.0.0"])
+/// and for the same version. It is still npm's, where it is. The npm and Node
+/// that release left there are never run: the account's own npm updates it, or the person does.
+@Test(.timeLimit(.minutes(1)), arguments: ["22.1.0", "24.0.0"])
 func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: String) async throws {
   let fixture = try Fixture()
   let service = fixture.home + "/.local/share/woven-server", earlier = service + "/node/v\(version)"
-  // `npm` puts an npm beside it, as those releases did.
   _ = try fixture.npm(earlier, "@openai/codex", "codex")
-  try fixture.file(earlier + "/bin/node")
-  try fixture.file(service + "/release.next/node/bin/node")
+  // As the CLI prints it, from a file the update replaces.
+  let package = earlier + "/lib/node_modules/@openai/codex"
+  try fixture.file(package + "/bin/codex.js", "#!/bin/sh\necho \"codex-cli $(cat '\(package)/version')\"\n")
+  try fixture.file(package + "/version", "1.0.0")
+  // What that release left says so when it is run.
+  let trap = fixture.root + "/trapped"
+  for tool in ["npm", "npx", "node"] { try fixture.file("\(earlier)/bin/\(tool)", "#!/bin/sh\necho \(tool) >> '\(trap)'\nexit 1\n") }
+  try fixture.file(service + "/release.next/node/bin/node", "#!/bin/sh\necho own node >> '\(trap)'\nexit 1\n")
   let linked = await ChildProcess.run("/bin/sh", ["-c", "set -eu\nroot='\(service)'\n\(LinuxInstall.commandsStep)\nmv \"$root/release.next\" \"$root/release\""])
   #expect(linked.status == 0, "\(linked.output)")
   let commands = service + "/release/commands", path = commands + "/codex"
   #expect(ChildProcess.find("codex", path: commands) == path && ChildProcess.find("node", path: commands) == commands + "/node")
+  let before = try FileManager.default.contentsOfDirectory(atPath: commands).sorted()
 
-  // An account whose search path still names the earlier folder changes nothing.
-  let tools = fixture.root + "/person/bin", resources = service + "/release/resources"
-  let environment = ["PATH": "\(earlier)/bin:\(tools):\(commands)", "WOVEN_RESOURCES": resources]
-  // This computer can have an npm where Woven always looks.
+  // Without an npm of the account's own it is the person's to move, even where the search path still names the earlier folder.
+  let tools = fixture.root + "/person/bin"
+  let environment = ["PATH": "\(earlier)/bin:\(tools):\(commands)", "WOVEN_RESOURCES": service + "/release/resources",
+                     "WOVEN_NODE": service + "/release/node/bin/node"]
   let none = try fixture.read(.codex, path, environment)
-  #expect(none.report.owner == .npm && none.updater?.executable.hasPrefix(service) != true)
-  #expect(none.updater != nil || none.guidance?.contains("npm install --global --prefix \(earlier) @openai/codex@latest") == true)
+  #expect(none.report.owner == .npm && none.updater == nil)
+  #expect(none.guidance?.contains("npm install --global --prefix \(earlier) @openai/codex@latest") == true)
+  // Nor does a link of the account's to the npm there count as its own.
+  try fixture.link(tools + "/npm", to: earlier + "/bin/npm")
+  #expect(try fixture.read(.codex, path, environment).updater == nil)
 
-  let npm = try fixture.file(tools + "/npm")
+  // The account's own npm, with the Node beside it, really run.
+  try FileManager.default.removeItem(atPath: tools + "/npm")
+  try fixture.file(tools + "/node")
+  let npm = try fixture.file(tools + "/npm", "#!/bin/sh\necho \"$(command -v node) $PATH\" > '\(fixture.root)/ran'\necho 1.1.0 > '\(package)/version'\n")
   let found = try fixture.read(.codex, path, environment)
-  #expect(found.report.owner == .npm && found.path == path && found.root == earlier + "/lib/node_modules/@openai/codex")
+  #expect(found.report.owner == .npm && found.path == path && found.root == package)
   #expect(found.updater?.executable == npm)
   #expect(found.updater?.arguments == ["install", "--global", "--prefix", earlier, "@openai/codex@latest"])
-  let search = found.updater?.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
-  #expect(search.first == tools && search.contains(commands) && !search.contains(earlier + "/bin"))
-
-  // The new release replaces the package, and the links that lead to it stay.
   var maintenance = fixture.maintenance
+  (maintenance.run, maintenance.change) = (CLIMaintenance().run, CLIMaintenance().change)
   maintenance.environment = environment
   fixture.publish("1.1.0")
-  fixture.select("codex", path, version: "1.0.0")
-  fixture.state.withLock { $0.updater = { [unowned fixture] in fixture.select("codex", path, version: "1.1.0"); return (0, "") } }
+  fixture.select("codex", path, version: nil)
   try await maintenance.update(harness(.codex), RuntimeInstall(intent: .update, installation: found.report.identity))
-  #expect(fixture.ran.map(\.first) == [npm])
+  let ran = try String(contentsOfFile: fixture.root + "/ran", encoding: .utf8)
+  #expect(ran.hasPrefix(tools + "/node ") && !ran.contains(service), "\(ran)")
+  #expect(!FileManager.default.fileExists(atPath: trap))
+  #expect(try FileManager.default.contentsOfDirectory(atPath: commands).sorted() == before)
   // What runs it was started by the link's name, on the release's Node.
   let running = RunningProgram(pid: 9, path: service + "/release/node/bin/node", arguments: ["node", path])
-  #expect(running.runs(from: try #require(found.root)) == true)
+  #expect(running.runs(from: package) == true)
+
+  // An updater that follows its own link is not run through Woven's.
+  let standalone = try fixture.codexStandalone("1.0.0"), through = try fixture.link(commands + "/codex", to: standalone)
+  let vendor = try fixture.read(.codex, through, environment)
+  #expect(vendor.report.owner == .unknown && vendor.updater == nil && vendor.guidance?.contains("through a link") == true)
 }
 
 /// A path in Homebrew's folders is no evidence that Homebrew installed the CLI there.
@@ -489,35 +504,35 @@ func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: Strin
   let fixture = try Fixture()
   let codex = try harness(.codex), maintenance = fixture.maintenance
   fixture.state.withLock { $0.pages["https://releases.openai.com/codex/channels/latest"] = #"{"tag_name":"rust-v1.1.0"}"# }
-  await #expect(throws: ProtocolError.self) { try await maintenance.change(codex, RuntimeInstall(intent: .update)) }
+  await #expect(throws: ProtocolError.self) { try await maintenance.carryOut(codex, RuntimeInstall(intent: .update)) }
   let path = try fixture.codexStandalone("1.0.0")
   fixture.select("codex", path, version: "1.0.0")
   // An earlier release's app says neither. Its page may be old and mean to install what is here by now,
   // so a CLI that is behind is left as it is, as with an install and with a word this server doesn't know.
   for request in [RuntimeInstall(), RuntimeInstall(intent: .install), RuntimeInstall(intent: .init(rawValue: "repair"))] {
-    try await maintenance.change(codex, request)
+    try await maintenance.carryOut(codex, request)
     #expect(fixture.ran.isEmpty)
   }
   let old = try JSONDecoder().decode(InstallRuntime.self, from: Data(#"{"runtime":"codex"}"#.utf8))
-  try await maintenance.change(codex, RuntimeInstall(intent: old.intent, installation: old.installation))
+  try await maintenance.carryOut(codex, RuntimeInstall(intent: old.intent, installation: old.installation))
   #expect(fixture.ran.isEmpty)
   fixture.state.withLock { $0.updater = { [unowned fixture] in fixture.select("codex", path, version: "1.1.0"); return (0, "") } }
-  try await maintenance.change(codex, fixture.update(.codex))
+  try await maintenance.carryOut(codex, fixture.update(.codex))
   #expect(fixture.ran == [[path, "update"]])
 
   // A missing CLI is installed either way.
   for request in [RuntimeInstall(), RuntimeInstall(intent: .install)] {
     fixture.select("codex", nil, version: nil)
-    try await maintenance.change(codex, request)
+    try await maintenance.carryOut(codex, request)
     #expect(fixture.ran.last == ["/bin/sh", "-c", try #require(codex.install?.command)])
   }
   // A prerelease on no known channel is not moved back to the released line.
   fixture.state.withLock { $0.ran = [] }
   fixture.select("codex", path, version: "codex-cli 1.1.0-alpha.2")
-  await #expect(throws: ProtocolError.self) { try await maintenance.change(codex, fixture.update(.codex)) }
+  await #expect(throws: ProtocolError.self) { try await maintenance.carryOut(codex, fixture.update(.codex)) }
   // An installation nobody can vouch for is refused with its guidance, not run.
   fixture.select("codex", try fixture.file(fixture.root + "/bin/codex"), version: "1.0.0")
-  let refused = await #expect(throws: ProtocolError.self) { try await maintenance.change(codex, fixture.update(.codex)) }
+  let refused = await #expect(throws: ProtocolError.self) { try await maintenance.carryOut(codex, fixture.update(.codex)) }
   #expect(refused?.message.contains("leaves it alone") == true && fixture.ran.isEmpty)
 }
 
@@ -562,6 +577,22 @@ func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: Strin
   let codex = try fixture.codexStandalone("2.0.0")
   fixture.select("codex", codex, version: "2.0.0")
   fixture.state.withLock { $0.pages["https://releases.openai.com/codex/channels/latest"] = #"{"tag_name":"rust-v2.1.0"}"# }
+  // What a Node program with a title of its own runs is no doubt for a CLI that is a program itself, only for a script.
+  let titled = [RunningProgram(pid: 96, path: "/usr/bin/node", arguments: ["my-server"])]
+  for (kind, command, path, page) in [
+    (RuntimeKind.claudeCode, "claude", native, "https://downloads.claude.ai/claude-code-releases/latest"),
+    (.grokBuild, "grok", try fixture.link(fixture.home + "/.grok/bin/grok", to: fixture.file(fixture.home + "/.grok/downloads/grok-2")), "https://x.ai/cli/stable"),
+    (.openCode, "opencode", try fixture.file(fixture.home + "/.opencode/bin/opencode"), "https://opencode.ai/update/api/latest/cli/npm"),
+  ] {
+    fixture.state.withLock { $0.pages[page] = kind == .openCode ? #"{"version":"2.1.0"}"# : "2.1.0" }
+    fixture.select(command, path, version: "2.0.0")
+    let file = try #require(CLIInstallation.real(path))
+    try Data([0xcf, 0xfa, 0xed, 0xfe]).write(to: URL(fileURLWithPath: file))
+    #expect(try await refusal(titled, kind) == nil, "\(kind)")
+    #expect(try await refusal(titled + [RunningProgram(pid: 97, path: file)], kind)?.contains("process 97") == true, "\(kind)")
+    try fixture.file(file, "#!/usr/bin/env node\n")
+    #expect(try await refusal(titled, kind)?.contains("Process 96 (my-server) may be running") == true, "\(kind)")
+  }
   let running = [RunningProgram(pid: 95, path: CLIInstallation.real(codex))]
   #expect(try await refusal(running, .codex) == nil)
   let chat = try #require(fixture.updates.useNow("codex"))
@@ -602,14 +633,23 @@ func oneUpdateAtATimeHoldsEveryNewStartOnTheMachine() async throws {
   await #expect(throws: (any Error).self) { try await waiting.value }
   again.end()
 
-  // What a server that died left behind holds nothing, even once its process id is another's.
+  // What a server that died left behind holds nothing, even once its process id is another's. A mark nobody
+  // can be told from holds.
   let dead = Process()
   dead.executableURL = URL(fileURLWithPath: "/usr/bin/true")
   try dead.run()
   dead.waitUntilExit()
   let folder = fixture.updates.folder
-  try "\(dead.processIdentifier)\n".write(to: folder.appendingPathComponent("claude.updating"), atomically: true, encoding: .utf8)
-  #expect(!other.isUpdating("claude"))
+  let unknown = folder.appendingPathComponent("claude.updating.someone")
+  try Data().write(to: unknown)
+  #expect(other.isUpdating("claude") && other.useNow("claude") == nil)
+  try FileManager.default.removeItem(at: unknown)
+  for holder in [dead.processIdentifier, -dead.processIdentifier, getpid()] {
+    let mark = folder.appendingPathComponent("claude.updating.\(holder).a")
+    try Data().write(to: mark)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -400 * 24 * 3600)], ofItemAtPath: mark.path)
+    #expect(!other.isUpdating("claude") && !FileManager.default.fileExists(atPath: mark.path), "\(holder)")
+  }
   let gone = folder.appendingPathComponent("claude.use.\(dead.processIdentifier).a"), reused = folder.appendingPathComponent("claude.use.\(getpid()).b")
   for file in [gone, reused] { try Data().write(to: file) }
   try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -400 * 24 * 3600)], ofItemAtPath: reused.path)
@@ -629,9 +669,7 @@ func startsAndUpdatesOfSeveralServersNeverOverlap() async throws {
   let seen = Mutex(Seen())
   var base = fixture.maintenance
   base.patience = .milliseconds(30)
-  let run = base.run
-  base.run = { executable, arguments, environment, timeout in
-    guard arguments.first == "install" else { return await run(executable, arguments, environment, timeout) }
+  base.change = { _, _, _, _, _ in
     seen.withLock { $0.replacing += 1; if $0.using > 0 || $0.replacing > 1 { $0.overlaps += 1 } }
     try? await Task.sleep(for: .milliseconds(15))
     seen.withLock { $0.replacing -= 1; $0.replaced += 1; if $0.using > 0 { $0.overlaps += 1 } }
@@ -701,7 +739,7 @@ func nodesUsesAndThisServersUpdatesSeeEachOther() async throws {
     let end;
     process.stdin.on('data', async text => {
       for (const word of text.trim().split('\\n')) {
-        if (word === 'use') { end = await useClaude(process.argv[2]); console.log('using'); }
+        if (word === 'use') { end = await useClaude({ folder: process.argv[2] }); console.log('using'); }
         if (word === 'end') { end(); console.log('ended'); }
       }
     });
@@ -786,6 +824,131 @@ func runningProgramsAreSeenByTheFileTheyRun() async throws {
   #expect(running.map(\.pid) == [child.processIdentifier])
   let started = try #require(RunningProgram.started(child.processIdentifier))
   #expect(abs(started.timeIntervalSinceNow) < 30)
+}
+
+/// Only what the provider's own CLI says of itself on its standard output is its version.
+@Test func aVersionIsOnlyWhatTheProviderSaysOfItself() async throws {
+  func read(_ kind: RuntimeKind, _ text: String) throws -> String? { versionNumber(text, of: try harness(kind)) }
+  for (kind, said) in [(RuntimeKind.claudeCode, "2.1.358 (Claude Code)"), (.codex, "codex-cli 2.1.358"),
+                       (.grokBuild, "grok 2.1.358 (6601fc1d2a9d) [stable]"), (.openCode, "opencode v2.1.358"), (.openCode, "2.1.358")] {
+    #expect(try read(kind, said + "\n") == "2.1.358", "\(said)")
+    for other in ["(node:12) Warning: needs Node 20.1.0 or newer", "Node.js v18.0.0 is deprecated", "Update 9.9.9 is out!"] {
+      // A warning beside it changes nothing when the line names the CLI. A bare number has to be all there is.
+      #expect(try read(kind, other + "\n" + said) == (said == "2.1.358" ? nil : "2.1.358"), "\(other) \(said)")
+      #expect(try read(kind, other) == nil, "\(other)")
+    }
+    for broken in ["development", "", "unknown", said + "\n" + said.replacingOccurrences(of: "2.1.358", with: "2.1.359"),
+                   said.replacingOccurrences(of: "2.1.358", with: "2"), said.replacingOccurrences(of: "2.1.358", with: "2.1.358beta"),
+                   said.replacingOccurrences(of: "2.1.358", with: "2.1.")] {
+      #expect(try read(kind, broken) == nil, "\(broken)")
+    }
+  }
+  #expect(try read(.codex, "codex-cli 0.171.0-alpha.3") == "0.171.0-alpha.3" && read(.codex, "codex-cli 1.2.0+build.5") == "1.2.0")
+  // Another program of the name says another one.
+  #expect(try read(.codex, "node v20.1.0") == nil && read(.grokBuild, "codex-cli 1.0.0") == nil)
+
+  // A real program: what it writes to its standard error is never read, before an update or after.
+  let fixture = try Fixture()
+  let path = try fixture.codexStandalone("1.0.0")
+  fixture.select("codex", path, version: nil)
+  fixture.state.withLock { $0.pages["https://releases.openai.com/codex/channels/latest"] = #"{"tag_name":"rust-v1.1.0"}"# }
+  var maintenance = fixture.maintenance
+  maintenance.run = CLIMaintenance().run
+  let file = try #require(CLIInstallation.real(path))
+  func update(_ before: String, _ after: String = "exit 1") async throws -> String? {
+    try fixture.file(file, "#!/bin/sh\n\(before)\n")
+    fixture.state.withLock { $0.ran = []; $0.updater = { [unowned fixture] in
+      _ = try? fixture.file(file, "#!/bin/sh\n\(after)\n")
+      return (0, "")
+    } }
+    do { try await maintenance.update(harness(.codex), fixture.update(.codex)) } catch { return "\(error)" }
+    return nil
+  }
+  let warns = "echo '(node:1) Warning: 9.9.9' >&2; "
+  for unknown in ["echo development", "echo 'codex-cli 1.0.0' >&2", "echo 'needs 1.0.0 of node'"] {
+    #expect(try await update(unknown)?.contains("gives no version") == true && fixture.ran.isEmpty, "\(unknown)")
+  }
+  #expect(try await update(warns + "echo codex-cli 1.0.0", warns + "echo codex-cli 1.1.0") == nil && fixture.ran.count == 1)
+  for unknown in ["echo development", "echo 'codex-cli 1.1.0' >&2", warns + "echo"] {
+    #expect(try await update("echo codex-cli 1.0.0", unknown)?.contains("gives no version") == true && fixture.ran.count == 1, "\(unknown)")
+  }
+}
+
+/// Settings that are there and can't be followed are no default: the updater
+/// might take another channel or another installation than Woven Matter believes.
+@Test func settingsThatCanNotBeReadHoldOffTheUpdate() async throws {
+  let fixture = try Fixture()
+  let claude = try fixture.claudeNative("2.0.0"), settings = fixture.home + "/.claude/settings.json"
+  let npm = try fixture.npm(fixture.root + "/node", "@anthropic-ai/claude-code", "claude")
+  func channels() throws -> [String?] {
+    try [claude, npm].map { path in
+      let found = try fixture.read(.claudeCode, path)
+      #expect((found.updater == nil) == (found.channel == nil) && (found.updater != nil || found.guidance?.contains("channel") == true))
+      return found.channel
+    }
+  }
+  #expect(try channels() == ["latest", "latest"])
+  for (text, channel) in [("{}", "latest"), (#"{"autoUpdatesChannel":"stable"}"#, "stable"), ("", nil), ("{", nil), ("[]", nil),
+                          (#"{"autoUpdatesChannel":null}"#, nil), (#"{"autoUpdatesChannel":["stable"]}"#, nil),
+                          ("{\"autoUpdatesChannel\":\"stable\" oops}", nil)] as [(String, String?)] {
+    try fixture.file(settings, text)
+    #expect(try channels() == [channel, channel], "\(text)")
+  }
+  try FileManager.default.removeItem(atPath: settings)
+  try fixture.link(settings, to: fixture.root + "/missing.json")
+  #expect(try channels() == [nil, nil])
+  try fixture.file(settings, "{}")
+  if getuid() != 0 {
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: settings)
+    #expect(try channels() == [nil, nil])
+  }
+
+  let grok = try fixture.link(fixture.home + "/.grok/bin/grok", to: fixture.file(fixture.home + "/.grok/downloads/grok-1"))
+  let config = fixture.home + "/.grok/config.toml"
+  func vendor(_ text: String) throws -> String? {
+    try fixture.file(config, text)
+    let found = try fixture.read(.grokBuild, grok)
+    #expect((found.updater == nil) == (found.guidance != nil), "\(text)")
+    return found.updater == nil ? nil : found.channel
+  }
+  #expect(try fixture.read(.grokBuild, grok).channel == "stable")
+  // Every way to write the two keys, and text that only looks like them.
+  for text in ["[cli]\ninstaller = \"internal\"\nchannel = 'alpha' # mine\n", "cli.installer = \"internal\"\ncli.channel = \"alpha\"",
+               "[ \"cli\" ]\n\"channel\"=\"alpha\"\r\n", "'cli' . \"channel\" = \"alpha\"", "[other]\na = [1,\n  \"]\", # ]\n]\n[cli]\nchannel = \"alpha\"",
+               "note = \"\"\"\n[cli]\ninstaller = \"npm\"\n\"\"\"\n[cli]\nchannel = \"alpha\""] {
+    #expect(try vendor(text) == "alpha", "\(text)")
+  }
+  for text in ["", "# [cli]\n", "[cli]\nauto_update = true", "[cli.more]\ninstaller = \"npm\"", "[other]\ninstaller = \"npm\"\nchannel = \"alpha\"", "x = { cli = 1 }\nwhen = 2026-01-02T03:04:05Z"] {
+    #expect(try vendor(text) == "stable", "\(text)")
+  }
+  for text in ["cli.installer = \"npm\"", "\"cli\".'installer' = \"npm\"", "[\"cli\"]\n'installer' = \"npm\"", "cli = { installer = \"npm\" }",
+               "[cli]\ninstaller = \"\"\"npm\"\"\"", "[cli]\ninstaller = \"n\\u0070m\"", "[cli]\ninstaller = 3", "[[cli]]\ninstaller = \"npm\"",
+               "[cli]\ninstaller = \"internal\"\ninstaller = \"npm\"", "[cli.installer]\nname = \"npm\"", "[cli]\nchannel = true",
+               "\"c\\u006ci\".installer = \"npm\"", "[cli\nchannel = \"alpha\"", "[cli]\nchannel = \"alpha", "[cli]\nchannel \"alpha\"", "[cli]\na = [1,\nchannel = \"alpha\"",
+               "a = \"\\"] {
+    #expect(try vendor(text) == nil, "\(text)")
+  }
+}
+
+/// A Mac and a Linux machine on different releases, either way round.
+@Test func aServerIsAskedOnlyForWhatItSaidItCanDo() async throws {
+  // What the release before this one answers, and a newer server, read by this release's app.
+  let old = #"{"runtime":"codex","name":"Codex","installed":true,"installingAdapter":false,"version":"1.0.0","latestVersion":"1.1.0","accounts":[]}"#
+  var status = try JSONDecoder().decode(RuntimeStatus.self, from: Data(old.utf8))
+  #expect(status.updateAvailable && status.request(.update) == nil && status.request(.install) == nil)
+  // One that names an installation but not that it follows the intent is no better, nor is the reverse.
+  status.installation = RuntimeInstallation(owner: .npm, path: "/bin/codex", canUpdate: true)
+  #expect(status.request(.update) == nil && status.request(.install) == nil)
+  status.followsIntent = true
+  #expect(status.request(.update)?.installation == status.installation?.identity && status.request(.update)?.intent == .update)
+  #expect(status.request(.install)?.intent == .install)
+  status.installation?.canUpdate = false
+  #expect(status.request(.update) == nil)
+  status.installation = nil
+  #expect(status.request(.update) == nil)
+  // The release before this one's app reads this server's answer, and its request never updates (`onlyARequestThatSaysSoUpdates`).
+  struct Before: Decodable { var runtime: String; var installed: Bool; var version: String? }
+  #expect(try JSONDecoder().decode(Before.self, from: JSONEncoder().encode(status)).version == "1.0.0")
 }
 
 @Test func aCLIWithoutWhatWovenNeedsSaysSo() async throws {

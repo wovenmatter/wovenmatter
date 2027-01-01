@@ -40,6 +40,9 @@ the row says **Couldn’t check**. You can still update the other harnesses.
   the copy your chats use, and stays on the channel it follows, such as
   Claude Code's stable channel.
 
+A machine whose Woven Matter is of an earlier release may have to be updated
+first. Its harnesses say so, and can then be installed and updated from here.
+
 If Woven Matter can't tell what installed a harness, or another tool such as
 mise manages it, it leaves the harness alone. Its row says how to update it, here
 and under **Software** on the harness's page in **Settings → Agents**. **Update
@@ -59,9 +62,9 @@ own installations and update separately.
 Finish active chats before updating a harness they use. While one is working,
 Woven Matter doesn't start the update and says so. Pi Durable and channels
 count too when they use your Claude subscription, and so does a harness running
-in Terminal, except a Codex installed with its own installer. When Woven Matter
-can't tell what a running Node program is, it leaves the harness alone and names
-the program. Messages sent during an update wait for it to end. Don't start the
+in Terminal, except a Codex installed with its own installer. A harness that
+itself runs on Node is left alone while Woven Matter can't tell what another
+Node program is; the message names that program. Messages sent during an update wait for it to end. Don't start the
 harness in Terminal until the update has finished.
 Updating Woven Matter on a machine restarts its server, which stops the work running there.
 

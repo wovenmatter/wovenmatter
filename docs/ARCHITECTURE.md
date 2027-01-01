@@ -137,7 +137,8 @@ and then `release/commands`, which holds Node and nothing else of Woven's.
 Earlier releases kept Node with its npm in `node/`. An install reads that folder
 only to link the commands someone installed there into `release/commands`, without
 any Node or package manager. It changes and removes nothing in it. Updating such a command later, which the
-person asks for, uses the account's own npm, never the one in that folder. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+person asks for, uses the account's own npm, never the one in that folder; without
+one the person is told how to. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
@@ -444,9 +445,14 @@ behind one adapter interface in the server and are treated alike:
   leaves alone and says how to update by hand. The newest release is the one
   published where that owner gets it, on the channel the installation
   follows; when either is not certain, it is unknown, never "up to date", and
-  there is no update. A release that was looked up belongs to the installation
+  there is no update. That goes for settings that are there and can't be
+  followed, and for a `--version` that does not print the provider's own version
+  on its standard output. A release that was looked up belongs to the installation
   it was looked up for, and an update names that installation: another owner,
   place or channel needs a new check.
+- A server says that it follows an install's or update's intent
+  (`RuntimeStatus.followsIntent`). The app asks one that does not, which is of
+  an earlier release, for neither, and says to update Woven Matter there first.
 - Whether a CLI can serve Woven Matter comes from the CLI itself: its own help
   without what the catalog's `needs` names, or its own error that it does not
   know it. Any other failure proves nothing and is not remembered.
@@ -457,11 +463,15 @@ behind one adapter interface in the server and are treated alike:
   (`CLIUpdates`), then looks for an update's mark, and keeps the use until the
   process has ended. An update (`CLIMaintenance`) leaves its mark first, then
   looks for uses, so one of the two always sees the other. Only starts wait,
-  and they hold nothing while they do. An update lets the idle sessions'
+  and they hold nothing while they do; a request given up on stops waiting. The
+  updater runs in a process group of its own, which has a mark too, for as long
+  as anything in it lives. So the CLI stays held when the server dies
+  in the middle, and a time limit ends the whole group before the update is
+  said to have failed. An update lets the idle sessions'
   processes go. It is refused, having changed nothing, while a use is left or
   while another program runs from the files it would replace, such as a
-  terminal's, also as a script Node runs. A program that hides what it runs
-  counts as running them. Only Codex's own installer keeps the files of what
+  terminal's, also as a script Node runs. When the CLI is a script itself, a
+  Node that hides what it runs counts as running it. Only Codex's own installer keeps the files of what
   still runs, so only its installation skips that last look.
 - The installation is read again right before its updater runs, and with its
   version afterwards. An update that ends below the newest release, goes back,

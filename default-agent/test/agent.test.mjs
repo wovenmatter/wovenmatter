@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
+import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow, sdkQuery } from '../src/claude.mjs';
 import { useClaude } from '../src/claude-use.mjs';
 import { newestFirst } from '../src/models.mjs';
 import { startAgent } from './fixtures/client.mjs';
@@ -143,19 +143,19 @@ test('Claude runs the first executable claude on PATH, or says it is not install
 
 test('a use of Claude Code shows while it lasts, and waits while a server here replaces it', async t => {
   const { cwd } = await folders(t);
-  const folder = join(cwd, 'updates'), mark = join(folder, 'claude.updating');
+  const folder = join(cwd, 'updates'), mark = join(folder, `claude.updating.${process.pid}.a`);
   const uses = async () => (await readdir(folder)).filter(name => name.startsWith(`claude.use.${process.pid}.`));
-  const first = await useClaude(folder), second = await useClaude(folder);
+  const first = await useClaude({ folder }), second = await useClaude({ folder });
   assert.equal((await uses()).length, 2);
   first(); first();
   assert.equal((await uses()).length, 1);
   second();
-  await writeFile(mark, `${process.pid}\n`);
+  await writeFile(mark, '');
   process.env.WOVEN_CLI_UPDATES = folder;
   t.after(() => { delete process.env.WOVEN_CLI_UPDATES; });
   assert.deepEqual(await claudeStatus(), {});
   let end;
-  const start = useClaude(folder).then(ended => { end = ended; });
+  const start = useClaude({ folder }).then(ended => { end = ended; });
   await new Promise(resolve => setTimeout(resolve, 400));
   assert.equal(end, undefined);
   // One that waits holds nothing the server would wait for.
@@ -165,8 +165,34 @@ test('a use of Claude Code shows while it lasts, and waits while a server here r
   assert.equal((await uses()).length, 1);
   end();
   // A mark left by a server that is gone holds nothing.
-  await writeFile(mark, '999999999\n');
-  (await useClaude(folder))();
+  for (const gone of ['999999999', '-999999999']) await writeFile(join(folder, `claude.updating.${gone}.a`), '');
+  (await useClaude({ folder }))();
+  // One nobody can be told from holds.
+  await writeFile(join(folder, 'claude.updating.someone'), '');
+  assert.deepEqual(await claudeStatus(), {});
+});
+
+test('a request given up on while Claude Code is replaced stops waiting and starts nothing', { timeout: 10000 }, async t => {
+  const { cwd } = await folders(t);
+  const folder = join(cwd, 'updates'), mark = join(folder, `claude.updating.${process.pid}.a`), ran = join(cwd, 'ran');
+  await mkdir(folder);
+  await writeFile(mark, '');
+  await writeFile(join(cwd, 'claude'), `#!/bin/sh\necho x >> '${ran}'\n`);
+  await chmod(join(cwd, 'claude'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = cwd + delimiter + path;
+  process.env.WOVEN_CLI_UPDATES = folder;
+  t.after(() => { delete process.env.WOVEN_CLI_UPDATES; process.env.PATH = path; });
+  const query = signal => sdkQuery({ prompt: (async function* () {})(), options: { cwd, abortController: signal } });
+  const waiting = new AbortController(), started = Date.now();
+  setTimeout(() => waiting.abort(), 300);
+  await assert.rejects(query(waiting), { name: 'AbortError' });
+  assert.ok(Date.now() - started < 2000);
+  // Nor does one begin that was given up on before, with nothing to wait for.
+  await rm(mark);
+  await assert.rejects(query(waiting), { name: 'AbortError' });
+  assert.deepEqual(await readdir(folder), []);
+  await assert.rejects(readFile(ran), { code: 'ENOENT' });
 });
 
 test("Claude's sign-in is what Claude Code reports: signed in, signed out, or no answer", async t => {

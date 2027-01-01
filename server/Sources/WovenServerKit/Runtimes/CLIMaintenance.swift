@@ -11,7 +11,10 @@ import WovenServerCore
 /// give stand-ins for the machine's parts.
 struct CLIMaintenance: Sendable {
   typealias Run = @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String],
-                             _ timeout: Duration) async -> (status: Int32, output: String)
+                             _ timeout: Duration) async -> (status: Int32, output: String, errors: String)
+  /// Runs an installer or updater to its end, with all it started, and returns all it wrote.
+  typealias Change = @Sendable (_ hold: CLIUpdates.Hold, _ executable: String, _ arguments: [String], _ environment: [String: String],
+                                _ timeout: Duration) async -> (status: Int32, output: String)
 
   var home = FileManager.default.homeDirectoryForCurrentUser.path
   var environment = ProcessInfo.processInfo.environment
@@ -19,8 +22,10 @@ struct CLIMaintenance: Sendable {
   var find: @Sendable (String) -> String? = { ChildProcess.find($0) }
   var updates = CLIUpdates.shared
   var run: Run = { executable, arguments, environment, timeout in
-    let result = await ChildProcess.run(executable, arguments, environment: environment, timeout: timeout)
-    return (result.status, result.output)
+    await ChildProcess.run(executable, arguments, environment: environment, mergeErrors: false, timeout: timeout)
+  }
+  var change: Change = { hold, executable, arguments, environment, timeout in
+    await hold.run(executable, arguments, environment: environment, timeout: timeout)
   }
   /// The body of a successful GET.
   var fetch: @Sendable (URL) async -> Data? = { url in
@@ -75,8 +80,8 @@ struct CLIMaintenance: Sendable {
     let files = RuntimeFiles([path])
     if let known = Self.asked.withLock({ $0[path] }), known.files == files { return known.missing }
     let help = await run(path, needs.arguments, [:], .seconds(20))
-    let has = help.status == 0 && help.output.contains(needs.shows)
-    guard has || Self.lacks(needs, help.status, help.output) else { return nil }
+    let text = help.output + "\n" + help.errors, has = help.status == 0 && text.contains(needs.shows)
+    guard has || Self.lacks(needs, help.status, text) else { return nil }
     let missing = has ? nil
       : "This \(harness.displayName) has no \(needs.name), which Woven Matter runs it through. Update \(harness.displayName)."
     Self.asked.withLock { $0[path] = (files, missing) }
@@ -92,9 +97,9 @@ struct CLIMaintenance: Sendable {
     }
   }
 
-  private func version(_ path: String) async -> String? {
+  private func version(_ harness: Harness, _ path: String) async -> String? {
     let result = await run(path, ["--version"], [:], .seconds(20))
-    return result.status == 0 ? versionNumber(result.output) : nil
+    return result.status == 0 ? versionNumber(result.output, of: harness) : nil
   }
 
   // MARK: The newest release
@@ -106,7 +111,7 @@ struct CLIMaintenance: Sendable {
     defer { use.end() }
     guard let path = find(command(harness)) else { return nil }
     let installation = installation(harness, at: path)
-    return await newestRelease(harness, installation, installed: await version(path))
+    return await newestRelease(harness, installation, installed: await version(harness, path))
       .map { NewestRelease(version: $0, installation: installation.report.identity) }
   }
 
@@ -166,7 +171,7 @@ struct CLIMaintenance: Sendable {
 
   /// What `InstallRuntime` asks. Only a request that says so updates: one
   /// that does not say may be a page's, out of date, that meant to install.
-  func change(_ harness: Harness, _ request: RuntimeInstall) async throws {
+  func carryOut(_ harness: Harness, _ request: RuntimeInstall) async throws {
     if request.intent == .update { try await update(harness, request) } else { try await install(harness) }
   }
 
@@ -178,12 +183,14 @@ struct CLIMaintenance: Sendable {
     let hold = try updates.begin(command, name: name)
     defer { hold.end() }
     guard find(command) == nil else { return }
-    let result = await run("/bin/sh", ["-c", installer], ["CODEX_NON_INTERACTIVE": "1"], .seconds(600))
+    let result = await change(hold, "/bin/sh", ["-c", installer], ["CODEX_NON_INTERACTIVE": "1"], .seconds(600))
     guard result.status == 0 else { throw RuntimeError.failed("\(installer) failed: \(Self.tail(result.output))") }
     guard let path = find(command) else {
       throw RuntimeError.failed("\(name)'s installer finished, but this machine still has no \(command) command where Woven Matter looks.")
     }
-    guard await version(path) != nil else { throw RuntimeError.failed("\(name) was installed at \(path), but it does not run there.") }
+    guard await version(harness, path) != nil else {
+      throw RuntimeError.failed("\(name) was installed at \(path), but it does not run there, or gives no version Woven Matter knows.")
+    }
   }
 
   /// Updates the CLI this machine's sessions run with what owns it, and only
@@ -207,8 +214,8 @@ struct CLIMaintenance: Sendable {
     guard let updater = before.updater, let root = before.root else {
       throw ProtocolError(.failed, before.guidance ?? "Woven Matter can't update this \(name).")
     }
-    guard let installed = await version(path) else {
-      throw RuntimeError.failed("The \(name) at \(path) does not run, so it can't be updated. Install it again the way you installed it.")
+    guard let installed = await version(harness, path) else {
+      throw RuntimeError.failed("The \(name) at \(path) does not run, or gives no version Woven Matter knows, so it was left as it is. Update it, or install it again, the way you installed it.")
     }
     guard let newest = await newestRelease(harness, before, installed: installed) else {
       throw ProtocolError(.failed, "Woven Matter can't tell which release comes after \(name) \(installed) here, so it was left as it is. To update it yourself, run: \(updater.shown)")
@@ -223,20 +230,20 @@ struct CLIMaintenance: Sendable {
     guard find(command) == path, installation(harness, at: path) == before else {
       throw ProtocolError(.failed, "\(name) changed on this machine as its update began, so it was left as it is. Check for updates again first.")
     }
-    let result = await run(updater.executable, updater.arguments, updater.environment, .seconds(600))
+    let result = await change(hold, updater.executable, updater.arguments, updater.environment, .seconds(600))
 
     // What is there now is read again, however the updater ended.
     let now = find(command)
     let after = now.map { installation(harness, at: $0) }
     var updated: String?
-    if let now { updated = await version(now) }
+    if let now { updated = await version(harness, now) }
     guard result.status == 0 else {
-      let state = updated.map { "\(name) is on \($0)." } ?? "\(name) does not run now. Install it again the way you installed it."
+      let state = updated.map { "\(name) is on \($0)." } ?? "\(name) does not run now, or gives no version Woven Matter knows. Install it again the way you installed it."
       let reason = result.status == -1 ? "did not finish" : "failed"
       throw RuntimeError.failed("\(updater.shown) \(reason). \(state)\n\(Self.tail(result.output))")
     }
     guard let now, let after, let updated else {
-      throw RuntimeError.failed("\(updater.shown) finished, but \(name) does not run now. Install it again the way you installed it.")
+      throw RuntimeError.failed("\(updater.shown) finished, but \(name) does not run now, or gives no version Woven Matter knows. Install it again the way you installed it.")
     }
     guard now == path, after.report.identity == shown else {
       throw RuntimeError.failed("\(updater.shown) finished, but this machine now runs another \(name), at \(now). Remove the one you don't use.")
@@ -276,12 +283,14 @@ struct CLIMaintenance: Sendable {
     }
     if installation.keepsRunningFiles { return nil }
     guard let programs = programs() else { throw unseen }
+    // Only a CLI that Node or a shell runs can be what a program of another name hides.
+    let isScript = installation.isScript
     var unsure: RunningProgram?
     for program in programs {
       switch program.runs(from: root) {
       case true?: return "\(name) is running on this machine (process \(program.pid)) from the files an update replaces. Quit it there, then update."
       case false?: continue
-      case nil: unsure = unsure ?? program
+      case nil: if isScript { unsure = unsure ?? program }
       }
     }
     return unsure.map {

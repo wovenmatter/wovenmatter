@@ -1,26 +1,37 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 
 /**
  * Claude Code is shared with every Woven Matter server here, which may replace it for an update.
- * Each use of it leaves a file in a folder they all read, `claude.use.<process id>.<id>`, and a
- * server that replaces it leaves `claude.updating` with its own process id (`CLIUpdates` in the
- * server). A use is left first and the mark looked for after, and the server does the reverse, so
- * one always sees the other. Pi Durable does the same (`default-agent/src/claude-use.mjs`).
+ * Each use of it leaves a file in a folder they all read, `claude.use.<process id>.<id>`. A server
+ * that replaces it leaves `claude.updating.<process id>.<id>`, and the updater it runs one with its
+ * process group's id, negative (`CLIUpdates` in the server). A use is left first and a mark looked
+ * for after, and the server does the reverse, so one always sees the other. Pi Durable does the
+ * same (`default-agent/src/claude-use.mjs`).
  */
+const MARKS = "claude.updating.";
 
-/** A mark left by a server that died counts for nothing. */
+/** A mark counts while its process or group lives, and when that can't be told. */
 function updating(folder: string): boolean {
-  const mark = join(folder, "claude.updating");
+  let names: string[];
   try {
-    const pid = Number(readFileSync(mark, "utf8"));
-    if (!(pid > 0) || Date.now() - statSync(mark).mtimeMs > 900_000) return false;
-    process.kill(pid, 0);
-    return true;
+    names = readdirSync(folder);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
+  return names.some((name) => {
+    if (!name.startsWith(MARKS)) return false;
+    const holder = Number(name.slice(MARKS.length).split(".")[0]);
+    if (!Number.isInteger(holder) || Math.abs(holder) < 2) return true;
+    try {
+      process.kill(holder, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  });
 }
 
 /** A use of Claude Code, as a function that ends it, or undefined while it is being replaced. */
@@ -42,12 +53,18 @@ function useClaudeNow(folder: string): (() => void) | undefined {
   return undefined;
 }
 
-/** A use of Claude Code, once it is not being replaced. Ask for it before looking Claude Code up. */
-export async function useClaude(folder = process.env.WOVEN_CLI_UPDATES): Promise<() => void> {
-  if (!folder) return () => {};
+/**
+ * A use of Claude Code, once it is not being replaced, or a throw as soon as `signal` fires. Ask for
+ * it before looking Claude Code up.
+ */
+export async function useClaude(
+  { signal, folder = process.env.WOVEN_CLI_UPDATES }: { signal?: AbortSignal; folder?: string } = {},
+): Promise<() => void> {
   for (;;) {
+    signal?.throwIfAborted();
+    if (!folder) return () => {};
     const end = useClaudeNow(folder);
     if (end) return end;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await wait(250, undefined, { signal });
   }
 }

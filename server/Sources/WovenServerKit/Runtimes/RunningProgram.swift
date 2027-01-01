@@ -26,7 +26,8 @@ struct RunningProgram: Equatable, Sendable {
   }
 
   /// Whether it runs from `root`: its file is there, or it runs a script
-  /// there, as Node does for an npm package. Nil when it can't be told.
+  /// there, as Node does for an npm package. Nil when it can't be told, which
+  /// says nothing of a CLI that is a program itself and not a script.
   func runs(from root: String) -> Bool? {
     if let path, CLIInstallation.inside(path, root) { return true }
     let runner = ((path ?? arguments?.first ?? "") as NSString).lastPathComponent

@@ -18,15 +18,18 @@ import Musl
 ///
 /// - `<command>.use.<process id>.<id>`, one for each use, from before the CLI
 ///   is looked up until the process that runs it has ended;
-/// - `<command>.updating`, there while a server changes the CLI, with that
-///   server's process id;
-/// - `<command>.lock`, held locked by that server.
+/// - `<command>.updating.<process id>.<id>`, while that server changes the CLI;
+/// - `<command>.updating.-<group id>.<id>`, while the installer or updater it
+///   started, or anything that started, runs. These lead a process group of
+///   their own, and leave this themselves before they change anything, so the CLI
+///   is held for as long as it may be changing, whatever becomes of the server.
 ///
-/// A start leaves its use and then looks for the mark; a change leaves the
-/// mark and then looks for uses. So of a start and a change at the same
-/// moment at least one sees the other: the start takes its use back and waits,
-/// or the change is refused. Only a start ever waits for the other, holding
-/// nothing, so the two can't wait for each other. `claude-use.mjs` in
+/// Each counts for as long as its process or group lives. A start leaves its
+/// use and then looks for marks; a change leaves its mark and then looks for
+/// uses. So of a start and a change at the same moment at least one sees the
+/// other: the start takes its use back and waits, or the change is refused.
+/// Only a start ever waits for the other, holding nothing, so the two can't
+/// wait for each other. `claude-use.mjs` in
 /// `default-agent/src` and `use.ts` in `channels/src/claude` do the same.
 struct CLIUpdates: Sendable {
   /// What Pi Durable and channels find `folder` by, and tests give their own.
@@ -34,23 +37,8 @@ struct CLIUpdates: Sendable {
   static let shared = CLIUpdates(folder: ProcessInfo.processInfo.environment[variable].flatMap {
     $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil
   } ?? SocketFolder.shared("cli-updates"))
-  /// A mark older than any update takes was left by a server that died.
-  static let longest: TimeInterval = 900
 
   let folder: URL
-
-  /// One CLI held for changing, until `end`.
-  struct Hold: Sendable {
-    fileprivate let descriptor: Int32
-    fileprivate let mark: String
-
-    func end() {
-      unlink(mark)
-      // A child being started right now can share the descriptor for a moment, so closing it is not enough.
-      flock(descriptor, LOCK_UN)
-      close(descriptor)
-    }
-  }
 
   /// One use of a CLI, which no update replaces until `end`, or until nothing holds this any more.
   final class Use: Sendable {
@@ -110,18 +98,31 @@ struct CLIUpdates: Sendable {
 
   /// The processes that use `command` now, or nil when they can't be read.
   /// What a process that is gone left behind is removed.
-  func users(_ command: String) -> [Int32]? {
+  func users(_ command: String) -> [Int32]? { left(command, "use")?.compactMap(\.holder) }
+
+  /// What is left of a kind, by the process, or as a negative number the
+  /// process group, it counts for; nil for one that can't be told. Nil in all when the folder can't be read.
+  private func left(_ command: String, _ kind: String) -> [(name: String, holder: Int32?)]? {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
-    let prefix = command + ".use."
+    let prefix = "\(command).\(kind)."
     return names.compactMap { name in
-      guard name.hasPrefix(prefix), let pid = Int32(name.dropFirst(prefix.count).prefix { $0 != "." }), pid > 0 else { return nil }
+      guard name.hasPrefix(prefix) else { return nil }
+      guard let holder = Int32(name.dropFirst(prefix.count).prefix { $0 != "." }), abs(holder) > 1 else { return (name, nil) }
       let path = folder.appendingPathComponent(name).path
-      guard kill(pid, 0) == 0 || errno != ESRCH else { unlink(path); return nil }
-      // The process id may be another process's by now: one that started after the use was left.
-      if let left = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-         let started = RunningProgram.started(pid), started.timeIntervalSince(left) > 5 { unlink(path); return nil }
-      return pid
+      if Self.lives(holder, since: path) { return (name, holder) }
+      unlink(path)
+      return nil
     }
+  }
+
+  /// Whether the process or group that left `path` is still there.
+  private static func lives(_ holder: Int32, since path: String) -> Bool {
+    guard kill(holder, 0) == 0 || errno != ESRCH else { return false }
+    guard let left = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return false }
+    // The id may be another's by now: of a process that started after this was left. A group's first
+    // process can have ended; its id is then given to no other while the group lives.
+    guard let started = RunningProgram.started(abs(holder)) else { return true }
+    return started.timeIntervalSince(left) <= 5
   }
 
   // MARK: Changing
@@ -130,28 +131,136 @@ struct CLIUpdates: Sendable {
   /// it is being changed already. What runs it is asked of `users` after.
   func begin(_ command: String, name: String) throws -> Hold {
     try SocketFolder.prepare(folder)
-    let descriptor = open(file(command, "lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    let id = UUID().uuidString.lowercased(), mark = "\(command).updating.\(getpid()).\(id)"
+    let path = folder.appendingPathComponent(mark).path
+    let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw RuntimeError.failed("\(folder.path) could not be written, so \(name) was left as it is.") }
-    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-      close(descriptor)
+    close(descriptor)
+    // Two that begin at once can both find the other here. Then neither changes anything.
+    guard let marks = left(command, "updating"), marks.allSatisfy({ $0.name == mark }) else {
+      unlink(path)
       throw ProtocolError(.busy, "\(name) is already being installed or updated on this machine.")
     }
-    let mark = file(command, "updating")
-    do {
-      try Data("\(getpid())\n".utf8).write(to: URL(fileURLWithPath: mark), options: .atomic)
-    } catch {
-      close(descriptor)
-      throw error
-    }
-    return Hold(descriptor: descriptor, mark: mark)
+    return Hold(mark: path, groupMark: (folder.appendingPathComponent("\(command).updating.-").path, "." + id))
   }
 
+  /// A mark nobody can be told from counts: starting a CLI that is being replaced is the worse mistake.
   func isUpdating(_ command: String) -> Bool {
-    let mark = file(command, "updating")
-    guard let text = try? String(contentsOfFile: mark, encoding: .utf8),
-          let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0,
-          let written = (try? FileManager.default.attributesOfItem(atPath: mark))?[.modificationDate] as? Date,
-          Date().timeIntervalSince(written) < Self.longest else { return false }
-    return kill(pid, 0) == 0 || errno != ESRCH
+    left(command, "updating").map { !$0.isEmpty } ?? FileManager.default.fileExists(atPath: folder.path)
+  }
+
+  /// One CLI held for changing, until `end`, and for as long after as what `run` started lives.
+  struct Hold: Sendable {
+    fileprivate let mark: String
+    /// What goes before and after the group's id in the name of its mark.
+    fileprivate let groupMark: (before: String, after: String)
+
+    func end() { unlink(mark) }
+
+    /// Leaves the group's mark, and goes on only if the server is still there
+    /// then, whose own mark held until that moment.
+    private static let start = #"""
+      mark="${1}$$${2}"
+      : > "$mark" || exit 126
+      kill -0 "$3" 2>/dev/null || { rm -f "$mark"; exit 126; }
+      shift 3
+      exec "$@"
+      """#
+
+    /// Runs what changes the CLI to its end, with all it started, and
+    /// returns its exit status and output. At `timeout` all of it is stopped and the
+    /// status is -1. What could not be stopped keeps the CLI held.
+    func run(_ executable: String, _ arguments: [String], environment: [String: String],
+             timeout: Duration) async -> (status: Int32, output: String) {
+      // Not cut short with the request that asked for it.
+      await Task.detached { await change(executable, arguments, environment, timeout) }.value
+    }
+
+    private func change(_ executable: String, _ arguments: [String], _ environment: [String: String],
+                        _ timeout: Duration) async -> (status: Int32, output: String) {
+      // A file takes the output, so it can go on writing without this server.
+      let log = mark + ".log", output = open(log, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+      guard output >= 0 else { return (-1, "Its output could not be kept.") }
+      unlink(log)
+      defer { close(output) }
+      let words = ["-c", Self.start, "woven-update", groupMark.before, groupMark.after, String(getpid()), executable] + arguments
+      guard let group = ProcessGroup.start("/bin/sh", words, environment: ChildProcess.environment(environment), output: output) else {
+        return (-1, "\(executable) could not be started.")
+      }
+      var ended = await group.end(within: timeout)
+      let finished = ended
+      if !ended {
+        group.signal(SIGTERM)
+        ended = await group.end(within: .seconds(2))
+      }
+      if !ended {
+        group.signal(SIGKILL)
+        ended = await group.end(within: .seconds(10))
+      }
+      if ended { unlink("\(groupMark.before)\(group.id)\(groupMark.after)") }
+      var bytes = [UInt8](repeating: 0, count: 65536)
+      let start = max(0, lseek(output, 0, SEEK_END) - off_t(bytes.count)), count = pread(output, &bytes, bytes.count, start)
+      let text = String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
+      return (finished ? group.status ?? -1 : -1, ended ? text : text + "\nIt could not be stopped. Nothing starts the CLI until it has ended.")
+    }
+  }
+}
+
+/// A command and all it starts, in a process group of its own.
+private final class ProcessGroup {
+  let id: pid_t
+  /// The command's own exit status, once it has ended.
+  private(set) var status: Int32?
+
+  private init(id: pid_t) { self.id = id }
+
+  static func start(_ executable: String, _ arguments: [String], environment: [String: String], output: Int32) -> ProcessGroup? {
+    #if canImport(Darwin)
+    var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
+    let closing = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
+    #else
+    var actions = posix_spawn_file_actions_t(), attributes = posix_spawnattr_t()
+    let closing: Int16 = 0
+    #endif
+    guard posix_spawn_file_actions_init(&actions) == 0, posix_spawnattr_init(&attributes) == 0 else { return nil }
+    defer {
+      posix_spawn_file_actions_destroy(&actions)
+      posix_spawnattr_destroy(&attributes)
+    }
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_adddup2(&actions, output, 1)
+    posix_spawn_file_actions_adddup2(&actions, output, 2)
+    // What this server ignores or blocks, the command does not.
+    var none = sigset_t(), usual = sigset_t()
+    sigemptyset(&none)
+    sigemptyset(&usual)
+    for signal in [SIGTERM, SIGINT, SIGHUP, SIGPIPE, SIGCHLD] { sigaddset(&usual, signal) }
+    posix_spawnattr_setsigmask(&attributes, &none)
+    posix_spawnattr_setsigdefault(&attributes, &usual)
+    posix_spawnattr_setpgroup(&attributes, 0)
+    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_SETSIGMASK) | Int16(POSIX_SPAWN_SETSIGDEF) | closing)
+    var words = ([executable] + arguments).map { strdup($0) } + [nil]
+    var variables = environment.map { strdup("\($0)=\($1)") } + [nil]
+    defer { for text in words + variables { free(text) } }
+    var id: pid_t = 0
+    return posix_spawn(&id, executable, &actions, &attributes, &words, &variables) == 0 ? ProcessGroup(id: id) : nil
+  }
+
+  func signal(_ signal: Int32) { kill(-id, signal) }
+
+  /// Waits until the command and all it started have ended, or returns false at `limit`.
+  func end(within limit: Duration) async -> Bool {
+    let deadline = ContinuousClock.now + limit
+    while true {
+      if status == nil {
+        var raw: Int32 = 0
+        let found = waitpid(id, &raw, WNOHANG)
+        // Ended by a signal, as a shell reports it.
+        if found == id { status = raw & 0x7f == 0 ? (raw >> 8) & 0xff : 128 + (raw & 0x7f) } else if found < 0, errno == ECHILD { status = -1 }
+      }
+      if status != nil, kill(-id, 0) != 0, errno == ESRCH { return true }
+      guard ContinuousClock.now < deadline else { return false }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
   }
 }

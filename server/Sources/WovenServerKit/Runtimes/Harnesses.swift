@@ -139,7 +139,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     return status
   }, installer: { request in
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
-    try await maintenance.change(harness, request)
+    try await maintenance.carryOut(harness, request)
   }, signIns: signIns)
 }
 
@@ -176,7 +176,7 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
     return await cliStatus(kind, harness, cli: cli, signIns: signIns.current, maintenance: maintenance, missing: cli == nil ? "grok is not installed." : nil)
   }, installer: { request in
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
-    try await maintenance.change(harness, request)
+    try await maintenance.carryOut(harness, request)
   }, forget: { handle, directory in
     // Grok keeps a session from its start; it is deleted from Grok's history.
     guard let harness, let use = try? await maintenance.use(harness) else { return }
@@ -200,7 +200,7 @@ private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, si
 private func reportedStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String, signIns: HarnessCredentials?,
                             missing: String?) async -> RuntimeStatus {
   // The version and every status command run at once: the reply waits only for the slowest.
-  async let running = ChildProcess.run(cli, ["--version"], timeout: .seconds(20))
+  async let running = ChildProcess.run(cli, ["--version"], mergeErrors: false, timeout: .seconds(20))
   if let signIns, let provider = HarnessCredentials.Provider(runtime: kind) {
     let status = await signIns.lastStatus(provider)
     if status != .notInstalled {
@@ -212,7 +212,7 @@ private func reportedStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String
       }
       let version = await running
       return RuntimeStatus(runtime: kind, name: harness.displayName, installed: true,
-                           version: version.status == 0 ? versionNumber(version.output) : nil,
+                           version: version.status == 0 ? versionNumber(version.output, of: harness) : nil,
                            signedIn: signedIn, accounts: accounts, detail: missing)
     }
   }
@@ -233,18 +233,29 @@ private func reportedStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String
   let accounts = results.flatMap { reportedAccounts(kind, $0.2, grokAuth: grokAuth) }
   let version = await running
   return RuntimeStatus(runtime: kind, name: harness.displayName, installed: true,
-                       version: version.status == 0 ? versionNumber(version.output) : nil,
+                       version: version.status == 0 ? versionNumber(version.output, of: harness) : nil,
                        signedIn: signedIn, accounts: signedIn == true ? accounts : [], detail: missing)
 }
 
-/// The version number in what a `--version` prints ("codex-cli 0.170.0" →
-/// "0.170.0"), with a prerelease's suffix ("0.171.0-alpha.3").
-func versionNumber(_ text: String) -> String? {
-  let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard let range = trimmed.range(of: #"[0-9]+(\.[0-9]+)+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?"#, options: .regularExpression) else {
-    return trimmed.isEmpty ? nil : trimmed
+/// The version number in what a harness's `--version` prints to its standard
+/// output, with a prerelease's suffix. It is on a line that names the harness
+/// ("codex-cli 0.170.0", "grok 1.0.122 (66) [stable]", "2.1.358 (Claude
+/// Code)"), or is all there is. Nil for anything else, and when two lines give
+/// different ones: a warning's number, or "development", is no version.
+func versionNumber(_ text: String, of harness: Harness) -> String? {
+  let version = #"v?([0-9]+(?:\.[0-9]+)+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)(?:\+[0-9A-Za-z.-]+)?"#
+  let command = harness.cliCommand ?? harness.command, called = NSRegularExpression.escapedPattern(for: harness.displayName)
+  let names = "(?:\(NSRegularExpression.escapedPattern(for: command))(?:-cli)?|\(called))"
+  let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  func found(_ pattern: String, _ line: String) -> String? {
+    guard let expression = try? NSRegularExpression(pattern: "^(?:\(pattern))$", options: .caseInsensitive),
+          let match = expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+          let range = Range(match.range(at: 1), in: line) else { return nil }
+    return String(line[range])
   }
-  return String(trimmed[range])
+  let named = lines.compactMap { found(#"\#(names) \#(version)(?: [(\[].*)?"#, $0) ?? found(#"\#(version) \(\#(called)\)"#, $0) }
+  if let first = named.first { return named.allSatisfy { $0 == first } ? first : nil }
+  return lines.count == 1 ? found(version, lines[0]) : nil
 }
 
 /// The newest release of a runtime's CLI: the one its own installation would

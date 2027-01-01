@@ -160,7 +160,7 @@ final class ChildProcess: Sendable {
   /// (standard error too, unless `mergeErrors` is false: it is then returned
   /// apart). `input` is a file given as its standard input. It never holds a
   /// thread while it waits, and returns by `timeout` whatever the command or
-  /// anything it started does: the command is then stopped and the status is -1.
+  /// anything it started does: the command is then stopped first and the status is -1.
   /// `onLine` is given each line of its output as it arrives.
   @discardableResult
   static func run(_ executable: String, _ arguments: [String], directory: String? = nil,
@@ -204,7 +204,7 @@ final class ChildProcess: Sendable {
         for line in lines { onLine(line) }
       }
     }
-    let (ended, finish) = AsyncStream<Int32>.makeStream()
+    let (ended, finish) = AsyncStream<Int32>.makeStream(), late = Mutex(false)
     process.terminationHandler = { finish.yield($0.terminationStatus) }
     do { try process.run() } catch {
       for pipe in pipes { pipe.fileHandleForReading.readabilityHandler = nil }
@@ -212,25 +212,27 @@ final class ChildProcess: Sendable {
     }
     let timer = Task {
       try await Task.sleep(for: timeout)
-      finish.yield(-1)
+      late.withLock { $0 = true }
       process.terminate()
       try await Task.sleep(for: .seconds(2))
       if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+      try await Task.sleep(for: .seconds(2))
+      finish.yield(-1)
     }
     var status: Int32 = -1
     for await value in ended {
-      status = value
+      status = late.withLock { $0 } ? -1 : value
       break
     }
-    if status != -1 { timer.cancel() }
+    timer.cancel()
     // What was written just before the end is read first, for at most this
     // long: a process it left behind may keep a pipe open.
-    let late = Task {
+    let leftover = Task {
       try await Task.sleep(for: .milliseconds(50))
       read.finish()
     }
     for await _ in reading {}
-    late.cancel()
+    leftover.cancel()
     for pipe in pipes {
       pipe.fileHandleForReading.readabilityHandler = nil
       try? pipe.fileHandleForReading.close()

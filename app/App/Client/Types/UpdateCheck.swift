@@ -4,7 +4,7 @@ enum UpdateCheck: Hashable, Sendable {
     /// A newer release is out, which the person installs by hand.
     case manual
 
-    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool, canUpdate: Bool = true) {
+    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool, canUpdate: Bool) {
         if !checked { self = .notChecked }
         else if installed?.isEmpty != false || latest?.isEmpty != false { self = .unavailable }
         else { self = !updateAvailable ? .current : canUpdate ? .available : .manual }

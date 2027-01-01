@@ -1,7 +1,7 @@
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeAgentProvider, claudeRequest, MAX_EXTRA_BODY } from "../src/claude/provider.ts";
 import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../src/claude/runtime.ts";
 import { useClaude } from "../src/claude/use.ts";
@@ -33,15 +33,15 @@ describe("the installed Claude Code", () => {
 
   it("shows each use while it lasts, and waits while a server here replaces it", async () => {
     const folder = join(dir.path, "updates");
-    const mark = join(folder, "claude.updating");
+    const mark = join(folder, `claude.updating.${process.pid}.a`);
     const uses = async () => (await readdir(folder)).filter((name) => name.startsWith(`claude.use.${process.pid}.`));
-    const first = await useClaude(folder);
+    const first = await useClaude({ folder });
     expect(await uses()).toHaveLength(1);
     first();
     expect(await uses()).toEqual([]);
-    await writeFile(mark, `${process.pid}\n`);
+    await writeFile(mark, "");
     let end: (() => void) | undefined;
-    const start = useClaude(folder).then((ended) => {
+    const start = useClaude({ folder }).then((ended) => {
       end = ended;
     });
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -52,8 +52,36 @@ describe("the installed Claude Code", () => {
     expect(await uses()).toHaveLength(1);
     end?.();
     // A mark left by a server that is gone holds nothing.
-    await writeFile(mark, "999999999\n");
-    (await useClaude(folder))();
+    for (const gone of ["999999999", "-999999999"]) await writeFile(join(folder, `claude.updating.${gone}.a`), "");
+    (await useClaude({ folder }))();
+  });
+
+  it("stops waiting for an update, and starts nothing, once its request is given up on", async () => {
+    const folder = join(dir.path, "updates");
+    const mark = join(folder, `claude.updating.${process.pid}.a`);
+    const ran = join(dir.path, "ran");
+    await mkdir(folder);
+    await writeFile(mark, "");
+    await writeFile(join(dir.path, "claude"), `#!/bin/sh\necho x >> '${ran}'\n`);
+    await chmod(join(dir.path, "claude"), 0o755);
+    vi.stubEnv("WOVEN_CLI_UPDATES", folder);
+    vi.stubEnv("PATH", dir.path + delimiter + process.env.PATH);
+    try {
+      const runtime = new ClaudeAgentRuntime({ directory: dir.path });
+      const waiting = new AbortController();
+      const query = () => runtime.query({ prompt: (async function* () {})(), options: { abortController: waiting } });
+      const started = Date.now();
+      setTimeout(() => waiting.abort(), 300);
+      await expect(query()).rejects.toMatchObject({ name: "AbortError" });
+      expect(Date.now() - started).toBeLessThan(2000);
+      // Nor does one begin that was given up on before, with nothing to wait for.
+      await rm(mark);
+      await expect(query()).rejects.toMatchObject({ name: "AbortError" });
+      expect(await readdir(folder)).toEqual([]);
+      await expect(readdir(dir.path)).resolves.not.toContain("ran");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

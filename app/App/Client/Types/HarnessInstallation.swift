@@ -75,6 +75,8 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     var installation: RuntimeInstallation?
     /// What the CLI lacks that Woven Matter needs.
     var incompatible: String?
+    /// The server there is of a release that can't be asked for just an install, or just this update.
+    var needsWovenUpdate = false
     var versionCheck: UpdateCheck
     /// Install or update attempts that failed in a row.
     var failureCount: Int
@@ -92,11 +94,18 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
             ?? components.first?.installedVersion
     }
 
+    /// Woven Matter asks an earlier release's server for neither an install nor an update: that one may
+    /// update whatever CLI it finds, with whatever tool.
+    static func updateWovenFirst(_ kind: AgentRuntimeKind) -> String {
+        "Update Woven Matter on that machine first. The release there can't install or update \(kind.displayName) safely."
+    }
+
     /// Whose each installed part is, one line each.
     var ownership: [String] { components.filter(\.isInstalled).map(\.ownership) }
 
     /// How to update it by hand, when Woven Matter can't or can't tell that there is an update.
     var manualUpdate: String? {
+        if needsWovenUpdate { return Self.updateWovenFirst(runtimeKind) }
         guard let installation else { return nil }
         if let guidance = installation.guidance { return guidance }
         guard versionCheck == .unavailable, let command = installation.command else { return nil }

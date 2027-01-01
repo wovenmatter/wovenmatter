@@ -8,7 +8,7 @@ import WovenServerKit
 let usage = """
   usage: woven-probe [--socket PATH|DATA-FOLDER] COMMAND
     runtimes                         which runtimes are installed and signed in here
-    install RUNTIME                  install or update a runtime
+    install RUNTIME                  install a runtime that is missing; one that is there is left as it is
     sign-ins                         Pi Durable's providers on this machine, with each subscription's harness and account
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
@@ -208,7 +208,7 @@ do {
           + (status.detail.map { "\t\($0)" } ?? ""))
     }
   case "install":
-    out(json(try await client.call(InstallRuntime(runtime: RuntimeKind(rawValue: argument(0, "RUNTIME"))))))
+    out(json(try await client.call(InstallRuntime(runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), intent: .install))))
   case "sign-ins":
     for signIn in try await client.call(ListSignIns()) {
       // A subscription adds how its harness's sign-in stands, the account, and why it needs a new one.

@@ -17,7 +17,7 @@ func harnessUpdatesCompareTheInstalledCLIWithItsPublishedPackage() throws {
   let pi = try #require(Harness.named(.piDurable))
   #expect(pi.latestPackage == nil && pi.install == nil && pi.update == nil)
   for (kind, output) in [(RuntimeKind.codex, "codex-cli 0.9.4"), (.claudeCode, "0.9.4 (Claude Code)")] {
-    var status = RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true, version: versionNumber(output))
+    var status = RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true, version: try versionNumber(output, of: #require(Harness.named(kind))))
     #expect(status.version == "0.9.4")
     status.latestVersion = "0.10.0"
     #expect(status.updateAvailable)
@@ -55,9 +55,8 @@ func aHarnessNeedsOnlyItsCLI() async throws {
   let adapters = try standInAdapter(.codex, in: folder)
   var maintenance = CLIMaintenance()
   maintenance.updates = CLIUpdates(folder: folder.appendingPathComponent("shared/updates"))
-  let run = maintenance.run
-  maintenance.run = { executable, arguments, environment, timeout in
-    guard executable == "/bin/sh" else { return await run(executable, arguments, environment, timeout) }
+  maintenance.change = { _, executable, arguments, _, _ in
+    #expect(executable == "/bin/sh")
     ran.withLock { $0.append(arguments) }
     try? "#!/bin/sh\necho codex-cli 1.2.3\n".write(to: cli, atomically: true, encoding: .utf8)
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)

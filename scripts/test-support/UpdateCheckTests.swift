@@ -3,11 +3,11 @@
 @main
 struct UpdateCheckTests {
     static func main() {
-        let inventory = UpdateCheck(checked: false, installed: "1.0", latest: nil, updateAvailable: false)
-        let failed = UpdateCheck(checked: true, installed: "1.0", latest: nil, updateAvailable: false)
-        let unknown = UpdateCheck(checked: true, installed: nil, latest: "1.0", updateAvailable: false)
-        let current = UpdateCheck(checked: true, installed: "1.0", latest: "1.0", updateAvailable: false)
-        let newer = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true)
+        let inventory = UpdateCheck(checked: false, installed: "1.0", latest: nil, updateAvailable: false, canUpdate: true)
+        let failed = UpdateCheck(checked: true, installed: "1.0", latest: nil, updateAvailable: false, canUpdate: true)
+        let unknown = UpdateCheck(checked: true, installed: nil, latest: "1.0", updateAvailable: false, canUpdate: true)
+        let current = UpdateCheck(checked: true, installed: "1.0", latest: "1.0", updateAvailable: false, canUpdate: true)
+        let newer = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true, canUpdate: true)
         precondition(inventory == .notChecked && failed == .unavailable && unknown == .unavailable)
         precondition(current == .current && newer == .available)
         // A newer release Woven Matter can't install is never offered as an update, nor called current.

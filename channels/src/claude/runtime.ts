@@ -110,11 +110,14 @@ export class ClaudeAgentRuntime {
     };
   }
 
-  /** Uses Claude Code until the query is closed, which every caller does. */
+  /**
+   * Uses Claude Code until the query is closed, which every caller does. Once its abort signal has
+   * fired no query is made, also while it waits for an update of Claude Code.
+   */
   async query(params: Parameters<ClaudeSdkQuery>[0]): Promise<ReturnType<ClaudeSdkQuery>> {
     if (this.options.query) return this.options.query(params);
     const sdk = await loadClaudeAgentSDK();
-    const end = await useClaude();
+    const end = await useClaude({ signal: (params.options.abortController as AbortController | undefined)?.signal });
     try {
       const options = { ...params.options, pathToClaudeCodeExecutable: claudeExecutable(), mcpServersDelivery: "argv" };
       const session = sdk.query({

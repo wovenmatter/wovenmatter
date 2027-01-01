@@ -98,7 +98,7 @@ public final class OpenCodeRuntime: Runtime {
       return RuntimeStatus(runtime: kind, name: "OpenCode", installed: false, detail: "OpenCode is not installed.")
     }
     let reported = try? await Self.run(executable, ["--version"])
-    let version = reported.flatMap { $0.status == 0 ? versionNumber(String(decoding: $0.output, as: UTF8.self)) : nil }
+    let version = reported.flatMap { $0.status == 0 ? versionNumber(String(decoding: $0.output, as: UTF8.self), of: harness) : nil }
     // A private server answers, so the person's background service is not started.
     var signedIn: Bool?
     var accounts: [RuntimeAccount] = []
@@ -127,7 +127,7 @@ public final class OpenCodeRuntime: Runtime {
 
   public func install(_ request: RuntimeInstall) async throws {
     guard let harness else { throw RuntimeError.failed("OpenCode is not in the harness catalog.") }
-    try await maintenance.change(harness, request)
+    try await maintenance.carryOut(harness, request)
   }
 
   private var harness: Harness? { Harness.named(kind) }

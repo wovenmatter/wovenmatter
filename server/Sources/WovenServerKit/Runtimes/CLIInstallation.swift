@@ -52,6 +52,14 @@ struct CLIInstallation: Equatable, Sendable {
   /// of its own and removes an old one only once nothing has it open.
   var keepsRunningFiles = false
 
+  /// Node or a shell runs it, so what runs it is a program of another name. An npm package always may.
+  var isScript: Bool {
+    if case .npm = owner { return true }
+    guard let file = FileHandle(forReadingAtPath: target) else { return true }
+    defer { try? file.close() }
+    return (try? file.read(upToCount: 2)) == Data("#!".utf8)
+  }
+
   /// What the wire says of it.
   var report: RuntimeInstallation {
     let (owner, package): (RuntimeInstallation.Owner, String?) = switch self.owner {
@@ -122,16 +130,17 @@ struct CLIInstallation: Equatable, Sendable {
       found.owner = .npm(prefix: npm.prefix, package: npm.package)
       found.channel = channel
       found.root = npm.root
-      // The npm and Node an earlier release left in Woven's folder are never run, not even for what was installed with them.
-      let earlier = earlierNode(environment)
-      func isEarlier(_ folder: String) -> Bool { earlier.map { inside(folder, $0) } ?? false }
-      let search = ChildProcess.searchPath(environment["PATH"]).split(separator: ":").map(String.init)
-        .filter { !isEarlier(real($0) ?? $0) }.joined(separator: ":")
-      let own = isEarlier(npm.prefix) ? nil : npm.prefix + "/bin/npm"
-      let tool = own.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? ChildProcess.find("npm", path: search)
+      // The npm and Node in Woven's own folder are never run, not even for what someone installed there
+      // with an earlier release's: the account's own npm on its own search path does it, or the person.
+      let theirs = (isWoven(npm.prefix, environment) ? environment["PATH"] ?? "" : ChildProcess.searchPath(environment["PATH"]))
+        .split(separator: ":").map(String.init).filter { !isWoven(real($0) ?? $0, environment) }
+      let places = (isWoven(npm.prefix, environment) ? [] : [npm.prefix + "/bin"]) + theirs
+      let tool = places.map { $0 + "/npm" }.first {
+        FileManager.default.isExecutableFile(atPath: $0) && !isWoven(real($0) ?? $0, environment)
+      }
       let folders = [(npm.root as NSString).deletingLastPathComponent, npm.prefix + "/bin"]
       if channel == nil {
-        found.guidance = "This \(name)'s settings follow an update channel Woven Matter doesn't know. Update it the way you installed it."
+        found.guidance = unclearChannel(name)
       } else if tool == nil {
         found.guidance = "npm installed this \(name), but Woven Matter found no npm to update it with. Install Node.js with npm, then run: \(shown)"
       } else if !folders.allSatisfy(writable) {
@@ -139,7 +148,7 @@ struct CLIInstallation: Equatable, Sendable {
       } else if let tool {
         // npm is a script run with the `node` beside it. A prefix can have a Node and no npm,
         // and another npm may not run on that Node.
-        let bins = [(tool as NSString).deletingLastPathComponent] + (own == nil ? [] : [npm.prefix + "/bin"]) + [search]
+        let bins = [(tool as NSString).deletingLastPathComponent] + places
         found.updater = Updater(executable: tool, arguments: ["install", "--global", "--prefix", npm.prefix, wanted],
                                 environment: ["PATH": bins.joined(separator: ":")], shown: shown)
       }
@@ -147,19 +156,33 @@ struct CLIInstallation: Equatable, Sendable {
     }
 
     if let root = vendorRoot(harness, target: target, home: home, environment: environment) {
-      if harness.runtime == RuntimeKind.grokBuild.rawValue, let installer = grokSetting("installer", home: home), installer != "internal" {
-        // `grok update` follows this record, not the file it runs from.
+      let isGrok = harness.runtime == RuntimeKind.grokBuild.rawValue
+      // `grok update` follows this record, not the file it runs from.
+      if isGrok, let installer = grokSetting("installer", home: home, absent: "internal"), installer != "internal" {
         found.guidance = "This \(name) is x.ai's own, but its settings (~/.grok/config.toml) say \(installer) installed it, so its updater may change another one. Update it the way you installed it."
+        return found
+      }
+      if isGrok, grokSetting("installer", home: home, absent: "internal") == nil {
+        found.guidance = "Woven Matter can't read what installed this \(name) in its settings (~/.grok/config.toml), so it leaves it alone. Update it the way you installed it."
+        return found
+      }
+      if isWoven(real((path as NSString).deletingLastPathComponent) ?? path, environment) {
+        // Its updater could write where the link is, which the next release of Woven Matter replaces.
+        found.guidance = "This \(name) at \(target) is found only through a link of Woven Matter's at \(path). Update it where it is, the way you installed it."
         return found
       }
       found.owner = .vendor
       found.root = root
       found.channel = switch RuntimeKind(rawValue: harness.runtime) {
       case .claudeCode: claudeChannel(home: home, environment: environment)
-      case .grokBuild: grokSetting("channel", home: home) ?? "stable"
+      case .grokBuild: grokSetting("channel", home: home, absent: "stable")
       default: "latest"
       }
       found.keepsRunningFiles = harness.runtime == RuntimeKind.codex.rawValue
+      if found.channel == nil {
+        found.guidance = unclearChannel(name)
+        return found
+      }
       guard let update = harness.update, let arguments = update.arguments else { return found }
       var environment: [String: String] = [:]
       if harness.runtime == RuntimeKind.codex.rawValue {
@@ -253,11 +276,16 @@ struct CLIInstallation: Equatable, Sendable {
     return (String(target[..<range.lowerBound]), package, String(root))
   }
 
-  /// On Linux, where earlier releases of Woven Matter unpacked Node with its npm,
-  /// beside the release whose resources this server uses (`LinuxInstall.commandsStep`).
-  private static func earlierNode(_ environment: [String: String]) -> String? {
-    guard let resources = environment["WOVEN_RESOURCES"], resources.hasSuffix("/release/resources") else { return nil }
-    return real(resources.dropLast("release/resources".count) + "node")
+  /// Whether `folder` is in Woven Matter's own on a Linux machine, where a release has Node, and links to
+  /// what someone installed with the npm of an earlier one (`LinuxInstall.commandsStep`).
+  private static func isWoven(_ folder: String, _ environment: [String: String]) -> Bool {
+    guard let resources = environment["WOVEN_RESOURCES"], resources.hasSuffix("/release/resources"),
+          let own = real(String(resources.dropLast("/release/resources".count))) else { return false }
+    return inside(folder, own)
+  }
+
+  private static func unclearChannel(_ name: String) -> String {
+    "Woven Matter can't tell which update channel this \(name)'s settings follow. Update it the way you installed it."
   }
 
   /// The folder each vendor's installer keeps its releases in, when `target` is in it.
@@ -277,28 +305,35 @@ struct CLIInstallation: Equatable, Sendable {
   }
 
   /// The channel Claude Code's updater follows: its settings'
-  /// `autoUpdatesChannel`, else `latest`. Nil for one Woven does not know.
+  /// `autoUpdatesChannel`, else `latest`. Nil for one Woven does not know, and
+  /// for settings that are there and can't be read.
   static func claudeChannel(home: String, environment: [String: String]) -> String? {
     let folder = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home + "/.claude"
-    guard let channel = json(folder + "/settings.json")?["autoUpdatesChannel"] else { return "latest" }
+    let file = folder + "/settings.json"
+    guard isThere(file) else { return "latest" }
+    guard case .object(let settings)? = json(file) else { return nil }
+    guard let channel = settings["autoUpdatesChannel"] else { return "latest" }
     return channel.string.flatMap { ["latest", "stable"].contains($0) ? $0 : nil }
   }
 
   /// A key of the `[cli]` table in Grok Build's settings, which its installer
-  /// writes and its updater follows.
-  static func grokSetting(_ key: String, home: String) -> String? {
-    guard let text = try? String(contentsOfFile: home + "/.grok/config.toml", encoding: .utf8) else { return nil }
-    var inTable = false
-    for line in text.split(separator: "\n") {
-      let line = line.trimmingCharacters(in: .whitespaces)
-      if line.hasPrefix("[") { inTable = line.hasPrefix("[cli]"); continue }
-      guard inTable, let equals = line.firstIndex(of: "="),
-            line[..<equals].trimmingCharacters(in: .whitespaces) == key else { continue }
-      let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-      guard let quote = value.first, quote == "\"" || quote == "'" else { return nil }
-      return String(value.dropFirst().prefix { $0 != quote })
+  /// writes and its updater follows, or `absent` when they do not have it. Nil
+  /// when that can't be told.
+  static func grokSetting(_ key: String, home: String, absent: String) -> String? {
+    let file = home + "/.grok/config.toml"
+    guard isThere(file) else { return absent }
+    guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
+    return switch TOMLString.read(["cli", key], in: text) {
+    case .absent: absent
+    case .value(let value): value
+    case .unclear: nil
     }
-    return nil
+  }
+
+  /// Only an answer that nothing is there counts as nothing: a file this user may not read is there.
+  private static func isThere(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0 || (errno != ENOENT && errno != ENOTDIR)
   }
 
   static func json(_ path: String) -> JSONValue? {
