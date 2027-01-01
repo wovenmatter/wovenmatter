@@ -117,6 +117,14 @@ public struct ToolCaller: Codable, Sendable, Hashable {
     self.channelChatID = channelChatID
   }
 
+  /// The side pane that receives tabs created by this call, independent of
+  /// which chat is on screen when the work finishes.
+  public var assetOwner: String? {
+    sessionID ?? channelID.map {
+      BrowserTab.channelOwner($0, thread: channelConversation?.isMain == true ? nil : channelConversation?.id)
+    }
+  }
+
   /// A chat session, rather than a channel or an agent outside Woven Matter:
   /// the sessions it starts are its subagents.
   public var isChatSession: Bool { sessionID != nil && channelID == nil }

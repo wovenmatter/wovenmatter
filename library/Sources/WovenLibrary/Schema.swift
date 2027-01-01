@@ -416,6 +416,8 @@ public enum Schema {
       .text("kind", ""),
       .text("title", ""),
       .text("project_id"),
+      // The agent chat that created this document, not an access restriction.
+      .text("creator_chat"),
       // The document, including an app's saved state.
       .text("body", ""),
       // One line under the title, taken from the document when it is written.

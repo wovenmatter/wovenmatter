@@ -18,7 +18,18 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         set { strips[owner] = newValue }
     }
 
+    /// A manual creation started before the draft's first send can finish
+    /// after that send. Its pending tab follows the draft into its chat.
+    final class NoteTarget {
+        fileprivate(set) var owner: Owner
+        init(_ owner: Owner) { self.owner = owner }
+    }
+    @ObservationIgnored private var draftTarget = NoteTarget(.draft)
+    var noteTarget: NoteTarget { owner == .draft ? draftTarget : NoteTarget(owner) }
+
     func startChat(_ id: String) {
+        draftTarget.owner = .chat(id)
+        draftTarget = NoteTarget(.draft)
         for browser in strips.startChat(id) {
             guard var tab = syncedTabs[browser] else { continue }
             tab.sessionID = id
@@ -62,8 +73,16 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
     static let darkModeKey = "wovenmatter.browser.dark-mode"
 
-    func openNote(_ id: String) {
-        do { try tabs.open(.note(id)) } catch { notice = error.localizedDescription }
+    @ObservationIgnored private var arrivals = ArtifactArrivals()
+    func receiveArtifacts(_ artifacts: [Artifact]) {
+        for tab in arrivals.newTabs(in: artifacts) {
+            openNote(tab.id, for: .chat(tab.chat))
+        }
+    }
+
+    func openNote(_ id: String, for target: Owner) {
+        do { try strips.openNote(id, for: target) }
+        catch { if target == owner { notice = error.localizedDescription } }
     }
 
     /// URLs must be prepared by the Library/attachment service, never taken from message text.

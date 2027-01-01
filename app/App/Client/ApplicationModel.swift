@@ -174,6 +174,7 @@ final class ApplicationModel {
         server.start()
         #if os(macOS)
         workspaceAssets.attach(server, connections: machineConnections, settings: settings)
+        workspace.onArtifacts = { [weak workspaceAssets] in workspaceAssets?.receiveArtifacts($0) }
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
         DesktopUpdater.shared.report = { [weak server] event, version in
             _ = try? await server?.call(RecordAppEvent(event, targetVersion: version))

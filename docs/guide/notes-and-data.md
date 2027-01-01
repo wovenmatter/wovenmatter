@@ -18,8 +18,10 @@ in a project or **All projects**, choose **New**, then describe the app in chat.
 
 Each chat has its own tabs for notes, apps, browser pages and document previews.
 Switch chats to see a different set. Switch back to pick up where you left off.
-An agent can keep working in its chat’s browser tabs while you’re away. Closing
-a tab keeps the saved item.
+An agent can keep working in its chat’s browser tabs while you’re away. A new
+note or app it creates opens in that chat, even if you have switched to another.
+A note or app you open yourself stays with the chat or draft you opened it in.
+Closing a tab keeps the saved item.
 
 Agents work with notes and apps through the Woven tools: they can find, read,
 create and edit both. You see their changes in the editor.

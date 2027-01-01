@@ -503,12 +503,8 @@ private let uiTools: [WovenTool] = [
 /// channel opens belongs to the caller's machine, so its localhost is that
 /// machine's own.
 private func browserHere(_ call: ToolRequest) async throws -> ToolResult {
-  let owner = call.caller.sessionID ?? call.caller.channelID.map {
-    let chat = call.caller.channelConversation
-    return BrowserTab.channelOwner($0, thread: chat?.isMain == true ? nil : chat?.id)
-  }
-  return automationResult(
-    try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: owner,
+  automationResult(
+    try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.assetOwner,
                                  machineID: call.caller.machineID,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")

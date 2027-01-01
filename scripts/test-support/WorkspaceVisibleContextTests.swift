@@ -4,6 +4,37 @@ import WovenProtocol
 /// The composer's "shared on send" counts what the message carries, in chats and channels.
 @main
 struct WorkspaceVisibleContextTests {
+    static func checkArtifactArrivals() throws {
+        func item(_ id: String, _ kind: NoteArtifactKind, _ chat: String?) -> Artifact {
+            Artifact(id: id, kind: kind, title: id, projectID: nil, pinOrder: 0, trashed: false,
+                     createdAt: Date(), updatedAt: Date(), stamp: id, preview: "", creatorChat: chat)
+        }
+        var arrivals = ArtifactArrivals(), strips = ChatAssetStrips()
+        let building = ChatAssetStrips.Owner.chat("building"), browsing = ChatAssetStrips.Owner.chat("browsing")
+        let old = item("old", .note, "building"), note = item("note", .note, "building")
+        let app = item("app", .html, "building"), manual = item("manual", .note, nil)
+        precondition(arrivals.newTabs(in: [old]).isEmpty)
+        strips.current = building
+        let requested = strips.current
+        strips.current = browsing
+        try strips[browsing].open(.browser(UUID()))
+        let google = strips[browsing]
+        for tab in arrivals.newTabs(in: [app, manual, note, old]) {
+            try strips.openNote(tab.id, for: .chat(tab.chat))
+        }
+        precondition(strips[building].noteIDs == [note.id, app.id])
+        precondition(strips[building].isPresented && strips[building].selectedNoteID == app.id)
+        try strips.openNote(manual.id, for: requested)
+        precondition(strips.current == browsing && strips[browsing] == google)
+        precondition(strips[building].selectedNoteID == manual.id)
+        strips[building].close(.note(app.id))
+        precondition(arrivals.newTabs(in: [old, note]).isEmpty)
+        precondition(arrivals.newTabs(in: [app, old, note]).isEmpty)
+        try strips.openNote(note.id, for: .draft)
+        _ = strips.startChat("sent")
+        precondition(strips[.chat("sent")].selectedNoteID == note.id && strips[.draft].tabs.isEmpty)
+    }
+
     static func checkChatStrips() throws {
         var strips = ChatAssetStrips()
         let first = ChatAssetStrips.Owner.chat("first"), second = ChatAssetStrips.Owner.chat("second")
@@ -44,6 +75,7 @@ struct WorkspaceVisibleContextTests {
 
     static func main() throws {
         try checkChatStrips()
+        try checkArtifactArrivals()
         func artifact(_ id: Int, active: Bool = false) -> WorkspaceVisibleContext.Artifact {
             .init(id: "note-\(id)", title: "Note \(id)", revision: "", active: active, kind: nil)
         }

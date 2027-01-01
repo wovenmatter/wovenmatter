@@ -1,4 +1,21 @@
 import Foundation
+import WovenProtocol
+
+/// The first successful list is the library already on this Mac. Only a
+/// newly arrived creation opens a tab, never an edit, reordering or restore.
+struct ArtifactArrivals {
+  private var seen: Set<String> = []
+  private var loaded = false
+
+  mutating func newTabs(in artifacts: [Artifact]) -> [(id: String, chat: String)] {
+    defer { loaded = true }
+    // The list is newest first. Select the newest creation last.
+    return artifacts.reversed().compactMap { artifact in
+      guard seen.insert(artifact.id).inserted, loaded, let chat = artifact.creatorChat else { return nil }
+      return (artifact.id, chat)
+    }
+  }
+}
 
 /// The primary panel shows one strip at a time. A page can keep working in
 /// another strip without changing which strip the window shows.
@@ -21,6 +38,10 @@ struct ChatAssetStrips {
   subscript(owner: Owner) -> WorkspaceAssetTabs {
     get { strips[owner] ?? WorkspaceAssetTabs() }
     set { strips[owner] = newValue.tabs.isEmpty ? nil : newValue }
+  }
+
+  mutating func openNote(_ id: String, for target: Owner) throws {
+    try self[target].open(.note(id))
   }
 
   func owner(of id: UUID) -> Owner? {

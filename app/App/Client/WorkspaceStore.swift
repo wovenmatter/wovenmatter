@@ -47,6 +47,8 @@ final class WorkspaceStore {
     var agents: [WorkspaceAgent] { machines?.agents ?? [] }
     private(set) var projectMutationError: String?
     private(set) var noteMutationError: String?
+    /// Only complete successful listings, never a failed read's empty fallback.
+    @ObservationIgnored var onArtifacts: (([Artifact]) -> Void)?
     /// Notes with a rename, move, export or trash in flight.
     private(set) var noteActionIDs: Set<String> = []
 
@@ -344,6 +346,7 @@ final class WorkspaceStore {
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 channelChats: channelRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
+            if let notes { onArtifacts?(notes) }
             if !newer.isEmpty { await refresh(sessions: newer) }
         } catch {
             guard number > shownFullRefresh else { return }

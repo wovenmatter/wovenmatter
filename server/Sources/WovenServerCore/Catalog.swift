@@ -1258,7 +1258,7 @@ private let artifactTools: [WovenTool] = [
       if let link = try await dataLink(call, kind: kind, now: nil) { document.dataLink = link }
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
                                                                 projectID: call.arguments.optionalString("projectID"),
-                                                                body: try checked(document))
+                                                                body: try checked(document), creatorChat: call.caller.assetOwner)
       return createdArtifactShape.result(["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
                                          "basedOn": .string(created.artifact.stamp)])
     }),

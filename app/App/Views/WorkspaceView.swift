@@ -1087,8 +1087,12 @@ struct WorkspaceView: View {
     #endif
 
     private func selectNote(_ id: String) {
-        assets.openNote(id)
-        guard assets.tabs.selectedNoteID == id else { return }
+        showNote(id, for: assets.owner)
+    }
+
+    private func showNote(_ id: String, for target: ChatAssetStrips.Owner) {
+        assets.openNote(id, for: target)
+        guard assets.owner == target, assets.tabs.selectedNoteID == id else { return }
         chatPanels.presentAsset()
         destination = .workspace
         compactWorkspacePane = .note
@@ -1101,6 +1105,7 @@ struct WorkspaceView: View {
             return
         }
         model.workspace.clearNoteMutationError()
+        let target = assets.noteTarget
         Task {
             guard let noteID = await model.workspace.createNote(
                 projectID: projectID,
@@ -1109,8 +1114,8 @@ struct WorkspaceView: View {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")
                 return
             }
-            newlyCreatedNoteID = noteID
-            selectNote(noteID)
+            if assets.owner == target.owner { newlyCreatedNoteID = noteID }
+            showNote(noteID, for: target.owner)
         }
     }
 

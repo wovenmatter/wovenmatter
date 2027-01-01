@@ -12,7 +12,7 @@ extension Library {
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
       let map = try ProjectMap(db)
-      return try db.query("SELECT id, kind, title, project_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
+      return try db.query("SELECT id, kind, title, project_id, creator_chat, pinned, trashed, created_at, stamp, preview FROM artifacts " +
                           "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
         .map { Self.artifact($0, map) }
     }
@@ -28,11 +28,12 @@ extension Library {
   }
 
   public func createArtifact(id: String = UUID().uuidString.lowercased(), kind: NoteArtifactKind, title: String,
-                             projectID: String?, body: String?) async throws -> ArtifactDocument {
+                             projectID: String?, body: String?, creatorChat: String? = nil) async throws -> ArtifactDocument {
     let body = try body ?? NoteDocument(kind: kind).encoded()
     _ = try await write { writer in
       try writer.put("artifacts", id: id, [
         "kind": .text(kind.rawValue), "title": .text(title), "project_id": projectID.map(SQLValue.text) ?? .null,
+        "creator_chat": creatorChat.map(SQLValue.text) ?? .null,
         "body": .text(body), "preview": .text(Self.preview(body)), "created_at": .integer(Writer.now()),
       ])
     }
@@ -205,7 +206,7 @@ extension Library {
                     pinOrder: row.integer("pinned") ?? 0,
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
-                    preview: row.text("preview") ?? "")
+                    preview: row.text("preview") ?? "", creatorChat: row.text("creator_chat"))
   }
 
   private static func version(_ row: Row) -> ArtifactVersion {
