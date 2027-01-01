@@ -39,7 +39,7 @@ class ReleaseCheckTests(unittest.TestCase):
             checker.npm_security([], reported)
         self.assertEqual(len(reported), 2)
         self.assertIn('`adapters` (production graph)', reported[0])
-        self.assertIn('`scripts/build-npm` (build tooling, never ships)', reported[1])
+        self.assertIn('`scripts/build-npm` (build tooling, repairs to npm only, never ships)', reported[1])
         for folder in checker.LOCKFILES:
             self.assertTrue((checker.ROOT / folder / 'package-lock.json').is_file(), folder)
 

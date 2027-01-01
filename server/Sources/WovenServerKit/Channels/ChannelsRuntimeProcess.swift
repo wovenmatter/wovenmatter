@@ -156,20 +156,14 @@ func stopRuntimes(configuredBy config: String) {
 }
 
 private func runtimeProcesses(configuredBy config: String) -> [pid_t] {
-  (processCommands() ?? []).filter { $0.command.hasSuffix(" --config " + config) }.map(\.pid)
-}
-
-/// The command line of each other process, on a Mac only this user's, its
-/// arguments joined with spaces. Nil when they could not be listed.
-func processCommands() -> [(pid: pid_t, command: String)]? {
   let own = getpid()
   #if os(Linux)
   // Each process's arguments, separated by NUL.
-  guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return nil }
-  return entries.compactMap { entry in
+  guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return [] }
+  return entries.compactMap { entry -> pid_t? in
     guard let pid = pid_t(entry), pid != own,
           let data = FileManager.default.contents(atPath: "/proc/\(entry)/cmdline") else { return nil }
-    return (pid, data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }.joined(separator: " "))
+    return commandLine(data, configures: config) ? pid : nil
   }
   #else
   let ps = Process()
@@ -178,14 +172,22 @@ func processCommands() -> [(pid: pid_t, command: String)]? {
   let output = Pipe()
   ps.standardOutput = output
   ps.standardError = FileHandle.nullDevice
-  guard (try? ps.run()) != nil else { return nil }
+  guard (try? ps.run()) != nil else { return [] }
   let data = output.fileHandleForReading.readDataToEndOfFile()
   ps.waitUntilExit()
-  guard ps.terminationStatus == 0 else { return nil }
-  return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+  return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line -> pid_t? in
     let trimmed = line.drop { $0 == " " }
-    guard let space = trimmed.firstIndex(of: " "), let pid = pid_t(trimmed[..<space]), pid != own else { return nil }
-    return (pid, String(trimmed[trimmed.index(after: space)...]))
+    guard let space = trimmed.firstIndex(of: " "), let pid = pid_t(trimmed[..<space]), pid != own,
+          trimmed[space...].hasSuffix(" --config " + config) else { return nil }
+    return pid
   }
   #endif
+}
+
+/// Whether `cmdline`, a process's arguments with NUL after each, ends with the
+/// two arguments `--config` and `config`. One argument that ends with that text,
+/// as a shell's whole script can, is another process.
+func commandLine(_ cmdline: Data, configures config: String) -> Bool {
+  let arguments = cmdline.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+  return (arguments.last == "" ? arguments.dropLast() : arguments[...]).suffix(2) == ["--config", config]
 }
