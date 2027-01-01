@@ -5,6 +5,39 @@ import WovenProtocol
 import WovenServerCore
 @testable import WovenServerKit
 
+/// What a test that starts what was found may start: these shell scripts of its
+/// fixture and nothing else. What is found can be wrong, and this machine's own
+/// npm would then change what the person has, so it is asked right before every start.
+private struct StandIns: Sendable {
+  struct Refused: Error { let reason: String }
+
+  /// Each the file itself, with no link in its path.
+  private let files: Set<String>
+
+  init(_ files: [String], of fixture: Fixture) throws {
+    for file in files where CLIInstallation.real(file) != file || !CLIInstallation.inside(file, fixture.root) {
+      throw Refused(reason: "\(file) is not itself a file of the fixture")
+    }
+    self.files = Set(files)
+  }
+
+  /// Calls `start` only when `executable`, and the `node` it has `env` find, lead to one of these.
+  func run<Result>(_ executable: String, _ environment: [String: String], start: () async -> Result) async throws -> Result {
+    if try firstLine(executable) == "#!/usr/bin/env node" {
+      let folders = environment["PATH"]?.split(separator: ":", omittingEmptySubsequences: false).map(String.init) ?? []
+      let node = folders.map { $0 + "/node" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+      guard let node, folders.allSatisfy({ $0.hasPrefix("/") }) else { throw Refused(reason: "No certain node in \(folders)") }
+      guard try firstLine(node) == "#!/bin/sh" else { throw Refused(reason: "\(node) is no shell script") }
+    } else if try firstLine(executable) != "#!/bin/sh" { throw Refused(reason: "\(executable) is no shell script") }
+    return await start()
+  }
+
+  private func firstLine(_ path: String) throws -> String {
+    guard path.hasPrefix("/"), let file = CLIInstallation.real(path), files.contains(file) else { throw Refused(reason: "\(path) is no stand-in") }
+    return String(try String(contentsOfFile: file, encoding: .utf8).prefix { $0 != "\n" })
+  }
+}
+
 /// A person's home and package managers in a temporary folder, with stand-ins
 /// for the network, the updaters and the running programs.
 private final class Fixture: Sendable {
@@ -26,8 +59,10 @@ private final class Fixture: Sendable {
   let state = Mutex(State())
   let updates: CLIUpdates
 
-  init() throws {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-cli-\(UUID().uuidString)")
+  init(in parent: String = FileManager.default.temporaryDirectory.path) throws {
+    // A search path would take a folder with a colon in its name for two others.
+    guard let parent = CLIInstallation.real(parent), !parent.contains(":") else { throw StandIns.Refused(reason: "No fixture can be in \(parent)") }
+    let folder = URL(fileURLWithPath: parent).appendingPathComponent("woven-cli-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder.appendingPathComponent("home"), withIntermediateDirectories: true)
     root = try #require(CLIInstallation.real(folder.path))
     updates = CLIUpdates(folder: folder.appendingPathComponent("shared/updates"))
@@ -257,12 +292,31 @@ func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: Strin
   #expect(found.report.owner == .npm && found.path == path && found.root == package)
   #expect(found.updater?.executable == npm)
   #expect(found.updater?.arguments == ["install", "--global", "--prefix", earlier, "@openai/codex@latest"])
+  // What would be asked of npm is only looked at: the stand-in is run without it.
+  let standIns = try StandIns([npm, tools + "/node", package + "/bin/codex.js"], of: fixture), real = CLIMaintenance()
   var maintenance = fixture.maintenance
-  (maintenance.run, maintenance.change) = (CLIMaintenance().run, CLIMaintenance().change)
+  maintenance.run = { executable, arguments, environment, timeout in
+    do {
+      return try await standIns.run(executable, environment) { await real.run(executable, arguments, environment, timeout) }
+    } catch {
+      Issue.record(error)
+      return (126, "", "")
+    }
+  }
+  maintenance.change = { hold, executable, arguments, environment, timeout in
+    fixture.state.withLock { $0.ran.append([executable] + arguments) }
+    do {
+      return try await standIns.run(executable, environment) { await real.change(hold, executable, ["probe"], environment, timeout) }
+    } catch {
+      Issue.record(error)
+      return (126, "")
+    }
+  }
   maintenance.environment = environment
   fixture.publish("1.1.0")
   fixture.select("codex", path, version: nil)
   try await maintenance.update(harness(.codex), RuntimeInstall(intent: .update, installation: found.report.identity))
+  #expect(fixture.ran == [[npm, "install", "--global", "--prefix", earlier, "@openai/codex@latest"]])
   let ran = try String(contentsOfFile: fixture.root + "/ran", encoding: .utf8)
   #expect(ran.hasPrefix(tools + "/node ") && !ran.contains(service), "\(ran)")
   #expect(!FileManager.default.fileExists(atPath: trap))
@@ -293,20 +347,24 @@ func noInstancesRetiredNPMOrNodeIsEverRun() async throws {
   }
   let good = fixture.root + "/good"
   try fixture.file(good + "/node", "#!/bin/sh\necho \"$@\" > '\(ran)'\n")
+  let prefix = fixture.root + "/mine", path = try fixture.npm(prefix, "@openai/codex", "codex")
   func update(_ path: String, _ search: [String], resources: String?) async throws -> CLIInstallation {
     var environment = ["PATH": search.joined(separator: ":")]
     if let resources { environment["WOVEN_RESOURCES"] = resources + "/release/resources" }
     let found = try fixture.read(.codex, path, environment)
     guard let updater = found.updater else { return found }
-    // Only ever a stand-in: this machine's own npm would install what it is asked to.
-    try #require(updater.executable.hasPrefix(fixture.root + "/"), "\(updater.executable)")
+    let owner = try #require(CLIInstallation.real(path)?.components(separatedBy: "/lib/node_modules/").first)
+    #expect(updater.arguments == ["install", "--global", "--prefix", owner, "@openai/codex@latest"])
     try? FileManager.default.removeItem(atPath: ran)
-    let result = await ChildProcess.run(updater.executable, updater.arguments, environment: updater.environment)
+    // The npm there now and the one good Node. None of it is asked to install anything.
+    let standIns = try StandIns([prefix + "/bin/npm", good + "/npm", good + "/node"].filter(FileManager.default.fileExists), of: fixture)
+    let result = try await standIns.run(updater.executable, updater.environment) {
+      await ChildProcess.run(updater.executable, ["probe"], environment: updater.environment)
+    }
     #expect(result.status == 0 && FileManager.default.fileExists(atPath: ran), "\(result)")
     return found
   }
   // A prefix of the person's own, with its npm, whose `node` is a link to each of the retired ones, or which names one in its first line.
-  let prefix = fixture.root + "/mine", path = try fixture.npm(prefix, "@openai/codex", "codex")
   for folder in retired {
     try fixture.file(prefix + "/bin/npm", "#!/usr/bin/env node\n")
     try fixture.link(prefix + "/bin/node", to: folder + "/node")
@@ -330,6 +388,57 @@ func noInstancesRetiredNPMOrNodeIsEverRun() async throws {
     }
   }
   #expect(!FileManager.default.fileExists(atPath: trap), "\((try? String(contentsOfFile: trap, encoding: .utf8)) ?? "")")
+}
+
+/// Whatever is found, by mistake or through a link, a test starts nothing of this machine's. Nothing is started here at all.
+@Test func onlyAStandInIsEverStarted() async throws {
+  // Another fixture is the rest of the machine, with its own npm.
+  let fixture = try Fixture(), machine = try Fixture(), bin = fixture.root + "/bin", outside = machine.root + "/bin"
+  let script = "#!/usr/bin/env node\n", search = ["PATH": bin]
+  let npm = try fixture.file(bin + "/npm", script), node = try fixture.file(bin + "/node")
+  for tool in ["npm", "node"] { try machine.file("\(outside)/\(tool)", tool == "npm" ? script : "#!/bin/sh\n") }
+  let standIns = try StandIns([npm, node], of: fixture)
+  func starts(_ executable: String, _ environment: [String: String]) async -> Bool {
+    var started = false
+    do { try await standIns.run(executable, environment) { started = true } } catch { #expect(error is StandIns.Refused && !started, "\(error)") }
+    return started
+  }
+  #expect(await starts(npm, search))
+  #expect(try await starts(fixture.link(fixture.root + "/linked/npm", to: npm), search))
+
+  // Found where it should be, and leading out: itself, or its folder.
+  let prefix = fixture.root + "/mine", codex = try fixture.npm(prefix, "@openai/codex", "codex", tool: false)
+  try fixture.link(prefix + "/bin/npm", to: outside + "/npm")
+  let found = try #require(try fixture.read(.codex, codex, search).updater)
+  #expect(found.executable == prefix + "/bin/npm")
+  #expect(await !starts(found.executable, found.environment))
+  #expect(try await !starts(fixture.link(fixture.root + "/folder", to: outside) + "/npm", search))
+  #expect(await !starts(outside + "/npm", search))
+  // One of the fixture's own that is none of them, such as a trap, and a name for the search path.
+  #expect(try await !starts(fixture.file(fixture.root + "/trap/npm"), search))
+  #expect(await !starts("npm", search))
+  // The `node` that `env` would find first is another, or can't be told.
+  let linked = fixture.root + "/nodes"
+  try fixture.link(linked + "/node", to: outside + "/node")
+  for path in [outside + ":" + bin, linked + ":" + bin, fixture.root + "/none", "", ":" + bin, "bin:" + bin] {
+    #expect(await !starts(npm, ["PATH": path]), "\(path)")
+  }
+  #expect(await !starts(npm, [:]))
+  // Its first line names another program.
+  try fixture.file(npm, "#!\(outside)/node\n")
+  #expect(await !starts(npm, search))
+  // One of them gives way to a link out, after it was allowed or before.
+  try fixture.link(npm, to: outside + "/npm")
+  #expect(await !starts(npm, search))
+  #expect(throws: StandIns.Refused.self) { try StandIns([npm], of: fixture) }
+
+  // A fixture whose folder a search path would take apart is never made, also behind a link.
+  let split = machine.root + "/a:b"
+  try FileManager.default.createDirectory(atPath: split, withIntermediateDirectories: true)
+  for parent in [split, try machine.link(machine.root + "/ab", to: split)] {
+    #expect(throws: StandIns.Refused.self) { try Fixture(in: parent) }
+  }
+  #expect(try FileManager.default.contentsOfDirectory(atPath: split).isEmpty)
 }
 
 /// A path in Homebrew's folders is no evidence that Homebrew installed the CLI there.
