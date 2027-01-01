@@ -35,7 +35,15 @@ the row says **Couldn’t check**. You can still update the other harnesses.
   closed, downloads the newest release, installs it and relaunches, with
   nothing to click on that Mac. A Mac whose release can't be updated this way
   says so; update it on that Mac once, and from then on it can be.
-- **Harnesses** are updated on each online machine.
+- **Harnesses** are updated on each online machine, with what installed them
+  there: the harness's own updater, Homebrew or npm. Woven Matter updates only
+  the copy your chats use, and stays on the channel it follows, such as
+  Claude Code's stable channel.
+
+If Woven Matter can't tell what installed a harness, or another tool such as
+mise manages it, it leaves the harness alone. Its row says how to update it, here
+and under **Software** on the harness's page in **Settings → Agents**. **Update
+by hand** means a newer release is known to be out.
 
 Machines on different releases stay online to each other. When a release
 changes the library they can't sync until they match, so update them all.
@@ -45,7 +53,10 @@ Elsewhere in Settings, **Can't sync right now** opens this page.
 
 ## Before you update
 
-Finish active chats before updating a harness they use. Updating Woven Matter
-on a machine restarts its server, which stops the work running there.
+Finish active chats before updating a harness they use. While one is working,
+Woven Matter doesn't start the update and says so. Pi Durable and channels
+count too when they use your Claude subscription, and so does a Homebrew or npm
+harness running in Terminal. Messages sent during an update wait for it to end.
+Updating Woven Matter on a machine restarts its server, which stops the work running there.
 
 Next: [Troubleshooting](troubleshooting.md).

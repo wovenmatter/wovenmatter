@@ -1,9 +1,9 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claudeAgentProvider, claudeRequest, MAX_EXTRA_BODY } from "../src/claude/provider.ts";
-import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../src/claude/runtime.ts";
+import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable, claudeReady } from "../src/claude/runtime.ts";
 import { NATIVE_KEY, ServerCredentials } from "../src/host/credentials.ts";
 import { FileModelsStore, newestFirst } from "../src/model-catalog.ts";
 import { claudeFacts, claudeModelName } from "../src/claude/window.ts";
@@ -28,6 +28,23 @@ describe("the installed Claude Code", () => {
     await chmod(join(installed, "claude"), 0o755);
     expect(claudeExecutable([none, plain, installed].join(delimiter))).toBe(join(installed, "claude"));
     expect(() => claudeExecutable([none, plain].join(delimiter))).toThrow("Claude Code is not installed on this machine.");
+  });
+
+  it("is not started while a server here replaces it", async () => {
+    const mark = join(dir.path, "claude.updating");
+    await claudeReady(dir.path);
+    await writeFile(mark, `${process.pid}\n`);
+    let started = false;
+    const start = claudeReady(dir.path).then(() => {
+      started = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(started).toBe(false);
+    await rm(mark);
+    await start;
+    // One left by a server that is gone holds nothing.
+    await writeFile(mark, "999999999\n");
+    await claudeReady(dir.path);
   });
 });
 

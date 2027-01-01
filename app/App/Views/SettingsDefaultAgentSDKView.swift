@@ -72,6 +72,7 @@ struct SettingsDefaultAgentSDKView: View {
                     perform(hasUpdate ? .update : .check, in: device)
                 }.buttonStyle(SettingsQuietButtonStyle()).disabled(state.busy)
             }
+            SettingsNote("Managed by Woven Matter. Channels on this device run on it too.")
             if let notice = state.status?.notice { SettingsNote(notice) }
             ForEach(state.status?.sdks.filter { $0.notice != nil } ?? []) { sdk in
                 SettingsNote("\(sdk.displayName): \(sdk.notice ?? "")")

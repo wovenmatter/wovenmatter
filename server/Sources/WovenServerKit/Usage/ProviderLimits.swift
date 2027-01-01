@@ -60,7 +60,8 @@ struct ProviderLimits: Sendable {
   /// The Codex CLI's own sign-in, asked through its app server as Codex asks
   /// it, so Codex renews its own token.
   private func codexCLI() async -> UsageLimit? {
-    guard let codex = ChildProcess.find("codex", path: environment["PATH"]) else { return nil }
+    // While it is being replaced there is nothing to ask; the next reading does.
+    guard !CLIUpdates.shared.isUpdating("codex"), let codex = ChildProcess.find("codex", path: environment["PATH"]) else { return nil }
     do {
       return try await ask(codex, ["app-server"]) { connection in
         _ = try await connection.request("initialize", .object(["clientInfo": .object(["name": .string(ACPProfile.clientName),
@@ -202,7 +203,7 @@ struct ProviderLimits: Sendable {
   /// plan's billing, which its own /usage shows. Who is signed in comes from
   /// its sign-in file; only the account's names are read from it.
   private func grok() async -> UsageLimit? {
-    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
+    guard !CLIUpdates.shared.isUpdating("grok"), let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
     do {
       return try await ask(grok, ["agent", "stdio"]) { connection in
         _ = try await connection.request("initialize", .object(["protocolVersion": .integer(1), "clientCapabilities": .object([:])]),

@@ -53,6 +53,9 @@ func harnessSignIn(_ request: StartSignIn, answers: AsyncStream<(id: String, ans
         let method = harness.authentication?.methods?.first(where: { $0.id == request.signInMethod }) else {
     throw ProtocolError(.badRequest, "\(request.runtime?.rawValue ?? request.provider) has no such sign-in.")
   }
+  guard !CLIUpdates.shared.isUpdating(harness.cliCommand ?? harness.command) else {
+    throw ProtocolError(.busy, "\(harness.displayName) is being installed or updated on this machine. Sign in once that is done.")
+  }
   guard let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap(locate) else {
     throw ProtocolError(.failed, "\(harness.displayName) is not installed on this machine.")
   }

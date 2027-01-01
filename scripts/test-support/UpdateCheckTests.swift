@@ -10,6 +10,13 @@ struct UpdateCheckTests {
         let newer = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true)
         precondition(inventory == .notChecked && failed == .unavailable && unknown == .unavailable)
         precondition(current == .current && newer == .available)
+        // A newer release Woven Matter can't install is never offered as an update, nor called current.
+        let byHand = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true, canUpdate: false)
+        precondition(byHand == .manual)
+        precondition(UpdateCheck(checked: true, installed: "1.1", latest: "1.1", updateAvailable: false, canUpdate: false) == .current)
+        precondition(UpdateCheck.summary([current, byHand]) == .manual)
+        precondition(UpdateCheck.summary([byHand, newer]) == .available)
+        precondition(UpdateCheck.summary([byHand, failed]) == .unavailable)
         precondition(UpdateCheck.summary([]) == .notChecked)
         precondition(UpdateCheck.harnesses(nil, checking: false, checked: false, unavailable: false) == .notChecked)
         precondition(UpdateCheck.harnesses([], checking: false, checked: false, unavailable: false) == .notChecked)

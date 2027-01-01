@@ -32,6 +32,7 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    if let harness { try await maintenance.ready(harness) }
     guard let executable else { throw RuntimeError.failed("OpenCode is not installed.") }
     let files = RuntimeFiles([executable.path])
     let host = current.withLock { current in
@@ -90,13 +91,12 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func status() async -> RuntimeStatus {
+    if let harness { try? await maintenance.ready(harness) }
     guard let executable else {
       return RuntimeStatus(runtime: kind, name: "OpenCode", installed: false, detail: "OpenCode is not installed.")
     }
-    let version = (try? await Self.run(executable, ["--version"]))
-      .map { String(decoding: $0.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
-      .map { $0.replacingOccurrences(of: "opencode ", with: "") }
-      .map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
+    let reported = try? await Self.run(executable, ["--version"])
+    let version = reported.flatMap { $0.status == 0 ? versionNumber(String(decoding: $0.output, as: UTF8.self)) : nil }
     // A private server answers, so the person's background service is not started.
     var signedIn: Bool?
     var accounts: [RuntimeAccount] = []
@@ -116,30 +116,31 @@ public final class OpenCodeRuntime: Runtime {
         }
       }
     }
-    return RuntimeStatus(runtime: kind, name: "OpenCode", installed: true, version: version, signedIn: signedIn, accounts: accounts)
+    var status = RuntimeStatus(runtime: kind, name: "OpenCode", installed: true, version: version, signedIn: signedIn, accounts: accounts)
+    if let harness { await maintenance.describe(&status, harness, at: executable.path) }
+    return status
   }
 
-  public func install() async throws {
-    let result: (status: Int32, output: Data)
-    if let executable {
-      result = try await Self.run(executable, ["upgrade"], mergeErrors: true, timeout: .seconds(600))
-    } else {
-      result = try await Self.run(URL(fileURLWithPath: "/bin/bash"), ["-c", "curl -fsSL https://opencode.ai/v2/install | bash"],
-                                  mergeErrors: true, timeout: .seconds(600))
-    }
-    guard result.status == 0 else {
-      let tail = String(decoding: result.output.suffix(2_000), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      throw RuntimeError.failed(tail.isEmpty ? "OpenCode's installer failed." : tail)
-    }
+  public func install() async throws { try await install(RuntimeInstall()) }
+
+  public func install(_ request: RuntimeInstall) async throws {
+    guard let harness else { throw RuntimeError.failed("OpenCode is not in the harness catalog.") }
+    try await maintenance.change(harness, request)
   }
 
-  /// The explicit path, OpenCode's own install folder, or `opencode` on the PATH.
-  private var executable: URL? {
+  private var harness: Harness? { Harness.named(kind) }
+
+  private var maintenance: CLIMaintenance {
+    CLIMaintenance().finding { [explicitExecutable] _ in Self.find(explicitExecutable) }
+  }
+
+  private var executable: URL? { Self.find(explicitExecutable).map { URL(fileURLWithPath: $0) } }
+
+  /// The explicit path, OpenCode's own install folder, or `opencode` on the search path.
+  static func find(_ explicit: URL? = nil) -> String? {
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
-      .map { URL(fileURLWithPath: String($0)).appending(path: "opencode") }
-    let candidates = [explicitExecutable].compactMap { $0 } + [home.appending(path: ".opencode/bin/opencode")] + path
-    return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    return [explicit, home.appending(path: ".opencode/bin/opencode")].compactMap { $0?.path }
+      .first { FileManager.default.isExecutableFile(atPath: $0) } ?? ChildProcess.find("opencode")
   }
 
   /// Runs a command to its end and returns its exit status and output.

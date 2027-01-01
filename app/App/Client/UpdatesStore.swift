@@ -29,8 +29,10 @@ final class UpdatesStore {
     struct Harness: Identifiable, Equatable, Sendable {
         let id: String
         let name: String
-        /// "1.2.0 → 1.3.0", or the installed version.
+        /// "1.2.0 → 1.3.0", or the installed version, then whose it is: "0.9.4 · Homebrew".
         let versions: String?
+        /// How to update it by hand when Woven Matter can't, or what it lacks.
+        let note: String?
         let check: UpdateCheck
         let updating: Bool
         let error: String?
@@ -103,8 +105,16 @@ final class UpdatesStore {
                     let kind = harness.runtimeKind
                     let installed = harness.installedVersion
                     let latest = harness.components.first?.updateVersion
+                    let owner: String? = switch harness.installation?.owner {
+                    case .homebrew?: "Homebrew"
+                    case .npm?: "npm"
+                    default: kind == .defaultAgent ? "Managed by Woven Matter" : nil
+                    }
+                    let note = [harness.incompatible, [.manual, .unavailable].contains(harness.versionCheck) ? harness.manualUpdate : nil].compactMap { $0 }
                     return Harness(id: kind.rawValue, name: kind.displayName,
-                                   versions: latest.map { "\(installed ?? "?") → \($0)" } ?? installed,
+                                   versions: [latest.map { "\(installed ?? "?") → \($0)" } ?? installed, owner].compactMap { $0 }
+                                       .joined(separator: " · "),
+                                   note: note.isEmpty ? nil : note.joined(separator: " "),
                                    check: store.isCheckingHarness(kind, on: machine.id) ? .checking
                                        : unavailable ? .unavailable : harness.versionCheck,
                                    updating: store.operation(kind, on: machine.id) != nil,

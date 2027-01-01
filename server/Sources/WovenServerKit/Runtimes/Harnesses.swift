@@ -84,9 +84,11 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
                 npm: [String]? = Resources.npm,
                 findCLI: @escaping @Sendable (String) -> String? = { ChildProcess.find($0) },
                 signIns: HarnessCredentialSource? = nil,
+                maintenance: CLIMaintenance = CLIMaintenance(),
                 missing: @escaping @Sendable (ACPError) -> Bool) -> ACPRuntime {
   let prefix = dataFolder.appendingPathComponent("harnesses", isDirectory: true)
   let harness = Harness.named(kind)
+  let maintenance = maintenance.finding(findCLI)
   let name = harness?.displayName ?? kind.rawValue
   let adapter = prefix.appendingPathComponent("bin").appendingPathComponent(harness?.command ?? "")
   let key = adapter.path
@@ -99,6 +101,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     }
   }
   return ACPRuntime(kind: kind, profile: { start in
+    if let harness { try await maintenance.ready(harness) }
     guard let harness, let cli = cliPath() else {
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
@@ -128,6 +131,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
                       isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
+    try? await maintenance.ready(harness)
     let cli = cliPath()
     var installing = false, failure: String?
     if let cli, !hasAdapter() {
@@ -136,19 +140,24 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
       installing = await AdapterInstalls.shared.isRunning(key)
     }
     let adapterHere = hasAdapter()
-    var status = await cliStatus(kind, harness, cli: cli, signIns: signIns?.current,
+    var status = await cliStatus(kind, harness, cli: cli, signIns: signIns?.current, maintenance: maintenance,
                                  missing: cli == nil ? "\(harness.cliCommand ?? harness.command) is not installed."
                                    : adapterHere || installing ? nil : failure ?? "Its ACP adapter is not installed.")
     status.adapterInstalled = adapterHere
     status.adapterVersion = adapterHere ? installedAdapterVersion(adapter) : nil
     status.installingAdapter = installing && !adapterHere
     return status
-  }, installer: {
+  }, installer: { request in
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
-    // The CLI is installed when it is missing and updated only when everything
-    // is here already (the person asked for an update); a missing adapter is
-    // installed alone.
-    if cliPath() == nil || hasAdapter() { try await installCLI(harness) }
+    // Installing installs what is missing, the CLI or its adapter, and
+    // changes nothing that is there. A UI that does not say which it asks
+    // for updates only when everything is here already.
+    if request.intent == .update || (request.intent == nil && cliPath() != nil && hasAdapter()) {
+      try await maintenance.update(harness, request)
+    } else {
+      try await maintenance.install(harness)
+      if hasAdapter() { return }
+    }
     guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     await AdapterInstalls.shared.forget(key)
     try await installTask(cli).value
@@ -224,11 +233,13 @@ func grokFlags(_ start: RuntimeStart, permission: String) -> [String] {
 }
 
 private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACPRuntime {
+  let maintenance = CLIMaintenance()
   let kind = RuntimeKind.grokBuild
   let harness = Harness.named(kind)
   let name = harness?.displayName ?? "Grok Build"
   let modes = (harness?.permissionModes ?? []).map { SessionOption(id: $0.id, name: $0.name) }
   return ACPRuntime(kind: kind, profile: { start in
+    if let harness { try await maintenance.ready(harness) }
     guard let harness, let grok = ChildProcess.find(harness.command) else {
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
@@ -242,11 +253,12 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
                       logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
+    try? await maintenance.ready(harness)
     let cli = ChildProcess.find(harness.command)
-    return await cliStatus(kind, harness, cli: cli, signIns: signIns.current, missing: cli == nil ? "grok is not installed." : nil)
-  }, installer: {
+    return await cliStatus(kind, harness, cli: cli, signIns: signIns.current, maintenance: maintenance, missing: cli == nil ? "grok is not installed." : nil)
+  }, installer: { request in
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
-    try await installCLI(harness)
+    try await maintenance.change(harness, request)
   }, forget: { handle, directory in
     // Grok keeps a session from its start; it is deleted from Grok's history.
     guard let harness, let grok = ChildProcess.find(harness.command) else { return }
@@ -258,8 +270,15 @@ private func grokBuild(dataFolder: URL, signIns: HarnessCredentialSource) -> ACP
 /// Codex's and Grok Build's sign-ins are the ones Settings → Subscriptions & API
 /// Keys shows (`signIns`), as last read, so the two pages agree.
 private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, signIns: HarnessCredentials?,
-                       missing: String?) async -> RuntimeStatus {
+                       maintenance: CLIMaintenance, missing: String?) async -> RuntimeStatus {
   guard let cli else { return RuntimeStatus(runtime: kind, name: harness.displayName, installed: false, detail: missing) }
+  var status = await reportedStatus(kind, harness, cli: cli, signIns: signIns, missing: missing)
+  await maintenance.describe(&status, harness, at: cli)
+  return status
+}
+
+private func reportedStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String, signIns: HarnessCredentials?,
+                            missing: String?) async -> RuntimeStatus {
   // The version and every status command run at once: the reply waits only for the slowest.
   async let running = ChildProcess.run(cli, ["--version"], timeout: .seconds(20))
   if let signIns, let provider = HarnessCredentials.Provider(runtime: kind) {
@@ -298,36 +317,27 @@ private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, si
                        signedIn: signedIn, accounts: signedIn == true ? accounts : [], detail: missing)
 }
 
-/// The version number in what a `--version` prints ("codex-cli 0.170.0" → "0.170.0").
+/// The version number in what a `--version` prints ("codex-cli 0.170.0" →
+/// "0.170.0"), with a prerelease's suffix ("0.171.0-alpha.3").
 func versionNumber(_ text: String) -> String? {
   let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard let range = trimmed.range(of: #"[0-9]+(\.[0-9]+)+"#, options: .regularExpression) else {
+  guard let range = trimmed.range(of: #"[0-9]+(\.[0-9]+)+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?"#, options: .regularExpression) else {
     return trimmed.isEmpty ? nil : trimmed
   }
   return String(trimmed[range])
 }
 
-/// The newest published release of a runtime, from the npm registry.
+/// The newest release of a runtime: for a CLI, the one its own installation
+/// would update to; for Pi Durable, its package's on the npm registry.
 func latestRelease(_ kind: RuntimeKind) async -> String? {
-  guard let package = Harness.named(kind)?.latestPackage,
-        let url = URL(string: "https://registry.npmjs.org/\(package)/latest") else { return nil }
-  let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-  guard let (data, response) = try? await URLSession.shared.data(for: request),
-        (response as? HTTPURLResponse)?.statusCode == 200,
-        let version = (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["version"]?.string else { return nil }
-  return version
-}
-
-/// Installs the CLI with the vendor's installer when it is missing, or runs
-/// its updater when it is there. Always the latest release.
-private func installCLI(_ harness: Harness) async throws {
-  let present = (harness.cliCommand ?? harness.command).isEmpty ? false
-    : ChildProcess.find(harness.cliCommand ?? harness.command) != nil
-  guard let command = present ? harness.update?.command : harness.install?.command else { return }
-  let result = await ChildProcess.shell(command, timeout: .seconds(600))
-  guard result.status == 0 else {
-    throw RuntimeError.failed("\(command) failed: \(result.output.suffix(2000))")
+  guard let harness = Harness.named(kind) else { return nil }
+  if harness.cliCommand != nil {
+    let maintenance = CLIMaintenance()
+    return await (kind == .openCode ? maintenance.finding { _ in OpenCodeRuntime.find() } : maintenance).newestRelease(harness)
   }
+  guard let package = harness.latestPackage, let url = URL(string: "https://registry.npmjs.org/\(package)/latest"),
+        let data = await CLIMaintenance().fetch(url) else { return nil }
+  return (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["version"]?.string
 }
 
 /// Installs the latest release of an ACP adapter into `prefix`, verified,

@@ -75,7 +75,7 @@ struct ACPRuntime: Runtime {
   let kind: RuntimeKind
   let profile: @Sendable (RuntimeStart) async throws -> ACPProfile
   let statusCheck: @Sendable () async -> RuntimeStatus
-  let installer: @Sendable () async throws -> Void
+  let installer: @Sendable (RuntimeInstall) async throws -> Void
   /// Removes a session opened only to read what the runtime offers from the
   /// runtime's own history, once it has ended; nil for one that keeps none
   /// before a first turn.
@@ -93,7 +93,8 @@ struct ACPRuntime: Runtime {
   }
 
   func status() async -> RuntimeStatus { await statusCheck() }
-  func install() async throws { try await installer() }
+  func install() async throws { try await installer(RuntimeInstall()) }
+  func install(_ request: RuntimeInstall) async throws { try await installer(request) }
 }
 
 /// JSON-RPC over one child process: requests with replies, and everything

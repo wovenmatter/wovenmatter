@@ -28,6 +28,12 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
   public var latestVersion: String?
   /// The server had to fall back to a previous status or had no answer at all.
   public var statusTimedOut: Bool?
+  /// Whose the CLI is and how it is updated. Nil for a runtime that comes with
+  /// Woven Matter, without the CLI, and from a server that does not say.
+  public var installation: RuntimeInstallation?
+  /// The installed CLI lacks something Woven Matter runs it through, in words
+  /// for people. Nil when it has it or could not be asked.
+  public var incompatible: String?
 
   public init(runtime: RuntimeKind, name: String, installed: Bool, adapterInstalled: Bool? = nil,
               adapterVersion: String? = nil, installingAdapter: Bool = false, version: String? = nil, signedIn: Bool? = nil,
@@ -47,6 +53,52 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
 
   /// A session can start with it: the CLI and, where it has one, the adapter are here.
   public var isReady: Bool { installed && adapterInstalled != false }
+}
+
+/// The person's own installation of a harness CLI: the one this machine's
+/// sessions run, by its path, and what may update it.
+public struct RuntimeInstallation: Codable, Sendable, Hashable {
+  public struct Owner: RawRepresentable, Codable, Sendable, Hashable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.singleValueContainer()
+      try container.encode(rawValue)
+    }
+
+    /// The vendor's own installer, whose updater updates it.
+    public static let vendor = Owner(rawValue: "vendor")
+    public static let homebrew = Owner(rawValue: "homebrew")
+    public static let npm = Owner(rawValue: "npm")
+    /// Something else, or nothing that could be proven.
+    public static let unknown = Owner(rawValue: "unknown")
+  }
+
+  public var owner: Owner
+  /// The command as it is found, before any link is followed.
+  public var path: String
+  /// The Homebrew cask or formula, or npm package, that owns it.
+  public var package: String?
+  /// `InstallRuntime` can update it. Otherwise `guidance` says what to do.
+  public var canUpdate: Bool
+  /// The command that updates it, for people.
+  public var command: String?
+  /// Why Woven Matter leaves it alone and how to update it by hand.
+  public var guidance: String?
+  /// Other installations of the same command on this machine, which sessions do not run.
+  public var others: [String]
+
+  public init(owner: Owner, path: String, package: String? = nil, canUpdate: Bool, command: String? = nil,
+              guidance: String? = nil, others: [String] = []) {
+    self.owner = owner
+    self.path = path
+    self.package = package
+    self.canUpdate = canUpdate
+    self.command = command
+    self.guidance = guidance
+    self.others = others
+  }
 }
 
 /// One account a harness CLI is signed in with.
@@ -72,17 +124,31 @@ extension RuntimeStatus {
     return Self.isNewer(latestVersion, than: version)
   }
 
-  /// Compares dotted version numbers part by part; text after a part's digits is ignored.
+  /// Compares version numbers part by part; text after a part's digits is
+  /// ignored. With equal numbers a prerelease ("1.2.0-alpha.3") comes before
+  /// its release, and two compare by their identifiers, as semantic
+  /// versioning orders them.
   public static func isNewer(_ candidate: String, than current: String) -> Bool {
-    func parts(_ text: String) -> [Int] {
-      text.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+    func split(_ text: String) -> (numbers: [Int], prerelease: [Substring]) {
+      let version = text.prefix { $0 != "+" }
+      let core = version.prefix { $0 != "-" }
+      return (core.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 },
+              version.dropFirst(core.count + 1).split(separator: "."))
     }
-    let a = parts(candidate), b = parts(current)
-    for index in 0..<max(a.count, b.count) {
-      let x = index < a.count ? a[index] : 0, y = index < b.count ? b[index] : 0
+    let a = split(candidate), b = split(current)
+    for index in 0..<max(a.numbers.count, b.numbers.count) {
+      let x = index < a.numbers.count ? a.numbers[index] : 0, y = index < b.numbers.count ? b.numbers[index] : 0
       if x != y { return x > y }
     }
-    return false
+    if a.prerelease.isEmpty || b.prerelease.isEmpty { return a.prerelease.isEmpty && !b.prerelease.isEmpty }
+    for (x, y) in zip(a.prerelease, b.prerelease) where x != y {
+      switch (Int(x), Int(y)) {
+      case (let x?, let y?): if x != y { return x > y }
+      case (nil, nil): return x.utf8.lexicographicallyPrecedes(y.utf8) == false
+      case (let number, _): return number == nil
+      }
+    }
+    return a.prerelease.count > b.prerelease.count
   }
 }
 
@@ -225,14 +291,44 @@ extension RuntimeKind {
   public var thinkingNeedsModel: Bool { self == .openCode }
 }
 
-/// Installs a runtime, or updates it to the latest release: its CLI with the
-/// vendor's installer or updater, its adapter, or Pi Durable's SDK. Replies
-/// once it is done, with the runtime's status after.
+/// Installs a runtime with its vendor's installer, or updates it with what
+/// owns its installation (`RuntimeInstallation`), only ever because the person
+/// asked. Replies once it is done, with the runtime's status after. Refused
+/// with `busy` while anything works with the runtime on the machine.
 public struct InstallRuntime: Request {
   public static let method = "runtimes.install"
   public typealias Reply = RuntimeStatus
+
+  /// What the person chose, so a page that is out of date never turns an
+  /// install into an update of a CLI that is there by now.
+  public struct Intent: RawRepresentable, Codable, Sendable, Hashable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.singleValueContainer()
+      try container.encode(rawValue)
+    }
+
+    /// Install what is missing. A CLI that is there is left as it is.
+    public static let install = Intent(rawValue: "install")
+    /// Update the CLI that is there. Nothing is installed in place of a missing one.
+    public static let update = Intent(rawValue: "update")
+  }
+
   public var runtime: RuntimeKind
-  public init(runtime: RuntimeKind) { self.runtime = runtime }
+  /// Nil from a UI that does not say: installs what is missing, and updates
+  /// only when nothing is.
+  public var intent: Intent?
+  /// The `RuntimeInstallation.path` the person was shown. An update is refused
+  /// when the machine runs another one now.
+  public var installation: String?
+
+  public init(runtime: RuntimeKind, intent: Intent? = nil, installation: String? = nil) {
+    self.runtime = runtime
+    self.intent = intent
+    self.installation = installation
+  }
 }
 
 /// One way Pi Durable reaches a model provider, on the machine asked.

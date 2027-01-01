@@ -144,6 +144,24 @@ public struct Turn: Sendable, Hashable {
   }
 }
 
+/// What `InstallRuntime` asks of a runtime.
+public struct RuntimeInstall: Sendable {
+  public var intent: InstallRuntime.Intent?
+  /// The path of the CLI the person was shown.
+  public var installation: String?
+  /// Asked once new starts are held, before anything is replaced: ends the
+  /// runtime's idle processes, whose sessions resume with their next message,
+  /// and returns how many sessions are at work and were left alone.
+  public var release: @Sendable () async -> Int
+
+  public init(intent: InstallRuntime.Intent? = nil, installation: String? = nil,
+              release: @escaping @Sendable () async -> Int = { 0 }) {
+    self.intent = intent
+    self.installation = installation
+    self.release = release
+  }
+}
+
 /// What a runtime reports while its process runs. Events come in order on
 /// one stream for the life of the process, across turns. Output while no turn
 /// runs begins a turn the runtime started by itself, which the runtime ends
@@ -327,6 +345,9 @@ public protocol Runtime: Sendable {
   func status() async -> RuntimeStatus
   /// Installs it, or updates it to the latest release.
   func install() async throws
+  /// The same, for a runtime that can tell an install from an update and
+  /// replaces a CLI that sessions may be running.
+  func install(_ request: RuntimeInstall) async throws
   /// One Woven MCP bridge serves all its sessions, and it names the session
   /// in each call (OpenCode), rather than one bridge per session.
   var sharesToolBridge: Bool { get }
@@ -352,6 +373,7 @@ extension Runtime {
   }
 
   public func install() async throws {}
+  public func install(_ request: RuntimeInstall) async throws { try await install() }
   public var sharesToolBridge: Bool { false }
 }
 

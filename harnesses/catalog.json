@@ -8,6 +8,14 @@
       "command": "codex-acp",
       "arguments": [],
       "cliCommand": "codex",
+      "needs": {
+        "arguments": [
+          "app-server",
+          "--help"
+        ],
+        "shows": "codex app-server",
+        "name": "app server (codex app-server)"
+      },
       "adapterPackage": "@agentclientprotocol/codex-acp",
       "install": {
         "kind": "official-script",
@@ -78,6 +86,13 @@
       "command": "claude-agent-acp",
       "arguments": [],
       "cliCommand": "claude",
+      "needs": {
+        "arguments": [
+          "--help"
+        ],
+        "shows": "stream-json",
+        "name": "streaming JSON mode"
+      },
       "adapterPackage": "@agentclientprotocol/claude-agent-acp",
       "install": {
         "kind": "official-script",
@@ -145,7 +160,15 @@
         "stdio"
       ],
       "cliCommand": "grok",
-      "transportCheckCommand": "grok agent stdio --help",
+      "needs": {
+        "arguments": [
+          "agent",
+          "stdio",
+          "--help"
+        ],
+        "shows": "agent stdio",
+        "name": "ACP connection (grok agent stdio)"
+      },
       "install": {
         "kind": "official-script",
         "source": "https://x.ai/cli/install.sh",
@@ -226,6 +249,15 @@
       "command": "opencode",
       "arguments": [],
       "cliCommand": "opencode",
+      "needs": {
+        "arguments": [
+          "auth",
+          "list",
+          "--help"
+        ],
+        "shows": "--standalone",
+        "name": "private server mode (--standalone)"
+      },
       "install": {
         "kind": "official-script",
         "source": "https://opencode.ai/v2/install",
@@ -234,9 +266,11 @@
         "arguments": []
       },
       "update": {
-        "command": "opencode upgrade",
+        "command": "opencode upgrade --method curl",
         "arguments": [
-          "upgrade"
+          "upgrade",
+          "--method",
+          "curl"
         ]
       },
       "authentication": {

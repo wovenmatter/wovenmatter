@@ -87,7 +87,8 @@ final class NodeChannelsRuntime: ChannelsRuntimeProcess {
     process.currentDirectoryURL = config.deletingLastPathComponent()
     // The channels' tools run on this machine as a session's do: they get the
     // environment every session gets, git pointed at Settings → GitHub included.
-    process.environment = ChildProcess.environment(["NODE_ENV": "production"])
+    process.environment = ChildProcess.environment(["NODE_ENV": "production",
+                                                       CLIUpdates.variable: CLIUpdates.shared.folder.path])
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = output
     process.standardError = output

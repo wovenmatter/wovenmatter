@@ -1,11 +1,13 @@
 /// Only a comparison with a published release can confirm that software is current.
 enum UpdateCheck: Hashable, Sendable {
     case notChecked, checking, unavailable, current, available
+    /// A newer release is out, which the person installs by hand.
+    case manual
 
-    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool) {
+    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool, canUpdate: Bool = true) {
         if !checked { self = .notChecked }
         else if installed?.isEmpty != false || latest?.isEmpty != false { self = .unavailable }
-        else { self = updateAvailable ? .available : .current }
+        else { self = !updateAvailable ? .current : canUpdate ? .available : .manual }
     }
 
     static func canReuse(age: Double?, unavailable: Bool) -> Bool {
@@ -40,6 +42,7 @@ enum UpdateCheck: Hashable, Sendable {
         if checks.contains(.checking) { return .checking }
         if checks.contains(.available) { return .available }
         if checks.contains(.unavailable) { return .unavailable }
+        if checks.contains(.manual) { return .manual }
         if checks.isEmpty || checks.contains(.notChecked) { return .notChecked }
         return .current
     }

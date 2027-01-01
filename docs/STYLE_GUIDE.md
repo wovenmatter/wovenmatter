@@ -143,7 +143,11 @@ when an intentional design change is accepted.
     closed row shows only its name, its Woven Matter or Woven server version,
     **Channels** on each machine that runs channels, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
-    Woven Matter", then each harness, each with its own **Update**. Channels never
+    Woven Matter", then each harness, each with its own **Update**. A harness
+    installed with Homebrew or npm says so after its version, and Pi Durable
+    says "Managed by Woven Matter". One Woven Matter can't update says how to
+    update it in place of the button, with "Update by hand" when a newer release
+    is known. Channels never
     show a version of their own; they update with Woven Matter on their machine.
   - **Updates run side by side:** starting one never disables the others. Only
     the rows an update covers show "Updating…"; a button whose parts are all
@@ -352,6 +356,10 @@ when an intentional design change is accepted.
   New devices offer skippable, reopenable setup with only Pi Durable
   selected by default. Installs run each vendor's official installer with no review
   step; the only question is **Replace OpenCode 1?** when OpenCode 2 would replace it.
+- **Software ownership:** each Software row says whose each part is, one line
+  each: "Codex CLI is yours, installed with Homebrew at …", "Codex ACP adapter is
+  managed by Woven Matter." Name the installer only when it is proven. Give the
+  command to run when Woven Matter can't update a CLI or check for its updates.
 - **Chat defaults:** use Defaults for new chats on every harness page. Group
   thinking level and permissions together, with one short explanation.
 - **Agent pages:** one page with no area switcher: the harness's account ("Codex

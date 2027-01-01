@@ -129,7 +129,9 @@ extension MachinesStore {
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
-            var status = try await server.call(InstallRuntime(runtime: kind.runtime))
+            var status = try await server.call(InstallRuntime(runtime: kind.runtime, intent: operation == .update ? .update : .install,
+                                                              installation: operation == .update
+                                                                  ? harness(kind, on: machineID)?.installation?.path : nil))
             releasesReadAt[machineID] = nil
             status.latestVersion = latestVersions[machineID]?[kind]
             if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
@@ -143,7 +145,8 @@ extension MachinesStore {
             machineRuntimes[machineID, default: []].append(status)
             applyRuntimes(on: machineID)
         } catch {
-            harnessFailures[machineID, default: [:]][kind, default: 0] += 1
+            // Work under way only postpones it; that is no failure to diagnose.
+            if (error as? ProtocolError)?.code != .busy { harnessFailures[machineID, default: [:]][kind, default: 0] += 1 }
             harnessErrors[machineID, default: [:]][kind] = error.localizedDescription
             applyRuntimes(on: machineID)
         }
@@ -209,18 +212,20 @@ extension MachinesStore {
             withLatest.latestVersion = releases?[kind]
             let check: UpdateCheck = status.statusTimedOut == true ? .unavailable
                 : UpdateCheck(checked: releases != nil, installed: status.version,
-                              latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable)
+                              latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable,
+                              canUpdate: status.installation?.canUpdate ?? true)
             let failures = harnessFailures[machineID]?[kind] ?? 0
             var components = [HarnessComponent(
                 id: kind.rawValue,
                 displayName: kind == .defaultAgent ? "Pi Durable SDK" : "\(status.name) CLI",
+                owner: kind == .defaultAgent ? .woven : HarnessOwner(status.installation),
+                path: status.installation?.path,
                 installedVersion: status.version,
-                updateVersion: check == .available ? withLatest.latestVersion : nil,
-                isInstalled: status.installed,
-                isSystemInstall: false)]
+                updateVersion: check == .available || check == .manual ? withLatest.latestVersion : nil,
+                isInstalled: status.installed)]
             if let adapter = status.adapterInstalled {
                 components.append(HarnessComponent(id: kind.rawValue + "-adapter", displayName: "\(status.name) ACP adapter",
-                                                   installedVersion: status.adapterVersion, isInstalled: adapter, isSystemInstall: false))
+                                                   owner: .woven, installedVersion: status.adapterVersion, isInstalled: adapter))
             }
             // A CLI without its adapter is installed but cannot run: it is setting up
             // while the server installs the adapter, and needs the adapter otherwise.
@@ -230,7 +235,7 @@ extension MachinesStore {
                 : status.signedIn == false && kind != .defaultAgent ? .signInRequired : .ready
             installations[kind] = HarnessInstallation(
                 runtimeKind: kind, state: state, components: components, isInstalled: status.isReady,
-                isSystemInstall: false, path: nil,
+                installation: status.installation, incompatible: status.incompatible,
                 versionCheck: check,
                 failureCount: failures,
                 diagnostic: failures > 0 ? harnessErrors[machineID]?[kind] : nil)

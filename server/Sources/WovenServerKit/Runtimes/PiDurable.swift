@@ -41,7 +41,9 @@ public final class PiDurableRuntime: LocalModelDiscovery {
   }
 
   private var entry: URL { agent.appendingPathComponent("src/main.mjs") }
-  private var environment: [String: String] { ["WOVEN_PI_DATA": data.path] }
+  private var environment: [String: String] {
+    ["WOVEN_PI_DATA": data.path, CLIUpdates.variable: CLIUpdates.shared.folder.path]
+  }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     guard let node = Resources.node else { throw RuntimeError.failed("Pi Durable needs Node, which is not on this machine.") }

@@ -96,6 +96,7 @@ actor HarnessCredentials {
   /// Finds a harness CLI; the sign-in routes use it too.
   nonisolated let locate: @Sendable (String) -> String?
   private let now: @Sendable () -> Date
+  private let updates = CLIUpdates.shared
   /// How long Codex's app server may take to answer a reading; a renewal may take twice as long.
   private let patience: Duration
   private var kept: [Provider: (reading: Reading, at: Date)] = [:]
@@ -221,6 +222,10 @@ actor HarnessCredentials {
   }
 
   private func read(_ provider: Provider, generation: Int) async -> Reading {
+    // A harness being replaced is not one that is gone.
+    if updates.isUpdating(provider.command) {
+      return keptToken(provider) ?? Reading(status: .couldNotCheck("\(provider.harnessName) is being updated. Try again in a moment."))
+    }
     guard let cli = locate(provider.command) else { return Reading(status: .notInstalled) }
     let found: Reading
     switch provider {

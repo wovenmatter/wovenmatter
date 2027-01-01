@@ -23,6 +23,16 @@ public enum Resources {
 package struct Harness: Decodable, Sendable {
   package struct Install: Decodable, Sendable {
     package var command: String
+    package var arguments: [String]?
+  }
+
+  /// What Woven runs the CLI through, and how the CLI's own help shows it has it.
+  package struct Needs: Decodable, Sendable {
+    package var arguments: [String]
+    /// In the help those arguments print.
+    package var shows: String
+    /// What is missing without it, for people.
+    package var name: String
   }
 
   package struct Authentication: Decodable, Sendable {
@@ -56,6 +66,7 @@ package struct Harness: Decodable, Sendable {
   package var latestPackage: String?
   package var install: Install?
   package var update: Install?
+  package var needs: Needs?
   package var authentication: Authentication?
   package var permissionModes: [Mode]?
   package var defaultPermission: String?

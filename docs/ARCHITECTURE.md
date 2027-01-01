@@ -416,6 +416,26 @@ behind one adapter interface in the server and are treated alike:
   The next interaction loads the same native session with its saved
   choices. If that fails, the interaction fails explicitly. OpenCode
   shares a process per installation while older sessions finish.
+- The CLIs are the person's; adapters, Pi Durable and channels are Woven's.
+  The server installs a missing CLI with its vendor's installer and updates
+  one that is there only when the person asks, and a request to install
+  never updates. It reads who owns the CLI its sessions run from where that
+  command's links lead and from the package manager's own records
+  (`CLIInstallation`), and runs that owner's updater on that installation
+  alone: the vendor's, Homebrew's or npm's. Anything it cannot prove it
+  leaves alone and says how to update by hand. The newest release is the one
+  published where that owner gets it, on the channel the installation
+  follows; when either is not certain, it is unknown, never "up to date".
+- A CLI is shared: by sessions, by Pi Durable and channels, which run Claude
+  Code themselves, by other Woven servers on the machine and by the person's
+  terminals. An update (`CLIMaintenance`) holds the CLI with a lock and a
+  mark every Woven server of the user reads (`CLIUpdates`), so nothing new starts
+  it, and lets the idle sessions' processes go. It is refused, having changed
+  nothing, while a session works with the CLI, also beyond its turn, while
+  anything the server started runs it, or while another program runs files
+  the update would replace. Afterwards the installation and its version are
+  read again: an update that changed nothing with a newer release out, left
+  the CLI unable to run, or changed which one is found, is a failure.
 - While a turn runs, the server streams text and tool activity to subscribed
   clients as it arrives.
 - A message sent while a turn runs steers that turn: it goes to the runtime

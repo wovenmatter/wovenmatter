@@ -1,0 +1,259 @@
+import Foundation
+import WovenProtocol
+import WovenServerCore
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+
+/// The person's installation of one harness CLI, and who owns it: read from
+/// where the command's links lead and what its package manager recorded
+/// there, never from a name alone. What cannot be proven is `unknown`, which
+/// nothing here changes.
+struct CLIInstallation: Equatable, Sendable {
+  enum Owner: Equatable, Sendable {
+    /// The vendor's own installer.
+    case vendor
+    /// `tap` is the one Homebrew recorded; nil when it recorded none.
+    case homebrew(prefix: String, name: String, cask: Bool, tap: String?)
+    case npm(prefix: String, package: String)
+    case unknown
+  }
+
+  /// What updates it: this executable, never one found again by name.
+  struct Updater: Equatable, Sendable {
+    var executable: String
+    var arguments: [String]
+    var environment: [String: String] = [:]
+    /// The command, for people.
+    var shown: String
+  }
+
+  var owner: Owner
+  /// The command sessions run, before any link is followed.
+  var path: String
+  /// The file it leads to.
+  var target: String
+  /// The folder an update changes; running programs in it are running this
+  /// installation. Nil when its owner is unknown.
+  var root: String?
+  var updater: Updater?
+  /// Why there is no updater, and what to do instead.
+  var guidance: String?
+  /// The same command elsewhere on the search path, leading to other files.
+  var others: [String] = []
+
+  /// An update puts the new release beside the running one (the vendors'
+  /// installers), rather than replacing the files it runs from.
+  var keepsRunningFiles: Bool { owner == .vendor }
+
+  /// What the wire says of it.
+  var report: RuntimeInstallation {
+    let (owner, package): (RuntimeInstallation.Owner, String?) = switch self.owner {
+    case .vendor: (.vendor, nil)
+    case .homebrew(_, let name, _, _): (.homebrew, name)
+    case .npm(_, let package): (.npm, package)
+    case .unknown: (.unknown, nil)
+    }
+    return RuntimeInstallation(owner: owner, path: path, package: package, canUpdate: updater != nil,
+                               command: updater?.shown, guidance: guidance, others: others)
+  }
+
+  /// Reads the installation of `harness`'s CLI found at `path`. `home` and
+  /// `environment` are the person's, as the vendors' installers use them.
+  static func read(_ harness: Harness, at path: String, home: String, environment: [String: String]) -> CLIInstallation {
+    let name = harness.displayName, command = harness.cliCommand ?? harness.command
+    let target = real(path) ?? path
+    var found = CLIInstallation(owner: .unknown, path: path, target: target)
+    var seen: Set<String> = [target]
+    for folder in ChildProcess.searchPath(environment["PATH"]).split(separator: ":") {
+      let other = "\(folder)/\(command)"
+      if FileManager.default.isExecutableFile(atPath: other), let file = real(other), seen.insert(file).inserted {
+        found.others.append(other)
+      }
+    }
+
+    if let brew = homebrew(target) {
+      found.owner = brew.owner
+      found.root = brew.root
+      let executable = brew.prefix + "/bin/brew"
+      let named = brew.tap.flatMap { ["homebrew/core", "homebrew/cask"].contains($0) ? nil : "\($0)/\(brew.name)" } ?? brew.name
+      let arguments = ["upgrade", brew.cask ? "--cask" : "--formula", named]
+      let shown = "brew " + arguments.joined(separator: " ")
+      if !FileManager.default.isExecutableFile(atPath: executable) {
+        found.guidance = "Homebrew installed this \(name), but its brew command is not at \(executable). Update it where Homebrew runs, with: \(shown)"
+      } else if !writable(brew.root) {
+        found.guidance = "Homebrew installed this \(name) for another user. Update it from that account, with: \(shown)"
+      } else {
+        found.updater = Updater(executable: executable, arguments: arguments, shown: shown)
+      }
+      return found
+    }
+
+    if let manager = otherManagers.first(where: { target.contains($0.folder) }) {
+      found.guidance = "\(manager.name) manages this \(name), at \(path). Update it with \(manager.name)."
+      return found
+    }
+
+    if let npm = npmPackage(target) {
+      // Claude Code's own updater keeps an npm installation on the channel its settings name.
+      let channel = harness.runtime == RuntimeKind.claudeCode.rawValue ? claudeChannel(home: home, environment: environment) : "latest"
+      let wanted = "\(npm.package)@\(channel ?? "latest")"
+      let shown = "npm install --global --prefix \(npm.prefix) \(wanted)"
+      guard npm.package == harness.latestPackage else {
+        found.guidance = "The npm package \(npm.package) installed this \(name), which is not the one Woven Matter knows. Update it with: \(shown)"
+        return found
+      }
+      // The prefix's own command has to be this one, or `npm install --global` there would change another.
+      guard real("\(npm.prefix)/bin/\(command)") == target else {
+        found.guidance = "This \(name) is an npm package in \(npm.prefix), but not one npm installed globally there. Update it the way you installed it."
+        return found
+      }
+      found.owner = .npm(prefix: npm.prefix, package: npm.package)
+      found.root = npm.root
+      let own = npm.prefix + "/bin/npm"
+      let tool = FileManager.default.isExecutableFile(atPath: own) ? own : ChildProcess.find("npm", path: environment["PATH"])
+      let folders = [(npm.root as NSString).deletingLastPathComponent, npm.prefix + "/bin"]
+      if channel == nil {
+        found.guidance = "This \(name)'s settings follow an update channel Woven Matter doesn't know. Update it the way you installed it."
+      } else if tool == nil {
+        found.guidance = "npm installed this \(name), but there is no npm command here now. Install Node.js again, then run: \(shown)"
+      } else if !folders.allSatisfy(writable) {
+        found.guidance = "npm installed this \(name) for the whole machine, so updating it needs an administrator. Run: sudo \(shown)"
+      } else if let tool {
+        // npm is a script run with the `node` beside it.
+        let bins = [npm.prefix + "/bin", (tool as NSString).deletingLastPathComponent].joined(separator: ":")
+        found.updater = Updater(executable: tool, arguments: ["install", "--global", "--prefix", npm.prefix, wanted],
+                                environment: ["PATH": bins + ":" + ChildProcess.searchPath(environment["PATH"])], shown: shown)
+      }
+      return found
+    }
+
+    if let root = vendorRoot(harness, target: target, home: home, environment: environment) {
+      if harness.runtime == RuntimeKind.grokBuild.rawValue, let installer = grokSetting("installer", home: home), installer != "internal" {
+        // `grok update` follows this record, not the file it runs from.
+        found.guidance = "This \(name) is x.ai's own, but its settings (~/.grok/config.toml) say \(installer) installed it, so its updater may change another one. Update it the way you installed it."
+        return found
+      }
+      found.owner = .vendor
+      found.root = root
+      guard let update = harness.update, let arguments = update.arguments else { return found }
+      var environment: [String: String] = [:]
+      if harness.runtime == RuntimeKind.codex.rawValue {
+        environment["CODEX_NON_INTERACTIVE"] = "1"
+        // Its updater runs the installer again, which makes its link in `~/.local/bin` unless told where the link is.
+        let folder = (path as NSString).deletingLastPathComponent
+        if real(folder).map({ !inside($0, root) }) == true { environment["CODEX_INSTALL_DIR"] = folder }
+      }
+      found.updater = Updater(executable: path, arguments: arguments, environment: environment, shown: update.command)
+      return found
+    }
+
+    found.guidance = "Woven Matter can't tell what installed the \(name) at \(path), so it leaves it alone. Update it the way you installed it."
+    return found
+  }
+
+  // MARK: Evidence
+
+  /// Version managers and package managers Woven Matter does not run, by
+  /// where they keep what they install.
+  private static let otherManagers: [(folder: String, name: String)] = [
+    ("/mise/installs/", "mise"), ("/.asdf/", "asdf"), ("/.volta/", "Volta"), ("/.bun/", "Bun"), ("/pnpm/", "pnpm"),
+    ("/.pnpm/", "pnpm"), ("/.yarn/", "Yarn"), ("/yarn/global/", "Yarn"), ("/nix/store/", "Nix"), ("/snap/", "Snap"),
+  ]
+
+  /// The file `path` leads to, with every link in it followed.
+  static func real(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+
+  static func inside(_ path: String, _ folder: String) -> Bool { path.hasPrefix(folder + "/") }
+
+  private static func writable(_ path: String) -> Bool { access(path, W_OK) == 0 }
+
+  /// `<prefix>/Caskroom/<cask>/…` or `<prefix>/Cellar/<formula>/<version>/…`,
+  /// with the tap in the receipt Homebrew left there.
+  private static func homebrew(_ target: String)
+    -> (owner: Owner, prefix: String, name: String, cask: Bool, tap: String?, root: String)? {
+    for (folder, cask) in [("/Caskroom/", true), ("/Cellar/", false)] {
+      guard let range = target.range(of: folder) else { continue }
+      let parts = target[range.upperBound...].split(separator: "/")
+      guard parts.count > 2 else { continue }
+      let prefix = String(target[..<range.lowerBound]), name = String(parts[0])
+      let root = prefix + folder + name
+      let receipt = cask ? root + "/.metadata/INSTALL_RECEIPT.json" : root + "/\(parts[1])/INSTALL_RECEIPT.json"
+      let tap = json(receipt)?["source"]?["tap"]?.string
+      return (.homebrew(prefix: prefix, name: name, cask: cask, tap: tap), prefix, name, cask, tap, root)
+    }
+    return nil
+  }
+
+  /// The release folder's name, which is the version Homebrew installed.
+  var homebrewVersion: String? {
+    guard case .homebrew = owner, let root, Self.inside(target, root) else { return nil }
+    let folder = target.dropFirst(root.count + 1).prefix { $0 != "/" }
+    // A cask's build after a comma and a formula's revision are Homebrew's own.
+    return String(folder.prefix { $0 != "," && $0 != "_" })
+  }
+
+  /// `<prefix>/lib/node_modules/<package>/…`, whose manifest names the package.
+  private static func npmPackage(_ target: String) -> (prefix: String, package: String, root: String)? {
+    guard let range = target.range(of: "/lib/node_modules/") else { return nil }
+    let parts = target[range.upperBound...].split(separator: "/")
+    guard let first = parts.first else { return nil }
+    let package = parts.prefix(first.hasPrefix("@") ? 2 : 1).joined(separator: "/")
+    let root = target[..<range.upperBound] + package
+    guard json(root + "/package.json")?["name"]?.string == package else { return nil }
+    return (String(target[..<range.lowerBound]), package, String(root))
+  }
+
+  /// The folder each vendor's installer keeps its releases in, when `target` is in it.
+  private static func vendorRoot(_ harness: Harness, target: String, home: String, environment: [String: String]) -> String? {
+    func set(_ name: String) -> String? { environment[name].flatMap { $0.hasPrefix("/") ? $0 : nil } }
+    let folders: [String] = switch RuntimeKind(rawValue: harness.runtime) {
+    case .codex: [(set("CODEX_HOME") ?? home + "/.codex") + "/packages/standalone"]
+    case .claudeCode: [(set("XDG_DATA_HOME") ?? home + "/.local/share") + "/claude", home + "/.local/share/claude"]
+    case .grokBuild: [home + "/.grok/downloads", home + "/.grok/bin"]
+    case .openCode: [home + "/.opencode/bin"]
+    default: []
+    }
+    for folder in folders {
+      if let root = real(folder), inside(target, root) { return root }
+    }
+    return nil
+  }
+
+  /// The channel Claude Code's updater follows: its settings'
+  /// `autoUpdatesChannel`, else `latest`. Nil for one Woven does not know.
+  static func claudeChannel(home: String, environment: [String: String]) -> String? {
+    let folder = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home + "/.claude"
+    guard let channel = json(folder + "/settings.json")?["autoUpdatesChannel"] else { return "latest" }
+    return channel.string.flatMap { ["latest", "stable"].contains($0) ? $0 : nil }
+  }
+
+  /// A key of the `[cli]` table in Grok Build's settings, which its installer
+  /// writes and its updater follows.
+  static func grokSetting(_ key: String, home: String) -> String? {
+    guard let text = try? String(contentsOfFile: home + "/.grok/config.toml", encoding: .utf8) else { return nil }
+    var inTable = false
+    for line in text.split(separator: "\n") {
+      let line = line.trimmingCharacters(in: .whitespaces)
+      if line.hasPrefix("[") { inTable = line.hasPrefix("[cli]"); continue }
+      guard inTable, let equals = line.firstIndex(of: "="),
+            line[..<equals].trimmingCharacters(in: .whitespaces) == key else { continue }
+      let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+      guard let quote = value.first, quote == "\"" || quote == "'" else { return nil }
+      return String(value.dropFirst().prefix { $0 != quote })
+    }
+    return nil
+  }
+
+  static func json(_ path: String) -> JSONValue? {
+    (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+  }
+}

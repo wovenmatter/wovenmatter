@@ -459,7 +459,7 @@ final class AgentSettingsStore {
         sdkStates[machineID]?.error = nil
         Task {
             do {
-                if action == .update { _ = try await server.call(InstallRuntime(runtime: .piDurable)) }
+                if action == .update { _ = try await server.call(InstallRuntime(runtime: .piDurable, intent: .update)) }
                 let status = try await server.call(ListRuntimes(checkForUpdates: true)).first { $0.runtime == .piDurable }
                 if status?.statusTimedOut == true { throw URLError(.timedOut) }
                 if status?.installed == true && status?.version == nil { throw URLError(.cannotParseResponse) }

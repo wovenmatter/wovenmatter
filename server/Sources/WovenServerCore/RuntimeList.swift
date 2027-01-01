@@ -51,7 +51,7 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
     guard let runtime = await sessions.runtime(request.runtime) else {
       throw ProtocolError(.badRequest, "This machine has no \(request.runtime.rawValue) runtime.")
     }
-    return try await sessions.install(runtime)
+    return try await sessions.install(runtime, intent: request.intent, installation: request.installation)
   }
 }
 

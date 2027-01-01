@@ -150,14 +150,18 @@ machine restart once idle. Retired SDK and adapter copies stay available
 for lazy imports until a later update after their server exits. A failed update is discarded and
 leaves the working copy active.
 
-Agent CLIs are the person's own native installs: Woven Matter installs a
-missing one with its vendor's official installer and updates it with the
-vendor's own command, so it records no CLI selection. ACP connectors install
+Agent CLIs are the person's own installs: Woven Matter installs a missing one
+with its vendor's official installer and updates it with what owns it (the
+vendor's own command, `brew upgrade` or `npm install --global`), so it records
+no CLI selection. One it cannot prove the owner of it leaves alone. ACP connectors install
 from npm, exactly as published, with the npm bundled beside the server
 (`harnesses/install-adapter.mjs`). The server installs the Codex or Claude Code
 connector by itself as soon as it finds that CLI without one; it never installs
 or updates the CLI to do so. `harnesses/catalog.json` sets no minimum versions
-for connectors, CLIs or SDKs: install and update always take the latest.
+for connectors, CLIs or SDKs: install and update always take the latest of the
+channel the installation follows. Its `needs` names what Woven Matter runs a CLI
+through, looked for in the CLI's own help, so a CLI without it is reported from
+evidence rather than from a version.
 Updates come only from an explicit Settings action. There is no background
 updater.
 
