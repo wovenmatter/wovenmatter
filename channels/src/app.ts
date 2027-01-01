@@ -50,7 +50,6 @@ export type ChannelsRuntime = {
   readonly env?: ChannelEnvironmentAdapter;
   readonly mirror: LibraryMirror;
   readonly settings: SettingsStore;
-  idleForUpdate(): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -474,11 +473,6 @@ export async function startRuntime(
       ...(env ? { env } : {}),
       mirror,
       settings,
-      async idleForUpdate() {
-        const stillIdle = server!.idleCheckpoint();
-        const active = await opened.activeWork();
-        return !active && stillIdle() && !host.pending && !memory?.busy && !opened.titles?.busy;
-      },
       async close() {
         stopCarry();
         for (const stop of stopLocalServers) stop();

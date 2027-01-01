@@ -1,17 +1,32 @@
-// One private npm selection for the Mac SDK updater and managed CLI installs.
-// Bootstrap npm only unpacks the integrity-verified npm archive and the committed
-// vendor-repair graph. Never change the Node archive or a system installation.
+// The npm that installs the committed lockfiles while the app is built. It is build
+// tooling: it stays in the builder's temporary folder and never ships or runs on an
+// installed machine. Bootstrap npm only unpacks the integrity-verified npm archive
+// and the committed vendor-repair graph. Never change the Node archive or a system
+// installation.
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile, rm, cp, symlink, rename, realpath } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run } from './install-adapter.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
-export async function prepareNPM({ prefix, node, bootstrap, securityGraph = join(root, 'npm-runtime'), recordPath = join(root, 'npm-version.json'), fetchImplementation = fetch }) {
+
+/** Runs one npm command and returns its output; a refusal carries its last lines. */
+function run(command, args, options = {}) {
+  return new Promise((accept, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000, killSignal: 'SIGKILL' });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-65536); });
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? accept(output)
+      : reject(new Error(`Preparing the build's npm failed.\n${output.trim().split('\n').slice(-5).join('\n')}`)));
+  });
+}
+
+export async function prepareNPM({ prefix, node, bootstrap, securityGraph = root, recordPath = join(root, 'npm-version.json'), fetchImplementation = fetch }) {
   const recordBytes = await readFile(recordPath);
   const record = JSON.parse(recordBytes);
   const lockBytes = await readFile(join(securityGraph, 'package-lock.json'));

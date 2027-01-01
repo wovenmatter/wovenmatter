@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the test suite: static checks, the Swift packages (protocol, library and
-# server, through the server package) and the two Node children. No test calls
+# server, through the server package), the two Node children and the ACP adapters. No test calls
 # a provider. Macs also build the server core for iOS, run iOS package tests
 # and exercise keyboard focus in an offscreen AppKit window.
 # Pull request CI runs the parts of --ci separately on Linux.
@@ -35,6 +35,8 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
         raise SystemExit(f"{path} must match the server's package pins.")
 PINS
   python3 -B scripts/test-release-check.py
+  python3 -B scripts/test-js-payload.py
+  python3 -B scripts/test-swift-ci-runs.py
   python3 -B scripts/test-browser-media.py
   python3 -B scripts/test-release.py
   python3 -B scripts/test-previous-release.py
@@ -187,18 +189,23 @@ run_ios_package_tests() {
   swift test --package-path ios --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
 }
 
-# Installs a Node child's committed package graph when node_modules is missing
-# or older than the lockfile, then runs its tests with the repository's Node.
+# Installs a Node project's committed package graph, with any further npm options,
+# when node_modules is missing or older than the lockfile, then runs its tests
+# with the repository's Node.
 run_node_tests() {
-  (cd "$1" && {
+  local project="$1"
+  shift
+  (cd "$project" && {
     [ -f node_modules/.package-lock.json ] && [ ! package-lock.json -nt node_modules/.package-lock.json ] \
-      || "$repo_root/scripts/with-pinned-node.sh" npm ci --no-audit --no-fund
+      || "$repo_root/scripts/with-pinned-node.sh" npm ci --no-audit --no-fund "$@"
   } && "$repo_root/scripts/with-pinned-node.sh" npm test)
 }
 
 run_children() {
   run_node_tests default-agent
   run_node_tests channels
+  # As they ship: without the CLI builds their packages offer.
+  run_node_tests adapters --omit=optional --ignore-scripts
 }
 
 case "${1:---all}" in
@@ -226,6 +233,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/UpdateCheck.swift \
           scripts/test-support/UpdateCheckTests.swift -o "$scratch/check-update-status"
         "$scratch/check-update-status"
+        swiftc -swift-version 6 app/App/Client/Types/HarnessSetupPresentation.swift \
+          scripts/test-support/HarnessSetupTests.swift -o "$scratch/check-harness-setup"
+        "$scratch/check-harness-setup"
         swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
           scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
         "$scratch/check-update-patches"

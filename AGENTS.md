@@ -30,8 +30,8 @@
   up. The Lucide `bot` icon and the `WovenMatter-Bot` web user agent are other
   uses of the word: leave them as they are.
 - Validate: `scripts/test-changes.sh`. It checks the tree and tests the server
-  (including `library/` and `protocol/`), Pi Durable and the channels runtime
-  (`channels/`).
+  (including `library/` and `protocol/`), Pi Durable, the channels runtime
+  (`channels/`) and the ACP adapters (`adapters/`).
   Macs also build the iOS server core and run iOS package tests. See
   CONTRIBUTING.md for Linux CI scope. Set `WOVEN_SWIFT_SCRATCH_PATH` for
   a separate Swift build folder. Tests must not consume provider services.

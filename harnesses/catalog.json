@@ -253,7 +253,6 @@
     },
     {
       "id": "pi_durable",
-      "latestPackage": "@earendil-works/pi-durable",
       "runtime": "piDurable",
       "displayName": "Pi Durable",
       "transport": "acp",

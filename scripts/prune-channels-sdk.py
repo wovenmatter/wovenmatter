@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Removes the channels runtime's own copy of Pi Durable's SDK from an installed channels/node_modules.
 
-The channels runtime loads the SDK copy the machine's Pi Durable runs (`channels/src/pi-durable-sdk.ts`), so the
-packages Pi Durable's SDK update installs, and whatever only they depend on, are never loaded
-from channels/node_modules. This keeps every package the runtime's other dependencies reach, by the
+The channels runtime loads the SDK Pi Durable bundles (`channels/src/pi-durable-sdk.ts`), so
+those packages, and whatever only they depend on, are never loaded from channels/node_modules. This keeps every package the runtime's other dependencies reach, by the
 committed lockfile's graph and Node's resolution, and deletes the rest. Usage:
 prune-channels-sdk.py <channels directory>
 """
 import json, shutil, sys
 from pathlib import Path
 
-# The packages Pi Durable's SDK update (`default-agent/src/sdk.mjs`) installs (channels use all but pi-coding-agent).
+# `PI_DURABLE_SDK_PACKAGES` in channels/src/pi-durable-sdk.ts (channels use all but pi-coding-agent).
 SDK = {'@earendil-works/pi-durable', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent',
        '@earendil-works/chord', '@anthropic-ai/claude-agent-sdk'}
 

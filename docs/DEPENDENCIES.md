@@ -10,16 +10,17 @@ for every package update. Three separate mechanisms do that:
    resolve Swift packages only from the committed `Package.resolved` files, and
    consume the recorded native selections. Dependency refresh belongs in
    maintenance.
-3. **Installed apps** update the Pi Durable SDK packages through an explicit
-   Settings action, independently of app releases. Agent CLIs and ACP connectors
-   follow the rules below.
+3. **Installed apps** install no packages. The Pi Durable SDK, the ACP adapters
+   and everything else Woven Matter runs with Node change only with an app
+   release. Agent CLIs are the person's own and follow the rules below.
 
 ## What each record means
 
 | Record | Kind | Updated by |
 | --- | --- | --- |
 | `package.json` minimum-only ranges (`>=version`) | Declaration. The floor is the current tested release; there is no upper cap on stable releases. | Maintenance PRs raise floors, including majors |
-| `default-agent/package-lock.json`, `channels/package-lock.json`, `harnesses/npm-runtime/package-lock.json` | Exact tested snapshot with integrity hashes, installed with `npm ci` | The same PRs |
+| `default-agent/package-lock.json`, `channels/package-lock.json`, `adapters/package-lock.json` | Exact tested snapshot of what ships, with integrity hashes, installed with `npm ci --omit=dev --omit=optional` | The same PRs |
+| `scripts/build-npm/package-lock.json` | The repairs to the npm that builds the app. Never ships | The same PRs |
 | `library/Package.resolved` | The library's Swift graph, including swift-crypto and swift-asn1 | `swift package resolve --package-path library` during maintenance |
 | `docs/assets/lucide-provenance.json` | Lucide icon source and recorded selection: the `LucideGlyph` names and the channel icons | `scripts/lucide-icons.py --version X` regenerates the icons, the channel icons' search words, the license and the provenance together |
 | `server/Package.resolved` | The server's Swift graph: swift-nio, swift-crypto and their transitive packages (swift-asn1, swift-atomics, swift-collections, swift-system) | `swift package resolve` during maintenance |
@@ -27,7 +28,7 @@ for every package update. Three separate mechanisms do that:
 | `ios/Package.resolved` | The iPhone and iPad packages' Swift graph: the server's, which `WovenDevice` brings into resolution by depending on the server's core; the core links none of it, so an iOS build has no NIO or swift-crypto | `swift package resolve --package-path ios` during maintenance, after `server/Package.resolved`; the pins must equal the server's |
 | `ios/Runtime/package-lock.json` | esbuild, which bundles the on-device Pi Durable SDK from `default-agent/package-lock.json` (`ios/Runtime/README.md`) | Maintenance PR, with the bundle rebuilt and checked |
 | `default-agent/.node-version` and the Node checksums in `scripts/prepare-default-agent.sh` | One current stable Node release and its official macOS archive SHA-256 values | Maintenance PR, all copies together |
-| `harnesses/npm-version.json` | The private Mac npm archive and its registry integrity | Maintenance PR |
+| `scripts/build-npm/npm-version.json` | The archive of the npm that builds the app, and its registry integrity | Maintenance PR |
 | `server/linux-build.json` | The swift.org macOS toolchain package (SHA-256 and signer), the Static Linux SDK archive SHA-256, the SQLite amalgamation SHA-256, and the Linux Node archives' SHA-256 (the release in `default-agent/.node-version`) for the Linux `woven-server` release the Mac app carries | Maintenance PR, all together; the toolchain and SDK must be the same Swift release |
 | `default-agent/browser-build.json` | Chrome Headless Shell matched to the locked Playwright runtime for Mac and Linux on Intel and ARM. The build verifies both Linux archives and the Mac one for the architecture it builds, and bundles only that Mac one, with its license. A Linux install downloads its architecture’s archive, checks it against this record and unpacks it with the bundled Playwright. | Refresh all four SHA-256 values from Playwright’s corresponding Chrome for Testing archives with each browser change. The Node test and build check the selected release. Validate the signed Mac helper and a Linux install for each architecture. |
 | `app/Automation/cua-version.json` | Exact Cua Driver archive/executable digests, source and signing identity | Maintenance PR with desktop acceptance |
@@ -67,30 +68,35 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   and `node.json`, the Node release of `default-agent/.node-version` with the
   Linux archives' SHA-256 from
   `server/linux-build.json`. An install sends the binary with the Mac's own
-  Pi Durable (without its macOS Node and npm), channel runtime and harness files;
+  Pi Durable (without its macOS Node), channel runtime, ACP adapters and harness files;
   their packages are plain JavaScript and identical on both systems. The
-  target downloads the official Linux Node from nodejs.org and verifies that
-  SHA-256 before using it. The script downloads both Linux Node archives too,
+  target downloads the official Linux Node from nodejs.org, verifies that
+  SHA-256 before using it and unpacks only `bin/node` and its license. The script downloads both Linux Node archives too,
   so a build proves the recorded checksums. Release builds always build it;
   Debug builds copy one already built. Maintenance moves the toolchain and SDK
   together. A Linux machine receives a new binary only from an updated Mac app.
-- **Node** runs the two child processes, Pi Durable and the channel runtime, and
-  the managed adapter tools. Select the newest stable release, including
+- **Node** runs Pi Durable, the channel runtime and the ACP adapters. It ships
+  without npm. Select the newest stable release, including
   Current; do not restrict selection to LTS. Exclude nightlies and
   prereleases. CI and release builds use the same release
   (`node-version-file: default-agent/.node-version`); `scripts/test-changes.sh`
   runs the Node suites through `scripts/with-pinned-node.sh`, which on a Mac
   with another default Node uses the checksummed copy
   `prepare-default-agent.sh` caches.
-- **Mac npm** is selected independently of the Node archive, whose bundled npm
-  may lag. `harnesses/prepare-npm.mjs` verifies the recorded npm archive
-  integrity and applies the locked vendor repairs in `harnesses/npm-runtime`
+- **Build npm** installs the committed lockfiles while the app is built, and
+  never ships. It is selected independently of the Node archive, whose bundled npm
+  may lag. `scripts/build-npm/prepare-npm.mjs` verifies the recorded npm archive
+  integrity and applies the locked vendor repairs beside it
   (glob, minimatch, postcss-selector-parser and tar). npm ignores overrides
-  for its bundled dependencies, so the replacement is explicit. The private
+  for its bundled dependencies, so the replacement is explicit. Its
   copy of tar stays at the latest compatible patch, 7.5.24. npm's pacote
   pipes archives into the writable stream returned by `tar.x(options)`.
-  The next major needs an input and returns a promise, which breaks SDK
-  installation. This patch leaves known archive handling advisories open.
+  The next major needs an input and returns a promise, which breaks every
+  install. This patch leaves known archive handling advisories open. They reach
+  only the building Mac, where npm unpacks the archives the lockfiles name,
+  each checked against its recorded integrity first. `scripts/release-check.py`
+  reports them as build tooling. It audits only the repairs' lockfile: npm's
+  other bundled packages have none, so look those up in OSV on each refresh.
   On each refresh check npm and pacote for support for the current tar API,
   check for security backports and remove each repair once npm ships a secure
   version. Validate the prepared npm with a clean locked production install
@@ -131,35 +137,42 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   installed (`npm ci --omit=optional`) or shipped. Pi Durable and channels run
   the machine's installed Claude Code (`claude` on the path) for queries and
   for its sign-in, so the Claude subscription needs Claude Code installed there.
+- **ACP adapters** (`adapters/`) are the two connectors as their releases publish
+  them, from `agentclientprotocol`, with the minimum-only ranges and lockfile of
+  any other project here. Their optional packages are builds of Codex and Claude
+  Code for each platform. None is ever installed or shipped: the server names the
+  person's own CLI (`CODEX_PATH`, `CLAUDE_CODE_EXECUTABLE`). The adapters
+  have a Claude Agent SDK of their own, at the version they pin. An adapter can
+  need a CLI newer than the one installed, and then says so in the chat. Maintenance
+  takes each release after `adapters/test`, which starts both with a stand-in
+  CLI, and a chat with each current CLI.
 - **Channel runtime** (`channels/`) declares the same Pi family, Chord, Claude Agent
   SDK and ws selections as `default-agent` for its type check and tests. At
-  run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable runs on that machine
+  run time it never loads its own copy of the SDK packages: it resolves them from the copy Pi Durable bundles
   (`channels/src/pi-durable-sdk.ts`), and packaging removes the duplicate
-  (`scripts/prune-channels-sdk.py`). One SDK update covers both. Channel tools use
+  (`scripts/prune-channels-sdk.py`). Channel tools use
   programs already installed on their machine.
 
-## SDK updates on installed apps
+## What ships, and what installed apps install
 
-Settings can update Pi Durable's SDK packages (`default-agent/src/sdk.mjs`):
-it installs their latest releases, without optional packages, into a fresh
-folder in the server's data folder, checks that they load, and points
-`sdk/current` at it. Pi and channels use the whole bundled graph if the update
-is incomplete or older than any bundled SDK package. Running sessions
-finish their work before resuming on the selected copy. Channels on that
-machine restart once idle. Retired SDK and adapter copies stay available
-for lazy imports until a later update after their server exits. A failed update is discarded and
-leaves the working copy active.
+`scripts/prepare-default-agent.sh`, `prepare-channels.sh` and
+`prepare-adapters.sh` put the three locked graphs into the app, and a Linux
+install sends the same files. `scripts/verify-js-payload.py <Resources>` holds a
+built app to this checkout's lockfiles: the app carries the same lockfiles, and
+exactly their production packages by place, name and version, without development
+or optional ones, a package manager or a vendor CLI build. So the audit of the lockfiles is the audit of what ships. Release validation
+(`scripts/validate-native-app.sh`) runs it; `--list` prints the inventory.
+
+An installed machine never installs or updates a package. What earlier releases
+downloaded there (ACP connectors and Pi Durable SDK updates) stays and is
+ignored, even where it is newer than the bundle: the next release brings the
+newer version.
 
 Agent CLIs are the person's own native installs: Woven Matter installs a
 missing one with its vendor's official installer and updates it with the
-vendor's own command, so it records no CLI selection. ACP connectors install
-from npm, exactly as published, with the npm bundled beside the server
-(`harnesses/install-adapter.mjs`). The server installs the Codex or Claude Code
-connector by itself as soon as it finds that CLI without one; it never installs
-or updates the CLI to do so. `harnesses/catalog.json` sets no minimum versions
-for connectors, CLIs or SDKs: install and update always take the latest.
-Updates come only from an explicit Settings action. There is no background
-updater.
+vendor's own command, so it records no CLI selection. `harnesses/catalog.json`
+sets no minimum versions for them: install and update always take the latest.
+Both come only from an explicit Settings action. There is no background updater.
 
 ## Runtime data
 
@@ -216,7 +229,8 @@ runner labels during maintenance.
 ## Releases
 
 Run `scripts/release-check.py --security-only` on the Mac at the selected
-release commit. It reads production npm lockfile audits, Swift advisories
+release commit. It reads the npm audits of the lockfiles that ship and, listed
+apart as build tooling, of the repairs to the npm that builds the app, Swift advisories
 from OSV and the Node security flags for the pinned major. A newer Node
 release alone is informational. Ordinary version lookups, including the CEF
 build index, run only during maintenance. Release preparation never refreshes
@@ -245,6 +259,6 @@ Dependency maintenance alone never triggers publication.
 ## Delivery
 
 Merging source changes updates nothing that is already installed. Node, CEF,
-Sparkle, Cua Driver, the bundled SDK snapshot and the Linux server reach
+Sparkle, Cua Driver, the Pi Durable SDK, the ACP adapters and the Linux server reach
 installed machines only in a signed app release. Deployment to a machine
 still requires an explicit request.

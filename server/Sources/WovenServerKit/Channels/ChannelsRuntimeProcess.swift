@@ -36,7 +36,6 @@ struct ChannelsHosting: Sendable {
 struct ChannelsRuntimeConfig: Encodable, Equatable {
   struct PiDurable: Encodable, Equatable {
     var bundle: String
-    var directory: String
   }
 
   var dataDir: String
@@ -163,9 +162,7 @@ private func runtimeProcesses(configuredBy config: String) -> [pid_t] {
   return entries.compactMap { entry -> pid_t? in
     guard let pid = pid_t(entry), pid != own,
           let data = FileManager.default.contents(atPath: "/proc/\(entry)/cmdline") else { return nil }
-    let arguments = data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
-    let trimmed = arguments.last == "" ? Array(arguments.dropLast()) : arguments
-    return trimmed.suffix(2) == ["--config", config] ? pid : nil
+    return commandLine(data, configures: config) ? pid : nil
   }
   #else
   let ps = Process()
@@ -184,4 +181,12 @@ private func runtimeProcesses(configuredBy config: String) -> [pid_t] {
     return pid
   }
   #endif
+}
+
+/// Whether `cmdline`, a process's arguments with NUL after each, ends with the
+/// two arguments `--config` and `config`. One argument that ends with that text,
+/// as a shell's whole script can, is another process.
+func commandLine(_ cmdline: Data, configures config: String) -> Bool {
+  let arguments = cmdline.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+  return (arguments.last == "" ? arguments.dropLast() : arguments[...]).suffix(2) == ["--config", config]
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bundles the in-repo channels runtime (channels/) into the app's resources. It runs with
-# the Node and npm that prepare-default-agent.sh already placed beside it, so the
-# app ships one recorded Node selection. Usage: prepare-channels.sh <Resources>/channels
+# the Node that prepare-default-agent.sh already placed beside it, so the app ships
+# one recorded Node selection. Usage: prepare-channels.sh <Resources>/channels
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 source_root="$repo_root/channels"
@@ -20,9 +20,8 @@ if [ ! -f "$source_root/package.json" ] || [ ! -f "$source_root/package-lock.jso
 fi
 
 node="$agent/bin/node"
-npm_cli="$agent/lib/npm/bin/npm-cli.js"
-if [ ! -x "$node" ] || [ ! -f "$npm_cli" ]; then
-  printf 'Run prepare-default-agent.sh first: %s has no bundled Node and npm.\n' "$agent" >&2
+if [ ! -x "$node" ]; then
+  printf 'Run prepare-default-agent.sh first: %s has no bundled Node.\n' "$agent" >&2
   exit 1
 fi
 arch="${CURRENT_ARCH:-$(uname -m)}"
@@ -41,9 +40,10 @@ dependency_root="${TMPDIR:-/tmp}/wovenmatter-channels-dependencies-$lock_hash"
 if [ ! -f "$dependency_root/node_modules/.woven-lock" ] || [ "$(cat "$dependency_root/node_modules/.woven-lock")" != "$lock_hash" ]; then
   mkdir -p "$dependency_root"
   cp "$source_root/package.json" "$source_root/package-lock.json" "$dependency_root/"
+  npm_bin="$("$repo_root/scripts/prepare-default-agent.sh" --print-npm-bin)"
   (
     cd -P "$dependency_root"
-    PATH="$(dirname "$node"):$PATH" "$node" "$npm_cli" ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund \
+    PATH="$npm_bin:$PATH" npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund \
       --cpu="$node_arch" --os=darwin
   )
   printf '%s' "$lock_hash" > "$dependency_root/node_modules/.woven-lock"
@@ -55,8 +55,8 @@ mkdir -p "$output/node_modules"
 rsync -a --delete "$dependency_root/node_modules/" "$output/node_modules/"
 find "$output/node_modules" -type f -name '*.map' -delete
 
-# The channels runtime loads the Pi Durable SDK copy the default agent runs (its active SDK update, or
-# Resources/default-agent), and the installed Claude Code (channels/src/pi-durable-sdk.ts).
+# The channels runtime loads the Pi Durable SDK the default agent bundles
+# (Resources/default-agent), and the installed Claude Code (channels/src/pi-durable-sdk.ts).
 # Its own copy of those packages, and what only they depend on, is dropped here, so the
 # runtime cannot load a different one. Nothing under Resources/channels is signed by the
 # build, so no native code may remain; a new native dependency has to be removed or

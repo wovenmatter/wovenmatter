@@ -68,7 +68,6 @@ describe("running chats", () => {
     hold();
     await server.request("message.send", { channelId: channel.id, text: "hello" });
     await server.until(() => pushed(channel.id).length === 1);
-    expect(await app.idleForUpdate()).toBe(false);
     expect(pushed(channel.id)).toEqual([{ channelId: channel.id, main: true, threads: [] }]);
     expect(await listed()).toEqual([{ channelId: channel.id, main: true, threads: [] }]);
     letGo();
@@ -88,7 +87,6 @@ describe("running chats", () => {
     letGo();
     await server.until(() => pushed(channel.id).length === 4);
     expect(pushed(channel.id)[3]).toEqual(idle);
-    await expect.poll(() => app.idleForUpdate()).toBe(true);
   });
 
   it("takes a timer's message once, when the running turn has ended, as from the timer", async () => {
