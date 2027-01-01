@@ -136,7 +136,8 @@ from that archive, never its npm. The service's search path is the account's own
 and then `release/commands`, which holds Node and nothing else of Woven's.
 Earlier releases kept Node with its npm in `node/`. An install reads that folder
 only to link the commands someone installed there into `release/commands`, without
-any Node or package manager. It changes and removes nothing in it. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+any Node or package manager. It changes and removes nothing in it. Updating such a command later, which the
+person asks for, uses the account's own npm, never the one in that folder. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to

@@ -216,24 +216,38 @@ private func harness(_ kind: RuntimeKind) throws -> Harness { try #require(Harne
   #expect(orphan.updater == nil && orphan.guidance?.contains("brew upgrade --cask claude-code@latest") == true)
 }
 
-/// On Linux a command someone installed beside an older Node of Woven's is
-/// found through the release's `commands` folder (`LinuxInstall.olderCommands`),
-/// with no npm left where it is. It is still npm's, in that older folder.
-@Test func aCommandBesideAnOlderNodeIsUpdatedWhereItIs() async throws {
+/// On Linux a command someone installed with the npm of an earlier release's
+/// Node is found through the link the release makes to it, for an older Node
+/// and for the same version. It is still npm's, where it is, and the account's own npm
+/// updates it: the npm and Node that earlier release left are never run.
+@Test(arguments: ["22.1.0", "24.0.0"])
+func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: String) async throws {
   let fixture = try Fixture()
-  let service = fixture.home + "/.local/share/woven-server", older = service + "/node/v22.1.0"
-  let installed = try fixture.npm(older, "@openai/codex", "codex", tool: false)
-  try fixture.file(older + "/bin/node")
-  let path = try fixture.link(service + "/release/commands/codex", to: installed)
-  let tools = fixture.root + "/person/bin", npm = try fixture.file(tools + "/npm")
-  let environment = ["PATH": "\(tools):/usr/bin:/bin:\(service)/node/v24.0.0/bin:\(service)/release/commands"]
-  #expect(ChildProcess.find("codex", path: "\(service)/release/commands") == path)
+  let service = fixture.home + "/.local/share/woven-server", earlier = service + "/node/v\(version)"
+  // `npm` puts an npm beside it, as those releases did.
+  _ = try fixture.npm(earlier, "@openai/codex", "codex")
+  try fixture.file(earlier + "/bin/node")
+  try fixture.file(service + "/release.next/node/bin/node")
+  let linked = await ChildProcess.run("/bin/sh", ["-c", "set -eu\nroot='\(service)'\n\(LinuxInstall.commandsStep)\nmv \"$root/release.next\" \"$root/release\""])
+  #expect(linked.status == 0, "\(linked.output)")
+  let commands = service + "/release/commands", path = commands + "/codex"
+  #expect(ChildProcess.find("codex", path: commands) == path && ChildProcess.find("node", path: commands) == commands + "/node")
+
+  // An account whose search path still names the earlier folder changes nothing.
+  let tools = fixture.root + "/person/bin", resources = service + "/release/resources"
+  let environment = ["PATH": "\(earlier)/bin:\(tools):\(commands)", "WOVEN_RESOURCES": resources]
+  // This computer can have an npm where Woven always looks.
+  let none = try fixture.read(.codex, path, environment)
+  #expect(none.report.owner == .npm && none.updater?.executable.hasPrefix(service) != true)
+  #expect(none.updater != nil || none.guidance?.contains("npm install --global --prefix \(earlier) @openai/codex@latest") == true)
+
+  let npm = try fixture.file(tools + "/npm")
   let found = try fixture.read(.codex, path, environment)
-  #expect(found.report.owner == .npm && found.path == path && found.root == older + "/lib/node_modules/@openai/codex")
+  #expect(found.report.owner == .npm && found.path == path && found.root == earlier + "/lib/node_modules/@openai/codex")
   #expect(found.updater?.executable == npm)
-  #expect(found.updater?.arguments == ["install", "--global", "--prefix", older, "@openai/codex@latest"])
-  // The npm that runs is not the older Node's, so it runs on its own.
-  #expect(found.updater?.environment["PATH"]?.hasPrefix("\(tools):\(older)/bin:") == true)
+  #expect(found.updater?.arguments == ["install", "--global", "--prefix", earlier, "@openai/codex@latest"])
+  let search = found.updater?.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+  #expect(search.first == tools && search.contains(commands) && !search.contains(earlier + "/bin"))
 
   // The new release replaces the package, and the links that lead to it stay.
   var maintenance = fixture.maintenance
@@ -243,8 +257,8 @@ private func harness(_ kind: RuntimeKind) throws -> Harness { try #require(Harne
   fixture.state.withLock { $0.updater = { [unowned fixture] in fixture.select("codex", path, version: "1.1.0"); return (0, "") } }
   try await maintenance.update(harness(.codex), RuntimeInstall(intent: .update, installation: found.report.identity))
   #expect(fixture.ran.map(\.first) == [npm])
-  // What runs it was started by the link's name.
-  let running = RunningProgram(pid: 9, path: "/usr/bin/node", arguments: ["node", path])
+  // What runs it was started by the link's name, on the release's Node.
+  let running = RunningProgram(pid: 9, path: service + "/release/node/bin/node", arguments: ["node", path])
   #expect(running.runs(from: try #require(found.root)) == true)
 }
 

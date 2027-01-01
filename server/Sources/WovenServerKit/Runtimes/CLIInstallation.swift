@@ -122,21 +122,26 @@ struct CLIInstallation: Equatable, Sendable {
       found.owner = .npm(prefix: npm.prefix, package: npm.package)
       found.channel = channel
       found.root = npm.root
-      let own = npm.prefix + "/bin/npm"
-      let tool = FileManager.default.isExecutableFile(atPath: own) ? own : ChildProcess.find("npm", path: environment["PATH"])
+      // The npm and Node an earlier release left in Woven's folder are never run, not even for what was installed with them.
+      let earlier = earlierNode(environment)
+      func isEarlier(_ folder: String) -> Bool { earlier.map { inside(folder, $0) } ?? false }
+      let search = ChildProcess.searchPath(environment["PATH"]).split(separator: ":").map(String.init)
+        .filter { !isEarlier(real($0) ?? $0) }.joined(separator: ":")
+      let own = isEarlier(npm.prefix) ? nil : npm.prefix + "/bin/npm"
+      let tool = own.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? ChildProcess.find("npm", path: search)
       let folders = [(npm.root as NSString).deletingLastPathComponent, npm.prefix + "/bin"]
       if channel == nil {
         found.guidance = "This \(name)'s settings follow an update channel Woven Matter doesn't know. Update it the way you installed it."
       } else if tool == nil {
-        found.guidance = "npm installed this \(name), but there is no npm command here now. Install Node.js with npm, then run: \(shown)"
+        found.guidance = "npm installed this \(name), but Woven Matter found no npm to update it with. Install Node.js with npm, then run: \(shown)"
       } else if !folders.allSatisfy(writable) {
         found.guidance = "npm installed this \(name) for the whole machine, so updating it needs an administrator. Run: sudo \(shown)"
       } else if let tool {
-        // npm is a script run with the `node` beside it. A prefix can have a Node and no npm, as an older one
-        // the Linux install unpacked does, and another npm may not run on that Node.
-        let bins = [(tool as NSString).deletingLastPathComponent, npm.prefix + "/bin"].joined(separator: ":")
+        // npm is a script run with the `node` beside it. A prefix can have a Node and no npm,
+        // and another npm may not run on that Node.
+        let bins = [(tool as NSString).deletingLastPathComponent] + (own == nil ? [] : [npm.prefix + "/bin"]) + [search]
         found.updater = Updater(executable: tool, arguments: ["install", "--global", "--prefix", npm.prefix, wanted],
-                                environment: ["PATH": bins + ":" + ChildProcess.searchPath(environment["PATH"])], shown: shown)
+                                environment: ["PATH": bins.joined(separator: ":")], shown: shown)
       }
       return found
     }
@@ -246,6 +251,13 @@ struct CLIInstallation: Equatable, Sendable {
     let root = target[..<range.upperBound] + package
     guard json(root + "/package.json")?["name"]?.string == package else { return nil }
     return (String(target[..<range.lowerBound]), package, String(root))
+  }
+
+  /// On Linux, where earlier releases of Woven Matter unpacked Node with its npm,
+  /// beside the release whose resources this server uses (`LinuxInstall.commandsStep`).
+  private static func earlierNode(_ environment: [String: String]) -> String? {
+    guard let resources = environment["WOVEN_RESOURCES"], resources.hasSuffix("/release/resources") else { return nil }
+    return real(resources.dropLast("release/resources".count) + "node")
   }
 
   /// The folder each vendor's installer keeps its releases in, when `target` is in it.
