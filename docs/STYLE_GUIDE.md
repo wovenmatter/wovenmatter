@@ -465,7 +465,7 @@ when an intentional design change is accepted.
   first online device. The composer’s project and device menus move an existing
   chat. In a Git repository, Local or New worktree follows the device. It starts
   as Settings → GitHub says for the project, and changing it changes only that chat. Recents
-  remains global and leaves out quiet subagents. A subagent waiting for approval
+  remains global, includes notes and apps and leaves out quiet subagents. A subagent waiting for approval
   still appears. Recents lists main chats and threads among the chats, once they have a
   message: a main chat with its channel's icon and menu, a thread with its channel's name at
   the right and a thread's menu. Recents rows show the unread dot chat rows show,
@@ -934,7 +934,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   trailing edge as the Mac sidebar's icons; then Channels; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
-  level; then Recents, the newest chats, channel chats and notes, in a 760-point column.
+  level; then Recents, the newest chats, channel chats, notes and apps, in a 760-point column.
   Headings fold. With no machine yet, one "Connect a device" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
