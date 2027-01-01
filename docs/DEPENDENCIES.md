@@ -85,10 +85,17 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 - **Mac npm** is selected independently of the Node archive, whose bundled npm
   may lag. `harnesses/prepare-npm.mjs` verifies the recorded npm archive
   integrity and applies the locked vendor repairs in `harnesses/npm-runtime`
-  (minimatch; npm ignores overrides for its bundled
-  dependencies, so the replacement is explicit). Maintenance reviews npm's
-  vendored selections on every refresh and removes a repair once npm ships a
-  secure version. No global npm or active Node tree changes.
+  (glob, minimatch, postcss-selector-parser and tar). npm ignores overrides
+  for its bundled dependencies, so the replacement is explicit. The private
+  copy of tar stays at the latest compatible patch, 7.5.24. npm's pacote
+  pipes archives into the writable stream returned by `tar.x(options)`.
+  The next major needs an input and returns a promise, which breaks SDK
+  installation. This patch leaves known archive handling advisories open.
+  On each refresh check npm and pacote for support for the current tar API,
+  check for security backports and remove each repair once npm ships a secure
+  version. Validate the prepared npm with a clean locked production install
+  and a disposable registry package install. No global npm or active Node
+  tree changes.
 - **CEF** is compiled and signed into the app. The newest stable build is
   always proposed: Chromium ships security fixes only on its current major.
   The upstream SDK omits H.264 and AAC. Chromium recognizes and parses the
