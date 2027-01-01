@@ -1,3 +1,4 @@
+import CWovenLaunch
 import Foundation
 import Synchronization
 import WovenProtocol
@@ -169,6 +170,8 @@ struct CLIUpdates: Sendable {
     fileprivate let mark: String
     /// What goes before and after the group's id in the name of its mark.
     fileprivate let groupMark: (before: String, after: String)
+    /// Tests have the system refuse to close what this server has open (`woven_launch`).
+    var closing: UInt32 = 0
 
     func end() { unlink(mark) }
 
@@ -204,8 +207,14 @@ struct CLIUpdates: Sendable {
       unlink(log)
       defer { close(output) }
       let words = ["-c", Self.start, "woven-update", groupMark.before, groupMark.after, String(getpid()), executable] + arguments
-      guard let group = ProcessGroup.start("/bin/sh", words, environment: ChildProcess.environment(environment), output: output) else {
-        return (-1, "\(executable) could not be started.")
+      let group: ProcessGroup
+      switch ProcessGroup.start("/bin/sh", words, environment: ChildProcess.environment(environment), output: output, closing: closing) {
+      case .success(let started): group = started
+      case .failure(let error):
+        // Linux can do it since 5.9, and a container can forbid it.
+        let old = error.code == .ENOSYS || error.code == .EPERM
+        return (-1, "\(executable) was not started: " + (old ? "this machine's Linux can't keep the server's open files from it."
+                                                              : String(cString: strerror(error.code.rawValue)) + "."))
       }
       var ended = await group.end(within: timeout)
       let finished = ended
@@ -234,43 +243,15 @@ private final class ProcessGroup {
 
   private init(id: pid_t) { self.id = id }
 
-  static func start(_ executable: String, _ arguments: [String], environment: [String: String], output: Int32) -> ProcessGroup? {
-    #if canImport(Darwin)
-    var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
-    let closing = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
-    #else
-    var actions = posix_spawn_file_actions_t(), attributes = posix_spawnattr_t()
-    let closing: Int16 = 0
-    #endif
-    guard posix_spawn_file_actions_init(&actions) == 0, posix_spawnattr_init(&attributes) == 0 else { return nil }
-    defer {
-      posix_spawn_file_actions_destroy(&actions)
-      posix_spawnattr_destroy(&attributes)
-    }
-    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-    posix_spawn_file_actions_adddup2(&actions, output, 1)
-    posix_spawn_file_actions_adddup2(&actions, output, 2)
-    #if !canImport(Darwin)
-    // As `closing` has it on a Mac: one that goes on without this server keeps none of its sockets or files
-    // open. One that is closed by now does no harm here.
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
-      if let open = Int32(name), open > 2 { posix_spawn_file_actions_addclose(&actions, open) }
-    }
-    #endif
-    // What this server ignores or blocks, the command does not.
-    var none = sigset_t(), usual = sigset_t()
-    sigemptyset(&none)
-    sigemptyset(&usual)
-    for signal in [SIGTERM, SIGINT, SIGHUP, SIGPIPE, SIGCHLD] { sigaddset(&usual, signal) }
-    posix_spawnattr_setsigmask(&attributes, &none)
-    posix_spawnattr_setsigdefault(&attributes, &usual)
-    posix_spawnattr_setpgroup(&attributes, 0)
-    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_SETSIGMASK) | Int16(POSIX_SPAWN_SETSIGDEF) | closing)
+  /// The command, given nothing this server has open but `output`, or why it was not started (`woven_launch`).
+  static func start(_ executable: String, _ arguments: [String], environment: [String: String], output: Int32,
+                    closing: UInt32) -> Result<ProcessGroup, POSIXError> {
     var words = ([executable] + arguments).map { strdup($0) } + [nil]
     var variables = environment.map { strdup("\($0)=\($1)") } + [nil]
     defer { for text in words + variables { free(text) } }
     var id: pid_t = 0
-    return posix_spawn(&id, executable, &actions, &attributes, &words, &variables) == 0 ? ProcessGroup(id: id) : nil
+    let failure = woven_launch(&id, executable, &words, &variables, output, closing)
+    return failure == 0 ? .success(ProcessGroup(id: id)) : .failure(POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO))
   }
 
   func signal(_ signal: Int32) { kill(-id, signal) }

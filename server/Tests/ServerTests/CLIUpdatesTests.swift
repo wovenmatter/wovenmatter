@@ -1,4 +1,6 @@
+import CWovenLaunch
 import Foundation
+import Synchronization
 import Testing
 import WovenProtocol
 @testable import WovenServerKit
@@ -209,33 +211,88 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
   #expect(place.marks.isEmpty)
 }
 
+/// The write end of a pipe that any program started now would be given too, and whether everyone has let go of it.
+private final class OpenPipe: Sendable {
+  private let reading: Int32
+  let writing: Int32
+
+  init() throws {
+    var ends: [Int32] = [-1, -1]
+    try #require(pipe(&ends) == 0)
+    (reading, writing) = (ends[0], ends[1])
+    _ = (fcntl(reading, F_SETFD, FD_CLOEXEC), fcntl(reading, F_SETFL, O_NONBLOCK))
+  }
+
+  deinit { close(reading) }
+
+  var isLetGo: Bool {
+    var byte: UInt8 = 0
+    return read(reading, &byte, 1) == 0
+  }
+}
+
+#if os(Linux)
+/// What is done in this process at the very moment it makes another, when all that was prepared for it has been.
+private enum AtFork {
+  static let action = Mutex<(@Sendable () -> Void)?>(nil)
+  static let isSet = pthread_atfork({ AtFork.action.withLock { action in defer { action = nil }; return action }?() }, nil, nil) == 0
+}
+#endif
+
 /// One that goes on without its server would keep the server's connections open and its addresses taken.
 @Test(.timeLimit(.minutes(1)))
 func anUpdaterIsGivenNothingElseTheServerHasOpen() async throws {
   let place = try Place()
   defer { place.clean() }
-  // The two ends of a pipe that any program started now would be given too.
-  var ends: [Int32] = [-1, -1]
-  try #require(pipe(&ends) == 0)
-  let (reading, writing) = (ends[0], ends[1])
-  defer { close(reading) }
-  _ = fcntl(reading, F_SETFL, O_NONBLOCK)
   let hold = try place.updates.begin("claude", name: "Claude Code"), root = place.root.path
+  let early = try OpenPipe()
+  #if os(Linux)
+  // Another thread opens one when the updater is as good as started.
+  let late = Mutex<OpenPipe?>(nil)
+  try #require(AtFork.isSet)
+  AtFork.action.withLock { $0 = { late.withLock { $0 = try? OpenPipe() } } }
+  #endif
   let run = Task {
-    await hold.run("/bin/sh", ["-c", #"cd "$1"; echo $$ >> groups; : > working; i=0; while [ ! -e go ] && [ $i -lt 1200 ]; do i=$((i + 1)); sleep 0.05; done"#,
+    await hold.run("/bin/sh", ["-c", #"cd "$1"; echo $$ >> groups; echo said; ls /proc/self/fd > open 2>/dev/null; : > working; i=0; while [ ! -e go ] && [ $i -lt 1200 ]; do i=$((i + 1)); sleep 0.05; done"#,
                                "updater", root], environment: [:], timeout: .seconds(60))
   }
   try await place.wait("The updater") { place.has("working") }
-  close(writing)
-  // Its end shows once nobody has the other one.
-  try await place.wait("The end of the pipe") {
-    var byte: UInt8 = 0
-    return read(reading, &byte, 1) == 0
-  }
+  // The end of each shows once nobody has it.
+  close(early.writing)
+  try await place.wait("The end of the pipe") { early.isLetGo }
+  #if os(Linux)
+  let last = try #require(late.withLock { $0 })
+  close(last.writing)
+  try await place.wait("The end of the later pipe") { last.isLetGo }
+  // The fourth is the folder that `ls` reads.
+  #expect(try String(contentsOfFile: root + "/open", encoding: .utf8).split(separator: "\n") == ["0", "1", "2", "3"])
+  #endif
   #expect(place.updates.isUpdating("claude") && !place.has("go"))
   try Data().write(to: place.root.appendingPathComponent("go"))
-  #expect(await run.value.status == 0)
+  let result = await run.value
+  #expect(result.status == 0 && result.output == "said\n", "\(result)")
   hold.end()
+}
+
+/// When the system can't keep the server's files from it, or can't start it, an updater has not run at all, and the CLI is free again.
+@Test(.timeLimit(.minutes(1)))
+func anUpdaterThatCanNotBeStartedSafelyIsNotStarted() async throws {
+  let place = try Place()
+  defer { place.clean() }
+  var hold = try place.updates.begin("claude", name: "Claude Code")
+  let words = ["-c", "cd \"$1\"; : > ran", "updater", place.root.path]
+  hold.closing = 1 << 31
+  let refused = await hold.run("/bin/sh", words, environment: [:], timeout: .seconds(20))
+  #expect(refused.status == -1 && refused.output.contains("/bin/sh was not started"), "\(refused)")
+  #expect(!place.has("ran") && place.marks.count == 1 && place.marks.first?.contains(".-") == false, "\(place.marks)")
+  hold.closing = 0
+  #expect(await hold.run("/bin/sh", words, environment: [:], timeout: .seconds(20)).status == 0 && place.has("ran"))
+  hold.end()
+  #expect(refusal(place.updates) == nil)
+
+  // A program that is not there, and an `output` among the first descriptors.
+  var id: pid_t = 0, none: [UnsafeMutablePointer<CChar>?] = [nil]
+  #expect(woven_launch(&id, place.root.path + "/missing", &none, &none, 1, 0) == ENOENT && id == 0)
 }
 
 /// An updater is done when all it started is, and one that takes too long is
