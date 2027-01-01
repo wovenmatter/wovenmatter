@@ -86,7 +86,7 @@ extension MachinesStore {
     func checkAllHarnesses(on machineID: String, showing kinds: [AgentRuntimeKind]? = nil) async {
         // Every check asks for all releases, even when started from one agent's page.
         if isCheckingHarnesses(on: machineID) {
-            await runtimeReads[machineID]?.value
+            await runtimeReads[machineID]?.task.value
             return
         }
         let marked = Set(kinds ?? AgentRuntimeKind.allCases)
@@ -120,13 +120,15 @@ extension MachinesStore {
 
     /// Installs or updates a harness's CLI to its latest release with the server's `InstallRuntime`.
     func maintain(_ kind: AgentRuntimeKind, _ operation: HarnessOperation, on machineID: String) async {
-        guard let server = connection(for: machineID) else {
+        guard harnessOperations[machineID]?[kind] == nil else { return }
+        if runtimeStatus(kind, on: machineID) == nil || inventoryLinks[machineID] != connection(for: machineID)?.link {
+            await readRuntimes(on: machineID, checkForUpdates: false)
+        }
+        guard let server = connection(for: machineID), let link = server.link, inventoryLinks[machineID] == link else {
             harnessErrors[machineID, default: [:]][kind] = ClientError.machineNotConnected(machine(id: machineID)?.name ?? "That machine")
                 .localizedDescription
             return
         }
-        guard harnessOperations[machineID]?[kind] == nil else { return }
-        if runtimeStatus(kind, on: machineID) == nil { await readRuntimes(on: machineID, checkForUpdates: false) }
         // Only what the server there has said it can do is asked of it, which one of an earlier release never has.
         guard let status = runtimeStatus(kind, on: machineID), status.followsIntent == true else {
             harnessErrors[machineID, default: [:]][kind] = runtimeStatus(kind, on: machineID) == nil
@@ -144,8 +146,10 @@ extension MachinesStore {
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
-            var status = try await server.call(request)
+            var status = try await server.call(request, over: link)
             releasesReadAt[machineID] = nil
+            // The server there is another one by now, and is read by itself.
+            guard connection(for: machineID)?.link == link else { return }
             status.latestVersion = release(kind, of: status, on: machineID)?.version
             if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
                 harnessFailures[machineID, default: [:]][kind, default: 0] += 1
@@ -168,15 +172,21 @@ extension MachinesStore {
     /// Reads a machine's runtimes from its own server; one read at a time per
     /// machine, and callers during one wait for it.
     func readRuntimes(on machineID: String, checkForUpdates: Bool) async {
-        if let running = runtimeReads[machineID], !checkForUpdates { return await running.value }
-        let previous = runtimeReads[machineID]
+        let asked = connection(for: machineID)?.link
+        if let running = runtimeReads[machineID], !checkForUpdates, running.link == asked { return await running.task.value }
+        let previous = runtimeReads[machineID]?.task
         let read = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
+            let server = self.connection(for: machineID), link = server?.link
             do {
-                guard let server = self.connection(for: machineID) else { throw ClientError.notConnected }
+                guard let server, let link else { throw ClientError.notConnected }
                 let before = self.machineRuntimes[machineID] ?? []
-                let reported = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates))
+                let reported = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates), over: link)
+                // An answer that comes once the machine has another connection says nothing of the server there now.
+                guard self.connection(for: machineID)?.link == link else { throw ClientError.notConnected }
+                if self.inventoryLinks[machineID] != link { self.forgetReleases(on: machineID) }
+                self.inventoryLinks[machineID] = link
                 // Installs can finish while this read is in flight. Keep the newer
                 // installed status but still use the release from this check.
                 let statuses = UpdateCheck.preservingInstalls(in: reported, before: before,
@@ -201,6 +211,8 @@ extension MachinesStore {
                 }
                 self.applyRuntimes(on: machineID)
             } catch {
+                // Nor does the end of an earlier connection: the new one is read by itself.
+                if let now = self.connection(for: machineID)?.link, now != link { return }
                 self.markUnavailable(machineID)
                 if checkForUpdates {
                     self.releasesReadAt[machineID] = nil
@@ -209,9 +221,18 @@ extension MachinesStore {
                 }
             }
         }
-        runtimeReads[machineID] = read
+        runtimeReads[machineID] = (asked, read)
         await read.value
-        if runtimeReads[machineID] == read { runtimeReads[machineID] = nil }
+        if runtimeReads[machineID]?.task == read { runtimeReads[machineID] = nil }
+    }
+
+    /// The server there can be another one: what was found before it connected has to be checked again.
+    func forgetReleases(on machineID: String) {
+        releasesReadAt[machineID] = nil
+        runtimesReadAt[machineID] = nil
+        guard latestVersions[machineID] != nil else { return }
+        latestVersions[machineID] = nil
+        applyRuntimes(on: machineID)
     }
 
     private func runtimeStatus(_ kind: AgentRuntimeKind, on machineID: String) -> RuntimeStatus? {

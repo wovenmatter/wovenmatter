@@ -277,6 +277,61 @@ func aCommandInstalledWithAnEarlierReleasesNodeIsUpdatedWhereItIs(version: Strin
   #expect(vendor.report.owner == .unknown && vendor.updater == nil && vendor.guidance?.contains("through a link") == true)
 }
 
+/// Every instance of Woven Matter on a Linux machine has such a folder. None of
+/// their npm or Node is run, whichever instance updates and however it is reached.
+@Test(.timeLimit(.minutes(1)))
+func noInstancesRetiredNPMOrNodeIsEverRun() async throws {
+  let fixture = try Fixture()
+  let trap = fixture.root + "/trapped", ran = fixture.root + "/ran", shared = fixture.home + "/.local/share"
+  // One in the usual place and one kept elsewhere behind a link.
+  let kept = fixture.root + "/disk/woven"
+  try FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
+  try fixture.link(shared + "/woven-server-kept", to: kept)
+  let retired = [shared + "/woven-server", shared + "/woven-server-dev", shared + "/woven-server-kept"].map { $0 + "/node/v22.1.0/bin" }
+  for folder in retired {
+    for tool in ["npm", "node"] { try fixture.file("\(folder)/\(tool)", "#!/bin/sh\necho \(folder) \(tool) >> '\(trap)'\nexit 1\n") }
+  }
+  let good = fixture.root + "/good"
+  try fixture.file(good + "/node", "#!/bin/sh\necho \"$@\" > '\(ran)'\n")
+  func update(_ path: String, _ search: [String], resources: String?) async throws -> CLIInstallation {
+    var environment = ["PATH": search.joined(separator: ":")]
+    if let resources { environment["WOVEN_RESOURCES"] = resources + "/release/resources" }
+    let found = try fixture.read(.codex, path, environment)
+    guard let updater = found.updater else { return found }
+    // Only ever a stand-in: this machine's own npm would install what it is asked to.
+    try #require(updater.executable.hasPrefix(fixture.root + "/"), "\(updater.executable)")
+    try? FileManager.default.removeItem(atPath: ran)
+    let result = await ChildProcess.run(updater.executable, updater.arguments, environment: updater.environment)
+    #expect(result.status == 0 && FileManager.default.fileExists(atPath: ran), "\(result)")
+    return found
+  }
+  // A prefix of the person's own, with its npm, whose `node` is a link to each of the retired ones, or which names one in its first line.
+  let prefix = fixture.root + "/mine", path = try fixture.npm(prefix, "@openai/codex", "codex")
+  for folder in retired {
+    try fixture.file(prefix + "/bin/npm", "#!/usr/bin/env node\n")
+    try fixture.link(prefix + "/bin/node", to: folder + "/node")
+    for resources in [nil, shared + "/woven-server", shared + "/woven-server-dev"] {
+      let found = try await update(path, [prefix + "/bin", folder, good], resources: resources)
+      #expect(found.updater?.executable == prefix + "/bin/npm")
+      let bins = found.updater?.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+      #expect(bins.contains(good) && !bins.contains(folder) && !bins.contains(prefix + "/bin"), "\(bins)")
+    }
+    try fixture.file(prefix + "/bin/npm", "#!\(folder)/node\n")
+    let other = try fixture.file(good + "/npm", "#!/usr/bin/env node\n")
+    #expect(try await update(path, [prefix + "/bin", folder, good], resources: nil).updater?.executable == other)
+    try FileManager.default.removeItem(atPath: other)
+    // And what is itself beside a retired Node, of this instance or another.
+    let beside = try fixture.npm((folder as NSString).deletingLastPathComponent, "@openai/codex", "codex", tool: false)
+    for resources in [nil, shared + "/woven-server"] {
+      #expect(try await update(beside, [folder, good], resources: resources).updater == nil)
+      let npm = try fixture.file(good + "/npm", "#!/usr/bin/env node\n")
+      #expect(try await update(beside, [folder, good], resources: resources).updater?.executable == npm)
+      try FileManager.default.removeItem(atPath: npm)
+    }
+  }
+  #expect(!FileManager.default.fileExists(atPath: trap), "\((try? String(contentsOfFile: trap, encoding: .utf8)) ?? "")")
+}
+
 /// A path in Homebrew's folders is no evidence that Homebrew installed the CLI there.
 @Test func homebrewIsBelievedOnlyWithItsOwnRecordOfTheCommand() throws {
   let fixture = try Fixture()

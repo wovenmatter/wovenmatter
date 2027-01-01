@@ -137,8 +137,8 @@ and then `release/commands`, which holds Node and nothing else of Woven's.
 Earlier releases kept Node with its npm in `node/`. An install reads that folder
 only to link the commands someone installed there into `release/commands`, without
 any Node or package manager. It changes and removes nothing in it. Updating such a command later, which the
-person asks for, uses the account's own npm, never the one in that folder; without
-one the person is told how to. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+person asks for, uses the account's own npm and Node, never those in such a folder,
+whichever instance's it is or whatever links there; without an npm the person is told how to. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
@@ -449,7 +449,9 @@ behind one adapter interface in the server and are treated alike:
   followed, and for a `--version` that does not print the provider's own version
   on its standard output. A release that was looked up belongs to the installation
   it was looked up for, and an update names that installation: another owner,
-  place or channel needs a new check.
+  place or channel needs a new check. What the app knows of a machine's CLIs counts
+  for the connection it was read over: after a reconnect, where another release may
+  answer, it is read again before the app asks for an install or an update.
 - A server says that it follows an install's or update's intent
   (`RuntimeStatus.followsIntent`). The app asks one that does not, which is of
   an earlier release, for neither, and says to update Woven Matter there first.
@@ -465,7 +467,9 @@ behind one adapter interface in the server and are treated alike:
   looks for uses, so one of the two always sees the other. Only starts wait,
   and they hold nothing while they do; a request given up on stops waiting. The
   updater runs in a process group of its own, which has a mark too, for as long
-  as anything in it lives. So the CLI stays held when the server dies
+  as anything in it runs. On Linux what has ended and only waits for its parent
+  to ask, which a container's first process may never do, does not count
+  (`ProcessLife`); what can't be told does. So the CLI stays held when the server dies
   in the middle, and a time limit ends the whole group before the update is
   said to have failed. An update lets the idle sessions'
   processes go. It is refused, having changed nothing, while a use is left or

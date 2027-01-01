@@ -10,7 +10,8 @@ import WovenProtocol
 /// catalog's bare command names are the CLI this server found.
 func harnessShell(_ command: String, cli: String, input: URL? = nil,
                   timeout: Duration = .seconds(60)) async -> (status: Int32, output: String, errors: String) {
-  await ChildProcess.run("/bin/sh", ["-c", command], environment: harnessEnvironment(cli: cli), input: input, timeout: timeout)
+  await ChildProcess.run("/bin/sh", ["-c", command], environment: harnessEnvironment(cli: cli), input: input, leads: true,
+                         timeout: timeout)
 }
 
 private func harnessEnvironment(cli: String) -> [String: String] {

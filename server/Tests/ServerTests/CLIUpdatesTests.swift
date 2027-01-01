@@ -10,6 +10,13 @@ private struct Place {
 
   init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
 
+  /// Ends what the stand-in updaters, which write their group's id to `groups`, may have left running, however the test ended.
+  func clean() {
+    let groups = (try? String(contentsOf: root.appendingPathComponent("groups"), encoding: .utf8)) ?? ""
+    for group in groups.split(separator: "\n").compactMap({ Int32($0) }) where group > 1 { kill(-group, SIGKILL) }
+    try? FileManager.default.removeItem(at: root)
+  }
+
   func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path) }
   func size(_ name: String) -> Int { (try? Data(contentsOf: root.appendingPathComponent(name)).count) ?? 0 }
   var marks: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: updates.folder.path)) ?? []).filter { $0.contains(".updating.") } }
@@ -32,25 +39,127 @@ private struct Place {
   }
 }
 
+/// A process list as Linux shows it, with the state and group of each process in it.
+private func processes(in folder: URL, _ listed: [(id: Int32, state: String, group: Int32, threads: Int)]) throws -> String {
+  try? FileManager.default.removeItem(at: folder)
+  for (id, state, group, threads) in [(1, "S", 1, 1)] + listed {
+    for thread in 0..<threads {
+      try FileManager.default.createDirectory(at: folder.appendingPathComponent("\(id)/task/\(Int(id) + thread)"), withIntermediateDirectories: true)
+    }
+    try "\(id) (a) S 1 (b) \(state) 1 \(group) 0 0".write(to: folder.appendingPathComponent("\(id)/stat"), atomically: true, encoding: .utf8)
+  }
+  return folder.path
+}
+
+/// What has ended and only waits for its parent to ask holds nothing. Anything else does, and so does what can't be told.
+@Test(.timeLimit(.minutes(1)))
+func onlyWhatHasEndedCountsAsEnded() async throws {
+  let place = try Place()
+  defer { place.clean() }
+  // A group that is there, of which the list below says what it likes.
+  let child = try ChildProcess(executable: "/bin/sleep", arguments: ["20"], directory: "/", environment: [:])
+  for _ in 0..<200 where getpgid(child.pid) != child.pid { try await Task.sleep(for: .milliseconds(10)) }
+  let id = child.pid, folder = place.root.appendingPathComponent("proc"), other = id + 1, another = id + 2
+  #expect(ProcessLife.runs(id) && ProcessLife.runs(-id))
+  let lists: [(listed: [(Int32, String, Int32, Int)], process: Bool, group: Bool)] = [
+    ([(id, "Z", id, 1)], false, false),
+    ([(id, "Z", id, 1), (other, "Z", id, 1), (another, "S", 7, 1)], false, false),
+    ([(id, "Z", id, 1), (other, "S", id, 1)], false, true),
+    ([(id, "Z", id, 1), (other, "D", id, 1)], false, true),
+    // Its first thread has ended and others go on, as in this server on Linux.
+    ([(id, "Z", id, 3)], true, true),
+    ([(id, "S", id, 1)], true, true),
+    // It answers a signal and is not in the list.
+    ([(another, "Z", 7, 1)], true, true),
+  ]
+  for (number, list) in lists.enumerated() {
+    let path = try processes(in: folder, list.listed)
+    #expect(ProcessLife.runs(id, in: path) == list.process && ProcessLife.runs(-id, in: path) == list.group, "\(number)")
+  }
+  // Where others' processes are hidden, and without any list.
+  let path = try processes(in: folder, [(id, "Z", id, 1)])
+  try FileManager.default.removeItem(atPath: path + "/1")
+  #expect(ProcessLife.runs(-id, in: path) && ProcessLife.runs(-id, in: path + "/missing"))
+  await child.stop()
+  #expect(!ProcessLife.runs(-id) && !ProcessLife.runs(-id, in: path))
+}
+
+/// Names no process could have left are told from none, and crash nothing.
+@Test func aMarkOrUseNobodyCanBeToldFromHolds() throws {
+  let place = try Place()
+  defer { place.clean() }
+  let updates = place.updates
+  try updates.begin("claude", name: "Claude Code").end()
+  for holder in ["-2147483648", "2147483648", "-99999999999999999999", "0", "1", "-1", "", "x"] {
+    for kind in ["updating", "use"] {
+      let file = updates.folder.appendingPathComponent("claude.\(kind).\(holder).a")
+      try Data().write(to: file)
+      if kind == "updating" {
+        #expect(updates.isUpdating("claude") && updates.useNow("claude") == nil, "\(holder)")
+        #expect(throws: ProtocolError.self, "\(holder)") { try updates.begin("claude", name: "Claude Code") }
+      } else {
+        #expect(updates.users("claude") == nil && !updates.isUpdating("claude"), "\(holder)")
+      }
+      try FileManager.default.removeItem(at: file)
+    }
+  }
+  #expect(updates.users("claude") == [] && !updates.isUpdating("claude"))
+}
+
+/// The folder is read just before the updater leaves its group's mark, and the server dies before its own is looked at.
+@Test(.timeLimit(.minutes(1)))
+func aServerThatDiesAsItHandsOverNeverFreesTheCLI() async throws {
+  let place = try Place()
+  defer { place.clean() }
+  let updater = try ChildProcess(executable: "/bin/sleep", arguments: ["20"], directory: "/", environment: [:])
+  for _ in 0..<200 where getpgid(updater.pid) != updater.pid { try await Task.sleep(for: .milliseconds(10)) }
+  let server = Process()
+  server.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+  try server.run()
+  server.waitUntilExit()
+  var updates = place.updates
+  try updates.begin("claude", name: "Claude Code").end()
+  let marks = updates.folder, dead = "claude.updating.\(server.processIdentifier).a", group = "claude.updating.-\(updater.pid).a"
+  updates.list = { folder in
+    let names = try? FileManager.default.contentsOfDirectory(atPath: folder)
+    // After the first look.
+    try? Data().write(to: marks.appendingPathComponent(group))
+    return names
+  }
+  func handOver() throws {
+    try? FileManager.default.removeItem(at: marks.appendingPathComponent(group))
+    try Data().write(to: marks.appendingPathComponent(dead))
+  }
+  try handOver()
+  #expect(updates.isUpdating("claude"))
+  try handOver()
+  #expect(updates.useNow("claude") == nil)
+  try handOver()
+  #expect(throws: ProtocolError.self) { try updates.begin("claude", name: "Claude Code") }
+  await updater.stop()
+  #expect(!place.updates.isUpdating("claude"))
+}
+
 /// The server is killed while its updater works, and the updater's own process
 /// has ended too: what that started still changes the CLI. Nothing else starts or updates it until that is done.
 @Test(.timeLimit(.minutes(1)))
 func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
   let place = try Place()
-  defer { try? FileManager.default.removeItem(at: place.root) }
+  defer { place.clean() }
   await #expect(processExitsWith: .signal(SIGKILL)) { [root = place.root.path as String] in
     let hold = try CLIUpdates(folder: URL(fileURLWithPath: root + "/shared/updates")).begin("claude", name: "Claude Code")
     Task {
       await hold.run("/bin/sh", ["-c", """
-        cd "$1"
-        ( trap 'rm -f working' EXIT; : > working; while [ ! -e go ]; do echo changing; sleep 0.05; done; echo new > cli; sleep 0.3; : > finished ) &
-        while [ ! -e working ]; do sleep 0.05; done
-        """, "updater", root], environment: [:], timeout: .seconds(60))
+        cd "$1"; echo $$ >> groups
+        ( : > working; i=0; while [ ! -e go ] && [ $i -lt 400 ]; do i=$((i + 1)); echo changing; sleep 0.05; done; echo new > cli; sleep 0.3; : > finished ) &
+        i=0; while [ ! -e working ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+        """, "updater", root], environment: [:], timeout: .seconds(20))
     }
-    while !FileManager.default.fileExists(atPath: root + "/working") { try await Task.sleep(for: .milliseconds(20)) }
+    for _ in 0..<500 where !FileManager.default.fileExists(atPath: root + "/working") { try await Task.sleep(for: .milliseconds(20)) }
     // Its own process has ended by now, or is about to.
     try await Task.sleep(for: .milliseconds(200))
     kill(getpid(), SIGKILL)
+    // The signal can come a moment after this call.
     try await Task.sleep(for: .seconds(30))
   }
   let other = place.updates
@@ -66,9 +175,14 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
   #expect(place.marks.count == 1 && place.marks.first?.hasPrefix("claude.updating.-") == true, "\(place.marks)")
 
   try Data().write(to: place.root.appendingPathComponent("go"))
-  let use = try await other.use("claude")
+  // Also where nothing asks how the orphans ended, as in a container.
+  var use: CLIUpdates.Use?
+  try await place.wait("The update") {
+    use = other.useNow("claude")
+    return use != nil
+  }
   #expect(place.has("finished") && place.has("cli"))
-  use.end()
+  use?.end()
   if let node = Resources.node { #expect(try await place.node(node) == "free") }
   try other.begin("claude", name: "Claude Code").end()
   #expect(place.marks.isEmpty)
@@ -79,22 +193,22 @@ func aKilledServersUpdateHoldsTheCLIUntilItIsDone() async throws {
 @Test(.timeLimit(.minutes(1)))
 func anUpdaterEndsWithAllItStarted() async throws {
   let place = try Place()
-  defer { try? FileManager.default.removeItem(at: place.root) }
+  defer { place.clean() }
   let hold = try place.updates.begin("claude", name: "Claude Code")
   func run(_ script: String, _ timeout: Duration) async -> (status: Int32, output: String) {
-    await hold.run("/bin/sh", ["-c", "cd \"$1\"\n" + script, "updater", place.root.path], environment: ["WOVEN_TEST_WORD": "said"], timeout: timeout)
+    await hold.run("/bin/sh", ["-c", "cd \"$1\"; echo $$ >> groups\n" + script, "updater", place.root.path], environment: ["WOVEN_TEST_WORD": "said"], timeout: timeout)
   }
   let late = await run("(sleep 0.4; : > late; echo last) & echo $WOVEN_TEST_WORD; exit 7", .seconds(20))
   #expect(late.status == 7 && late.output == "said\nlast\n" && place.has("late"), "\(late)")
   #expect(await run("kill -TERM $$", .seconds(20)).status == 128 + SIGTERM)
 
-  let stuck = await run("trap '' TERM; (trap '' TERM; while :; do echo x >> beats; sleep 0.05; done) & wait", .milliseconds(600))
+  let stuck = await run("trap '' TERM; (trap '' TERM; i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> beats; sleep 0.05; done) & wait", .milliseconds(600))
   #expect(stuck.status == -1)
   let beats = place.size("beats")
   try await Task.sleep(for: .milliseconds(400))
   #expect(beats > 0 && place.size("beats") == beats)
   // The command's own process has ended, and what it left is too late.
-  let left = await run("(while :; do echo x >> left; sleep 0.05; done) & exit 0", .milliseconds(600))
+  let left = await run("(i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> left; sleep 0.05; done) & exit 0", .milliseconds(600))
   let after = place.size("left")
   try await Task.sleep(for: .milliseconds(300))
   #expect(left.status == -1 && after > 0 && place.size("left") == after)
@@ -109,14 +223,48 @@ func anUpdaterEndsWithAllItStarted() async throws {
   #expect(place.marks.isEmpty && !place.updates.isUpdating("claude"))
 }
 
-/// A command that has to be stopped has ended when it is said to have.
-@Test(.timeLimit(.minutes(1)))
-func aCommandThatTakesTooLongHasEndedWhenItReturns() async throws {
+/// A command that has to be stopped has ended when it is said to have, and so has all it started when it runs a CLI.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func aCommandThatTakesTooLongHasEndedWhenItReturns(leads: Bool) async throws {
   let place = try Place()
-  defer { try? FileManager.default.removeItem(at: place.root) }
-  let result = await ChildProcess.run("/bin/sh", ["-c", "trap '' TERM; cd \"$1\"; while :; do echo x >> beats; sleep 0.05; done", "probe", place.root.path],
-                                      timeout: .milliseconds(400))
+  defer { place.clean() }
+  let beat = "trap '' TERM; i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> beats; sleep 0.05; done"
+  let script = "cd \"$1\"; " + (leads ? "echo $$ >> groups; (\(beat)) & wait" : beat)
+  let result = await ChildProcess.run("/bin/sh", ["-c", script, "probe", place.root.path], leads: leads, timeout: .seconds(2))
   let beats = place.size("beats")
   try await Task.sleep(for: .milliseconds(300))
   #expect(result.status == -1 && beats > 0 && place.size("beats") == beats)
+}
+
+/// A page that stops waiting for a slow CLI's version stops the CLI. Its use lasts until that has ended, so no update can begin before.
+@Test(.timeLimit(.minutes(1)))
+func aProbeGivenUpOnKeepsItsUseUntilItHasEnded() async throws {
+  let place = try Place()
+  defer { place.clean() }
+  let cli = place.root.appendingPathComponent("codex")
+  try """
+    #!/bin/sh
+    cd '\(place.root.path)'; echo $$ >> groups
+    trap '' TERM
+    (trap '' TERM; i=0; while [ $i -lt 400 ]; do i=$((i + 1)); echo x >> beats; sleep 0.05; done) & wait
+    """.write(to: cli, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+  var maintenance = CLIMaintenance()
+  maintenance.updates = place.updates
+  maintenance.find = { _ in cli.path }
+  let harness = try #require(Harness.named(.codex)), probe = maintenance
+  let ended = Task { await probe.newestRelease(harness) }
+  try await place.wait("The probe") { place.size("beats") > 0 }
+  #expect(place.updates.users("codex") == [getpid()])
+  // As `ListRuntimes` gives up on one that is slow.
+  ended.cancel()
+  let cancelled = ContinuousClock.now
+  // It ignores the first signal. However long that takes, its use goes last.
+  try await place.wait("The end of its use") { place.updates.users("codex") == [] }
+  // By itself it would go on for twenty seconds.
+  #expect(ContinuousClock.now - cancelled < .seconds(10))
+  let beats = place.size("beats")
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(place.size("beats") == beats)
+  #expect(await ended.value?.version == nil)
 }

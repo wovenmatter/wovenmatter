@@ -149,7 +149,7 @@ public final class OpenCodeRuntime: Runtime {
   static func run(_ executable: URL, _ arguments: [String], environment: [String: String] = [:], mergeErrors: Bool = false,
                   timeout: Duration = .seconds(30)) async throws -> (status: Int32, output: Data) {
     let result = await ChildProcess.run(executable.path, arguments, environment: environment, mergeErrors: mergeErrors,
-                                        timeout: timeout)
+                                        leads: true, timeout: timeout)
     return (result.status, Data(result.output.utf8))
   }
 }

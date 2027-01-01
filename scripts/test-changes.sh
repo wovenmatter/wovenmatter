@@ -150,6 +150,11 @@ run_swift_tests() (
         app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
         -o "$products/check-shared-on-send"
       "$products/check-shared-on-send"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/{MachinesStore,MachinesStore+Harnesses}.swift app/App/Client/Connection/MachineConnections.swift \
+        app/App/Client/Types/{DropPlacement,HarnessInstallation,Machine,MachineServer,UpdateCheck,Workspace}.swift \
+        scripts/test-support/HarnessReconnectTests.swift -o "$products/check-harness-reconnect"
+      "$products/check-harness-reconnect"
       swiftc -swift-version 6 app/App/Documents/AppDataJavaScript.swift scripts/test-support/AppDataPageTests.swift \
         -o "$products/check-app-data"
       "$products/check-app-data"

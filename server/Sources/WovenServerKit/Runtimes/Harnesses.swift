@@ -200,7 +200,7 @@ private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, si
 private func reportedStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String, signIns: HarnessCredentials?,
                             missing: String?) async -> RuntimeStatus {
   // The version and every status command run at once: the reply waits only for the slowest.
-  async let running = ChildProcess.run(cli, ["--version"], mergeErrors: false, timeout: .seconds(20))
+  async let running = ChildProcess.run(cli, ["--version"], mergeErrors: false, leads: true, timeout: .seconds(20))
   if let signIns, let provider = HarnessCredentials.Provider(runtime: kind) {
     let status = await signIns.lastStatus(provider)
     if status != .notInstalled {

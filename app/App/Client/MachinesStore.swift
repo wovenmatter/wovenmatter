@@ -25,8 +25,8 @@ final class MachinesStore {
     @ObservationIgnored private(set) weak var connections: MachineConnections?
     /// The connection to this Mac's server.
     var server: ServerConnection? { connections?.local }
-    /// Machines whose connection was connected when last looked at.
-    @ObservationIgnored private var connectedMachineIDs: Set<String> = []
+    /// The connection each machine had when last looked at.
+    @ObservationIgnored private var links: [String: ServerConnection.Link] = [:]
 
     /// This machine first, then the others by name, each with its connection state.
     var machines: [Machine] {
@@ -158,16 +158,19 @@ final class MachinesStore {
     /// for one). Pages show these and read them again only when they are old.
     private func connectionsChanged() {
         guard let connections else { return }
-        var connected = Set(connections.remotes.filter { $0.value.isConnected }.map(\.key))
-        if connections.local.isConnected, let thisID = connections.thisMachineID { connected.insert(thisID) }
-        for machineID in connected.subtracting(connectedMachineIDs) {
-            releasesReadAt[machineID] = nil
+        var connected = connections.remotes.compactMapValues(\.link)
+        if let link = connections.local.link, let thisID = connections.thisMachineID { connected[thisID] = link }
+        let before = links
+        links = connected
+        // A connection lost and made again between two looks is a new one too.
+        for (machineID, link) in connected where before[machineID] != link {
+            // Unless it has been read already.
+            if inventoryLinks[machineID] != link { forgetReleases(on: machineID) }
             if joiningMachineIDs[machineID] != nil { joiningMachineIDs[machineID] = nil }
             Task { await readRuntimes(on: machineID, checkForUpdates: false) }
             Task { await refreshProviderSignIns(on: machineID) }
             Task { await readStorage(on: machineID) }
         }
-        connectedMachineIDs = connected
     }
 
     /// Reads the machines and this Mac's runtimes again.
@@ -256,7 +259,10 @@ final class MachinesStore {
     @ObservationIgnored var releasesReadAt: [String: Date] = [:]
     /// This Mac's runtimes have been read.
     var hasReadRuntimes: Bool { thisMachine.map { runtimesRead.contains($0.id) } ?? false }
-    @ObservationIgnored var runtimeReads: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var runtimeReads: [String: (link: ServerConnection.Link?, task: Task<Void, Never>)] = [:]
+    /// The connection each machine's runtimes were read over. They show after it is lost, but only
+    /// over that one is the server there asked to install or update on their word.
+    @ObservationIgnored var inventoryLinks: [String: ServerConnection.Link] = [:]
 
     var signInStatuses: [String: [AgentRuntimeKind: AgentSignInStatus]] = [:]
     /// Pi Durable's provider accounts on each machine.

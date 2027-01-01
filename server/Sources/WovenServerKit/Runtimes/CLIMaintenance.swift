@@ -22,7 +22,7 @@ struct CLIMaintenance: Sendable {
   var find: @Sendable (String) -> String? = { ChildProcess.find($0) }
   var updates = CLIUpdates.shared
   var run: Run = { executable, arguments, environment, timeout in
-    await ChildProcess.run(executable, arguments, environment: environment, mergeErrors: false, timeout: timeout)
+    await ChildProcess.run(executable, arguments, environment: environment, mergeErrors: false, leads: true, timeout: timeout)
   }
   var change: Change = { hold, executable, arguments, environment, timeout in
     await hold.run(executable, arguments, environment: environment, timeout: timeout)

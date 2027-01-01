@@ -159,17 +159,27 @@ final class ChildProcess: Sendable {
   /// Runs a command to completion and returns its exit status and output
   /// (standard error too, unless `mergeErrors` is false: it is then returned
   /// apart). `input` is a file given as its standard input. It never holds a
-  /// thread while it waits, and returns by `timeout` whatever the command or
-  /// anything it started does: the command is then stopped first and the status is -1.
+  /// thread while it waits. At `timeout` the command is stopped, and this returns
+  /// the status -1 once it has ended, or soon after when it can't be. With `leads`,
+  /// for what uses a harness CLI, it is stopped as soon as the task that asked is
+  /// cancelled too, and this returns only once it and all it started have ended.
+  /// Another command whose asker is cancelled goes on by itself, up to `timeout`.
   /// `onLine` is given each line of its output as it arrives.
   @discardableResult
   static func run(_ executable: String, _ arguments: [String], directory: String? = nil,
                   environment: [String: String] = [:], mergeErrors: Bool = true, input: URL? = nil,
-                  timeout: Duration = .seconds(60),
+                  leads: Bool = false, timeout: Duration = .seconds(60),
                   onLine: (@Sendable (String) -> Void)? = nil) async -> (status: Int32, output: String, errors: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
+    #if canImport(Darwin)
+    // As in `init`. On Linux Foundation gives each child a group of its own.
+    if leads {
+      process.executableURL = URL(fileURLWithPath: "/bin/sh")
+      process.arguments = ["-c", #"set -m; exec "$@""#, "woven-command", executable] + arguments
+    }
+    #endif
     if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory) }
     process.environment = ChildProcess.environment(environment)
     let output = Pipe(), errors = Pipe()
@@ -210,21 +220,43 @@ final class ChildProcess: Sendable {
       for pipe in pipes { pipe.fileHandleForReading.readabilityHandler = nil }
       return (-1, "", String(describing: error))
     }
+    let pid = process.processIdentifier
+    let stop: @Sendable () -> Void = {
+      guard !late.withLock({ late in defer { late = true }; return late }) else { return }
+      Task.detached {
+        // The shell leads the group only once it has run its first words.
+        func all() -> Int32 { leads && getpgid(pid) == pid ? -pid : pid }
+        var target = all()
+        func runs() -> Bool {
+          if target > 0 { target = all() }
+          return target < 0 ? ProcessLife.runs(target) : process.isRunning && ProcessLife.runs(target)
+        }
+        if runs() { kill(target, SIGTERM) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while runs() {
+          if ContinuousClock.now >= deadline { kill(target, SIGKILL) }
+          if !leads, ContinuousClock.now >= deadline + .seconds(2) { break }
+          try? await Task.sleep(for: .milliseconds(25))
+        }
+        finish.yield(-1)
+      }
+    }
     let timer = Task {
       try await Task.sleep(for: timeout)
-      late.withLock { $0 = true }
-      process.terminate()
-      try await Task.sleep(for: .seconds(2))
-      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-      try await Task.sleep(for: .seconds(2))
-      finish.yield(-1)
+      stop()
     }
-    var status: Int32 = -1
-    for await value in ended {
-      status = late.withLock { $0 } ? -1 : value
-      break
+    let end: @Sendable () async -> Int32? = {
+      for await value in ended {
+        // Stopped, it is over only once `stop` has seen it end.
+        if late.withLock({ $0 }), value != -1 { continue }
+        return value
+      }
+      return nil
     }
-    timer.cancel()
+    // Waited for apart from the task that asked, its cancellation ends the command and not the wait.
+    let value = leads ? await withTaskCancellationHandler { await Task.detached(operation: end).value } onCancel: { stop() } : await end()
+    if value != nil { timer.cancel() }
+    let status = value ?? -1
     // What was written just before the end is read first, for at most this
     // long: a process it left behind may keep a pipe open.
     let leftover = Task {

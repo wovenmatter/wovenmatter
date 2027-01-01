@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -12,16 +12,55 @@ import { setTimeout as wait } from 'node:timers/promises';
 const folderHere = () => process.env.WOVEN_CLI_UPDATES;
 const marks = 'claude.updating.';
 
-// A mark counts while its process or group lives, and when that can't be told.
-function updating(folder) {
-  let names;
-  try { names = readdirSync(folder); } catch (error) { return error.code !== 'ENOENT'; }
-  return names.some(name => {
-    if (!name.startsWith(marks)) return false;
-    const holder = Number(name.slice(marks.length).split('.')[0]);
-    if (!Number.isInteger(holder) || Math.abs(holder) < 2) return true;
-    try { process.kill(holder, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
-  });
+// A process that has ended stays on Linux, as a zombie, until its parent asks how it ended, which the
+// first process of a container may never do. It runs nothing, and a signal can't tell it from others.
+const processes = process.platform === 'linux' ? '/proc' : undefined;
+
+// Whether a process, or for a negative id anything in that process group, still runs. What can't be
+// told counts as running (`ProcessLife` in the server).
+export function runs(holder, proc = processes) {
+  try { process.kill(holder, 0); } catch (error) { if (error.code === 'ESRCH') return false; }
+  // Twice: one can start another, and end, while the list is read.
+  return !proc || listed(holder, proc) || listed(holder, proc);
+}
+
+function listed(holder, proc) {
+  try {
+    // Where other users' processes are hidden, what is missing from the list says nothing.
+    readFileSync(`${proc}/1/stat`);
+    let ended = false;
+    for (const id of holder > 0 ? [holder] : readdirSync(proc).filter(name => /^\d+$/.test(name))) {
+      let stat;
+      try { stat = readFileSync(`${proc}/${id}/stat`, 'utf8'); } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ESRCH') continue;
+        return true;
+      }
+      // After the name, in parentheses, which can hold anything: its state, its parent and its group.
+      const [state, , group] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (holder < 0 && Number(group) !== -holder) continue;
+      // A program's first thread can end, and look like this, while its others go on.
+      if (!['Z', 'X', 'x'].includes(state) || readdirSync(`${proc}/${id}/task`).length !== 1) return true;
+      ended = true;
+    }
+    return !ended;
+  } catch { return true; }
+}
+
+// A mark counts while its process or group runs, and when that can't be told.
+export function updating(folder, read = readdirSync) {
+  const gone = new Set();
+  for (;;) {
+    let names;
+    try { names = read(folder).filter(name => name.startsWith(marks) && !gone.has(name)); } catch (error) { return error.code !== 'ENOENT'; }
+    for (const name of names) {
+      const holder = Number(name.slice(marks.length).split('.')[0]);
+      if (!Number.isInteger(holder) || Math.abs(holder) < 2 || Math.abs(holder) > 0x7fffffff || runs(holder)) return true;
+      gone.add(name);
+    }
+    // A server hands over to its updater, whose mark is there before the server's can count for nothing
+    // but may have come after the folder was read. So with one gone, it is read again.
+    if (!names.length) return false;
+  }
 }
 
 // A use of Claude Code, as a function that ends it, or undefined while it is being replaced. Without

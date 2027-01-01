@@ -130,14 +130,17 @@ struct CLIInstallation: Equatable, Sendable {
       found.owner = .npm(prefix: npm.prefix, package: npm.package)
       found.channel = channel
       found.root = npm.root
-      // The npm and Node in Woven's own folder are never run, not even for what someone installed there
+      // The npm and Node in Woven's own folders are never run, not even for what someone installed there
       // with an earlier release's: the account's own npm on its own search path does it, or the person.
-      let theirs = (isWoven(npm.prefix, environment) ? environment["PATH"] ?? "" : ChildProcess.searchPath(environment["PATH"]))
-        .split(separator: ":").map(String.init).filter { !isWoven(real($0) ?? $0, environment) }
-      let places = (isWoven(npm.prefix, environment) ? [] : [npm.prefix + "/bin"]) + theirs
-      let tool = places.map { $0 + "/npm" }.first {
-        FileManager.default.isExecutableFile(atPath: $0) && !isWoven(real($0) ?? $0, environment)
+      let own = wovenFolders(home, environment), isEarlier = isIn(own, npm.prefix)
+      let places = ((isEarlier ? "" : npm.prefix + "/bin:") + (isEarlier ? environment["PATH"] ?? "" : ChildProcess.searchPath(environment["PATH"])))
+        .split(separator: ":").map(String.init).filter { !isIn(own, $0) }
+      let tool = places.map { $0 + "/npm" }.first { file in
+        // npm is a script, which can name the Node that runs it.
+        FileManager.default.isExecutableFile(atPath: file) && !isIn(own, file) && interpreter(file).map { !isIn(own, $0) } != false
       }
+      // Otherwise the first `node` on the search path runs it, which can be a link to one of Woven's.
+      let search = places.filter { !isIn(own, $0 + "/node") }
       let folders = [(npm.root as NSString).deletingLastPathComponent, npm.prefix + "/bin"]
       if channel == nil {
         found.guidance = unclearChannel(name)
@@ -146,9 +149,8 @@ struct CLIInstallation: Equatable, Sendable {
       } else if !folders.allSatisfy(writable) {
         found.guidance = "npm installed this \(name) for the whole machine, so updating it needs an administrator. Run: sudo \(shown)"
       } else if let tool {
-        // npm is a script run with the `node` beside it. A prefix can have a Node and no npm,
-        // and another npm may not run on that Node.
-        let bins = [(tool as NSString).deletingLastPathComponent] + places
+        // The `node` beside npm first: a prefix can have a Node and no npm, and another npm may not run on that Node.
+        let beside = (tool as NSString).deletingLastPathComponent, bins = (search.contains(beside) ? [beside] : []) + search
         found.updater = Updater(executable: tool, arguments: ["install", "--global", "--prefix", npm.prefix, wanted],
                                 environment: ["PATH": bins.joined(separator: ":")], shown: shown)
       }
@@ -166,7 +168,7 @@ struct CLIInstallation: Equatable, Sendable {
         found.guidance = "Woven Matter can't read what installed this \(name) in its settings (~/.grok/config.toml), so it leaves it alone. Update it the way you installed it."
         return found
       }
-      if isWoven(real((path as NSString).deletingLastPathComponent) ?? path, environment) {
+      if isIn(wovenFolders(home, environment), (path as NSString).deletingLastPathComponent) {
         // Its updater could write where the link is, which the next release of Woven Matter replaces.
         found.guidance = "This \(name) at \(target) is found only through a link of Woven Matter's at \(path). Update it where it is, the way you installed it."
         return found
@@ -276,12 +278,32 @@ struct CLIInstallation: Equatable, Sendable {
     return (String(target[..<range.lowerBound]), package, String(root))
   }
 
-  /// Whether `folder` is in Woven Matter's own on a Linux machine, where a release has Node, and links to
-  /// what someone installed with the npm of an earlier one (`LinuxInstall.commandsStep`).
-  private static func isWoven(_ folder: String, _ environment: [String: String]) -> Bool {
-    guard let resources = environment["WOVEN_RESOURCES"], resources.hasSuffix("/release/resources"),
-          let own = real(String(resources.dropLast("/release/resources".count))) else { return false }
-    return inside(folder, own)
+  /// Woven Matter's own folders on a Linux machine, one for each instance (`LinuxInstall`). A release in
+  /// one has Node, and links to what someone installed with the npm of an earlier one.
+  private static func wovenFolders(_ home: String, _ environment: [String: String]) -> [String] {
+    let shared = home + "/.local/share"
+    var folders = ((try? FileManager.default.contentsOfDirectory(atPath: shared)) ?? [])
+      .filter { $0 == "woven-server" || $0.hasPrefix("woven-server-") }.map { shared + "/" + $0 }
+    if let resources = environment["WOVEN_RESOURCES"], resources.hasSuffix("/release/resources") {
+      folders.append(String(resources.dropLast("/release/resources".count)))
+    }
+    return folders.compactMap(real)
+  }
+
+  /// Whether `path` is in one of `folders` or leads there.
+  private static func isIn(_ folders: [String], _ path: String) -> Bool {
+    let file = real(path) ?? path
+    return folders.contains { inside(file, $0) }
+  }
+
+  /// The program a script names in its first line, itself or as what `env` is to find: an absolute path, or nil.
+  private static func interpreter(_ script: String) -> String? {
+    guard let file = FileHandle(forReadingAtPath: script) else { return nil }
+    defer { try? file.close() }
+    let line = String(decoding: ((try? file.read(upToCount: 1024)) ?? Data()).prefix { $0 != 10 }, as: UTF8.self)
+    guard line.hasPrefix("#!") else { return nil }
+    return line.dropFirst(2).split(whereSeparator: \.isWhitespace).map(String.init)
+      .first { $0.hasPrefix("/") && ($0 as NSString).lastPathComponent != "env" }
   }
 
   private static func unclearChannel(_ name: String) -> String {

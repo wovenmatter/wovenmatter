@@ -39,6 +39,10 @@ struct CLIUpdates: Sendable {
   } ?? SocketFolder.shared("cli-updates"))
 
   let folder: URL
+  /// What is in `folder`. Tests change it in between.
+  var list: @Sendable (String) -> [String]? = { try? FileManager.default.contentsOfDirectory(atPath: $0) }
+
+  init(folder: URL) { self.folder = folder }
 
   /// One use of a CLI, which no update replaces until `end`, or until nothing holds this any more.
   final class Use: Sendable {
@@ -96,32 +100,43 @@ struct CLIUpdates: Sendable {
     return nil
   }
 
-  /// The processes that use `command` now, or nil when they can't be read.
+  /// The processes that use `command` now, or nil when they can't be told.
   /// What a process that is gone left behind is removed.
-  func users(_ command: String) -> [Int32]? { left(command, "use")?.compactMap(\.holder) }
+  func users(_ command: String) -> [Int32]? {
+    guard let uses = left(command, "use"), uses.allSatisfy({ $0.holder != nil }) else { return nil }
+    return uses.compactMap(\.holder)
+  }
 
   /// What is left of a kind, by the process, or as a negative number the
   /// process group, it counts for; nil for one that can't be told. Nil in all when the folder can't be read.
   private func left(_ command: String, _ kind: String) -> [(name: String, holder: Int32?)]? {
-    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
     let prefix = "\(command).\(kind)."
-    return names.compactMap { name in
-      guard name.hasPrefix(prefix) else { return nil }
-      guard let holder = Int32(name.dropFirst(prefix.count).prefix { $0 != "." }), abs(holder) > 1 else { return (name, nil) }
-      let path = folder.appendingPathComponent(name).path
-      if Self.lives(holder, since: path) { return (name, holder) }
-      unlink(path)
-      return nil
+    var gone: Set<String> = []
+    while true {
+      guard let names = list(folder.path) else { return nil }
+      let before = gone.count
+      let found: [(name: String, holder: Int32?)] = names.compactMap { name in
+        guard name.hasPrefix(prefix), !gone.contains(name) else { return nil }
+        guard let holder = Int32(name.dropFirst(prefix.count).prefix { $0 != "." }), holder.magnitude > 1, holder > .min else { return (name, nil) }
+        let path = folder.appendingPathComponent(name).path
+        if Self.lives(holder, since: path) { return (name, holder) }
+        unlink(path)
+        gone.insert(name)
+        return nil
+      }
+      // A server hands over to its updater: the group's mark is there before the server's can count for
+      // nothing, but may have come after this list was read. So with one gone, it is read again.
+      if gone.count == before { return found }
     }
   }
 
   /// Whether the process or group that left `path` is still there.
   private static func lives(_ holder: Int32, since path: String) -> Bool {
-    guard kill(holder, 0) == 0 || errno != ESRCH else { return false }
+    guard ProcessLife.runs(holder) else { return false }
     guard let left = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return false }
     // The id may be another's by now: of a process that started after this was left. A group's first
     // process can have ended; its id is then given to no other while the group lives.
-    guard let started = RunningProgram.started(abs(holder)) else { return true }
+    guard let started = RunningProgram.started(holder < 0 ? -holder : holder) else { return true }
     return started.timeIntervalSince(left) <= 5
   }
 
@@ -157,12 +172,17 @@ struct CLIUpdates: Sendable {
 
     func end() { unlink(mark) }
 
-    /// Leaves the group's mark, and goes on only if the server is still there
-    /// then, whose own mark held until that moment.
+    /// Leaves the group's mark, and goes on only if the server still runs
+    /// then, as `ProcessLife` has it, whose own mark held until that moment.
     private static let start = #"""
+      runs() {
+        kill -0 "$1" 2>/dev/null || return 1
+        [ -r "/proc/$1/stat" ] || return 0
+        case "$(cat "/proc/$1/stat")" in *") "[ZXx]" "*) set -- "/proc/$1/task"/*; [ $# -gt 1 ] ;; esac
+      }
       mark="${1}$$${2}"
       : > "$mark" || exit 126
-      kill -0 "$3" 2>/dev/null || { rm -f "$mark"; exit 126; }
+      runs "$3" || { rm -f "$mark"; exit 126; }
       shift 3
       exec "$@"
       """#
@@ -258,7 +278,7 @@ private final class ProcessGroup {
         // Ended by a signal, as a shell reports it.
         if found == id { status = raw & 0x7f == 0 ? (raw >> 8) & 0xff : 128 + (raw & 0x7f) } else if found < 0, errno == ECHILD { status = -1 }
       }
-      if status != nil, kill(-id, 0) != 0, errno == ESRCH { return true }
+      if status != nil, !ProcessLife.runs(-id) { return true }
       guard ContinuousClock.now < deadline else { return false }
       try? await Task.sleep(for: .milliseconds(50))
     }
