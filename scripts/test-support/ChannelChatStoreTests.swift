@@ -27,6 +27,8 @@ final class ServerConnection {
     var running = true
     /// The next answer is lost with its connection.
     var losesAnswer = false
+    /// The next message does not get there.
+    var losesMessage = false
     /// What it was sent with.
     private(set) var contents: [[String: JSONValue]] = []
     /// Events that are behind the answers.
@@ -90,6 +92,10 @@ final class ServerConnection {
     func send(_ fields: [String: JSONValue]) throws -> JSONValue {
         let text = fields["text"]?.string ?? "", name = fields["clientId"]?.string ?? ""
         sends += 1
+        if losesMessage {
+            losesMessage = false
+            throw ClientError.notConnected
+        }
         let again = queue.contains { $0.name == name } || entries.contains { $0.name == name }
         let lost = losesAnswer
         losesAnswer = false
@@ -133,7 +139,7 @@ final class ServerConnection {
 final class ChannelsStore {
     let server = ServerConnection()
     let drafts = ChannelDraftStore()
-    let thisMachineID: String? = nil
+    var thisMachineID: String? = "here"
     var library: ServerConnection? { server }
     func server(for channelID: String) -> ServerConnection? { server }
     func isLive(_ channelID: String) -> Bool { server.live }
@@ -292,12 +298,16 @@ struct ChannelChatStoreTests {
             test.server.receive()
             precondition(test.faded.isEmpty && test.shown.count == (edited ? 2 : 1))
         }
-        // What the person was looking at goes with it too.
-        let test = await opened()
-        test.server.losesAnswer = true
-        await test.send("Sum this up", context: "Plan A")
-        await test.send(context: "Plan B")
-        precondition(test.server.contents.map { $0["context"]?.string } == ["Plan A", "Plan B"])
+        // What the app adds by itself makes no other message: the first stands as it came, and one that did not come goes as things are now.
+        for arrived in [true, false] {
+            let test = await opened()
+            if arrived { test.server.losesAnswer = true } else { test.server.losesMessage = true }
+            await test.send("Sum this up", context: "Plan A")
+            test.channels.thisMachineID = "other"
+            await test.send(context: "Plan B")
+            precondition(test.server.sends == 2 && test.server.contents.map { $0["context"]?.string } == [arrived ? "Plan A" : "Plan B"])
+            precondition(test.faded == ["Sum this up"] && test.composer.isEmpty)
+        }
     }
 
     /// The draft put back is the same message only while nobody touched it, whatever it says.

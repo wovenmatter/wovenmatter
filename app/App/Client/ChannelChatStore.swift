@@ -351,8 +351,6 @@ final class ChannelChatStore {
         let shownID = message.id
         state.pending.append(message)
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)), "text": .string(text)]
-        if let context, !context.isEmpty { fields["context"] = .string(context) }
-        if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
         let stops = stops
         var unanswered = again
         do {
@@ -362,11 +360,15 @@ final class ChannelChatStore {
                     fields["attachments"] = try JSONValue(encoding: files)
                     message.files = files
                 }
-                // The same message as before only if all it is sent with is: a note can have changed since.
+                // The same message as before only if what the person sends is: a note can have changed since.
                 if let again, again.sent == fields { message.id = again.id }
                 if let index = state.pending.firstIndex(where: { $0.id == shownID }) { state.pending[index] = message }
                 unanswered = .init(message: message, sent: fields)
-                let reply = try await channels.call("message.send", fields.merging(["clientId": .string(message.id)]) { $1 })
+                // What the app adds is as things are now, and makes it no other message.
+                fields["clientId"] = .string(message.id)
+                if let context, !context.isEmpty { fields["context"] = .string(context) }
+                if let machine = channels.thisMachineID { fields["fromMachine"] = .string(machine) }
+                let reply = try await channels.call("message.send", fields)
                 state.took(message.id, hasEntry: reply["duplicate"] == .bool(true) && reply["waiting"] != .bool(true))
                 return .delivered
             }
@@ -469,7 +471,7 @@ final class ChannelDraftStore {
     /// A message put back in the composer whose answer was lost: whether the channel has it is not known.
     struct Unanswered {
         let message: ChannelConversationState.Pending
-        /// All it was sent with, but for its id.
+        /// What the person sent: the conversation, the text and the attachments as they were exported. Not what the app adds.
         let sent: [String: JSONValue]
         /// The composer holds it as it was put back. Any edit makes what it holds another message, also one that is undone.
         var isUntouched = true

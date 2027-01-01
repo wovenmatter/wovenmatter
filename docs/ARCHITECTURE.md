@@ -1767,7 +1767,8 @@ keeps it for all its channels.
   device withdrew goes. While the channel's machine is away it stays.
 - A message has one id for life, and only by it does the app know it again, never by what it says.
   One whose answer was lost goes back to the composer and keeps its id while nobody touches it there and
-  everything it is sent with is the same, the contents of attached notes and chats included. The runtime
+  its text and attachments are the same, the contents of attached notes and chats included. What the app
+  adds by itself, such as the context, does not count: the first to arrive stands with its own. The runtime
   finds it by that id in the channel's own tables and adds it once, and its answer says whether it still
   waits. When the app hears before then that the channel has it, it leaves the composer, if untouched.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
